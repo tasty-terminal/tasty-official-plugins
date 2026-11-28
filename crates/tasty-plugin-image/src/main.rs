@@ -1860,14 +1860,31 @@ mod tests {
                     .collect()
             }
 
+            /// 비율 문구 `text`로 구한 비율 칸 폭. 글자 폭과 최소 폭 중 큰 값을 1/32 로 반올림한다.
+            fn pct_width(b: &Bench, text: &str) -> f32 {
+                let galley = b.ctx.fonts(|f| {
+                    f.layout_no_wrap(
+                        text.to_owned(),
+                        egui::FontId::monospace(b.theme.image_zoom_font_size().value()),
+                        egui::Color32::PLACEHOLDER,
+                    )
+                });
+                galley
+                    .size()
+                    .x
+                    .max(b.theme.image_zoom_min_width().value())
+                    .round_ui()
+            }
+
             /// T5: 기록한 줌 묶음 폭이 그려진 폭과 같다. `−`를 누른 프레임은 클릭 전 문구를 그리고, 비율 칸 폭은
-            /// 그 글자로 구한 폭이다. 다음 첫 프레임은 새 문구를 그린다.
+            /// 그 글자로 구한 폭이다. 다음 첫 프레임은 `−` 한 번(÷1.25) 뒤의 문구를 그린다. 그 문구는 입력마다
+            /// 고정값이다.
             #[test]
             fn the_measured_zoom_width_is_the_drawn_width() {
                 for mode in [Mode::View, Mode::Edit] {
                     for scale in SCALES {
                         for lang in LANGS {
-                            for zoom in [1.0, 20.0] {
+                            for (zoom, after) in [(1.0, "80%"), (20.0, "1600%")] {
                                 let (dir, mut doc) = loaded_doc("tb-zoomw");
                                 if mode == Mode::Edit {
                                     doc.enter_edit_mode();
@@ -1893,21 +1910,11 @@ mod tests {
                                     vec![before.clone()],
                                     "{what}: 누른 프레임은 클릭 전 문구를 그린다"
                                 );
-                                let galley = b.ctx.fonts(|f| {
-                                    f.layout_no_wrap(
-                                        before.clone(),
-                                        egui::FontId::monospace(
-                                            b.theme.image_zoom_font_size().value(),
-                                        ),
-                                        egui::Color32::PLACEHOLDER,
-                                    )
-                                });
-                                let want = galley
-                                    .size()
-                                    .x
-                                    .max(b.theme.image_zoom_min_width().value())
-                                    .round_ui();
-                                assert_eq!(pct.width(), want, "{what}: 누른 프레임의 비율 칸 폭");
+                                assert_eq!(
+                                    pct.width(),
+                                    pct_width(&b, &before),
+                                    "{what}: 누른 프레임의 비율 칸 폭"
+                                );
                                 assert_eq!(
                                     clicked.probe.zoom_w,
                                     clicked.zoom_w(&b.theme),
@@ -1916,12 +1923,16 @@ mod tests {
 
                                 let out = b.run(800.0, Vec::new());
                                 let next = shot(&b.ctx);
-                                let after = next.probe.zoom_pct.clone();
-                                assert_ne!(after, before, "{what}: 다음 프레임 문구가 바뀐다");
+                                let next_pct = next.rect("zoom_pct");
                                 assert_eq!(
-                                    drawn_pct(&out, next.rect("zoom_pct")),
-                                    vec![after],
+                                    drawn_pct(&out, next_pct),
+                                    vec![after.to_owned()],
                                     "{what}: 다음 첫 프레임은 새 문구를 그린다"
+                                );
+                                assert_eq!(
+                                    next_pct.width(),
+                                    pct_width(&b, after),
+                                    "{what}: 다음 프레임의 비율 칸 폭"
                                 );
                                 assert_eq!(
                                     next.probe.zoom_w,
