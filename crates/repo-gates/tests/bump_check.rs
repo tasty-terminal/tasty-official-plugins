@@ -8914,15 +8914,16 @@ fn tasty_b_with_a_bait_manifest() -> PinFixture {
 }
 
 /// The list of manifests of a pin is not used when git gives only a part of it. The
-/// stand-in writes the bait manifest alone and fails the list: of both commits (read as a
-/// list, that part would compare the bait directory on both sides), of the new commit
+/// stand-in writes the bait manifest and the manifests of the other packages, all but
+/// that of tasty-b, and fails the list: of both commits (read as a list, that part would
+/// find no other stop and compare the bait directory on both sides), of the new commit
 /// only, and of the old commit only.
 #[test]
 fn a_manifest_list_that_git_gives_only_a_part_of_is_undecidable() {
     let f = tasty_b_with_a_bait_manifest();
     let new = f.tasty_rev("HEAD");
     let old = f.tasty_rev("HEAD^");
-    let part = "printf 'fixture/Cargo.toml\\000'";
+    let part = "printf 'fixture/Cargo.toml\\000crates/tasty-a/Cargo.toml\\000crates/tasty-i18n/Cargo.toml\\000'";
     let list = |label: &str, rev: &str| {
         (
             label.to_string(),
