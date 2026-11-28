@@ -1742,21 +1742,22 @@ open_tree_at() {  # <src> <commit> <path> <out>
 }
 
 # The files that a plain module <name> (mod <name>; without #[path]) of <file> may be, one
-# per line, folded: <name>.rs inside its inline modules (<chain>, as for pathmod_candidates),
-# from the directory of <file> and from the directory named after its stem, for a mod-rs
-# file and any other. A file a plain module opens is no mod-rs file.
+# per line, folded, for a mod-rs file and any other: inside inline modules (<chain>) the
+# file <name>.rs at each place pathmod_candidates gives, whose levels a plain module shares;
+# without them <name>.rs from the directory of <file> and from the directory named after
+# its stem, where a #[path] reads from the directory alone. A file a plain module opens is
+# no mod-rs file.
 plainmod_marks() {  # <file> <name> <chain>
-    local dir stem base part parts=() us
+    local dir stem q
+    if [ -n "$3" ]; then
+        pathmod_candidates "$1" 0 "$2.rs" "$3" > "$out.pmc" || return 1
+        while IFS= read -r q; do norm_path "$q"; done < "$out.pmc"
+        return 0
+    fi
     dir=$(dirname "$1")
     stem=$(basename "$1"); stem=${stem%.*}
-    us=$(printf '\037')
-    [ -z "$3" ] || IFS="$us" read -r -a parts <<<"$3"
-    for base in "$dir" "$(repo_path "$dir" "$stem")"; do
-        if [ "${#parts[@]}" -gt 0 ]; then
-            for part in "${parts[@]}"; do base=$(repo_path "$base" "${part#?}"); done
-        fi
-        norm_path "$(repo_path "$base" "$2.rs")"
-    done
+    norm_path "$(repo_path "$dir" "$2.rs")"
+    norm_path "$(repo_path "$(repo_path "$dir" "$stem")" "$2.rs")"
 }
 
 # One candidate <cand> of a #[path] module of <file> line <line>, for rust_pass (whose

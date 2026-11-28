@@ -9652,12 +9652,36 @@ fn a_path_module_inside_inline_modules_is_read_where_rustc_reads_it() {
 /// A file is a mod-rs file only when every way it is opened makes it one: opened through
 /// #[path] and as a plain module, also from a file that only declares the plain module, it
 /// keeps the place below its stem. A #[path] that the reading meets late, in a file it reaches
-/// through another #[path], still makes the file it opens a mod-rs file.
+/// through another #[path], still makes the file it opens a mod-rs file. A plain module
+/// inside an inline module with a #[path] opens the file there, as a #[path] module would,
+/// not one below the stem, so another file there stays a mod-rs file.
 #[test]
 fn a_path_module_file_is_judged_by_every_way_it_is_opened() {
     let lib = |body: &str| ("crates/tasty-b/src/lib.rs", format!("{body}{TASTY_B_FN}"));
     let s = |p: &'static str, b: &str| (p, b.to_string());
     let custom = "mod outer {\n    #[path = \"leaf.inc\"]\n    pub(super) mod child;\n}\n";
+    // lib.rs opens src/wrapped/candidate/item.rs through #[path] and wrapped.rs; the plain
+    // module of wrapped.rs is src/candidate/item.rs. `real` is the leaf the alias reads,
+    // `wrong` the one below the stem of the alias.
+    let explicit_plain = |real: &str, wrong: String| {
+        vec![
+            lib("#[path = \"wrapped/candidate/item.rs\"]\nmod alias;\nmod wrapped;\n"),
+            s(
+                "crates/tasty-b/src/wrapped.rs",
+                "#[path = \"candidate\"]\nmod outer {\n    pub(super) mod item;\n}\n",
+            ),
+            s("crates/tasty-b/src/candidate/item.rs", HARMLESS_LEAF),
+            s(
+                "crates/tasty-b/src/wrapped/candidate/item.rs",
+                "mod nested {\n    #[path = \"leaf.inc\"]\n    pub(super) mod child;\n}\n",
+            ),
+            s("crates/tasty-b/src/wrapped/candidate/nested/leaf.inc", real),
+            (
+                "crates/tasty-b/src/wrapped/candidate/item/nested/leaf.inc",
+                wrong,
+            ),
+        ]
+    };
     outside_txt_cases(&[
         (
             "opened through #[path] and as a plain module",
@@ -9679,6 +9703,18 @@ fn a_path_module_file_is_judged_by_every_way_it_is_opened() {
                 s("crates/tasty-b/src/outer/leaf.inc", HARMLESS_LEAF),
                 ("crates/tasty-b/src/custom/outer/leaf.inc", outside_leaf(4)),
             ],
+            2,
+            OUTSIDE_TXT,
+        ),
+        (
+            "a plain module below an explicit inline path",
+            explicit_plain(HARMLESS_LEAF, outside_leaf(6)),
+            0,
+            "",
+        ),
+        (
+            "a plain module below an explicit inline path, the file that is read",
+            explicit_plain(&outside_leaf(5), HARMLESS_LEAF.to_string()),
             2,
             OUTSIDE_TXT,
         ),
