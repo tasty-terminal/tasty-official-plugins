@@ -10089,9 +10089,9 @@ type DeclCase<'a> = (
 /// repository is the file the links lead to, if any: a pinned crate that does not open it
 /// is judged, one whose source opens it by its link name stops where that source does, and
 /// one that opens it by the name of the target uses the build script of another package.
-/// The links are read as the system reads them, also a target at the root of the repository
-/// or with a slash at its end. A declaration whose links cannot be followed stops every
-/// crate that checks its sources.
+/// The links are read as the system reads them: a target at the root of the repository or
+/// with a slash at its end, and up to 40 links in a row. A declaration whose links go on
+/// past that stops every crate that checks its sources.
 #[test]
 fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
     let manifest = |build: &str| {
@@ -10172,10 +10172,12 @@ fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
             .collect()
     };
     let nine_used = links("crates/tasty-b/owner", "gen", 9, "../shared");
+    let nine_other = links("crates/other-pkg", "g0", 9, "../../other-src");
+    let too_many = links("crates/tasty-b/owner", "gen", 41, "../shared");
     fn refs(v: &[(String, String)]) -> Vec<(&str, &str)> {
         v.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect()
     }
-    let nine_used = refs(&nine_used);
+    let (nine_used, nine_other, too_many) = (refs(&nine_used), refs(&nine_other), refs(&too_many));
     let root_link = [("crates/tasty-b/owner/gen", "../../..")];
     let slash_link = [("crates/tasty-b/owner/gen", "../shared/")];
     let real_at = |build: &str| {
@@ -10183,9 +10185,16 @@ fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
         v[0] = owner(build);
         v
     };
+    let other_nine = [
+        (
+            "crates/other-pkg/Cargo.toml",
+            manifest("build = \"g0/build.rs\"\n"),
+        ),
+        ("other-src/build.rs", "fn main() {}\n".to_string()),
+    ];
     let uses = "tasty-b uses crates/tasty-b/shared/other.rs, the build script of another package \
                 (crates/tasty-b/owner/Cargo.toml), as a source";
-    let cases: [DeclCase; 9] = [
+    let cases: [DeclCase; 11] = [
         (
             "below a link",
             [&inc[..], &below_link[..]].concat(),
@@ -10244,9 +10253,23 @@ fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
             uses,
         ),
         (
-            "links that cannot be followed",
-            [&inc[..], &[owner("build = \"gen/other.rs\"\n")][..]].concat(),
+            "nine links to a script the crate uses",
+            real.to_vec(),
             &nine_used,
+            2,
+            uses,
+        ),
+        (
+            "nine links to a script the crate does not use",
+            [&inc[..], &other_nine[..]].concat(),
+            &nine_other,
+            0,
+            "",
+        ),
+        (
+            "more links than the system follows",
+            [&inc[..], &[owner("build = \"gen/other.rs\"\n")][..]].concat(),
+            &too_many,
             2,
             "cannot follow the links of the build script crates/tasty-b/owner/gen/other.rs that \
              crates/tasty-b/owner/Cargo.toml names",
@@ -10272,4 +10295,59 @@ fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
         }
     }
     assert_cases(failures);
+}
+
+/// A build script that another package names inside a submodule, whose files git has not
+/// got, stops only a crate whose source may lie below the submodule; tasty-b, which
+/// includes only its own inc.rs, is judged. The submodule stays at one commit.
+#[test]
+fn a_build_script_declared_in_a_submodule_stops_only_the_sources_below_it() {
+    let f = PinFixture::new();
+    let sub = f.repo.parent().expect("temp dir").join("gen-src");
+    fs::create_dir_all(&sub).expect("sub dir");
+    init_repo(&sub);
+    write(&sub, "other.rs", "fn main() {}\n");
+    commit_all(&sub, "gen 1");
+    let sub_head = git_out(&sub, &["rev-parse", "HEAD"]);
+    for (rel, body) in [
+        (
+            "crates/tasty-b/owner/Cargo.toml",
+            "[package]\nname = \"owner\"\nversion = \"0.1.0\"\nedition = \"2021\"\nbuild = \"gen/other.rs\"\n"
+                .to_string(),
+        ),
+        (
+            "crates/tasty-b/build.rs",
+            "include!(\"inc.rs\");\n".to_string(),
+        ),
+        ("crates/tasty-b/inc.rs", "fn main() {}\n".to_string()),
+        ("crates/outside.txt", "one\n".to_string()),
+        (
+            ".gitmodules",
+            format!(
+                "[submodule \"gen\"]\n\tpath = crates/tasty-b/owner/gen\n\turl = file://{}\n",
+                sub.display()
+            ),
+        ),
+    ] {
+        f.tasty_write(rel, &body);
+    }
+    fs::create_dir_all(f.tasty.join("crates/tasty-b/owner/gen")).expect("submodule dir");
+    run_git(
+        &f.tasty,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{sub_head},crates/tasty-b/owner/gen"),
+        ],
+    );
+    let t2 = f.tasty_commit("add the inputs");
+    f.move_pin(&t2);
+    f.commit("move the pin to the inputs");
+    f.tasty_write("crates/outside.txt", "two\n");
+    let t3 = f.tasty_commit("change an input");
+    f.move_pin(&t3);
+    f.commit("move the pin past the change");
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 0, "{text}");
 }

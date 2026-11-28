@@ -962,8 +962,10 @@ pin_check_included_build_scripts() {  # <src> <commit> <dir> <name>
 # Stops as undecidable when the source <path> of package <name> in <dir> is a build script
 # that the manifest of another package at <commit> names with its build key, read from the
 # directory of that manifest (declared_build_scripts), or when such a manifest cannot be
-# read or the links of its script cannot be followed: Cargo reads the paths of that script
-# from the package that runs it, the crate judged. <via> ends the message.
+# read, or <path> may lie where the links of such a script could not be followed (a
+# "<links>" row of declared_build_scripts: below its prefix, or anywhere when it has none):
+# Cargo reads the paths of that script from the package that runs it, the crate judged.
+# <via> ends the message.
 declared_build_check() {  # <src> <commit> <dir> <name> <path> <via>
     local m own
     declared_build_scripts "$1" "$2"
@@ -971,7 +973,7 @@ declared_build_check() {  # <src> <commit> <dir> <name> <path> <via>
     m=$(awk -F '\t' -v own="$own" '$1 == "<bad>" && $2 != own { print $2; exit }' "$BUILD_DECLS") \
         || die "cannot read the list of build scripts of $1 at ${2:0:8}."
     [ -z "$m" ] || die "cannot read the build key of $m at ${2:0:8}, which may name $5 that $4 uses as a source$6; judge the plugin versions by hand."
-    m=$(awk -F '\t' -v own="$own" '$1 == "<links>" && $2 != own { print $3 " that " $2; exit }' "$BUILD_DECLS") \
+    m=$(P="$5" awk -F '\t' -v own="$own" '$1 == "<links>" && $2 != own && ($4 == "" || ENVIRON["P"] == $4 || index(ENVIRON["P"], $4 "/") == 1) { print $3 " that " $2; exit }' "$BUILD_DECLS") \
         || die "cannot read the list of build scripts of $1 at ${2:0:8}."
     [ -z "$m" ] || die "cannot follow the links of the build script $m names at ${2:0:8}, which may be $5 that $4 uses as a source$6; judge the plugin versions by hand."
     m=$(P="$5" awk -F '\t' -v own="$own" '$1 == ENVIRON["P"] && $2 != own { print $2; exit }' "$BUILD_DECLS") \
@@ -985,8 +987,8 @@ declared_build_check() {  # <src> <commit> <dir> <name> <path> <via>
 # and once more as the file of the repository it is (tree_real_path) when that differs, or
 # "<bad><TAB>manifest" when that key cannot be read (package_build_of). A script that is no
 # file of the repository is kept as written only. One that tree_real_path cannot follow
-# to its end gives "<links><TAB>manifest<TAB>path", which declared_build_check stops on.
-# Once per commit.
+# to its end gives "<links><TAB>manifest<TAB>path<TAB>prefix", the prefix it reached (empty
+# when it reached none), which declared_build_check stops on. Once per commit.
 declared_build_scripts() {  # <src> <commit>
     local f b t rc
     BUILD_DECLS="$WORK/builds.$2"
@@ -1009,7 +1011,7 @@ declared_build_scripts() {  # <src> <commit>
                 case "$rc" in
                     0) [ "$t" = "$b" ] || printf '%s\t%s\n' "$t" "$f" ;;
                     1) ;;
-                    3) printf '<links>\t%s\t%s\n' "$f" "$b" ;;
+                    3) printf '<links>\t%s\t%s\t%s\n' "$f" "$b" "$t" ;;
                     *) cat "$WORK/builds.err" >&2; exit 2 ;;
                 esac ;;
         esac >> "$BUILD_DECLS.part" || die "cannot write the work directory."
@@ -1019,11 +1021,11 @@ declared_build_scripts() {  # <src> <commit>
 
 # The repository path of the file that <path> of <src> at <commit> is, read as the system
 # reads it: part by part from the root, a link replaced by its target in the directory
-# that holds it (8 links in all), a .. step going up from the
+# that holds it (40 links in all, the limit of Linux), a .. step going up from the
 # directory reached so far, empty and . parts left out. Returns 1 when the system finds no
 # file there: no entry, a part below a file, a directory at the end, a step above the root,
-# an absolute link (out of the repository). Returns 3 when it cannot read on: a submodule,
-# whose files git has not got, or more links.
+# an absolute link (out of the repository). Returns 3 with the prefix it reached when it
+# cannot read on: a submodule, whose files git has not got, or more links (no prefix).
 # Stops when git cannot look up an entry.
 tree_real_path() {  # <src> <commit> <path>
     local done="" rest="$3" part cur hops=0 rc t file=0
@@ -1046,11 +1048,11 @@ tree_real_path() {  # <src> <commit> <path>
             040000) [ -n "$rest" ] || return 1; done=$cur ;;
             120000)
                 hops=$((hops + 1))
-                [ "$hops" -le 8 ] || return 3
+                [ "$hops" -le 40 ] || return 3
                 t=$(xgit -C "$1" cat-file blob "$TREE_OID") || die "cannot read the link $cur at ${2:0:8} in $1."
                 case "$t" in /*) return 1 ;; esac
                 rest=$t${rest:+/$rest} ;;
-            160000) return 3 ;;
+            160000) printf '%s\n' "$cur"; return 3 ;;
             *) [ -z "$rest" ] || return 1; done=$cur; file=1 ;;
         esac
     done
