@@ -228,9 +228,10 @@ fn error_line(ui: &mut egui::Ui, theme: &Theme, err: &str) {
     let text_left = rect.left() + pad_x + icon + gap;
     let text_right = rect.right() - pad_x;
     let fits = if text_right > text_left {
-        // 글자 클립의 왼쪽은 글자 시작보다 한 물리 픽셀 바깥(아이콘과의 빈 간격 안)에 둔다.
-        // 첫 글리프가 클립 왼쪽 경계에 붙어 있으면, 호스트가 표면 원점만큼 옮긴 뒤 반올림한
-        // scissor에 첫 열이 잘릴 수 있다([`error_text_fits`]).
+        // 글자 클립의 왼쪽은 글자 시작보다 한 물리 픽셀 바깥(보통 아이콘과의 빈 간격 안)에 둔다.
+        // 아이콘은 이 클립 밖에서 따로 그린다. 첫 글리프가 클립 왼쪽 경계에 붙어 있으면, 호스트가
+        // 표면 원점만큼 옮긴 뒤 반올림한 scissor에 첫 열이 잘릴 수 있다([`error_text_fits`]).
+        // 글자 시작 왼쪽으로 한 물리 픽셀 안에서 나가는 글리프(`j`, `/`)는 이 클립 안에 그려진다.
         let edge = 1.0 / ui.ctx().pixels_per_point();
         let text_clip = Rect::from_min_max(
             egui::pos2(text_left - edge, rect.top()),
@@ -258,16 +259,20 @@ fn error_line(ui: &mut egui::Ui, theme: &Theme, err: &str) {
 ///
 /// 호스트는 메시와 클립을 팝업 표면의 물리 픽셀 원점만큼 옮긴 뒤 scissor를 반올림하는데,
 /// 플러그인은 그 원점을 받지 못한다(popup.open·popup.set_context 인자에 없다). 그 원점은
-/// 정수로 맞춰지지 않는다. 가운데 맞춤·콘텐츠 여백·끌기 위치에 ppp를 곱한 값을 그대로 쓰므로
+/// 정수로 맞춰지지 않는다. 창 가운데 맞춤과 콘텐츠 여백에 ppp를 곱한 값을 그대로 쓰므로
 /// 분수 물리 픽셀일 수 있다. 그래서 어떤 원점에서도 잘린 글자가 툴팁 없이 남지 않도록 판정한다.
+/// 변 위에 놓인 픽셀 중심은 덮인 것으로 본다(래스터라이저의 동점 규칙에 기대지 않는다).
 ///
 /// - 왼쪽·위: 원점이 무엇이든 호스트 scissor의 시작은 반올림 전 클립 경계에서 반 픽셀 넘게
-///   안쪽으로 오지 않는다. 그래서 메시 시작이 반올림 전 경계보다 앞이 아니면 잘리는 픽셀 중심이
-///   없다. 글자 클립 왼쪽을 글자 시작보다 한 물리 픽셀 바깥에 두므로([`error_line`]) 글리프가
-///   글자 시작 왼쪽으로 나가지 않는 한 이 조건을 만족한다.
-/// - 오른쪽·아래: ppp가 2의 거듭제곱이면 이동과 반올림이 f32에서 정확하고, 호스트가 보내는
-///   정수 물리 폭에서 오른쪽 클립이 물리 픽셀 경계에 놓여 원점이 분수여도 반올림한 클립 경계와의
-///   비교가 호스트와 맞는다. 그 밖의 ppp에서는 호스트의 이동과 반올림이 경계를 한 픽셀 옮길 수 있으므로
+///   안쪽으로 오지 않는다. 경계와 같은 거리면(원점 소수부가 맞아 반올림이 올라가면) 메시 시작에
+///   놓인 첫 픽셀 중심이 잘린다. 그래서 메시 시작이 반올림 전 경계보다 뒤일 때만 다 보인다.
+///   글자 클립 왼쪽을 글자 시작보다 한 물리 픽셀 바깥에 두므로([`error_line`]) 글리프가
+///   글자 시작 왼쪽으로 나가지 않으면 이 조건을 만족한다.
+/// - 오른쪽·아래: ppp가 2의 거듭제곱이고 반올림 전 클립 끝 × ppp가 정수 물리 픽셀이면, 이동과
+///   반올림이 f32에서 정확하고 원점이 분수여도 호스트 scissor 끝이 그 경계와 반 픽셀 안에서
+///   어긋나지 않아 반올림한 클립 경계와의 비교가 호스트와 맞는다. 호스트가 보내는 폭은 정수
+///   물리 px이지만 여백(pt)에 ppp를 곱한 값은 ppp가 1보다 작으면 정수가 아닐 수 있어, 이 조건은
+///   계산한 끝 값으로 본다. 그 밖에는 호스트의 이동과 반올림이 경계를 한 픽셀 옮길 수 있으므로
 ///   끝이 반올림한 클립 경계에서 한 픽셀 안이면 잘린 것으로 본다([`error_clip_slack_px`]).
 fn error_text_fits(ctx: &egui::Context, galley: &Galley, pos: Pos2, clip: Rect) -> bool {
     if clip.width() <= 0.0 || clip.height() <= 0.0 {
@@ -287,25 +292,30 @@ fn error_text_fits(ctx: &egui::Context, galley: &Galley, pos: Pos2, clip: Rect) 
     let mesh = mesh.translate(origin.to_vec2());
     let px = |v: f32| v * ppp;
     let clip_px = |v: f32| (v * ppp).round();
-    let slack = error_clip_slack_px(ppp);
     let end_fits = |end: f32, edge: f32| {
+        let slack = error_clip_slack_px(ppp, px(edge));
+        let edge = clip_px(edge);
         if slack > 0.0 {
             edge - end > slack
         } else {
             end <= edge
         }
     };
-    px(mesh.min.x) >= px(clip.min.x)
-        && end_fits(px(mesh.max.x), clip_px(clip.max.x))
-        && px(mesh.min.y) >= px(clip.min.y)
-        && end_fits(px(mesh.max.y), clip_px(clip.max.y))
+    px(mesh.min.x) > px(clip.min.x)
+        && end_fits(px(mesh.max.x), clip.max.x)
+        && px(mesh.min.y) > px(clip.min.y)
+        && end_fits(px(mesh.max.y), clip.max.y)
 }
 
-/// 오른쪽·아래 끝의 잘림 여유(물리 px). ppp가 2의 거듭제곱이면 호스트와 같은 경계를
-/// 계산할 수 있어 0, 그 밖에는 1이다.
-fn error_clip_slack_px(ppp: f32) -> f32 {
+/// 오른쪽·아래 끝의 잘림 여유(물리 px). ppp가 2의 거듭제곱이고 반올림 전 클립 끝
+/// `edge_px`가 정수 물리 픽셀이면 호스트와 같은 경계를 계산할 수 있어 0, 그 밖에는 1이다.
+fn error_clip_slack_px(ppp: f32, edge_px: f32) -> f32 {
     let power_of_two = ppp.is_normal() && ppp > 0.0 && ppp.to_bits() & 0x007f_ffff == 0;
-    if power_of_two { 0.0 } else { 1.0 }
+    if power_of_two && edge_px.fract() == 0.0 {
+        0.0
+    } else {
+        1.0
+    }
 }
 
 /// 구운 아이콘을 SDK 경로로 그리되, 길이가 stroke 폭보다 짧은 서브패스(점)는 그 중심에
@@ -1443,7 +1453,8 @@ mod tests {
             "the index file is corrupt and cannot be read ".repeat(30)
         );
         let long_path = format!("/{}", "nested-directory-name/".repeat(60));
-        // (사례, 오류, 화면 폭, 잘림)
+        // (사례, 오류, 화면 폭, 잘림). 다 보이는 대조 폭은 호스트가 보내는 정수 물리 px이다
+        // (클립 끝이 반 픽셀이면 원점에 따라 호스트가 끝 열을 자를 수 있어 잘림이다).
         let cases: [(&str, &str, f32, bool); 8] = [
             ("가 긴 공백 문자열", long_words.as_str(), 900.0, true),
             ("나 공백 없는 긴 경로", long_path.as_str(), 900.0, true),
@@ -1456,7 +1467,7 @@ mod tests {
             ),
             ("라 좁은 폭", "bad index", 40.0, true),
             ("바 클립 경계", "f", 54.4375, true),
-            ("바 대조", "f", 54.5, false),
+            ("바 대조", "f", 55.0, false),
             ("사 레이아웃 상자만 넘음", "1", 56.0, false),
         ];
         let zz = &ZOOMS[1];
@@ -1695,6 +1706,7 @@ mod tests {
     /// 호스트 합성 모의. 메시와 클립을 표면 원점 `origin`(물리 px)의 `/ ppp`만큼 옮긴 뒤
     /// `(v × ppp).round()`로 scissor를 만들고, 메시가 덮는 픽셀 중심이 scissor 밖에 있는 변을
     /// [왼쪽, 오른쪽, 위, 아래]로 돌려준다. `clip`은 판정과 따로 바꿔 볼 수 있게 받는다.
+    /// 덮는 픽셀은 중심이 [시작, 끝) 안인 것이다. 시작 변 위에 놓인 중심은 덮인 것으로 센다.
     fn host_cut_edges(
         text: &paint_probe::PaintedText,
         clip: Rect,
@@ -1709,9 +1721,9 @@ mod tests {
         let place = |v: f32, o: f32| (v + o) * ppp;
         let scissor = |v: f32, o: f32| ((v + o) * ppp).round();
         [
-            place(mesh.min.x, off.x) < scissor(clip.min.x, off.x) - 0.5,
+            (place(mesh.min.x, off.x) - 0.5).ceil() < scissor(clip.min.x, off.x),
             place(mesh.max.x, off.x) > scissor(clip.max.x, off.x) + 0.5,
-            place(mesh.min.y, off.y) < scissor(clip.min.y, off.y) - 0.5,
+            (place(mesh.min.y, off.y) - 0.5).ceil() < scissor(clip.min.y, off.y),
             place(mesh.max.y, off.y) > scissor(clip.max.y, off.y) + 0.5,
         ]
     }
@@ -1783,6 +1795,169 @@ mod tests {
             assert!(
                 !hover_shows_tooltip_at(&theme, err, width, ppp),
                 "{msg}: 다 보이므로 hover 툴팁이 없다"
+            );
+        }
+    }
+
+    /// 판정은 변 위에 놓인 픽셀 중심을 덮인 것으로 본다. (가)·(나) 메시 시작이 넓힌 클립
+    /// 왼쪽과 같으면(글자 시작 왼쪽으로 한 물리 픽셀 나가는 `j`·`/`) 원점 소수부 0.5에서 첫 열이
+    /// 잘리므로 잘림이다. (다) ppp 1 `j`의 왼쪽 꼬리는 넓힌 클립 안이라 정수 원점에서는 다 그려지지만
+    /// 판정은 같은 동점이라 잘림이다. (라) 메시 시작이 반올림 전 경계보다 뒤이면 반올림한 경계와
+    /// 같아도 다 보인다. (마)~(사) 2의 거듭제곱 ppp라도 오른쪽 클립 끝이 정수 물리 픽셀이 아니면
+    /// 호스트가 다른 픽셀에서 자를 수 있어 한 픽셀 여유를 둔다.
+    #[test]
+    fn error_band_counts_the_pixel_center_on_an_edge_as_covered() {
+        let wide_107 = format!("repo lost at /segment/{}f", "w".repeat(107));
+        let wide_24 = format!("repo lost at /segment/{}f", "w".repeat(24));
+        // (사례, 배율 번호, ppp, 오류, 물리 폭, 첫 열·끝 열이 잘리는 원점(물리 px), 잘림)
+        type EdgeTie<'a> = (&'a str, usize, f32, &'a str, f32, Option<(f32, f32)>, bool);
+        let cases: [EdgeTie; 7] = [
+            ("가 왼쪽 동점 j", 1, 0.75, "j", 42.0, Some((7.5, 0.0)), true),
+            (
+                "나 왼쪽 동점 /f",
+                1,
+                1.0,
+                "/f",
+                900.0,
+                Some((0.5, 0.0)),
+                true,
+            ),
+            (
+                "다 ppp 1 j 꼬리",
+                1,
+                1.0,
+                "j",
+                952.0,
+                Some((204.5, 133.0)),
+                true,
+            ),
+            ("라 반올림 전 경계 뒤 j", 1, 1.1, "j", 990.0, None, false),
+            (
+                "마 ppp 0.125 오른쪽 반 픽셀",
+                0,
+                0.125,
+                wide_107.as_str(),
+                119.0,
+                Some((190.875, 160.875)),
+                true,
+            ),
+            (
+                "바 ppp 0.5 오른쪽 반 픽셀",
+                2,
+                0.5,
+                wide_24.as_str(),
+                251.0,
+                Some((710.75, 853.75)),
+                true,
+            ),
+            ("사 ppp 0.5 좁은 j", 2, 0.5, "j", 32.0, None, true),
+        ];
+        let whole = [0.0f32, 7.0, 204.0];
+        let fracs = [0.1f32, 0.25, 0.37, 0.45, 0.5, 0.63, 0.75, 0.9];
+        for (case, zi, ppp, err, width_px, cut_at, cut) in cases {
+            let zz = &ZOOMS[zi];
+            let [(name, theme, ink), _] = themes_at(zz.z);
+            let msg = format!("{name} ({case}) 배율 {} ppp {ppp}", zz.z);
+            assert_theme_premise(&msg, &theme, zz, ink);
+            let width = width_px / ppp;
+            let ctx = paint_probe::probe_context();
+            let f = band_frame_at(&ctx, &theme, err, width, ppp, Vec::new(), 0.0);
+            assert_eq!(f.out.pixels_per_point, ppp, "{msg}: ppp");
+            let painted = paint_probe::collect(&ctx, &f.out);
+            let text = painted.text(&msg, err);
+            let mesh = text
+                .galley
+                .mesh_bounds
+                .translate(text.pos.round_to_pixels(ppp).to_vec2());
+            println!(
+                "{msg}: 폭 {width}, 원점 ({}, {}), 메시 {}, 클립 {}",
+                text.pos.x,
+                text.pos.y,
+                paint_probe_rect(mesh),
+                paint_probe_rect(text.clip)
+            );
+            let any_cut = |edge: usize| {
+                (0..60).any(|k| {
+                    fracs.iter().any(|fr| {
+                        let o = (k * 7) as f32 + fr;
+                        host_cut_edges(text, text.clip, ppp, vec2(o, o))[edge]
+                    })
+                })
+            };
+            if case.starts_with("가") || case.starts_with("나") || case.starts_with("다") {
+                assert_eq!(
+                    mesh.min.x * ppp,
+                    text.clip.min.x * ppp,
+                    "{msg}: 전제 — 메시 시작이 넓힌 클립 왼쪽(반올림 전)과 같다"
+                );
+                assert!(
+                    mesh.min.x < text.pos.x,
+                    "{msg}: 전제 — 글리프가 글자 시작 {} 왼쪽으로 나간다",
+                    text.pos.x
+                );
+            }
+            if case.starts_with("다") {
+                for ox in whole {
+                    for oy in whole {
+                        assert_eq!(
+                            host_cut_edges(text, text.clip, ppp, vec2(ox, oy)),
+                            [false; 4],
+                            "{msg}: 정수 원점 ({ox}, {oy})에서는 왼쪽 꼬리까지 다 그려진다"
+                        );
+                    }
+                }
+            }
+            if case.starts_with("라") {
+                let edge = text.clip.min.x * ppp;
+                assert!(
+                    mesh.min.x * ppp > edge && mesh.min.x * ppp == edge.round(),
+                    "{msg}: 전제 — 메시 시작 {}이 반올림 전 경계 {edge} 뒤이고 반올림한 경계와 같다",
+                    mesh.min.x * ppp
+                );
+                assert!(
+                    !(0..4).any(any_cut),
+                    "{msg}: 어떤 원점에서도 호스트가 자르지 않는다"
+                );
+            }
+            if case.starts_with("마") || case.starts_with("바") || case.starts_with("사") {
+                let edge = text.clip.max.x * ppp;
+                assert_ne!(
+                    edge.fract(),
+                    0.0,
+                    "{msg}: 전제 — 오른쪽 클립 끝 {edge}px가 정수 물리 픽셀이 아니다"
+                );
+                assert!(
+                    mesh.max.x * ppp <= edge.round(),
+                    "{msg}: 전제 — 메시 끝 {}이 반올림한 클립 끝 {} 안(여유 0이면 다 보임)",
+                    mesh.max.x * ppp,
+                    edge.round()
+                );
+                assert!(
+                    any_cut(1),
+                    "{msg}: 전제 — 호스트가 오른쪽 끝 열을 자르는 원점이 있다"
+                );
+            }
+            if let Some((ox, oy)) = cut_at {
+                let edges = host_cut_edges(text, text.clip, ppp, vec2(ox, oy));
+                let side = if case.starts_with("마") || case.starts_with("바") {
+                    1
+                } else {
+                    0
+                };
+                assert!(
+                    edges[side],
+                    "{msg}: 전제 — 원점 ({ox}, {oy})에서 호스트가 자르는 변 {edges:?}"
+                );
+            }
+            assert_eq!(
+                !error_text_fits(&ctx, &text.galley, text.pos, text.clip),
+                cut,
+                "{msg}: 잘림 판정"
+            );
+            assert_eq!(
+                hover_shows_tooltip_at(&theme, err, width, ppp),
+                cut,
+                "{msg}: hover 툴팁의 원문"
             );
         }
     }
