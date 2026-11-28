@@ -788,12 +788,15 @@ outside_text_path() {  # <src> <commit> <dir> <name> <file> <path|directive> <li
 
 # The path <path> of <src> at <commit> without each part that holds the key of a directive
 # (rerun-if-changed and an =, with blanks or ? for a tab between, as RUST_SCAN_AWK writes
-# the string) and that the tree has no entry for, the parts below it and the .. steps that
-# leave them: they go up from no directory, so check_link_steps reads every other step as
-# written. A part that the tree has, a link or anything else, is a step like any other,
-# whatever its name. Stops when git cannot look up an entry.
+# the string) and that the system reads as no directory, the parts below it and the .. steps
+# that leave them: they go up from no directory, so check_link_steps reads every other step
+# as written. Such a part is left out only when the directory it is in is a directory of the
+# tree that git finds without a link (the root when it has none) and the tree has no entry
+# for the part there. A part below a link, which git has no entry for, and a part that the
+# tree has, a link or anything else, are steps like any other, whatever their name. Stops
+# when git cannot look up an entry.
 key_free_steps() {  # <src> <commit> <path>
-    local part rest=$3 kept=() n k=-1 rc q re='rerun-if-changed[[:blank:]?]*='
+    local part rest=$3 kept=() n k=-1 rc q d free re='rerun-if-changed[[:blank:]?]*='
     while [ -n "$rest" ]; do
         part=${rest%%/*}
         if [ "$part" = "$rest" ]; then rest=""; else rest=${rest#*/}; fi
@@ -804,13 +807,25 @@ key_free_steps() {  # <src> <commit> <path>
             continue
         fi
         if [ "$k" -lt 0 ] && [[ $part =~ $re ]]; then
+            # The part and its directory <d> as git stores them; above the root they are
+            # none.
+            d=""
+            [ "$n" = 0 ] || d=$(IFS=/; printf '%s' "${kept[*]}")
+            q=$(norm_path "${d:+$d/}$part")
+            free=0
+            if [ -n "$q" ]; then
+                d=${q%"$part"}; d=${d%/}
+                rc=0
+                [ -z "$d" ] || tree_entry "$1" "$2" "$d" || rc=$?
+                [ "$rc" -le 1 ] || die "cannot read the tree entry of $d at ${2:0:8} in $1."
+                if [ "$rc" = 0 ] && { [ -z "$d" ] || [ "$TREE_MODE" = 040000 ]; }; then
+                    rc=0; tree_entry "$1" "$2" "$q" || rc=$?
+                    [ "$rc" -le 1 ] || die "cannot read the tree entry of $q at ${2:0:8} in $1."
+                    [ "$rc" = 0 ] || free=1
+                fi
+            fi
             kept+=("$part")
-            # The part as git stores it; one above the root is no entry either.
-            q=$(norm_path "$(IFS=/; printf '%s' "${kept[*]}")")
-            rc=1
-            if [ -n "$q" ]; then rc=0; tree_entry "$1" "$2" "$q" || rc=$?; fi
-            [ "$rc" -le 1 ] || die "cannot read the tree entry of $q at ${2:0:8} in $1."
-            [ "$rc" = 0 ] || k=$n
+            [ "$free" = 0 ] || k=$n
             continue
         fi
         kept+=("$part")
