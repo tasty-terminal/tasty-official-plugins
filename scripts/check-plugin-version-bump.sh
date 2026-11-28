@@ -957,8 +957,8 @@ pin_check_included_build_scripts() {  # <src> <commit> <dir> <name>
 # Stops as undecidable when the source <path> of package <name> in <dir> is a build script
 # that the manifest of another package at <commit> names with its build key, read from the
 # directory of that manifest (declared_build_scripts), or when such a manifest cannot be
-# read: Cargo reads the paths of that script from the package that runs it, the crate
-# judged. <via> ends the message.
+# read or the links of its script cannot be followed: Cargo reads the paths of that script
+# from the package that runs it, the crate judged. <via> ends the message.
 declared_build_check() {  # <src> <commit> <dir> <name> <path> <via>
     local m own
     declared_build_scripts "$1" "$2"
@@ -966,6 +966,9 @@ declared_build_check() {  # <src> <commit> <dir> <name> <path> <via>
     m=$(awk -F '\t' -v own="$own" '$1 == "<bad>" && $2 != own { print $2; exit }' "$BUILD_DECLS") \
         || die "cannot read the list of build scripts of $1 at ${2:0:8}."
     [ -z "$m" ] || die "cannot read the build key of $m at ${2:0:8}, which may name $5 that $4 uses as a source$6; judge the plugin versions by hand."
+    m=$(awk -F '\t' -v own="$own" '$1 == "<links>" && $2 != own { print $3 " that " $2; exit }' "$BUILD_DECLS") \
+        || die "cannot read the list of build scripts of $1 at ${2:0:8}."
+    [ -z "$m" ] || die "cannot follow the links of the build script $m names at ${2:0:8}, which may be $5 that $4 uses as a source$6; judge the plugin versions by hand."
     m=$(P="$5" awk -F '\t' -v own="$own" '$1 == ENVIRON["P"] && $2 != own { print $2; exit }' "$BUILD_DECLS") \
         || die "cannot read the list of build scripts of $1 at ${2:0:8}."
     [ -z "$m" ] || die "$4 uses $5, the build script of another package ($m), as a source$6; its paths are not resolved here, so judge the plugin versions by hand."
@@ -974,10 +977,11 @@ declared_build_check() {  # <src> <commit> <dir> <name> <path> <via>
 # Writes to the file BUILD_DECLS the build scripts that the package manifests of <src> at
 # <commit> (package_dirs_at, which judge_pin_moves runs first) name with the build key of
 # their package: "path<TAB>manifest", the path folded from the directory of the manifest,
-# and once more as the file it leads to when it goes through a link, or "<bad><TAB>manifest"
-# when that key cannot be read (package_build_of). A script that open_tree_file does not
-# open (a path below a link, a link out of the repository) is kept as written only: a
-# source that opens it stops the check there. Once per commit.
+# and once more as the file of the repository it is (tree_real_path) when that differs, or
+# "<bad><TAB>manifest" when that key cannot be read (package_build_of). A script that is no
+# file of the repository is kept as written only. One whose links tree_real_path cannot
+# follow gives "<links><TAB>manifest<TAB>path", which declared_build_check stops on. Once
+# per commit.
 declared_build_scripts() {  # <src> <commit>
     local f b t rc
     BUILD_DECLS="$WORK/builds.$2"
@@ -993,19 +997,57 @@ declared_build_scripts() {  # <src> <commit>
             *)
                 b=$(norm_path "$(dirname "$f")/$b"); [ -n "$b" ] || continue
                 printf '%s\t%s\n' "$b" "$f"
-                # A script named through a link is also the file the link leads to, which
-                # a source may open under that name (open_tree_file).
+                # A script named through a link, of the file or of a directory on the way,
+                # is also the file the links lead to, which a source may open by that name.
                 rc=0
-                t=$(TREE_SOFT=1; open_tree_file "$1" "$2" "$b" "$WORK/builds.target" 2> "$WORK/builds.err" \
-                    && printf '%s' "$OPEN_TREE_PATH") || rc=$?
+                t=$(TREE_SOFT=1; tree_real_path "$1" "$2" "$b" 2> "$WORK/builds.err") || rc=$?
                 case "$rc" in
                     0) [ "$t" = "$b" ] || printf '%s\t%s\n' "$t" "$f" ;;
-                    1|3) ;;
+                    1) ;;
+                    3) printf '<links>\t%s\t%s\n' "$f" "$b" ;;
                     *) cat "$WORK/builds.err" >&2; exit 2 ;;
                 esac ;;
         esac >> "$BUILD_DECLS.part" || die "cannot write the work directory."
     done < "$WORK/dirs.$2.manifests"
     mv "$BUILD_DECLS.part" "$BUILD_DECLS" || die "cannot write the work directory."
+}
+
+# The repository path of the file that <path> of <src> at <commit> is, with each link on the
+# way followed, a directory or the file itself, from its own directory, at most 8 in all.
+# Returns 1 when git has no entry on the way or a link leaves the repository: no file of
+# the repository is <path>. Stops (tree_stop, so a caller with TREE_SOFT gets 3) on an
+# entry that is no directory or file where the path goes on or ends, a link target that
+# goes up from a link (check_link_steps), and more links; stops when git cannot look up an
+# entry.
+tree_real_path() {  # <src> <commit> <path>
+    local done="" rest="$3" part cur hops=0 rc t up
+    while [ -n "$rest" ]; do
+        part=${rest%%/*}
+        if [ "$part" = "$rest" ]; then rest=""; else rest=${rest#*/}; fi
+        cur=${done:+$done/}$part
+        rc=0; tree_entry "$1" "$2" "$cur" || rc=$?
+        [ "$rc" -le 1 ] || die "cannot read the tree entry of $cur at ${2:0:8} in $1."
+        [ "$rc" = 0 ] || return 1
+        case "$TREE_MODE" in
+            040000)
+                [ -n "$rest" ] || tree_stop "$3 at ${2:0:8} is a directory ($cur); judge the plugin versions by hand."
+                done=$cur ;;
+            100644|100755)
+                [ -z "$rest" ] || tree_stop "$3 at ${2:0:8} is below $cur, which is not a directory; judge the plugin versions by hand."
+                done=$cur ;;
+            120000)
+                hops=$((hops + 1))
+                [ "$hops" -le 8 ] || tree_stop "$3 at ${2:0:8} goes through more than 8 links; judge the plugin versions by hand."
+                t=$(xgit -C "$1" cat-file blob "$TREE_OID") || die "cannot read the link $cur at ${2:0:8} in $1."
+                case "$t" in /*) return 1 ;; esac
+                check_link_steps "$1" "$2" "$(dirname "$cur")/$t" "$3"
+                up=$(norm_path "$(dirname "$cur")/$t")
+                [ -n "$up" ] || return 1
+                rest=$up${rest:+/$rest}; done="" ;;
+            *) tree_stop "$3 at ${2:0:8} is not a file ($cur is a $TREE_TYPE, mode $TREE_MODE); judge the plugin versions by hand." ;;
+        esac
+    done
+    printf '%s\n' "$done"
 }
 
 # The build script that the manifest on stdin names, read as TOML records as

@@ -10041,8 +10041,10 @@ type DeclCase<'a> = (
 );
 
 /// A build script that another package names below a link or through a link out of the
-/// repository is kept as written: a pinned crate that does not open it is judged, and one
-/// whose source opens it stops where that source does.
+/// repository is the file the links lead to, if any: a pinned crate that does not open it
+/// is judged, one whose source opens it by its link name stops where that source does, and
+/// one that opens it by the name of the target uses the build script of another package.
+/// A declaration whose links cannot be followed stops every crate that checks its sources.
 #[test]
 fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
     let manifest = |build: &str| {
@@ -10084,7 +10086,46 @@ fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
     let gen_link = [("crates/other-pkg/gen", "../other-src")];
     let out = [("crates/other-pkg/b.rs", "/usr/share/other-b.rs")];
     let assets_link = [("owner/assets", "../tools")];
-    let cases: [DeclCase; 5] = [
+    let owner = |build: &str| {
+        (
+            "crates/tasty-b/owner/Cargo.toml",
+            format!(
+                "[package]\nname = \"owner\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{build}"
+            ),
+        )
+    };
+    let real = [
+        owner("build = \"gen/other.rs\"\n"),
+        (
+            "crates/tasty-b/shared/other.rs",
+            OTHER_RS_OUTSIDE.to_string(),
+        ),
+        (
+            "crates/tasty-b/build.rs",
+            "include!(\"shared/other.rs\");\n".to_string(),
+        ),
+    ];
+    let dir_link = [("crates/tasty-b/owner/gen", "../shared")];
+    let names: Vec<(String, String)> = (0..9)
+        .map(|i| {
+            let from = if i == 0 {
+                "gen".to_string()
+            } else {
+                format!("g{i}")
+            };
+            let to = if i == 8 {
+                "../shared".to_string()
+            } else {
+                format!("g{}", i + 1)
+            };
+            (format!("crates/tasty-b/owner/{from}"), to)
+        })
+        .collect();
+    let chain: Vec<(&str, &str)> = names
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    let cases: [DeclCase; 7] = [
         (
             "below a link",
             [&inc[..], &below_link[..]].concat(),
@@ -10120,6 +10161,22 @@ fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
             2,
             "crates/other-pkg/gen/build.rs at ",
         ),
+        (
+            "a source that opens the target of a directory link",
+            real.to_vec(),
+            &dir_link,
+            2,
+            "tasty-b uses crates/tasty-b/shared/other.rs, the build script of another package \
+             (crates/tasty-b/owner/Cargo.toml), as a source",
+        ),
+        (
+            "links that cannot be followed",
+            [&inc[..], &[owner("build = \"gen/other.rs\"\n")][..]].concat(),
+            &chain,
+            2,
+            "cannot follow the links of the build script crates/tasty-b/owner/gen/other.rs that \
+             crates/tasty-b/owner/Cargo.toml names",
+        ),
     ];
     let mut failures = Vec::new();
     for (label, files, links, code_want, want) in cases {
@@ -10132,7 +10189,8 @@ fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
         );
         let (code, text) = f.check(&HEAD_RANGE);
         let named = code_want != 2
-            || (text.contains(want) && text.contains("is below crates/other-pkg/gen"));
+            || (text.contains(want)
+                && (!want.ends_with(" at ") || text.contains("is below crates/other-pkg/gen")));
         if code != code_want || !named {
             failures.push(format!(
                 "{label}: want exit {code_want}, got exit {code}:\n{text}"
