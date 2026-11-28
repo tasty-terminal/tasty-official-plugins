@@ -9059,3 +9059,106 @@ fn a_root_manifest_that_git_cannot_read_for_the_inherited_sources_is_undecidable
     }
     assert_cases(failures);
 }
+
+/// tasty-b with the manifest `manifest` and the files `extra`, then a change of its code:
+/// the exit and output of the gate.
+fn tasty_b_code_change_with(extra: &[(&str, &str)], manifest: &str) -> (i32, String) {
+    let mut files = vec![("crates/tasty-b/Cargo.toml", manifest)];
+    files.extend_from_slice(extra);
+    let f = PinFixture::tasty_moved_twice(
+        &files,
+        &[(
+            "crates/tasty-b/src/lib.rs",
+            "pub fn b() -> u32 {\n    3\n}\n",
+        )],
+    );
+    f.check(&HEAD_RANGE)
+}
+
+/// Exit 1 with beta flagged for its changed code.
+fn beta_code_flagged((code, text): &(i32, String)) -> bool {
+    *code == 1 && text.contains("changed: crates/tasty-b/src/lib.rs")
+}
+
+/// The package name is read as TOML: a table name with blanks, a comment or quotes, and a
+/// name in single quotes name the package as `[package]` and double quotes do.
+#[test]
+fn a_package_name_written_in_another_legal_form_is_found() {
+    let rest = "version = \"0.1.0\"\nedition = \"2021\"\n";
+    let mut failures = Vec::new();
+    for (label, manifest) in [
+        (
+            "blanks in the table name",
+            format!("[ package ]\nname = \"tasty-b\"\n{rest}"),
+        ),
+        (
+            "a comment after the table name",
+            format!("[package] # c\nname = \"tasty-b\"\n{rest}"),
+        ),
+        (
+            "a quoted table name",
+            format!("[\"package\"]\nname = \"tasty-b\"\n{rest}"),
+        ),
+        (
+            "a literal string",
+            format!("[package]\nname = 'tasty-b'\n{rest}"),
+        ),
+    ] {
+        let r = tasty_b_code_change_with(&[], &manifest);
+        if !beta_code_flagged(&r) {
+            failures.push(format!(
+                "{label}: want exit 1 with beta flagged, got exit {}:\n{}",
+                r.0, r.1
+            ));
+        }
+    }
+    assert_cases(failures);
+}
+
+/// The text of a package section inside a multi-line string of another manifest is no
+/// package: next to the real tasty-b it is no second manifest of the name, and next to a
+/// tasty-b whose table name has a comment it does not take the place of tasty-b, which
+/// would compare the directory of the bait instead.
+#[test]
+fn a_package_section_in_the_text_of_another_manifest_is_no_package() {
+    let bait = (
+        "fixture/Cargo.toml",
+        "[workspace]\n\n[workspace.metadata]\nnote = \"\"\"\n[package]\nname = \"tasty-b\"\nedition = \"2021\"\n\"\"\"\n",
+    );
+    let rest = "name = \"tasty-b\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    let mut failures = Vec::new();
+    for (label, head) in [
+        ("[package]", "[package]"),
+        ("[package] # note", "[package] # note"),
+    ] {
+        let r = tasty_b_code_change_with(&[bait], &format!("{head}\n{rest}"));
+        if !beta_code_flagged(&r) {
+            failures.push(format!(
+                "{label}: want exit 1 with beta flagged, got exit {}:\n{}",
+                r.0, r.1
+            ));
+        }
+    }
+    assert_cases(failures);
+}
+
+/// A manifest whose package name cannot be read (an escape, which is not decoded) may be the
+/// package looked up, so it stops the lookup of the first package, tasty-a.
+#[test]
+fn a_manifest_whose_package_name_cannot_be_read_stops_the_lookup() {
+    let r = tasty_b_code_change_with(
+        &[
+            (
+                "vendor/odd/Cargo.toml",
+                "[package]\nname = \"od\\u0064\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            ),
+            ("vendor/odd/src/lib.rs", "pub fn o() {}\n"),
+        ],
+        "[package]\nname = \"tasty-b\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    assert_undecidable_with(
+        &r,
+        "cannot read the package name of vendor/odd/Cargo.toml in file://",
+    );
+    assert!(r.1.contains("which may be tasty-a"), "{}", r.1);
+}

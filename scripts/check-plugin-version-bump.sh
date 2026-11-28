@@ -476,7 +476,9 @@ pin_source() {  # <url> <commit>...
 # paths of the manifests, NUL separated, to <file>.manifests. The paths are read as they are
 # (-z). A manifest whose path git quotes gets the directory <quoted>, which stops the check
 # only when a package that is looked up has it. A list or a manifest that git cannot give
-# stops the check: a part of the list could leave out the package looked up.
+# stops the check: a part of the list could leave out the package looked up. The name is
+# read as TOML (package_name_of); a manifest whose name cannot be read gets the name
+# <unreadable>, which stops every lookup in the list (package_dir_in).
 package_dirs_at() {  # <src> <commit> <file>
     local f n dir
     : > "$3" && : > "$3.manifests" || die "cannot write the work directory."
@@ -486,20 +488,54 @@ package_dirs_at() {  # <src> <commit> <file>
         case "$f" in Cargo.toml|*/Cargo.toml) ;; *) continue ;; esac
         printf '%s\0' "$f" >> "$3.manifests" || die "cannot write the work directory."
         xgit -C "$1" show "$2:$f" > "$3.man" || die "cannot read $f at ${2:0:8} in $1."
-        n=$(awk '
-            /^\[/ { in_pkg = ($0 == "[package]") }
-            in_pkg && /^name[[:space:]]*=/ { sub(/^name[[:space:]]*=[[:space:]]*"/, ""); sub(/".*/, ""); print; exit }' "$3.man") \
-            || die "cannot read the package name of $f at ${2:0:8}."
+        n=$(package_name_of < "$3.man") || die "cannot read the package name of $f at ${2:0:8}."
         [ -n "$n" ] || continue
         if git_quotes "$f"; then dir="<quoted>"; else dir=$(dirname "$f"); fi
         printf '%s\t%s\n' "$n" "$dir" >> "$3"
     done < "$3.list"
 }
 
+# The package name of the manifest on stdin, read as TOML records (toml_lines_body with
+# TOML_MULTI=1): the key name of the section package, or the dotted key package.name at the
+# top, whose value is a literal string or a basic string without a backslash (escapes are
+# not decoded). Nothing without a package section; <unreadable> when the manifest has a
+# record that cannot be read, or a package section whose name is not read so.
+package_name_of() {
+    TOML_MULTI=1 toml_lines_body | awk -F '\t' "$TOML_KEY_AWK"'
+        $1 == "<unreadable>" { bad = 1; next }
+        {
+            line = substr($0, length($1) + 2)
+            m = (substr(line, 1, 8) == "<multi> ")
+            if (m) line = substr(line, 9)
+            ns = ($1 == "") ? 0 : split_key($1, sp)
+            e = eq_at(line)
+            nk = e ? split_key(substr(line, 1, e - 1), kp) : 0
+            # The part of the key below package: all of it in a package section, the rest
+            # of package.<key> at the top.
+            if (ns >= 1 && sp[1] == "package") { pkg = 1; if (ns > 1) next; first = 1 }
+            else if (ns == 0 && nk >= 1 && kp[1] == "package") { pkg = 1; first = 2 }
+            else next
+            if (nk < first || kp[first] != "name") next
+            v = trim(substr(line, e + 1))
+            if (m || nk != first || seen++) { bad = 1; next }
+            if (v ~ /^"[^"\\]*"$/ || v ~ /^\047[^\047]*\047$/) name = substr(v, 2, length(v) - 2)
+            else bad = 1
+        }
+        END {
+            if (bad) print "<unreadable>"
+            else if (name != "") print name
+            else if (pkg) print "<unreadable>"
+        }'
+}
+
 # Sets PKG_DIR to the directory of package <name> in <file>; returns 1 when missing,
-# 2 when several manifests carry the name.
+# 2 when several manifests carry the name, 3 when a manifest has a name that cannot be read
+# (PKG_DIR is then its directory): it may be the package looked up.
 package_dir_in() {  # <file> <name>
     local hits
+    hits=$(awk -F '\t' '$1 == "<unreadable>" { print $2; exit }' "$1")
+    PKG_DIR="$hits"
+    [ -z "$hits" ] || return 3
     hits=$(N="$2" awk -F '\t' '$1 == ENVIRON["N"] { print $2 }' "$1")
     PKG_DIR="$hits"
     [ -n "$hits" ] || return 1
@@ -1637,6 +1673,7 @@ EOF2
         fi
         for name in $names; do
             rc=0; package_dir_in "$dirs_new" "$name" || rc=$?
+            [ "$rc" -ne 3 ] || die "cannot read the package name of $(repo_path "$PKG_DIR" Cargo.toml) in $url at ${new:0:8}, which may be $name; judge the plugin versions by hand."
             [ "$rc" -eq 0 ] || die "cannot find the directory of $name in $url at ${new:0:8}$([ "$rc" -eq 2 ] && printf ' (several manifests: %s)' "$(printf '%s' "$PKG_DIR" | tr '\n' ' ')")"
             d_new="$PKG_DIR"
             [ "$d_new" != "<quoted>" ] || die "cannot read the directory of $name in $url at ${new:0:8}: $QUOTED_NOTE."
@@ -1649,6 +1686,7 @@ EOF2
                 reason="new in Cargo.lock"
             else
                 rc=0; package_dir_in "$dirs_old" "$name" || rc=$?
+                [ "$rc" -ne 3 ] || die "cannot read the package name of $(repo_path "$PKG_DIR" Cargo.toml) in $url at ${old:0:8}, which may be $name; judge the plugin versions by hand."
                 d_old="$PKG_DIR"
                 [ "$d_old" != "<quoted>" ] || die "cannot read the directory of $name in $url at ${old:0:8}: $QUOTED_NOTE."
                 if [ "$rc" -ne 0 ] || [ "$d_old" != "$d_new" ]; then
