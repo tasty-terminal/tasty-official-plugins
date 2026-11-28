@@ -9675,3 +9675,90 @@ fn a_path_module_is_read_in_any_file_and_an_unreadable_one_is_undecidable() {
         ),
     ]);
 }
+
+const OTHER_RS_OUTSIDE: &str = "fn main() {\n    println!(\"cargo:rerun-if-changed={}\", \"../outside.txt\");\n    let _ = std::fs::read_to_string(\"../outside.txt\");\n}\n";
+
+/// The build script that another package names with its build key, used as a source by the
+/// build script of tasty-b, is undecidable as one named build.rs is: owned by a nested
+/// package, by a package in a sibling directory, and by one that names it with dotted keys.
+/// Text in a multi-line string that only looks like the key names no script, and neither
+/// does a crate where no manifest has the key.
+#[test]
+fn a_source_that_another_package_names_as_its_build_script_is_undecidable() {
+    let owner = |manifest: &str| {
+        vec![
+            ("crates/tasty-b/owner/Cargo.toml", manifest.to_string()),
+            (
+                "crates/tasty-b/shared/other.rs",
+                OTHER_RS_OUTSIDE.to_string(),
+            ),
+            (
+                "crates/tasty-b/build.rs",
+                "include!(\"shared/other.rs\");\n".to_string(),
+            ),
+        ]
+    };
+    let sibling = "tasty-b uses crates/tasty-b/shared/other.rs, the build script of another package \
+                   (crates/tasty-b/owner/Cargo.toml), as a source";
+    outside_txt_cases(&[
+        (
+            "a nested owner",
+            vec![
+                (
+                    "crates/tasty-b/nested/Cargo.toml",
+                    format!("{NESTED_MANIFEST}build = \"other.rs\"\n"),
+                ),
+                (
+                    "crates/tasty-b/nested/other.rs",
+                    OTHER_RS_OUTSIDE.to_string(),
+                ),
+                (
+                    "crates/tasty-b/build.rs",
+                    "include!(\"nested/other.rs\");\n".to_string(),
+                ),
+            ],
+            2,
+            "tasty-b uses crates/tasty-b/nested/other.rs, the build script of another package \
+             (crates/tasty-b/nested/Cargo.toml), as a source",
+        ),
+        (
+            "a sibling owner",
+            owner(
+                "[package]\nname = \"owner\"\nversion = \"0.1.0\"\nedition = \"2021\"\nbuild = \"../shared/other.rs\"\n",
+            ),
+            2,
+            sibling,
+        ),
+        (
+            "a sibling owner with dotted keys",
+            owner(
+                "package.name = \"owner\"\npackage.version = \"0.1.0\"\npackage.edition = \"2021\"\npackage.build = \"../shared/other.rs\"\n",
+            ),
+            2,
+            sibling,
+        ),
+        (
+            "the key only in a multi-line string",
+            owner(
+                "[package]\nname = \"owner\"\nversion = \"0.1.0\"\nedition = \"2021\"\ndescription = \"\"\"\nbuild = \"../shared/other.rs\"\n\"\"\"\n",
+            ),
+            0,
+            "",
+        ),
+        (
+            "no build key",
+            vec![
+                (
+                    "crates/tasty-b/shared/other.rs",
+                    OTHER_RS_OUTSIDE.to_string(),
+                ),
+                (
+                    "crates/tasty-b/build.rs",
+                    "include!(\"shared/other.rs\");\n".to_string(),
+                ),
+            ],
+            0,
+            "",
+        ),
+    ]);
+}

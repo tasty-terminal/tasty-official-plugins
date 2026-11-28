@@ -875,7 +875,8 @@ pin_check_build_script() {  # <src> <commit> <dir> <name>
 # target, so another name does not hide such a script. An include! path that cannot be
 # decoded and ends in build.rs stops it too, as does a manifest lookup that git cannot do.
 # A module that #[path] declares is such a source too, at each file that git has of the
-# candidates that rust_records gives for it.
+# candidates that rust_records gives for it. So is any file that another package names
+# with its build key (declared_build_check).
 pin_check_included_build_scripts() {  # <src> <commit> <dir> <name>
     local tab t kind f l a b p q fdir rc via
     tab=$(printf '\t')
@@ -885,7 +886,7 @@ pin_check_included_build_scripts() {  # <src> <commit> <dir> <name>
         case "$t" in
             cand)
                 q=$(norm_path "$a")
-                case "$q" in build.rs|*/build.rs) ;; *) continue ;; esac
+                [ -n "$q" ] || continue
                 rc=0; tree_entry "$1" "$2" "$q" || rc=$?
                 [ "$rc" -le 1 ] || die "cannot read the tree entry of $q at ${2:0:8} in $1."
                 [ "$rc" = 0 ] || continue
@@ -906,6 +907,7 @@ pin_check_included_build_scripts() {  # <src> <commit> <dir> <name>
                 continue ;;
             *) continue ;;
         esac
+        declared_build_check "$1" "$2" "$3" "$4" "$q" "$via"
         case "$q" in build.rs|*/build.rs) ;; *) continue ;; esac
         fdir=$(dirname "$q")
         [ "$fdir" != "$3" ] || continue
@@ -916,6 +918,71 @@ pin_check_included_build_scripts() {  # <src> <commit> <dir> <name>
             die "$4 uses $q, the build script of another package ($(repo_path "$fdir" Cargo.toml)), as a source$via; its paths are not resolved here, so judge the plugin versions by hand."
         fi
     done < "$CRATE_RECORDS"
+}
+
+# Stops as undecidable when the source <path> of package <name> in <dir> is a build script
+# that the manifest of another package at <commit> names with its build key, read from the
+# directory of that manifest (declared_build_scripts), or when such a manifest cannot be
+# read: Cargo reads the paths of that script from the package that runs it, the crate
+# judged. <via> ends the message.
+declared_build_check() {  # <src> <commit> <dir> <name> <path> <via>
+    local m own
+    declared_build_scripts "$1" "$2"
+    own=$(repo_path "$3" Cargo.toml)
+    m=$(awk -F '\t' -v own="$own" '$1 == "<bad>" && $2 != own { print $2; exit }' "$BUILD_DECLS") \
+        || die "cannot read the list of build scripts of $1 at ${2:0:8}."
+    [ -z "$m" ] || die "cannot read the build key of $m at ${2:0:8}, which may name $5 that $4 uses as a source$6; judge the plugin versions by hand."
+    m=$(P="$5" awk -F '\t' -v own="$own" '$1 == ENVIRON["P"] && $2 != own { print $2; exit }' "$BUILD_DECLS") \
+        || die "cannot read the list of build scripts of $1 at ${2:0:8}."
+    [ -z "$m" ] || die "$4 uses $5, the build script of another package ($m), as a source$6; its paths are not resolved here, so judge the plugin versions by hand."
+}
+
+# Writes to the file BUILD_DECLS the build scripts that the package manifests of <src> at
+# <commit> (package_dirs_at, which judge_pin_moves runs first) name with the build key of
+# their package: "path<TAB>manifest", the path folded from the directory of the manifest,
+# or "<bad><TAB>manifest" when that key cannot be read (package_build_of). Once per commit.
+declared_build_scripts() {  # <src> <commit>
+    local f b
+    BUILD_DECLS="$WORK/builds.$2"
+    [ -f "$BUILD_DECLS" ] && return 0
+    [ -f "$WORK/dirs.$2.manifests" ] || die "no list of the manifests of $1 at ${2:0:8}."
+    : > "$BUILD_DECLS.part" || die "cannot write the work directory."
+    while IFS= read -r -d '' f; do
+        xgit -C "$1" show "$2:$f" > "$WORK/builds.man" || die "cannot read $f at ${2:0:8} in $1."
+        b=$(package_build_of < "$WORK/builds.man") || die "cannot read the build key of $f at ${2:0:8}."
+        case "$b" in
+            "") continue ;;
+            "<bad>") printf '<bad>\t%s\n' "$f" ;;
+            *) b=$(norm_path "$(dirname "$f")/$b"); [ -n "$b" ] || continue; printf '%s\t%s\n' "$b" "$f" ;;
+        esac >> "$BUILD_DECLS.part" || die "cannot write the work directory."
+    done < "$WORK/dirs.$2.manifests"
+    mv "$BUILD_DECLS.part" "$BUILD_DECLS" || die "cannot write the work directory."
+}
+
+# The build script that the manifest on stdin names, read as TOML records as
+# package_name_of reads the name: the key build of the section package or package.build at
+# the top, when it is a string; nothing for true, false or no such key; <bad> for any other
+# value, more than one, or a manifest with a record that cannot be read.
+package_build_of() {
+    TOML_MULTI=1 toml_lines_body | awk -F '\t' "$TOML_KEY_AWK"'
+        $1 == "<unreadable>" { bad = 1; next }
+        {
+            line = substr($0, length($1) + 2)
+            m = (substr(line, 1, 8) == "<multi> ")
+            if (m) line = substr(line, 9)
+            ns = ($1 == "") ? 0 : split_key($1, sp)
+            e = eq_at(line)
+            nk = e ? split_key(substr(line, 1, e - 1), kp) : 0
+            if (ns == 1 && sp[1] == "package") first = 1
+            else if (ns == 0 && nk >= 2 && kp[1] == "package") first = 2
+            else next
+            if (nk < first || kp[first] != "build") next
+            v = trim(substr(line, e + 1))
+            if (m || nk != first || seen++) { bad = 1; next }
+            if (v ~ /^"[^"\\]*"$/ || v ~ /^\047[^\047]*\047$/) val = substr(v, 2, length(v) - 2)
+            else if (v != "true" && v != "false") bad = 1
+        }
+        END { if (bad) print "<bad>"; else if (val != "") print val }'
 }
 
 # The shipped content of one Rust file or of the crate manifest of an extracted tree: Rust
