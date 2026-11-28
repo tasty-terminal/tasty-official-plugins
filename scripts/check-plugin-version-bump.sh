@@ -743,9 +743,9 @@ outside_text_string() {  # <src> <commit> <dir> <name> <file> <lit>
 # The text <lit> of <file>, cut at a { (a format string), checked as a path that package
 # <name> in <dir> reads, of the kind the caller gives: a directive value from the root of the
 # package that runs the build script (a build.rs next to a manifest is run by that
-# package), a path from the directory of <file>. The outside check is outside_resolved; a
-# directive value also goes through check_link_steps. Stops when git cannot look up the
-# manifest next to a build.rs.
+# package), a path from the directory of <file>. The outside check is outside_resolved, the
+# link steps check_link_steps (of a path, after key_free_steps). Stops when git cannot look
+# up the manifest next to a build.rs.
 outside_text_path() {  # <src> <commit> <dir> <name> <file> <path|directive> <lit>
     local dir="$3" file="$5" lit="$7" base fdir rc
     case "$6" in
@@ -765,12 +765,33 @@ outside_text_path() {  # <src> <commit> <dir> <name> <file> <path|directive> <li
     esac
     lit=${lit%%\{*}
     outside_resolved "$dir" "$4" "$file" "$lit" "$(norm_path "$base/$lit")"
-    # A directive path stays where it is only when no .. step goes up from a link. The
-    # outside check comes first, so a path that leaves the crate keeps that reason. A
-    # string read as a path gets only the outside check: it may hold the key of a
-    # directive, which is no directory.
-    [ "$6" = directive ] || return 0
-    check_link_steps "$1" "$2" "$(repo_path "$base" "$lit")" "$file"
+    # A path stays where it is only when no .. step goes up from a link. The outside check
+    # comes first, so a path that leaves the crate keeps that reason. A string read as a
+    # path may hold the key of a directive, which is no directory: the link steps skip it
+    # (key_free_steps).
+    if [ "$6" = directive ]; then
+        check_link_steps "$1" "$2" "$(repo_path "$base" "$lit")" "$file"
+    else
+        check_link_steps "$1" "$2" "$(key_free_steps "$(repo_path "$base" "$lit")")" "$file"
+    fi
+}
+
+# The path <path> without each part that holds the key rerun-if-changed, the parts below it
+# and the .. steps that leave them, which go up from no directory of the tree, so that
+# check_link_steps reads every other step as written.
+key_free_steps() {  # <path>
+    local part rest=$1 kept=() n
+    while [ -n "$rest" ]; do
+        part=${rest%%/*}
+        if [ "$part" = "$rest" ]; then rest=""; else rest=${rest#*/}; fi
+        n=${#kept[@]}
+        if [ "$part" = .. ] && [ "$n" -gt 0 ]; then
+            case "/${kept[*]}" in *rerun-if-changed*) kept=("${kept[@]:0:n-1}"); continue ;; esac
+        fi
+        kept+=("$part")
+    done
+    [ "${#kept[@]}" -gt 0 ] || { echo; return 0; }
+    (IFS=/; printf '%s\n' "${kept[*]}")
 }
 
 # Stops when the path <resolved> (empty above the source root) that <file> of package <name>

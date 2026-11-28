@@ -9908,6 +9908,42 @@ fn the_key_of_a_directive_read_as_a_path_is_no_directory() {
     assert_cases(failures);
 }
 
+/// A string read as a path goes through the link steps, also when it is no directive: a
+/// concat! that goes up from a link, and a string whose .. step before the key of a
+/// directive goes up from one. Only the part that holds the key is no directory.
+#[test]
+fn a_path_read_from_a_string_that_goes_up_from_a_link_is_undecidable() {
+    let want = "a path that goes up from the link crates/tasty-b/src/link";
+    let mut failures = Vec::new();
+    for (label, lib) in [
+        (
+            "a concat! with no key",
+            "pub const X: &str = include_str!(concat!(\"link/../\", \"x.txt\"));\n",
+        ),
+        (
+            "a .. step before the key",
+            "pub const X: &str = \"link/../cargo:rerun-if-changed =x.txt\";\n",
+        ),
+    ] {
+        let f = PinFixture::tasty_moved_twice_with_links(
+            &[
+                ("other/sub/keep", "keep\n"),
+                ("other/x.txt", "one\n"),
+                ("crates/tasty-b/src/lib.rs", &format!("{lib}{TASTY_B_FN}")),
+            ],
+            &[("crates/tasty-b/src/link", "../../../other/sub")],
+            &[("other/x.txt", "two\n")],
+        );
+        let (code, text) = f.check(&HEAD_RANGE);
+        if code != 2 || !text.contains(want) {
+            failures.push(format!(
+                "{label}: want exit 2 with {want:?}, got exit {code}:\n{text}"
+            ));
+        }
+    }
+    assert_cases(failures);
+}
+
 /// A build script that another package names through a link is the file the link leads to:
 /// a source that includes that file under its own name uses the build script of another
 /// package.
