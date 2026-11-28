@@ -5,8 +5,16 @@ mod diff;
 #[cfg(test)]
 mod paint_probe;
 
-use egui::{Align, Align2, Color32, FontId, Layout, Rect, Sense, Stroke, UiBuilder, vec2};
-use tasty_plugin_sdk::Translator;
+/// build.rs가 tasty-icons SVG를 구운 폴리라인 상수.
+mod baked_icons {
+    include!(concat!(env!("OUT_DIR"), "/plugin_icons.rs"));
+}
+
+use egui::emath::GuiRounding as _;
+use egui::{
+    Align, Align2, Color32, FontId, Galley, Layout, Pos2, Rect, Sense, Stroke, UiBuilder, vec2,
+};
+use tasty_plugin_sdk::{Translator, baked_icon};
 use tasty_type_appearance::theme::Theme;
 use tasty_ui_widgets::{
     Button, ButtonVariant, ControlSize, TagVariant, tag, tag_mono, tag_mono_width,
@@ -31,6 +39,10 @@ const CH_ROW_H: f32 = 26.0;
 const CM_ROW_H: f32 = 28.0;
 /// 상태 pill 고정 폭(jsx `GBadge width: 18`).
 const STATUS_BADGE_W: f32 = 18.0;
+/// 오류 띠 좌우 여백 기준값(jsx `padding: … var(--tasty-size-14)`). UI 배율을 곱해 쓴다.
+const ERROR_PAD_X: f32 = 14.0;
+/// 오류 띠 글자 크기 기준값(jsx `fontSize: 12`). UI 배율을 곱해 쓴다.
+const ERROR_TEXT_SIZE: f32 = 12.0;
 
 fn mono(size: f32) -> FontId {
     FontId::monospace(size)
@@ -191,22 +203,107 @@ fn context_strip(ui: &mut egui::Ui, theme: &Theme, state: &ViewerState, tr: &Tra
 
 fn error_line(ui: &mut egui::Ui, theme: &Theme, err: &str) {
     let full_w = ui.available_width();
-    let pad_x = theme.spacing_md.value();
-    let h = theme.spacing_sm.value() * 2.0 + theme.font_size_caption.value();
-    let (rect, _) = ui.allocate_exact_size(vec2(full_w, h), Sense::hover());
-    // 키트 git-viewer 오류 띠: 바탕 tint-danger-bg, 글자 accent-danger-raised.
+    let zoom = theme.ui_zoom;
+    let pad_x = (ERROR_PAD_X * zoom).round();
+    let text_size = (ERROR_TEXT_SIZE * zoom).round();
+    let icon = theme.icon_glyph_size_sm.value();
+    let gap = theme.spacing_sm.value();
+    // 높이는 오류 문자열과 무관하게 한 줄 상자로 고정한다.
+    let h = (theme.spacing_sm.value() * 2.0 + icon.max(text_size * theme.line_height_ui)).ceil();
+    let (rect, resp) = ui.allocate_exact_size(vec2(full_w, h), Sense::hover());
+    let ink = theme.accent_danger_raised().to_egui();
+    // 키트 git-viewer 오류 띠: 바탕 tint-danger-bg, 앞에 alertTriangle 아이콘, 글자 accent-danger-raised.
+    // 잘린 오류는 띠 hover 툴팁으로 원문을 보인다.
     ui.painter()
         .rect_filled(rect, 0.0, theme.tint_danger_bg().to_egui());
     bottom_separator(ui, theme, rect);
-    ui.painter()
-        .with_clip_rect(rect.shrink2(vec2(pad_x, 0.0)))
-        .text(
-            egui::pos2(rect.left() + pad_x, rect.center().y),
-            Align2::LEFT_CENTER,
-            err,
-            prop(theme.font_size_caption.value()),
-            theme.accent_danger_raised().to_egui(),
-        );
+    draw_baked_icon(
+        ui.painter(),
+        baked_icons::ALERT_TRIANGLE,
+        egui::pos2(rect.left() + pad_x + icon * 0.5, rect.center().y),
+        icon,
+        ink,
+    );
+
+    let text_rect = Rect::from_min_max(
+        egui::pos2(rect.left() + pad_x + icon + gap, rect.top()),
+        egui::pos2(rect.right() - pad_x, rect.bottom()),
+    );
+    let fits = if text_rect.width() > 0.0 {
+        let painter = ui.painter().with_clip_rect(text_rect);
+        let galley = painter.layout_no_wrap(err.to_owned(), prop(text_size), ink);
+        let pos = Align2::LEFT_CENTER
+            .anchor_size(egui::pos2(text_rect.left(), rect.center().y), galley.size())
+            .min;
+        let fits = error_text_fits(ui.ctx(), &galley, pos, painter.clip_rect());
+        painter.galley(pos, galley, ink);
+        fits
+    } else {
+        false
+    };
+    if !fits {
+        resp.on_hover_text(err);
+    }
+}
+
+/// 오류 글자가 실제 글자 클립 안에 다 그려지는가.
+/// 테셀레이터가 글자 원점을 물리 픽셀에 맞춘 뒤의 메시 경계를, 호스트가 반올림해 쓰는
+/// 물리 픽셀 클립과 비교한다. 레이아웃 폭(`galley.rect`)은 글리프 메시보다 좁을 수 있어 쓰지 않는다.
+fn error_text_fits(ctx: &egui::Context, galley: &Galley, pos: Pos2, clip: Rect) -> bool {
+    if clip.width() <= 0.0 || clip.height() <= 0.0 {
+        return false;
+    }
+    let mesh = galley.mesh_bounds;
+    if mesh.is_negative() {
+        // 글리프가 없으면 잘릴 것도 없다.
+        return true;
+    }
+    let ppp = ctx.pixels_per_point();
+    let origin = if ctx.tessellation_options(|o| o.round_text_to_pixels) {
+        pos.round_to_pixels(ppp)
+    } else {
+        pos
+    };
+    let mesh = mesh.translate(origin.to_vec2());
+    let px = |v: f32| v * ppp;
+    let clip_px = |v: f32| (v * ppp).round();
+    px(mesh.min.x) >= clip_px(clip.min.x)
+        && px(mesh.max.x) <= clip_px(clip.max.x)
+        && px(mesh.min.y) >= clip_px(clip.min.y)
+        && px(mesh.max.y) <= clip_px(clip.max.y)
+}
+
+/// 구운 아이콘을 SDK 경로로 그리되, 길이가 stroke 폭보다 짧은 서브패스(점)는 그 중심에
+/// 지름이 stroke 폭인 원으로 칠한다. 열린 polyline은 SVG의 round cap 없이 그려져
+/// `h.01` 같은 점이 거의 칠해지지 않는다.
+fn draw_baked_icon(
+    painter: &egui::Painter,
+    icon: &[&[[f32; 2]]],
+    center: Pos2,
+    size: f32,
+    color: Color32,
+) {
+    let scale = size / 24.0;
+    let width = 2.0 * scale;
+    let origin = center - vec2(size * 0.5, size * 0.5);
+    for sub in icon {
+        let len: f32 = sub
+            .windows(2)
+            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+            .sum::<f32>()
+            * scale;
+        if sub.len() >= 2 && len < width {
+            let (mut lo, mut hi) = (sub[0], sub[0]);
+            for p in sub.iter() {
+                lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+                hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+            }
+            let mid = origin + vec2((lo[0] + hi[0]) * 0.5 * scale, (lo[1] + hi[1]) * 0.5 * scale);
+            painter.circle_filled(mid, width * 0.5, color);
+        } else {
+            baked_icon::draw(painter, std::slice::from_ref(sub), center, size, color);
+        }
+    }
 }
 
 /// 원격 스냅샷 응답을 기다리는 동안 표시한다.
@@ -848,7 +945,8 @@ fn status_pill(s: FileStatus) -> (&'static str, TagVariant) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::Pos2;
+    use egui::epaint::{ClippedShape, Stroke as PaintStroke};
+    use egui::{Event, LayerId, Order, Pos2};
 
     fn entry(summary: &str, author: &str) -> LogEntry {
         LogEntry {
@@ -941,6 +1039,470 @@ mod tests {
             painted.assert_stack(&msg, text.rect, &[panel, tint]);
             painted.assert_rect_fill(&msg, text.rect, panel, Some(tint));
             paint_probe::assert_glyph_ink(&msg, text, theme.accent_danger_raised().to_egui());
+        }
+    }
+
+    /// 배율별 독립 기대값(키트 값 × UI 배율, 계획의 배율 표). 제품 상수·접근자에서 만들지 않는다.
+    struct Zoom {
+        z: f32,
+        pad: f32,
+        icon: f32,
+        gap: f32,
+        text: f32,
+        /// 띠 왼쪽에서 글자 원점까지(여백 + 아이콘 + 간격).
+        start: f32,
+        h: f32,
+    }
+
+    const ZOOMS: [Zoom; 3] = [
+        Zoom {
+            z: 0.85,
+            pad: 12.0,
+            icon: 12.0,
+            gap: 7.0,
+            text: 10.0,
+            start: 31.0,
+            h: 28.0,
+        },
+        Zoom {
+            z: 1.0,
+            pad: 14.0,
+            icon: 14.0,
+            gap: 8.0,
+            text: 12.0,
+            start: 36.0,
+            h: 33.0,
+        },
+        Zoom {
+            z: 1.2,
+            pad: 17.0,
+            icon: 17.0,
+            gap: 10.0,
+            text: 14.0,
+            start: 44.0,
+            h: 40.0,
+        },
+    ];
+
+    /// 테마별 띠 잉크(accent-danger-raised)와 Latte 기본 accent-danger.
+    const MOCHA_INK: Color32 = Color32::from_rgb(0xf3, 0x8b, 0xa8);
+    const LATTE_INK: Color32 = Color32::from_rgb(0x9c, 0x29, 0x4c);
+    const LATTE_DANGER: Color32 = Color32::from_rgb(0xd2, 0x0f, 0x39);
+
+    /// Mocha·Latte를 배율 `z`로 만든다. (이름, 테마, 기대 잉크)
+    fn themes_at(z: f32) -> [(&'static str, Theme, Color32); 2] {
+        let mocha = Theme::with_colors_and_zoom(tasty_themes::mocha_fallback_colors(), false, z);
+        let file =
+            tasty_themes::ThemeFile::parse(tasty_themes::LATTE_TOML_TEXT).expect("latte.toml");
+        let (partial, is_light) = file.to_partial();
+        let mut colors = tasty_themes::mocha_fallback_colors();
+        colors.apply_partial(&partial);
+        let latte = Theme::with_colors_and_zoom(colors, is_light.unwrap_or(true), z);
+        [("mocha", mocha, MOCHA_INK), ("latte", latte, LATTE_INK)]
+    }
+
+    /// 접근자 값은 전제로만 본다.
+    fn assert_theme_premise(msg: &str, theme: &Theme, zz: &Zoom, ink: Color32) {
+        assert_eq!(theme.ui_zoom, zz.z, "{msg}: ui_zoom");
+        assert_eq!(
+            theme.icon_glyph_size_sm.value(),
+            zz.icon,
+            "{msg}: icon_glyph_size_sm"
+        );
+        assert_eq!(theme.spacing_sm.value(), zz.gap, "{msg}: spacing_sm");
+        assert_eq!(
+            theme.accent_danger_raised().to_egui(),
+            ink,
+            "{msg}: accent_danger_raised"
+        );
+        if ink == LATTE_INK {
+            assert_eq!(
+                theme.accent_danger().to_egui(),
+                LATTE_DANGER,
+                "{msg}: accent_danger"
+            );
+        }
+    }
+
+    /// 오류 띠 한 프레임의 출력. 띠 다음에 할당한 탐침 rect의 top(본문 시작 y), 패널 클립,
+    /// 그 프레임 안에서 읽은 `Order::Tooltip` 층의 도형을 함께 돌려준다.
+    struct BandFrame {
+        out: egui::FullOutput,
+        next_top: f32,
+        panel_clip: Rect,
+        tooltip: Vec<ClippedShape>,
+    }
+
+    fn band_frame(
+        ctx: &egui::Context,
+        theme: &Theme,
+        err: &str,
+        width: f32,
+        events: Vec<Event>,
+        time: f64,
+    ) -> BandFrame {
+        let panel = theme.bg_panel().to_egui();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 600.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut next_top = f32::NAN;
+        let mut panel_clip = Rect::NOTHING;
+        let mut tooltip = Vec::new();
+        let out = ctx.run(input, |ctx| {
+            let frame = egui::Frame::new()
+                .fill(panel)
+                .inner_margin(egui::Margin::ZERO);
+            egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                panel_clip = ui.clip_rect();
+                error_line(ui, theme, err);
+                let (probe, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                next_top = probe.top();
+            });
+            let layers: Vec<LayerId> = ctx.memory(|m| {
+                m.layer_ids()
+                    .filter(|l| l.order == Order::Tooltip)
+                    .collect()
+            });
+            tooltip = ctx.graphics(|g| {
+                layers
+                    .iter()
+                    .filter_map(|l| g.get(*l))
+                    .flat_map(|list| list.all_entries().cloned())
+                    .collect()
+            });
+        });
+        BandFrame {
+            out,
+            next_top,
+            panel_clip,
+            tooltip,
+        }
+    }
+
+    /// 원문 접근 절차. 포인터 없이 한 프레임 그려 위젯을 등록하고, 띠 안 같은 위치의 포인터와
+    /// 단조 증가하는 시간으로 프레임을 이어 돌려 툴팁 크기 측정 뒤 프레임까지 간 다음,
+    /// 마지막 프레임의 툴팁 층에 원문 글자가 보이는지 돌려준다.
+    fn hover_shows_tooltip(theme: &Theme, err: &str, width: f32) -> bool {
+        const FRAMES: u32 = 10;
+        let ctx = paint_probe::probe_context();
+        ctx.style_mut(|s| s.interaction.tooltip_delay = 0.0);
+        let _ = band_frame(&ctx, theme, err, width, Vec::new(), 0.0);
+        let at = egui::pos2(width * 0.5, 10.0);
+        let mut shown = false;
+        for i in 1..=FRAMES {
+            let events = if i == 1 {
+                vec![Event::PointerMoved(at)]
+            } else {
+                Vec::new()
+            };
+            let f = band_frame(&ctx, theme, err, width, events, f64::from(i) * 0.1);
+            shown = paint_probe::text_visible(&ctx, &f.tooltip, err, f.out.pixels_per_point);
+        }
+        shown
+    }
+
+    /// 굽기 산출물 좌표의 허용 오차(소수 넷째 자리 반올림).
+    const BAKE_TOL: f32 = 2.0e-4;
+
+    fn assert_points(msg: &str, got: &[[f32; 2]], want: &[[f32; 2]]) {
+        assert_eq!(got.len(), want.len(), "{msg}: 점 수 {got:?}");
+        for (g, w) in got.iter().zip(want) {
+            assert!(
+                (g[0] - w[0]).abs() <= BAKE_TOL && (g[1] - w[1]).abs() <= BAKE_TOL,
+                "{msg}: 점 {g:?}, 기대 {w:?}"
+            );
+        }
+    }
+
+    /// 오류 띠 앞에 키트 `alertTriangle`(정본 tasty-icons 도형)을 띠 잉크로, 왼쪽 여백 뒤 세로 가운데에
+    /// 그린다. 굽기 산출물을 정본 SVG(`M10.3 3.9 … z`, `M12 9v4`, `M12 17h.01`)와 따로 대조하고,
+    /// 그린 선은 같은 클립에서 SDK로 외곽·수직선만 그린 기준 프레임과, 점은 독립 기대 원과 비교한다.
+    #[test]
+    fn error_band_draws_the_kit_warning_icon() {
+        const ERR: &str = "bad index";
+        let icon = baked_icons::ALERT_TRIANGLE;
+        assert_eq!(icon.len(), 3, "ALERT_TRIANGLE 서브패스 수 {icon:?}");
+        // (a) 닫힌 외곽. 꼭짓점 상자 ⊆ 굽기 점 상자 ⊆ 호까지 포함한 정본 경로 상자.
+        let outer = icon[0];
+        assert_eq!(outer.first(), outer.last(), "외곽은 닫힌 경로다 {outer:?}");
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for p in outer {
+            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        }
+        const VERTEX_BOX: [f32; 4] = [1.8, 3.9, 22.2, 19.5];
+        const PATH_BOX: [f32; 4] = [1.665_685, 3.426_783, 22.334_315, 19.500_59];
+        assert!(
+            lo[0] >= PATH_BOX[0] - BAKE_TOL
+                && lo[1] >= PATH_BOX[1] - BAKE_TOL
+                && hi[0] <= PATH_BOX[2] + BAKE_TOL
+                && hi[1] <= PATH_BOX[3] + BAKE_TOL
+                && lo[0] <= VERTEX_BOX[0] + BAKE_TOL
+                && lo[1] <= VERTEX_BOX[1] + BAKE_TOL
+                && hi[0] >= VERTEX_BOX[2] - BAKE_TOL
+                && hi[1] >= VERTEX_BOX[3] - BAKE_TOL,
+            "외곽 상자 {lo:?}-{hi:?}, 꼭짓점 상자 {VERTEX_BOX:?}, 정본 경로 상자 {PATH_BOX:?}"
+        );
+        // (b) 수직선, (c) 점.
+        assert_points("수직선", icon[1], &[[12.0, 9.0], [12.0, 13.0]]);
+        assert_points("점", icon[2], &[[12.0, 17.0], [12.01, 17.0]]);
+
+        for zz in &ZOOMS {
+            for (name, theme, ink) in themes_at(zz.z) {
+                let msg = format!("{name} 배율 {}", zz.z);
+                assert_theme_premise(&msg, &theme, zz, ink);
+                let ctx = paint_probe::probe_context();
+                let f = band_frame(&ctx, &theme, ERR, 900.0, Vec::new(), 0.0);
+                let painted = paint_probe::collect(&ctx, &f.out);
+                let band = painted.rect_with_fill(&msg, theme.tint_danger_bg().to_egui());
+                let center = egui::pos2(band.left() + zz.pad + zz.icon * 0.5, band.center().y);
+                let scale = zz.icon / 24.0;
+                let origin = center - vec2(zz.icon * 0.5, zz.icon * 0.5);
+                let dot = origin + vec2(12.005 * scale, 17.0 * scale);
+                let radius = zz.icon / 24.0;
+                let ratio = painted.icon_cover_ratio(&ctx, dot, radius, ink);
+                println!(
+                    "{msg}: 띠 {}, 아이콘 중심 ({}, {}), 점 ({}, {}) 반지름 {radius}, 덮음 {ratio}",
+                    paint_probe_rect(band),
+                    center.x,
+                    center.y,
+                    dot.x,
+                    dot.y
+                );
+
+                // 기준 프레임: 같은 Context, 같은 클립의 ui.painter()로 외곽·수직선만 SDK에 넘긴다.
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 600.0))),
+                    ..Default::default()
+                };
+                let panel = theme.bg_panel().to_egui();
+                let reference_out = ctx.run(input, |ctx| {
+                    let frame = egui::Frame::new()
+                        .fill(panel)
+                        .inner_margin(egui::Margin::ZERO);
+                    egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+                        baked_icon::draw(ui.painter(), &[icon[0], icon[1]], center, zz.icon, ink);
+                    });
+                });
+                let reference = paint_probe::collect(&ctx, &reference_out);
+                assert_eq!(reference.paths.len(), 2, "{msg}: 기준 프레임 경로 수");
+                assert_eq!(
+                    painted.paths, reference.paths,
+                    "{msg}: 아이콘 선(클립, 경로)이 기준 프레임과 다르다"
+                );
+                assert_eq!(
+                    painted.circles.len(),
+                    1,
+                    "{msg}: 점 원 {:?}",
+                    painted.circles
+                );
+                let (clip, circle) = painted.circles[0];
+                assert_eq!(clip, reference.paths[0].0, "{msg}: 점 원 클립");
+                assert!(
+                    circle.center.distance(dot) <= 1.0e-3,
+                    "{msg}: 점 원 중심 {:?}, 기대 {dot:?}",
+                    circle.center
+                );
+                assert!(
+                    (circle.radius - radius).abs() <= 1.0e-5,
+                    "{msg}: 점 원 반지름 {}, 기대 {radius}",
+                    circle.radius
+                );
+                assert_eq!(circle.fill, ink, "{msg}: 점 원 채움");
+                assert_eq!(circle.stroke, PaintStroke::NONE, "{msg}: 점 원 테두리");
+                assert!(
+                    ratio >= 0.5,
+                    "{msg}: 점 원 넓이 가운데 잉크로 덮인 비 {ratio} < 0.5"
+                );
+            }
+        }
+    }
+
+    fn paint_probe_rect(r: Rect) -> String {
+        format!("({}, {})-({}, {})", r.min.x, r.min.y, r.max.x, r.max.y)
+    }
+
+    /// 오류 띠의 높이·글자 원점·글꼴·글자 클립·잉크가 키트 값(여백 14, 아이콘 14, 간격 8, 글자 12)에
+    /// UI 배율을 곱한 값이다. 짧은 문자열이라 다 보여 hover 원문이 붙지 않는다.
+    #[test]
+    fn error_band_lays_out_the_kit_padding_and_text_size() {
+        const ERR: &str = "bad index";
+        for zz in &ZOOMS {
+            for (name, theme, ink) in themes_at(zz.z) {
+                let msg = format!("{name} 배율 {}", zz.z);
+                assert_theme_premise(&msg, &theme, zz, ink);
+                let ctx = paint_probe::probe_context();
+                let f = band_frame(&ctx, &theme, ERR, 900.0, Vec::new(), 0.0);
+                let painted = paint_probe::collect(&ctx, &f.out);
+                let band = painted.rect_with_fill(&msg, theme.tint_danger_bg().to_egui());
+                assert_eq!(band.height(), zz.h, "{msg}: 띠 {}", paint_probe_rect(band));
+                assert_eq!(f.next_top, band.top() + zz.h, "{msg}: 본문 시작 y");
+                let text = painted.text(&msg, ERR);
+                assert_eq!(text.pos.x, band.left() + zz.start, "{msg}: 글자 원점 x");
+                assert_eq!(
+                    text.rect.center().y,
+                    band.center().y,
+                    "{msg}: 글자 세로 중심"
+                );
+                assert_eq!(text.font_id, FontId::proportional(zz.text), "{msg}: 글꼴");
+                let clip = Rect::from_min_max(
+                    egui::pos2(band.left() + zz.start, band.top()),
+                    egui::pos2(band.right() - zz.pad, band.bottom()),
+                );
+                assert_eq!(
+                    text.clip,
+                    clip,
+                    "{msg}: 글자 클립 {}",
+                    paint_probe_rect(text.clip)
+                );
+                paint_probe::assert_glyph_ink(&msg, text, ink);
+                assert!(
+                    error_text_fits(&ctx, &text.galley, text.pos, text.clip),
+                    "{msg}: 짧은 문자열은 다 보인다"
+                );
+                assert!(
+                    !hover_shows_tooltip(&theme, ERR, 900.0),
+                    "{msg}: 짧은 문자열에 hover 원문"
+                );
+            }
+        }
+    }
+
+    /// 긴 오류·개행·좁은 폭에서도 띠 높이와 본문 시작 y는 그대로이고, 실제 글자 클립에서
+    /// 잘린 오류(가로 mesh 경계, 세로 경계, 글자 영역 없음)만 hover 툴팁으로 원문을 보인다.
+    #[test]
+    fn error_band_keeps_its_height_and_exposes_cut_text() {
+        let long_words = format!(
+            "collect_status failed: {}",
+            "the index file is corrupt and cannot be read ".repeat(30)
+        );
+        let long_path = format!("/{}", "nested-directory-name/".repeat(60));
+        // (사례, 오류, 화면 폭, 잘림)
+        let cases: [(&str, &str, f32, bool); 7] = [
+            ("가 긴 공백 문자열", long_words.as_str(), 900.0, true),
+            ("나 공백 없는 긴 경로", long_path.as_str(), 900.0, true),
+            ("다 두 줄 개행", "first\nsecond", 900.0, false),
+            (
+                "마 다섯 줄 개행",
+                "one\ntwo\nthree\nfour\nfive",
+                900.0,
+                true,
+            ),
+            ("라 좁은 폭", "bad index", 40.0, true),
+            ("바 클립 경계", "f", 54.4375, true),
+            ("바 대조", "f", 54.5, false),
+        ];
+        let zz = &ZOOMS[1];
+        for (name, theme, ink) in themes_at(zz.z) {
+            for (case, err, width, cut) in cases {
+                let msg = format!("{name} ({case})");
+                assert_theme_premise(&msg, &theme, zz, ink);
+                let ctx = paint_probe::probe_context();
+                let f = band_frame(&ctx, &theme, err, width, Vec::new(), 0.0);
+                assert_eq!(f.out.pixels_per_point, 1.0, "{msg}: ppp");
+                let painted = paint_probe::collect(&ctx, &f.out);
+                let band = painted.rect_with_fill(&msg, theme.tint_danger_bg().to_egui());
+                assert_eq!(band.height(), zz.h, "{msg}: 띠 {}", paint_probe_rect(band));
+                assert_eq!(f.next_top, band.top() + zz.h, "{msg}: 본문 시작 y");
+                let clip = Rect::from_min_max(
+                    egui::pos2(band.left() + zz.start, band.top()),
+                    egui::pos2(band.right() - zz.pad, band.bottom()),
+                )
+                .intersect(f.panel_clip);
+
+                if case.starts_with("라") {
+                    assert!(
+                        painted.texts.iter().all(|t| t.text != err),
+                        "{msg}: 글자 영역이 없으면 오류 글자를 그리지 않는다"
+                    );
+                    assert!(!painted.paths.is_empty(), "{msg}: 아이콘은 그린다");
+                    let galley =
+                        ctx.fonts(|fonts| fonts.layout_no_wrap(err.to_owned(), prop(zz.text), ink));
+                    let pos = egui::pos2(clip.left(), band.top());
+                    assert!(
+                        !error_text_fits(&ctx, &galley, pos, clip),
+                        "{msg}: 글자 영역 {} 폭 0 이하는 잘림",
+                        paint_probe_rect(clip)
+                    );
+                } else {
+                    let text = painted.text(&msg, err);
+                    assert_eq!(
+                        text.clip,
+                        clip,
+                        "{msg}: 글자 클립 {}",
+                        paint_probe_rect(text.clip)
+                    );
+                    let mesh = text
+                        .galley
+                        .mesh_bounds
+                        .translate(text.pos.round_to_pixels(1.0).to_vec2());
+                    println!(
+                        "{msg}: 원점 ({}, {}), 레이아웃 오른쪽 {}, mesh {}, 클립 {}",
+                        text.pos.x,
+                        text.pos.y,
+                        text.pos.x + text.galley.rect.max.x,
+                        paint_probe_rect(mesh),
+                        paint_probe_rect(text.clip)
+                    );
+                    if case.starts_with("다") {
+                        assert!(
+                            mesh.min.y >= text.clip.min.y && mesh.max.y <= text.clip.max.y,
+                            "{msg}: 두 줄 mesh {}가 띠 세로 클립 안",
+                            paint_probe_rect(mesh)
+                        );
+                        let rows = text
+                            .galley
+                            .rows
+                            .iter()
+                            .filter(|r| !r.visuals.mesh.vertices.is_empty())
+                            .count();
+                        assert_eq!(rows, 2, "{msg}: 글리프 메시가 있는 행 수");
+                    }
+                    if case.starts_with("마") {
+                        assert!(
+                            mesh.max.y > text.clip.max.y,
+                            "{msg}: 전제 — mesh {}가 띠 세로 경계를 넘는다",
+                            paint_probe_rect(mesh)
+                        );
+                    }
+                    if case.starts_with("바") {
+                        let layout_right = text.pos.x + text.galley.rect.max.x;
+                        assert!(
+                            layout_right <= text.clip.max.x,
+                            "{msg}: 전제 — 레이아웃 오른쪽 {layout_right}이 논리 클립 안"
+                        );
+                        let px_right = text.clip.max.x.round();
+                        if cut {
+                            assert!(
+                                mesh.max.x > px_right,
+                                "{msg}: 전제 — mesh 오른쪽 {}이 물리 픽셀 클립 {px_right} 밖",
+                                mesh.max.x
+                            );
+                        } else {
+                            assert!(
+                                mesh.max.x <= px_right,
+                                "{msg}: 대조 — mesh 오른쪽 {}이 물리 픽셀 클립 {px_right} 안",
+                                mesh.max.x
+                            );
+                        }
+                    }
+                    assert_eq!(
+                        !error_text_fits(&ctx, &text.galley, text.pos, text.clip),
+                        cut,
+                        "{msg}: 잘림 판정"
+                    );
+                }
+                assert_eq!(
+                    hover_shows_tooltip(&theme, err, width),
+                    cut,
+                    "{msg}: hover 툴팁의 원문"
+                );
+            }
         }
     }
 }

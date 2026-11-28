@@ -4,8 +4,10 @@
 //! 도형 종류와 무관하게 실제로 칠해지는 삼각형을 보므로 사각형이 아닌 채움과 알파 0 가산 채움은
 //! 스택에 층으로 더해지고, 나중 불투명 채움에 가려진 채움은 스택에서 빠져 기대 스택과 달라진다.
 
-use egui::epaint::{ClippedPrimitive, ClippedShape, Primitive, WHITE_UV};
-use egui::{Color32, Pos2, Rect, Shape, TextureId, vec2};
+use std::sync::Arc;
+
+use egui::epaint::{CircleShape, ClippedPrimitive, ClippedShape, PathShape, Primitive, WHITE_UV};
+use egui::{Color32, FontId, Galley, Pos2, Rect, Shape, TextureId, vec2};
 
 /// 시험용 Context. feathering과 미리 래스터한 원을 꺼서 단색 채움이 글꼴 텍스처의
 /// `WHITE_UV` 단색 삼각형으로만 나오게 한다. 글자 테셀레이션은 feathering과 무관하다.
@@ -26,6 +28,13 @@ pub(super) struct PaintedText {
     /// 밑줄·배경이 없는 글자 도형이라 정점은 모두 글리프다.
     pub(super) glyph_colors: Vec<Color32>,
     pub(super) opacity_factor: f32,
+    /// 테셀레이션 전 galley 원점(`TextShape.pos`).
+    pub(super) pos: Pos2,
+    /// 첫 section의 글꼴. `Painter::text`·`layout_no_wrap`은 section 하나다.
+    pub(super) font_id: FontId,
+    /// 그 글자 도형의 클립.
+    pub(super) clip: Rect,
+    pub(super) galley: Arc<Galley>,
 }
 
 /// 글자가 아닌 도형 하나를 따로 테셀레이트한 결과. `index`는 출력 순서의 도형 번호다.
@@ -40,6 +49,10 @@ pub(super) struct Painted {
     shapes: Vec<PaintedShape>,
     /// `Shape::Rect`의 (사각형 ∩ 클립, 채움). 보완 검사가 쓴다.
     rects: Vec<(Rect, Color32)>,
+    /// `Shape::Path`의 (클립, 도형). 구운 아이콘의 선이다.
+    pub(super) paths: Vec<(Rect, PathShape)>,
+    /// `Shape::Circle`의 (클립, 도형). 구운 아이콘의 점이다.
+    pub(super) circles: Vec<(Rect, CircleShape)>,
     ppp: f32,
 }
 
@@ -61,12 +74,19 @@ pub(super) fn collect(ctx: &egui::Context, out: &egui::FullOutput) -> Painted {
         texts: Vec::new(),
         shapes: Vec::new(),
         rects: Vec::new(),
+        paths: Vec::new(),
+        circles: Vec::new(),
         ppp,
     };
     for (index, (clip_rect, shape)) in flat.into_iter().enumerate() {
         if let Shape::Rect(r) = &shape {
             // 화면에 칠해지는 영역은 사각형과 클립의 교차다.
             painted.rects.push((r.rect.intersect(clip_rect), r.fill));
+        }
+        match &shape {
+            Shape::Path(p) => painted.paths.push((clip_rect, p.clone())),
+            Shape::Circle(c) => painted.circles.push((clip_rect, *c)),
+            _ => {}
         }
         let prims = ctx.tessellate(
             vec![ClippedShape {
@@ -91,6 +111,10 @@ pub(super) fn collect(ctx: &egui::Context, out: &egui::FullOutput) -> Painted {
                 rect: t.galley.rect.translate(t.pos.to_vec2()),
                 glyph_colors,
                 opacity_factor: t.opacity_factor,
+                pos: t.pos,
+                font_id: t.galley.job.sections[0].format.font_id.clone(),
+                clip: clip_rect,
+                galley: t.galley.clone(),
             });
         } else {
             painted.shapes.push(PaintedShape { index, prims });
@@ -232,6 +256,77 @@ impl Painted {
         let hits: Vec<&PaintedText> = self.texts.iter().filter(|t| t.text == s).collect();
         assert_eq!(hits.len(), 1, "{name}: '{s}' 글자 도형 수");
         hits[0]
+    }
+
+    /// 채움이 `fill`인 `Shape::Rect` ∩ 클립. 정확히 하나여야 한다.
+    pub(super) fn rect_with_fill(&self, name: &str, fill: Color32) -> Rect {
+        let hits: Vec<Rect> = self
+            .rects
+            .iter()
+            .filter(|(_, c)| *c == fill)
+            .map(|(r, _)| *r)
+            .collect();
+        assert_eq!(hits.len(), 1, "{name}: 채움 {fill:?}인 사각형 {hits:?}");
+        hits[0]
+    }
+
+    /// 아이콘 도형(`Shape::Path`·`Shape::Circle`)만 테셀레이트해, 각 도형의 클립 안에서 정점 색이
+    /// `fg`인 단색 삼각형이 원(`center`, `radius`)을 덮는 넓이의 비(0..1)를 격자 점으로 근사한다.
+    /// 띠 채움·구분선·글자는 넣지 않는다(띠 채움도 단색이라 넣으면 점이 없어도 원이 채워진다).
+    pub(super) fn icon_cover_ratio(
+        &self,
+        ctx: &egui::Context,
+        center: Pos2,
+        radius: f32,
+        fg: Color32,
+    ) -> f32 {
+        let shapes: Vec<ClippedShape> = self
+            .paths
+            .iter()
+            .map(|(clip, p)| ClippedShape {
+                clip_rect: *clip,
+                shape: Shape::Path(p.clone()),
+            })
+            .chain(self.circles.iter().map(|(clip, c)| ClippedShape {
+                clip_rect: *clip,
+                shape: Shape::Circle(*c),
+            }))
+            .collect();
+        let prims = ctx.tessellate(shapes, self.ppp);
+        let tris: Vec<(Rect, [Pos2; 3])> = prims
+            .iter()
+            .filter_map(|prim| match &prim.primitive {
+                Primitive::Mesh(mesh) => Some((prim.clip_rect, mesh)),
+                Primitive::Callback(_) => None,
+            })
+            .flat_map(|(clip, mesh)| {
+                triangles(mesh)
+                    .filter(|tri| flat_color(mesh, *tri) == Some(fg))
+                    .map(move |tri| (clip, tri.map(|i| mesh.vertices[i].pos)))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        // 격자 칸의 가운데 점. 2의 거듭제곱 분수 간격이다.
+        let step = STEP / 4.0;
+        let n = (radius / step).ceil() as i32;
+        let (mut inside, mut covered) = (0u32, 0u32);
+        for iy in -n..n {
+            for ix in -n..n {
+                let p = center + vec2((ix as f32 + 0.5) * step, (iy as f32 + 0.5) * step);
+                if p.distance(center) >= radius {
+                    continue;
+                }
+                inside += 1;
+                if tris
+                    .iter()
+                    .any(|(clip, t)| clip.contains(p) && cover(*t, p) != Cover::Outside)
+                {
+                    covered += 1;
+                }
+            }
+        }
+        assert!(inside > 0, "원({center:?}, {radius})에 격자 점이 없다");
+        covered as f32 / inside as f32
     }
 
     /// 후보 점이 어떤 삼각형의 변·꼭짓점이나 그 삼각형이 든 클립의 경계 위에 놓였는가.
@@ -398,6 +493,39 @@ impl Painted {
             }
         }
     }
+}
+
+/// 도형 목록(툴팁 층 등)에 글자가 `text`인 글자 도형이 있고, 테셀레이트한 글리프 가운데
+/// 알파가 양수인 정점의 경계가 그 도형의 클립과 겹치는가. fade-in 중인 툴팁도 보이는 것으로 센다.
+pub(super) fn text_visible(
+    ctx: &egui::Context,
+    shapes: &[ClippedShape],
+    text: &str,
+    ppp: f32,
+) -> bool {
+    let mut flat = Vec::new();
+    for clipped in shapes {
+        flatten(clipped.clip_rect, &clipped.shape, &mut flat);
+    }
+    flat.into_iter().any(|(clip_rect, shape)| {
+        let Shape::Text(t) = &shape else {
+            return false;
+        };
+        if t.galley.text() != text {
+            return false;
+        }
+        let prims = ctx.tessellate(vec![ClippedShape { clip_rect, shape }], ppp);
+        prims.iter().any(|prim| {
+            let Primitive::Mesh(mesh) = &prim.primitive else {
+                return false;
+            };
+            let mut ink = Rect::NOTHING;
+            for v in mesh.vertices.iter().filter(|v| v.color.a() > 0) {
+                ink.extend_with(v.pos);
+            }
+            !ink.is_negative() && ink.intersects(prim.clip_rect)
+        })
+    })
 }
 
 /// 글자 도형의 정점 색이 잉크 `token`을 포함하고, 그 밖의 색은 `TRANSPARENT`뿐이어야 한다.

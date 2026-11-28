@@ -2383,7 +2383,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-git-viewer"
-version = "0.2.12"
+version = "0.2.13"
 dependencies = [
  "anyhow",
  "egui",
@@ -2393,6 +2393,7 @@ dependencies = [
  "tasty-egui-theme",
  "tasty-git-core",
  "tasty-i18n",
+ "tasty-icons",
  "tasty-plugin-protocol",
  "tasty-plugin-sdk",
  "tasty-themes",
@@ -2402,6 +2403,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "usvg",
 ]
 
 [[package]]

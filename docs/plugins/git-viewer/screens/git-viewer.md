@@ -96,7 +96,7 @@ popup을 닫으면 핸들을 해제한다. 다중 thread dispatch나 저장소 �
 - worktree: current(녹색 dot pill) / linked / locked(노랑 dot pill, 사유 hover) / invalid(빨강 dot pill) /
   worktree 0개(`no_worktrees`).
 - 빈/없음 안내(Changes `no_changes` · Commits `no_commits` · rail `no_worktrees`)는 해당 pane 중앙 한 줄. 커밋 행 **안의** 빈 summary/author 는 그 자리에 `no_message` / `unknown_author` 로 대체된다(git-core 는 빈 문자열만 준다).
-- error(`accent-danger-raised` 글자, `tint-danger-bg` 밴드) 는 header 아래·body 위에 표시.
+- error(`tint-danger-bg` 밴드, 앞에 `alertTriangle` 아이콘(icon-size-sm), `accent-danger-raised` 글자) 는 header 아래·body 위에 한 줄 고정 높이로 표시. 잘린 오류는 밴드 hover 툴팁으로 원문을 보이며, 아주 긴 원문은 툴팁도 팝업 표면 끝에서 잘릴 수 있다.
 - already-open(단일 인스턴스 두 번째 인스턴스) 중앙 안내.
 
 ## 디자인 토큰 매핑

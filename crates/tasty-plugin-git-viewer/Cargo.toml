@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-git-viewer"
-version = "0.2.12"
+version = "0.2.13"
 edition = "2024"
 license = "MIT"
 description = "External Tasty plugin: read-only git status/log/diff viewer popup"
@@ -35,6 +35,12 @@ egui = { version = "0.31", default-features = false, features = [
     "bytemuck",
     "default_fonts",
 ] }
+
+# 빌드 때 tasty-icons의 SVG를 폴리라인 상수로 변환한다.
+[build-dependencies]
+# 아이콘의 경로만 읽는다. 기본 기능(text)은 유지보수가 끝난 rustybuzz(RUSTSEC-2026-0206)를 끌어온다.
+usvg = { version = "0.37", default-features = false }
+tasty-icons = { workspace = true, default-features = false }
 
 [dev-dependencies]
 # 언어별 시험의 대상 목록을 내장 언어 정본에서 얻는다.
