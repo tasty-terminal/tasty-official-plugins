@@ -9380,3 +9380,34 @@ fn a_warning_string_that_holds_the_key_with_blanks_is_read_as_a_path() {
         "tasty-b reads crates/outside/rerun-if-changed =data.txt outside its crate (crates/tasty-b/build.rs)",
     );
 }
+
+/// A Rust file that git archive gives as a link to a target it leaves out (export-ignore) is
+/// read through that link, as rustc reads it, not as the text of the link: the file it leads
+/// to includes help.md, whose change counts.
+#[test]
+fn a_shipped_rust_link_to_an_export_ignored_target_is_read_through_the_link() {
+    let f = PinFixture::tasty_moved_twice_with_links(
+        &[
+            (
+                ".gitattributes",
+                "crates/tasty-b/piece/chunk.inc export-ignore\n",
+            ),
+            (
+                "crates/tasty-b/piece/chunk.inc",
+                "pub const H: &str = include_str!(\"help.md\");\n",
+            ),
+            ("crates/tasty-b/src/help.md", "one\n"),
+            (
+                "crates/tasty-b/src/lib.rs",
+                &format!("include!(\"body.rs\");\n{TASTY_B_FN}"),
+            ),
+        ],
+        &[("crates/tasty-b/src/body.rs", "../piece/chunk.inc")],
+        &[("crates/tasty-b/src/help.md", "two\n")],
+    );
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert!(
+        code == 1 && text.contains("changed: crates/tasty-b/src/help.md"),
+        "want exit 1 with help.md changed, got exit {code}:\n{text}"
+    );
+}

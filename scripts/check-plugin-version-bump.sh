@@ -1443,8 +1443,8 @@ include_paths() {  # <root> <src> <commit>
 
 # Copies the Rust files of the crate in <dir> at <commit> outside its tests/, benches/ and
 # examples/ (Cargo targets that no plugin binary holds) from the extracted tree <raw> to
-# <out>, and from git those that git archive left out (export-ignore): the sources whose
-# includes are read.
+# <out>, and from git those that git archive left out (export-ignore), a link by the file it
+# leads to (open_tree_file): the sources whose includes are read.
 shipped_sources() {  # <src> <commit> <dir> <raw> <out>
     local f t
     mkdir -p "$5" || die "cannot create the work directory."
@@ -1460,7 +1460,9 @@ shipped_sources() {  # <src> <commit> <dir> <raw> <out>
         if [ -f "$4/$f" ]; then
             cp "$4/$f" "$5/$f" || die "cannot copy $f."
         else
-            xgit -C "$1" show "$2:$f" > "$5/$f" || die "cannot read $f at ${2:0:8}."
+            # Through a link, as rustc reads it: git show of a link gives its target path.
+            # A link to nothing in the tree leaves no file.
+            open_tree_file "$1" "$2" "$f" "$5/$f" || true
         fi
     done < "$t"
 }
