@@ -1375,6 +1375,7 @@ mod tests {
 
     /// 긴 오류·개행·좁은 폭에서도 띠 높이와 본문 시작 y는 그대로이고, 실제 글자 클립에서
     /// 잘린 오류(가로 mesh 경계, 세로 경계, 글자 영역 없음)만 hover 툴팁으로 원문을 보인다.
+    /// 레이아웃 상자만 클립을 넘고 글리프 메시는 클립 안이면 잘리지 않은 것으로 본다.
     #[test]
     fn error_band_keeps_its_height_and_exposes_cut_text() {
         let long_words = format!(
@@ -1383,7 +1384,7 @@ mod tests {
         );
         let long_path = format!("/{}", "nested-directory-name/".repeat(60));
         // (사례, 오류, 화면 폭, 잘림)
-        let cases: [(&str, &str, f32, bool); 7] = [
+        let cases: [(&str, &str, f32, bool); 8] = [
             ("가 긴 공백 문자열", long_words.as_str(), 900.0, true),
             ("나 공백 없는 긴 경로", long_path.as_str(), 900.0, true),
             ("다 두 줄 개행", "first\nsecond", 900.0, false),
@@ -1396,6 +1397,7 @@ mod tests {
             ("라 좁은 폭", "bad index", 40.0, true),
             ("바 클립 경계", "f", 54.4375, true),
             ("바 대조", "f", 54.5, false),
+            ("사 레이아웃 상자만 넘음", "1", 56.0, false),
         ];
         let zz = &ZOOMS[1];
         for (name, theme, ink) in themes_at(zz.z) {
@@ -1490,6 +1492,19 @@ mod tests {
                                 mesh.max.x
                             );
                         }
+                    }
+                    if case.starts_with("사") {
+                        let layout_right = text.pos.x + text.galley.rect.max.x;
+                        let px_right = text.clip.max.x.round();
+                        assert!(
+                            layout_right > px_right,
+                            "{msg}: 전제 — 레이아웃 오른쪽 {layout_right}이 물리 픽셀 클립 {px_right} 밖"
+                        );
+                        assert!(
+                            mesh.max.x <= px_right,
+                            "{msg}: 전제 — mesh 오른쪽 {}이 물리 픽셀 클립 {px_right} 안",
+                            mesh.max.x
+                        );
                     }
                     assert_eq!(
                         !error_text_fits(&ctx, &text.galley, text.pos, text.clip),
