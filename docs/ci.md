@@ -422,9 +422,9 @@ would leave that range unchecked.
   examples, and Markdown are left out, except a file that shipped code includes
   (`include_paths`). A crate that inherits from the root of its workspace is judged
   against the inherited sources of that root (`pin_root_inherited_changed`). A pinned
-  crate whose `build` names a script next to the manifest of another package, or cannot
-  be read, is undecidable (`pin_check_build_script`), and so is one whose sources use the
-  build script of another package (`pin_check_included_build_scripts`). An
+  crate is undecidable when its own build script cannot be judged here
+  (`pin_check_build_script`) or when its sources use the build script of another package
+  (`pin_check_included_build_scripts`). An
   update of a crates.io crate in `Cargo.lock` needs one too, unless the plugin is already
   above its version at the tip of `origin/main` (the local `main` only when there is no
   `origin/main`). `main` moves only for releases and hotfixes, so its tip is the baseline.

@@ -907,11 +907,10 @@ pin_check_build_script() {  # <src> <commit> <dir> <name>
 # files that crate_rust_records reads, is the build script of another package: Cargo reads
 # the paths of a build script from the package that runs it, the crate judged, but
 # pin_check_outside_inputs reads them from that other package. Such a script is a build.rs
-# next to the manifest of another package, or a file that another package names with its
-# build key (declared_build_check). A file opened through a link is judged by its target
-# (its open record), a #[path] module at each of its candidates that git has (its cand
-# records). An include! path that cannot be decoded and ends in build.rs stops it too, as
-# does a lookup that git cannot do.
+# next to the manifest of another package, or one that declared_build_check finds. A file
+# opened through a link is judged by its target (its open record), a #[path] module at each
+# of its candidates that git has (its cand records). An include! path that cannot be
+# decoded and ends in build.rs stops it too, as does a lookup that git cannot do.
 pin_check_included_build_scripts() {  # <src> <commit> <dir> <name>
     local tab t kind f l a b p q fdir rc via
     tab=$(printf '\t')
