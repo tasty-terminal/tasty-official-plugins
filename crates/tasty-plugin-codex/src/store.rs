@@ -185,20 +185,29 @@ pub(crate) fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// 시험 스레드의 시각을 시험이 정한다. 재시도 시각 판정이 fsync·스케줄링으로 늘어나는 실제 경과 시간에
-/// 좌우되지 않게 한다. 다른 스레드의 시각은 바꾸지 않으므로 판정이 시험 스레드에서 도는 시험에만 쓴다.
+/// 시험이 `now_ms`의 시각을 정한다. 재시도 시각 판정이 fsync·스케줄링으로 늘어나는 실제 경과 시간에
+/// 좌우되지 않게 한다. 두 가지가 있다. `freeze`는 부른 스레드 하나의 시각만 멈춘다. `Shared`는 시험이
+/// 만든 공유 시각이고, 그것을 `attach`한 스레드들만 그 시각을 읽는다(판정이 다른 스레드에서 도는 시험용).
+/// 어느 쪽도 걸지 않은 스레드의 시각은 바뀌지 않는다. 한 스레드에 둘을 함께 걸 수는 없다(거는 쪽이 패닉).
 #[cfg(test)]
 pub(crate) mod test_clock {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::marker::PhantomData;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
     thread_local! {
         static FROZEN: Cell<Option<u64>> = const { Cell::new(None) };
+        static SHARED: RefCell<Option<Arc<SharedInner>>> = const { RefCell::new(None) };
     }
 
     pub(super) fn frozen() -> Option<u64> {
-        FROZEN.get()
+        if let Some(now) = FROZEN.get() {
+            return Some(now);
+        }
+        let shared = SHARED.with_borrow(Clone::clone)?;
+        Some(shared.read())
     }
 
     /// 살아 있는 동안 이 스레드의 시각을 멈춘다. `--test-threads=1` 은 시험들이 한 스레드를 함께 쓰므로
@@ -207,8 +216,65 @@ pub(crate) mod test_clock {
 
     pub(crate) fn freeze() -> Frozen {
         assert!(FROZEN.get().is_none(), "the test clock is already frozen");
+        assert!(
+            SHARED.with_borrow(Option::is_none),
+            "the thread already follows a shared test clock"
+        );
         FROZEN.set(Some(super::now_ms()));
         Frozen(PhantomData)
+    }
+
+    struct SharedInner {
+        now: AtomicU64,
+        on_read: Box<dyn Fn(u64) + Send + Sync>,
+    }
+
+    impl SharedInner {
+        fn read(&self) -> u64 {
+            let now = self.now.load(Ordering::SeqCst);
+            (self.on_read)(now);
+            now
+        }
+    }
+
+    /// 여러 스레드가 함께 따르는 시각. 시험 스레드가 `set`으로 옮기고, `attach`한 스레드의 `now_ms`가
+    /// 그 값을 읽는다. 읽을 때마다 읽은 값으로 `on_read`를 부르므로 시험은 다른 스레드가 언제 무슨
+    /// 시각을 봤는지 순서대로 알 수 있다. `on_read`는 읽은 스레드에서 돈다.
+    #[derive(Clone)]
+    pub(crate) struct Shared(Arc<SharedInner>);
+
+    impl Shared {
+        pub(crate) fn new(start: u64, on_read: impl Fn(u64) + Send + Sync + 'static) -> Self {
+            Shared(Arc::new(SharedInner {
+                now: AtomicU64::new(start),
+                on_read: Box::new(on_read),
+            }))
+        }
+
+        pub(crate) fn set(&self, now: u64) {
+            self.0.now.store(now, Ordering::SeqCst);
+        }
+
+        /// 살아 있는 동안 이 스레드의 `now_ms`가 이 시각을 읽는다. Drop(패닉 경로 포함)에서 뗀다.
+        pub(crate) fn attach(&self) -> Attached {
+            assert!(FROZEN.get().is_none(), "the test clock is already frozen");
+            SHARED.with_borrow_mut(|s| {
+                assert!(
+                    s.is_none(),
+                    "the thread already follows a shared test clock"
+                );
+                *s = Some(self.0.clone());
+            });
+            Attached(PhantomData)
+        }
+    }
+
+    pub(crate) struct Attached(PhantomData<*const ()>);
+
+    impl Drop for Attached {
+        fn drop(&mut self) {
+            SHARED.set(None);
+        }
     }
 
     impl Frozen {
