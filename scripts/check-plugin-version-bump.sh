@@ -944,7 +944,8 @@ declared_build_check() {  # <src> <commit> <dir> <name> <path> <via>
 # Writes to the file BUILD_DECLS the build scripts that the package manifests of <src> at
 # <commit> (package_dirs_at, which judge_pin_moves runs first) name with the build key of
 # their package: "path<TAB>manifest", the path folded from the directory of the manifest,
-# or "<bad><TAB>manifest" when that key cannot be read (package_build_of). Once per commit.
+# and once more as the file it leads to when it goes through a link, or "<bad><TAB>manifest"
+# when that key cannot be read (package_build_of). Once per commit.
 declared_build_scripts() {  # <src> <commit>
     local f b
     BUILD_DECLS="$WORK/builds.$2"
@@ -957,7 +958,14 @@ declared_build_scripts() {  # <src> <commit>
         case "$b" in
             "") continue ;;
             "<bad>") printf '<bad>\t%s\n' "$f" ;;
-            *) b=$(norm_path "$(dirname "$f")/$b"); [ -n "$b" ] || continue; printf '%s\t%s\n' "$b" "$f" ;;
+            *)
+                b=$(norm_path "$(dirname "$f")/$b"); [ -n "$b" ] || continue
+                printf '%s\t%s\n' "$b" "$f"
+                # A script named through a link is also the file the link leads to, which
+                # a source may open under that name (open_tree_file).
+                if open_tree_file "$1" "$2" "$b" "$WORK/builds.target" && [ "$OPEN_TREE_PATH" != "$b" ]; then
+                    printf '%s\t%s\n' "$OPEN_TREE_PATH" "$f"
+                fi ;;
         esac >> "$BUILD_DECLS.part" || die "cannot write the work directory."
     done < "$WORK/dirs.$2.manifests"
     mv "$BUILD_DECLS.part" "$BUILD_DECLS" || die "cannot write the work directory."

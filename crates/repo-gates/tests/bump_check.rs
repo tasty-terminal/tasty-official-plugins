@@ -9902,3 +9902,31 @@ fn the_key_of_a_directive_read_as_a_path_is_no_directory() {
     }
     assert_cases(failures);
 }
+
+/// A build script that another package names through a link is the file the link leads to:
+/// a source that includes that file under its own name uses the build script of another
+/// package.
+#[test]
+fn a_build_script_declared_through_a_link_is_found_under_its_target() {
+    let f = PinFixture::tasty_moved_twice_with_links(
+        &[
+            ("crates/outside.txt", "one\n"),
+            (
+                "crates/tasty-b/owner/Cargo.toml",
+                "[package]\nname = \"owner\"\nversion = \"0.1.0\"\nedition = \"2021\"\nbuild = \"build-alias.rs\"\n",
+            ),
+            ("crates/tasty-b/shared/other.rs", OTHER_RS_OUTSIDE),
+            (
+                "crates/tasty-b/build.rs",
+                "include!(\"shared/other.rs\");\n",
+            ),
+        ],
+        &[("crates/tasty-b/owner/build-alias.rs", "../shared/other.rs")],
+        &[("crates/outside.txt", "two\n")],
+    );
+    assert_undecidable_with(
+        &f.check(&HEAD_RANGE),
+        "tasty-b uses crates/tasty-b/shared/other.rs, the build script of another package \
+         (crates/tasty-b/owner/Cargo.toml), as a source",
+    );
+}
