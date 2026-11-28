@@ -225,15 +225,21 @@ fn error_line(ui: &mut egui::Ui, theme: &Theme, err: &str) {
         ink,
     );
 
-    let text_rect = Rect::from_min_max(
-        egui::pos2(rect.left() + pad_x + icon + gap, rect.top()),
-        egui::pos2(rect.right() - pad_x, rect.bottom()),
-    );
-    let fits = if text_rect.width() > 0.0 {
-        let painter = ui.painter().with_clip_rect(text_rect);
+    let text_left = rect.left() + pad_x + icon + gap;
+    let text_right = rect.right() - pad_x;
+    let fits = if text_right > text_left {
+        // 글자 클립의 왼쪽은 글자 시작보다 한 물리 픽셀 바깥(아이콘과의 빈 간격 안)에 둔다.
+        // 첫 글리프가 클립 왼쪽 경계에 붙어 있으면, 호스트가 표면 원점만큼 옮긴 뒤 반올림한
+        // scissor에 첫 열이 잘릴 수 있다([`error_text_fits`]).
+        let edge = 1.0 / ui.ctx().pixels_per_point();
+        let text_clip = Rect::from_min_max(
+            egui::pos2(text_left - edge, rect.top()),
+            egui::pos2(text_right, rect.bottom()),
+        );
+        let painter = ui.painter().with_clip_rect(text_clip);
         let galley = painter.layout_no_wrap(err.to_owned(), prop(text_size), ink);
         let pos = Align2::LEFT_CENTER
-            .anchor_size(egui::pos2(text_rect.left(), rect.center().y), galley.size())
+            .anchor_size(egui::pos2(text_left, rect.center().y), galley.size())
             .min;
         let fits = error_text_fits(ui.ctx(), &galley, pos, painter.clip_rect());
         painter.galley(pos, galley, ink);
@@ -251,11 +257,18 @@ fn error_line(ui: &mut egui::Ui, theme: &Theme, err: &str) {
 /// 물리 픽셀 클립과 비교한다. 레이아웃 폭(`galley.rect`)은 글리프 메시보다 좁을 수 있어 쓰지 않는다.
 ///
 /// 호스트는 메시와 클립을 팝업 표면의 물리 픽셀 원점만큼 옮긴 뒤 scissor를 반올림하는데,
-/// 플러그인은 그 원점을 받지 못한다(popup.open·popup.set_context 인자에 없다). 원점이
-/// 정수 물리 픽셀이라는 전제에서, ppp가 2의 거듭제곱이면 그 이동과 반올림이 f32에서 정확해
-/// 여기서 계산한 경계가 호스트와 같다. 그 밖의 ppp에서는 경계가 한 픽셀 어긋날 수 있으므로,
-/// 잘렸는데 툴팁이 없는 일을 막으려고 오른쪽·아래 끝이 클립 경계에서 한 픽셀 안이면 잘린
-/// 것으로 본다([`error_clip_slack_px`]). 왼쪽·위는 글자 시작이 클립 경계에 붙어 있어 여유를 두지 않는다.
+/// 플러그인은 그 원점을 받지 못한다(popup.open·popup.set_context 인자에 없다). 그 원점은
+/// 정수로 맞춰지지 않는다. 가운데 맞춤·콘텐츠 여백·끌기 위치에 ppp를 곱한 값을 그대로 쓰므로
+/// 분수 물리 픽셀일 수 있다. 그래서 어떤 원점에서도 잘린 글자가 툴팁 없이 남지 않도록 판정한다.
+///
+/// - 왼쪽·위: 원점이 무엇이든 호스트 scissor의 시작은 반올림 전 클립 경계에서 반 픽셀 넘게
+///   안쪽으로 오지 않는다. 그래서 메시 시작이 반올림 전 경계보다 앞이 아니면 잘리는 픽셀 중심이
+///   없다. 글자 클립 왼쪽을 글자 시작보다 한 물리 픽셀 바깥에 두므로([`error_line`]) 글리프가
+///   글자 시작 왼쪽으로 나가지 않는 한 이 조건을 만족한다.
+/// - 오른쪽·아래: ppp가 2의 거듭제곱이면 이동과 반올림이 f32에서 정확하고, 호스트가 보내는
+///   정수 물리 폭에서 오른쪽 클립이 물리 픽셀 경계에 놓여 원점이 분수여도 반올림한 클립 경계와의
+///   비교가 호스트와 맞는다. 그 밖의 ppp에서는 호스트의 이동과 반올림이 경계를 한 픽셀 옮길 수 있으므로
+///   끝이 반올림한 클립 경계에서 한 픽셀 안이면 잘린 것으로 본다([`error_clip_slack_px`]).
 fn error_text_fits(ctx: &egui::Context, galley: &Galley, pos: Pos2, clip: Rect) -> bool {
     if clip.width() <= 0.0 || clip.height() <= 0.0 {
         return false;
@@ -282,9 +295,9 @@ fn error_text_fits(ctx: &egui::Context, galley: &Galley, pos: Pos2, clip: Rect) 
             end <= edge
         }
     };
-    px(mesh.min.x) >= clip_px(clip.min.x)
+    px(mesh.min.x) >= px(clip.min.x)
         && end_fits(px(mesh.max.x), clip_px(clip.max.x))
-        && px(mesh.min.y) >= clip_px(clip.min.y)
+        && px(mesh.min.y) >= px(clip.min.y)
         && end_fits(px(mesh.max.y), clip_px(clip.max.y))
 }
 
@@ -1396,8 +1409,9 @@ mod tests {
                     "{msg}: 글자 세로 중심"
                 );
                 assert_eq!(text.font_id, FontId::proportional(zz.text), "{msg}: 글꼴");
+                // 글자 클립 왼쪽은 글자 시작보다 한 물리 픽셀(ppp 1에서 1pt) 바깥이다.
                 let clip = Rect::from_min_max(
-                    egui::pos2(band.left() + zz.start, band.top()),
+                    egui::pos2(band.left() + zz.start - 1.0, band.top()),
                     egui::pos2(band.right() - zz.pad, band.bottom()),
                 );
                 assert_eq!(
@@ -1458,7 +1472,7 @@ mod tests {
                 assert_eq!(band.height(), zz.h, "{msg}: 띠 {}", paint_probe_rect(band));
                 assert_eq!(f.next_top, band.top() + zz.h, "{msg}: 본문 시작 y");
                 let clip = Rect::from_min_max(
-                    egui::pos2(band.left() + zz.start, band.top()),
+                    egui::pos2(band.left() + zz.start - 1.0, band.top()),
                     egui::pos2(band.right() - zz.pad, band.bottom()),
                 )
                 .intersect(f.panel_clip);
@@ -1674,6 +1688,101 @@ mod tests {
                 hover_shows_tooltip_at(&theme, err, width, ppp),
                 cut,
                 "{msg}: hover 툴팁의 원문"
+            );
+        }
+    }
+
+    /// 호스트 합성 모의. 메시와 클립을 표면 원점 `origin`(물리 px)의 `/ ppp`만큼 옮긴 뒤
+    /// `(v × ppp).round()`로 scissor를 만들고, 메시가 덮는 픽셀 중심이 scissor 밖에 있는 변을
+    /// [왼쪽, 오른쪽, 위, 아래]로 돌려준다. `clip`은 판정과 따로 바꿔 볼 수 있게 받는다.
+    fn host_cut_edges(
+        text: &paint_probe::PaintedText,
+        clip: Rect,
+        ppp: f32,
+        origin: egui::Vec2,
+    ) -> [bool; 4] {
+        let mesh = text
+            .galley
+            .mesh_bounds
+            .translate(text.pos.round_to_pixels(ppp).to_vec2());
+        let off = origin / ppp;
+        let place = |v: f32, o: f32| (v + o) * ppp;
+        let scissor = |v: f32, o: f32| ((v + o) * ppp).round();
+        [
+            place(mesh.min.x, off.x) < scissor(clip.min.x, off.x) - 0.5,
+            place(mesh.max.x, off.x) > scissor(clip.max.x, off.x) + 0.5,
+            place(mesh.min.y, off.y) < scissor(clip.min.y, off.y) - 0.5,
+            place(mesh.max.y, off.y) > scissor(clip.max.y, off.y) + 0.5,
+        ]
+    }
+
+    /// 호스트의 표면 원점은 분수 물리 픽셀일 수 있다. 첫 글리프가 글자 시작에 붙어 있어도
+    /// 글자 클립 왼쪽이 한 물리 픽셀 바깥이라 어떤 원점에서도 첫 열이 잘리지 않고, 판정도
+    /// 다 보임(툴팁 없음)으로 호스트와 맞는다. 클립을 글자 시작에 두면 같은 원점에서 첫 열이 잘린다.
+    #[test]
+    fn error_band_keeps_the_first_glyph_inside_the_host_scissor() {
+        // (사례, 배율 번호, ppp, 오류, 물리 폭, 첫 열이 잘리던 원점 x)
+        let cases: [(&str, usize, f32, &str, f32, f32); 2] = [
+            ("가 ppp 1.1", 0, 1.1, "bad index", 95.0, 0.45),
+            ("나 ppp 0.75", 0, 0.75, "f", 61.0, 0.25),
+        ];
+        let origins = [0.0f32, 7.0, 0.25, 0.45, 0.5, 0.75, 14.45];
+        for (case, zi, ppp, err, width_px, cut_at) in cases {
+            let zz = &ZOOMS[zi];
+            let [(name, theme, ink), _] = themes_at(zz.z);
+            let msg = format!("{name} ({case}) 배율 {}", zz.z);
+            assert_theme_premise(&msg, &theme, zz, ink);
+            let width = width_px / ppp;
+            let ctx = paint_probe::probe_context();
+            let f = band_frame_at(&ctx, &theme, err, width, ppp, Vec::new(), 0.0);
+            assert_eq!(f.out.pixels_per_point, ppp, "{msg}: ppp");
+            let painted = paint_probe::collect(&ctx, &f.out);
+            let text = painted.text(&msg, err);
+            let mesh_left = text
+                .galley
+                .mesh_bounds
+                .translate(text.pos.round_to_pixels(ppp).to_vec2())
+                .min
+                .x;
+            println!(
+                "{msg}: 폭 {width}, 원점 ({}, {}), 메시 왼쪽 {mesh_left}, 클립 {}",
+                text.pos.x,
+                text.pos.y,
+                paint_probe_rect(text.clip)
+            );
+            assert!(
+                ((text.pos.x - text.clip.min.x) * ppp - 1.0).abs() <= 1.0e-3,
+                "{msg}: 글자 클립 왼쪽 {}이 글자 시작 {}보다 한 물리 픽셀 바깥",
+                text.clip.min.x,
+                text.pos.x
+            );
+            let at_start =
+                Rect::from_min_max(egui::pos2(text.pos.x, text.clip.min.y), text.clip.max);
+            assert_eq!(
+                (mesh_left * ppp).round(),
+                (text.pos.x * ppp).round(),
+                "{msg}: 전제 — 첫 글리프가 글자 시작에 붙어 있다"
+            );
+            assert!(
+                host_cut_edges(text, at_start, ppp, vec2(cut_at, 0.0))[0],
+                "{msg}: 전제 — 클립을 글자 시작에 두면 원점 x {cut_at}에서 첫 열이 잘린다"
+            );
+            for ox in origins {
+                for oy in origins {
+                    let cut = host_cut_edges(text, text.clip, ppp, vec2(ox, oy));
+                    assert_eq!(
+                        cut, [false; 4],
+                        "{msg}: 원점 ({ox}, {oy})에서 호스트가 자르는 변 [왼, 오, 위, 아래]"
+                    );
+                }
+            }
+            assert!(
+                error_text_fits(&ctx, &text.galley, text.pos, text.clip),
+                "{msg}: 잘림 판정 — 호스트와 같이 다 보임"
+            );
+            assert!(
+                !hover_shows_tooltip_at(&theme, err, width, ppp),
+                "{msg}: 다 보이므로 hover 툴팁이 없다"
             );
         }
     }
