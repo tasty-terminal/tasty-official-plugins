@@ -9162,3 +9162,25 @@ fn a_manifest_whose_package_name_cannot_be_read_stops_the_lookup() {
     );
     assert!(r.1.contains("which may be tasty-a"), "{}", r.1);
 }
+
+/// A rerun-if-changed path that goes up from a link names what is above the target of the
+/// link, not the directory the path seems to stay in: l/../x is x at the root here.
+#[test]
+fn a_build_directive_path_that_goes_up_from_a_link_is_undecidable() {
+    let f = PinFixture::tasty_moved_twice_with_links(
+        &[
+            ("far/keep", "keep\n"),
+            ("x", "one\n"),
+            (
+                "crates/tasty-b/build.rs",
+                "fn main() {\n    println!(\"cargo:rerun-if-changed=l/../x\");\n}\n",
+            ),
+        ],
+        &[("crates/tasty-b/l", "../../far")],
+        &[("x", "two\n")],
+    );
+    assert_undecidable_with(
+        &f.check(&HEAD_RANGE),
+        "crates/tasty-b/build.rs reads crates/tasty-b/l/../x, a path that goes up from the link crates/tasty-b/l",
+    );
+}

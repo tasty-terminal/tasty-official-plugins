@@ -700,7 +700,8 @@ EOF3
 # A string <lit> (with its quotes) that line text of <file> holds, checked as a path that
 # package <name> in <dir> reads: after rerun-if-changed= the path that a build script names,
 # from the package that runs it, otherwise a path from <file>; cut at a { (a format string).
-# Stops when git cannot look up whether a manifest sits next to a build.rs.
+# Stops when git cannot look up whether a manifest sits next to a build.rs, and when a ..
+# step of the path, as joined, may go up from a link (check_link_steps).
 outside_text_path() {  # <src> <commit> <dir> <name> <file> <lit>
     local dir="$3" file="$5" lit="$6" base fdir rc
     lit=${lit#\"}; lit=${lit%\"}
@@ -722,6 +723,9 @@ outside_text_path() {  # <src> <commit> <dir> <name> <file> <lit>
     esac
     lit=${lit%%\{*}
     outside_resolved "$dir" "$4" "$file" "$lit" "$(norm_path "$base/$lit")"
+    # A path that is read stays where it is only when no .. step goes up from a link. The
+    # outside check comes first, so a path that leaves the crate keeps that reason.
+    check_link_steps "$1" "$2" "$(repo_path "$base" "$lit")" "$file"
 }
 
 # Stops when the path <resolved> (empty above the source root) that <file> of package <name>
