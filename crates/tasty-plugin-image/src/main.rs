@@ -1877,14 +1877,16 @@ mod tests {
             }
 
             /// T5: 기록한 줌 묶음 폭이 그려진 폭과 같다. `−`를 누른 프레임은 클릭 전 문구를 그리고, 비율 칸 폭은
-            /// 그 글자로 구한 폭이다. 다음 첫 프레임은 `−` 한 번(÷1.25) 뒤의 문구를 그린다. 그 문구는 입력마다
-            /// 고정값이다.
+            /// 그 글자로 구한 폭이다. 다음 첫 프레임은 `−` 한 번(÷1.25) 뒤의 문구를 그린다. 클릭 전·뒤 문구는
+            /// 입력마다 고정값이고, 렌더 기록의 문구는 그 고정값과 같은지만 본다.
             #[test]
             fn the_measured_zoom_width_is_the_drawn_width() {
                 for mode in [Mode::View, Mode::Edit] {
                     for scale in SCALES {
                         for lang in LANGS {
-                            for (zoom, after) in [(1.0, "80%"), (20.0, "1600%")] {
+                            for (zoom, before, after) in
+                                [(1.0, "100%", "80%"), (20.0, "2000%", "1600%")]
+                            {
                                 let (dir, mut doc) = loaded_doc("tb-zoomw");
                                 if mode == Mode::Edit {
                                     doc.enter_edit_mode();
@@ -1892,10 +1894,15 @@ mod tests {
                                 doc.zoom = zoom;
                                 let mut b = Bench::new(dir, doc, scale, lang);
                                 let what = format!("{mode:?} 배율 {scale} {lang} 비율 {zoom}");
-                                b.settle(800.0);
+                                let out = b.settle(800.0);
                                 let s = shot(&b.ctx);
                                 assert_eq!(s.probe.zoom_w, s.zoom_w(&b.theme), "{what}");
-                                let before = s.probe.zoom_pct.clone();
+                                assert_eq!(
+                                    drawn_pct(&out, s.rect("zoom_pct")),
+                                    vec![before.to_owned()],
+                                    "{what}: 클릭 전 문구를 그린다"
+                                );
+                                assert_eq!(s.probe.zoom_pct, before, "{what}: 클릭 전 기록 문구");
 
                                 let out = b.run(800.0, click(s.rect("zoom_out").center()));
                                 let clicked = shot(&b.ctx);
@@ -1907,12 +1914,12 @@ mod tests {
                                 let pct = clicked.rect("zoom_pct");
                                 assert_eq!(
                                     drawn_pct(&out, pct),
-                                    vec![before.clone()],
+                                    vec![before.to_owned()],
                                     "{what}: 누른 프레임은 클릭 전 문구를 그린다"
                                 );
                                 assert_eq!(
                                     pct.width(),
-                                    pct_width(&b, &before),
+                                    pct_width(&b, before),
                                     "{what}: 누른 프레임의 비율 칸 폭"
                                 );
                                 assert_eq!(
@@ -1933,6 +1940,10 @@ mod tests {
                                     next_pct.width(),
                                     pct_width(&b, after),
                                     "{what}: 다음 프레임의 비율 칸 폭"
+                                );
+                                assert_eq!(
+                                    next.probe.zoom_pct, after,
+                                    "{what}: 다음 프레임 기록 문구"
                                 );
                                 assert_eq!(
                                     next.probe.zoom_w,
