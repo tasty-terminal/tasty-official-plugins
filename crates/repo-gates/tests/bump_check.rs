@@ -9940,7 +9940,8 @@ fn an_include_path_that_cannot_be_read_and_ends_in_build_rs_is_undecidable() {
 /// the outside check: the key is no directory, so the .. step after it is no step up from
 /// a link. The listed lang/ of tasty-i18n is judged, with the key with blanks in build.rs
 /// and with the plain key in a text line of another file, as with the plain key and an
-/// include. A directive value that goes up from a tracked directory of its crate passes.
+/// include. A directive value that goes up from a tracked directory of its crate passes,
+/// also when a tracked file has the name of the key part of the same string read as a path.
 #[test]
 fn the_key_of_a_directive_read_as_a_path_is_no_directory() {
     let mut failures = Vec::new();
@@ -9981,8 +9982,16 @@ fn the_key_of_a_directive_read_as_a_path_is_no_directory() {
             ));
         }
     }
-    let f = PinFixture::tasty_moved_twice(
-        &[
+    // The second time a regular file has the name of the key part; a .. step goes up from
+    // no file, so the path read from the string stays as it is.
+    for (label, file) in [
+        ("a value that goes up from a tracked directory", None),
+        (
+            "the same with a file named like the key",
+            Some("crates/tasty-b/cargo:rerun-if-changed =scratch"),
+        ),
+    ] {
+        let mut files = vec![
             ("crates/outside.txt", "one\n"),
             (
                 "crates/tasty-b/build.rs",
@@ -9990,14 +9999,13 @@ fn the_key_of_a_directive_read_as_a_path_is_no_directory() {
             ),
             ("crates/tasty-b/scratch/keep", "keep\n"),
             ("crates/tasty-b/local.txt", "local\n"),
-        ],
-        &[("crates/outside.txt", "two\n")],
-    );
-    let (code, text) = f.check(&HEAD_RANGE);
-    if code != 0 {
-        failures.push(format!(
-            "a value that goes up from a tracked directory: want exit 0, got exit {code}:\n{text}"
-        ));
+        ];
+        files.extend(file.map(|p| (p, "file\n")));
+        let f = PinFixture::tasty_moved_twice(&files, &[("crates/outside.txt", "two\n")]);
+        let (code, text) = f.check(&HEAD_RANGE);
+        if code != 0 {
+            failures.push(format!("{label}: want exit 0, got exit {code}:\n{text}"));
+        }
     }
     assert_cases(failures);
 }

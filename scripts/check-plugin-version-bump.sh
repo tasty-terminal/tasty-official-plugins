@@ -777,8 +777,8 @@ outside_text_path() {  # <src> <commit> <dir> <name> <file> <path|directive> <li
     outside_resolved "$dir" "$4" "$file" "$lit" "$(norm_path "$base/$lit")"
     # A path stays where it is only when no .. step goes up from a link. The outside check
     # comes first, so a path that leaves the crate keeps that reason. A string read as a
-    # path may hold the key of a directive, which is no directory: the link steps skip it
-    # (key_free_steps).
+    # path may hold the key of a directive; key_free_steps says which such parts the link
+    # steps leave out.
     if [ "$6" = directive ]; then
         check_link_steps "$1" "$2" "$(repo_path "$base" "$lit")" "$file"
     else
@@ -792,8 +792,9 @@ outside_text_path() {  # <src> <commit> <dir> <name> <file> <path|directive> <li
 # that leave them: they go up from no directory, so check_link_steps reads every other step
 # as written. Such a part is left out only when the directory it is in is a directory of the
 # tree that git finds without a link (the root when it has none) and the tree has no entry
-# for the part there. A part below a link, which git has no entry for, and a part that the
-# tree has, a link or anything else, are steps like any other, whatever their name. Stops
+# for the part there or a regular file (mode 100644 or 100755), which no .. step goes up
+# from either. A part below a link, which git has no entry for, and any other entry, a
+# link, a submodule or a directory, are steps like any other, whatever their name. Stops
 # when git cannot look up an entry.
 key_free_steps() {  # <src> <commit> <path>
     local part rest=$3 kept=() n k=-1 rc q d free re='rerun-if-changed[[:blank:]?]*='
@@ -821,7 +822,11 @@ key_free_steps() {  # <src> <commit> <path>
                 if [ "$rc" = 0 ] && { [ -z "$d" ] || [ "$TREE_MODE" = 040000 ]; }; then
                     rc=0; tree_entry "$1" "$2" "$q" || rc=$?
                     [ "$rc" -le 1 ] || die "cannot read the tree entry of $q at ${2:0:8} in $1."
-                    [ "$rc" = 0 ] || free=1
+                    if [ "$rc" = 1 ]; then
+                        free=1
+                    else
+                        case "$TREE_MODE" in 100644|100755) free=1 ;; esac
+                    fi
                 fi
             fi
             kept+=("$part")
