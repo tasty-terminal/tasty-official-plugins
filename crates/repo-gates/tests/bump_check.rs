@@ -10089,7 +10089,9 @@ type DeclCase<'a> = (
 /// repository is the file the links lead to, if any: a pinned crate that does not open it
 /// is judged, one whose source opens it by its link name stops where that source does, and
 /// one that opens it by the name of the target uses the build script of another package.
-/// A declaration whose links cannot be followed stops every crate that checks its sources.
+/// The links are read as the system reads them, also a target at the root of the repository
+/// or with a slash at its end. A declaration whose links cannot be followed stops every
+/// crate that checks its sources.
 #[test]
 fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
     let manifest = |build: &str| {
@@ -10151,26 +10153,39 @@ fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
         ),
     ];
     let dir_link = [("crates/tasty-b/owner/gen", "../shared")];
-    let names: Vec<(String, String)> = (0..9)
-        .map(|i| {
-            let from = if i == 0 {
-                "gen".to_string()
-            } else {
-                format!("g{i}")
-            };
-            let to = if i == 8 {
-                "../shared".to_string()
-            } else {
-                format!("g{}", i + 1)
-            };
-            (format!("crates/tasty-b/owner/{from}"), to)
-        })
-        .collect();
-    let chain: Vec<(&str, &str)> = names
-        .iter()
-        .map(|(p, t)| (p.as_str(), t.as_str()))
-        .collect();
-    let cases: [DeclCase; 7] = [
+    // `n` links from <dir>/<first> through g1, g2, ... to `target`.
+    let links = |dir: &str, first: &str, n: usize, target: &str| -> Vec<(String, String)> {
+        (0..n)
+            .map(|i| {
+                let from = if i == 0 {
+                    first.to_string()
+                } else {
+                    format!("g{i}")
+                };
+                let to = if i + 1 == n {
+                    target.to_string()
+                } else {
+                    format!("g{}", i + 1)
+                };
+                (format!("{dir}/{from}"), to)
+            })
+            .collect()
+    };
+    let nine_used = links("crates/tasty-b/owner", "gen", 9, "../shared");
+    fn refs(v: &[(String, String)]) -> Vec<(&str, &str)> {
+        v.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect()
+    }
+    let nine_used = refs(&nine_used);
+    let root_link = [("crates/tasty-b/owner/gen", "../../..")];
+    let slash_link = [("crates/tasty-b/owner/gen", "../shared/")];
+    let real_at = |build: &str| {
+        let mut v = real.to_vec();
+        v[0] = owner(build);
+        v
+    };
+    let uses = "tasty-b uses crates/tasty-b/shared/other.rs, the build script of another package \
+                (crates/tasty-b/owner/Cargo.toml), as a source";
+    let cases: [DeclCase; 9] = [
         (
             "below a link",
             [&inc[..], &below_link[..]].concat(),
@@ -10215,9 +10230,23 @@ fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
              (crates/tasty-b/owner/Cargo.toml), as a source",
         ),
         (
+            "a directory link to the root",
+            real_at("build = \"gen/crates/tasty-b/shared/other.rs\"\n"),
+            &root_link,
+            2,
+            uses,
+        ),
+        (
+            "a directory link with a slash at its end",
+            real.to_vec(),
+            &slash_link,
+            2,
+            uses,
+        ),
+        (
             "links that cannot be followed",
             [&inc[..], &[owner("build = \"gen/other.rs\"\n")][..]].concat(),
-            &chain,
+            &nine_used,
             2,
             "cannot follow the links of the build script crates/tasty-b/owner/gen/other.rs that \
              crates/tasty-b/owner/Cargo.toml names",

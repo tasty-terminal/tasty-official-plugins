@@ -984,9 +984,9 @@ declared_build_check() {  # <src> <commit> <dir> <name> <path> <via>
 # their package: "path<TAB>manifest", the path folded from the directory of the manifest,
 # and once more as the file of the repository it is (tree_real_path) when that differs, or
 # "<bad><TAB>manifest" when that key cannot be read (package_build_of). A script that is no
-# file of the repository is kept as written only. One whose links tree_real_path cannot
-# follow gives "<links><TAB>manifest<TAB>path", which declared_build_check stops on. Once
-# per commit.
+# file of the repository is kept as written only. One that tree_real_path cannot follow
+# to its end gives "<links><TAB>manifest<TAB>path", which declared_build_check stops on.
+# Once per commit.
 declared_build_scripts() {  # <src> <commit>
     local f b t rc
     BUILD_DECLS="$WORK/builds.$2"
@@ -1005,7 +1005,7 @@ declared_build_scripts() {  # <src> <commit>
                 # A script named through a link, of the file or of a directory on the way,
                 # is also the file the links lead to, which a source may open by that name.
                 rc=0
-                t=$(TREE_SOFT=1; tree_real_path "$1" "$2" "$b" 2> "$WORK/builds.err") || rc=$?
+                t=$(tree_real_path "$1" "$2" "$b" 2> "$WORK/builds.err") || rc=$?
                 case "$rc" in
                     0) [ "$t" = "$b" ] || printf '%s\t%s\n' "$t" "$f" ;;
                     1) ;;
@@ -1017,41 +1017,44 @@ declared_build_scripts() {  # <src> <commit>
     mv "$BUILD_DECLS.part" "$BUILD_DECLS" || die "cannot write the work directory."
 }
 
-# The repository path of the file that <path> of <src> at <commit> is, with each link on the
-# way followed, a directory or the file itself, from its own directory, at most 8 in all.
-# Returns 1 when git has no entry on the way or a link leaves the repository: no file of
-# the repository is <path>. Stops (tree_stop, so a caller with TREE_SOFT gets 3) on an
-# entry that is no directory or file where the path goes on or ends, a link target that
-# goes up from a link (check_link_steps), and more links; stops when git cannot look up an
-# entry.
+# The repository path of the file that <path> of <src> at <commit> is, read as the system
+# reads it: part by part from the root, a link replaced by its target in the directory
+# that holds it (8 links in all), a .. step going up from the
+# directory reached so far, empty and . parts left out. Returns 1 when the system finds no
+# file there: no entry, a part below a file, a directory at the end, a step above the root,
+# an absolute link (out of the repository). Returns 3 when it cannot read on: a submodule,
+# whose files git has not got, or more links.
+# Stops when git cannot look up an entry.
 tree_real_path() {  # <src> <commit> <path>
-    local done="" rest="$3" part cur hops=0 rc t up
+    local done="" rest="$3" part cur hops=0 rc t file=0
     while [ -n "$rest" ]; do
         part=${rest%%/*}
         if [ "$part" = "$rest" ]; then rest=""; else rest=${rest#*/}; fi
+        case "$part" in
+            ""|.) continue ;;
+            ..)
+                [ -n "$done" ] || return 1
+                case "$done" in */*) done=${done%/*} ;; *) done="" ;; esac
+                file=0
+                continue ;;
+        esac
         cur=${done:+$done/}$part
         rc=0; tree_entry "$1" "$2" "$cur" || rc=$?
         [ "$rc" -le 1 ] || die "cannot read the tree entry of $cur at ${2:0:8} in $1."
         [ "$rc" = 0 ] || return 1
         case "$TREE_MODE" in
-            040000)
-                [ -n "$rest" ] || tree_stop "$3 at ${2:0:8} is a directory ($cur); judge the plugin versions by hand."
-                done=$cur ;;
-            100644|100755)
-                [ -z "$rest" ] || tree_stop "$3 at ${2:0:8} is below $cur, which is not a directory; judge the plugin versions by hand."
-                done=$cur ;;
+            040000) [ -n "$rest" ] || return 1; done=$cur ;;
             120000)
                 hops=$((hops + 1))
-                [ "$hops" -le 8 ] || tree_stop "$3 at ${2:0:8} goes through more than 8 links; judge the plugin versions by hand."
+                [ "$hops" -le 8 ] || return 3
                 t=$(xgit -C "$1" cat-file blob "$TREE_OID") || die "cannot read the link $cur at ${2:0:8} in $1."
                 case "$t" in /*) return 1 ;; esac
-                check_link_steps "$1" "$2" "$(dirname "$cur")/$t" "$3"
-                up=$(norm_path "$(dirname "$cur")/$t")
-                [ -n "$up" ] || return 1
-                rest=$up${rest:+/$rest}; done="" ;;
-            *) tree_stop "$3 at ${2:0:8} is not a file ($cur is a $TREE_TYPE, mode $TREE_MODE); judge the plugin versions by hand." ;;
+                rest=$t${rest:+/$rest} ;;
+            160000) return 3 ;;
+            *) [ -z "$rest" ] || return 1; done=$cur; file=1 ;;
         esac
     done
+    [ "$file" = 1 ] || return 1
     printf '%s\n' "$done"
 }
 
