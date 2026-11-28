@@ -18,8 +18,14 @@ fn script(path: &Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// 전용 서버와 TUI가 받은 `HERDR_ENV`(없으면 `None`)를 돌려준다.
+/// 전용 서버와 TUI가 받은 `HERDR_ENV`(없으면 `None`)를 돌려준다. 실행은 한 번에 하나씩 한다. 한 시험이
+/// 가짜 스크립트를 쓰는 동안 다른 시험이 띄운 자식이 그 쓰기 fd 사본을 쥐면 스크립트 실행이 "Text file
+/// busy"로 거절되기 때문이다. 앞 시험이 패닉해 잠금이 오염돼도 다음 시험은 돈다.
 fn run(mode: &str, herdr: Option<&str>) -> (Option<String>, Option<String>) {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _serial = LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     let state = dir.path().join("state");
