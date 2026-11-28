@@ -10476,7 +10476,8 @@ fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
 /// only its own inc.rs, is judged. One that parts go on past a submodule may lead anywhere
 /// through the links in its files, so it stops every crate that checks its sources: a
 /// script in the submodule, a link that goes up out of it again, and a link in its files
-/// out of it, the last two to the file that tasty-b includes. The submodule stays at one
+/// out of it, the last two to the file that tasty-b includes. A link to the submodule is
+/// the submodule itself, also with empty and . parts after it. The submodule stays at one
 /// commit.
 #[test]
 fn a_build_script_declared_in_a_submodule_stops_only_the_sources_below_it() {
@@ -10508,7 +10509,15 @@ fn a_build_script_declared_in_a_submodule_stops_only_the_sources_below_it() {
         code: i32,
         want: &'a str,
     }
-    let cases = [
+    // A link to the submodule, with empty and . parts after it, is the submodule itself.
+    let to_sub = [
+        [("crates/tasty-b/owner/gen", "sub")],
+        [("crates/tasty-b/owner/gen", "sub/")],
+        [("crates/tasty-b/owner/gen", "sub//")],
+        [("crates/tasty-b/owner/gen", "sub/.")],
+        [("crates/tasty-b/owner/gen", "sub/././")],
+    ];
+    let mut cases = vec![
         SubCase {
             label: "the submodule itself, a source outside it",
             build: "gen",
@@ -10550,6 +10559,18 @@ fn a_build_script_declared_in_a_submodule_stops_only_the_sources_below_it() {
             want: past_used,
         },
     ];
+    for links in &to_sub {
+        cases.push(SubCase {
+            label: links[0].1,
+            build: "gen",
+            at: "crates/tasty-b/owner/sub",
+            links,
+            sub_link: false,
+            files: &inc,
+            code: 0,
+            want: "",
+        });
+    }
     let mut failures = Vec::new();
     for c in cases {
         let (label, build, at, links, sub_link, files, code_want, want) = (

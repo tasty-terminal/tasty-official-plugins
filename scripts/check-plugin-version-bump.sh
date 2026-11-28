@@ -1063,11 +1063,10 @@ declared_build_scripts() {  # <src> <commit>
 # Stops when git cannot look up an entry.
 tree_real_path() {  # <src> <commit> <path>
     local done="" rest="$3" part cur hops=0 rc t file=0
-    while [ -n "$rest" ]; do
+    while skip_still_parts && [ -n "$rest" ]; do
         part=${rest%%/*}
         if [ "$part" = "$rest" ]; then rest=""; else rest=${rest#*/}; fi
         case "$part" in
-            ""|.) continue ;;
             ..)
                 [ -n "$done" ] || return 1
                 case "$done" in */*) done=${done%/*} ;; *) done="" ;; esac
@@ -1086,12 +1085,25 @@ tree_real_path() {  # <src> <commit> <path>
                 t=$(xgit -C "$1" cat-file blob "$TREE_OID") || die "cannot read the link $cur at ${2:0:8} in $1."
                 case "$t" in /*) return 1 ;; esac
                 rest=$t${rest:+/$rest} ;;
-            160000) [ -n "$rest" ] || printf '%s\n' "$cur"; return 3 ;;
+            160000) skip_still_parts; [ -n "$rest" ] || printf '%s\n' "$cur"; return 3 ;;
             *) [ -z "$rest" ] || return 1; done=$cur; file=1 ;;
         esac
     done
     [ "$file" = 1 ] || return 1
     printf '%s\n' "$done"
+}
+
+# Leaves out the empty and . parts at the start of rest, the path that tree_real_path has
+# still to read: the system reads them as no step.
+skip_still_parts() {
+    while :; do
+        case "$rest" in
+            /*) rest=${rest#/} ;;
+            ./*) rest=${rest#./} ;;
+            .) rest="" ;;
+            *) return 0 ;;
+        esac
+    done
 }
 
 # The build script that the manifest on stdin names, read as TOML records as
