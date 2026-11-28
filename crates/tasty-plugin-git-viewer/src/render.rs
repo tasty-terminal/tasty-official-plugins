@@ -266,8 +266,10 @@ fn error_line(ui: &mut egui::Ui, theme: &Theme, err: &str) {
 /// - 왼쪽·위: 원점이 무엇이든 호스트 scissor의 시작은 반올림 전 클립 경계에서 반 픽셀 넘게
 ///   안쪽으로 오지 않는다. 경계와 같은 거리면(원점 소수부가 맞아 반올림이 올라가면) 메시 시작에
 ///   놓인 첫 픽셀 중심이 잘린다. 그래서 메시 시작이 반올림 전 경계보다 뒤일 때만 다 보인다.
-///   글자 클립 왼쪽을 글자 시작보다 한 물리 픽셀 바깥에 두므로([`error_line`]) 글리프가
-///   글자 시작 왼쪽으로 나가지 않으면 이 조건을 만족한다.
+///   그 차이는 [`ERROR_CLIP_START_MARGIN_PX`] 이상이어야 한다. 호스트는 두 값에 같은 원점을
+///   f32로 더하므로, 로컬에서 그보다 작은 차이(ppp가 1보다 한 f32 간격 작을 때의 4e-6 px 등)는
+///   더한 뒤 사라져 두 값이 같은 반 픽셀에 놓일 수 있다. 글자 클립 왼쪽을 글자 시작보다 한 물리
+///   픽셀 바깥에 두므로([`error_line`]) 글리프가 글자 시작 왼쪽으로 나가지 않으면 이 조건을 만족한다.
 /// - 오른쪽·아래: ppp가 2의 거듭제곱이고 반올림 전 클립 끝 × ppp가 정수 물리 픽셀이면, 이동과
 ///   반올림이 f32에서 정확하고 원점이 분수여도 호스트 scissor 끝이 그 경계와 반 픽셀 안에서
 ///   어긋나지 않아 반올림한 클립 경계와의 비교가 호스트와 맞는다. 호스트가 보내는 폭은 정수
@@ -301,11 +303,19 @@ fn error_text_fits(ctx: &egui::Context, galley: &Galley, pos: Pos2, clip: Rect) 
             end <= edge
         }
     };
-    px(mesh.min.x) > px(clip.min.x)
+    let start_fits = |start: f32, edge: f32| px(start) - px(edge) >= ERROR_CLIP_START_MARGIN_PX;
+    start_fits(mesh.min.x, clip.min.x)
         && end_fits(px(mesh.max.x), clip.max.x)
-        && px(mesh.min.y) > px(clip.min.y)
+        && start_fits(mesh.min.y, clip.min.y)
         && end_fits(px(mesh.max.y), clip.max.y)
 }
+
+/// 왼쪽·위에서 메시 시작이 반올림 전 클립 경계보다 이만큼(물리 px) 이상 뒤여야 다 보인다.
+/// 호스트가 더하는 표면 원점은 창 안에 있고, 창 한 변은 GPU 텍스처 한도(흔히 16384 물리 px)를
+/// 넘지 않는다. 그 크기에서 f32 간격은 1/512 px이고, 호스트의 이동(원점 ÷ ppp를 더한 뒤 ppp를
+/// 곱함)은 그 간격 몇 개만큼 값을 옮긴다. 1/64 px는 그 간격의 8배라 이보다 큰 차이는 더한 뒤에도
+/// 남는다. 차이가 이보다 작아 잘림으로 보는 경우에는 실제로 다 그려져도 툴팁이 붙을 뿐이다.
+const ERROR_CLIP_START_MARGIN_PX: f32 = 1.0 / 64.0;
 
 /// 오른쪽·아래 끝의 잘림 여유(물리 px). ppp가 2의 거듭제곱이고 반올림 전 클립 끝
 /// `edge_px`가 정수 물리 픽셀이면 호스트와 같은 경계를 계산할 수 있어 0, 그 밖에는 1이다.
@@ -1957,6 +1967,76 @@ mod tests {
             assert_eq!(
                 hover_shows_tooltip_at(&theme, err, width, ppp),
                 cut,
+                "{msg}: hover 툴팁의 원문"
+            );
+        }
+    }
+
+    /// 호스트는 메시와 클립 경계에 같은 표면 원점을 f32로 더한다. ppp가 1·0.75보다 한 f32 간격
+    /// 작으면 로컬에서는 메시 시작이 클립 경계보다 아주 조금(1/64 px 미만) 뒤지만, 창 가운데에
+    /// 놓인 원점을 더하면 그 차이가 사라져 첫 열이 잘린다. 그래서 잘림으로 보고 툴팁을 붙인다.
+    /// 1/64 px 이상 뒤인 경우(ppp 1.1 `j`의 0.4 px)는 다 보인다
+    /// (`error_band_counts_the_pixel_center_on_an_edge_as_covered` (라)).
+    #[test]
+    fn error_band_keeps_a_start_margin_the_host_origin_cannot_erase() {
+        // 팝업 선언 960×640pt, 콘텐츠 여백 4pt를 창 가운데에 놓는 호스트 배치식.
+        const POPUP: (f32, f32) = (960.0, 640.0);
+        const MARGIN: f32 = 4.0;
+        // (사례, ppp, 창 물리 크기)
+        let cases: [(&str, f32, (f32, f32)); 2] = [
+            (
+                "가 ppp 1 − 1ulp",
+                f32::from_bits(0x3f7f_ffff),
+                (2001.0, 1001.0),
+            ),
+            (
+                "나 ppp 0.75 − 1ulp",
+                f32::from_bits(0x3f3f_ffff),
+                (1601.0, 1001.0),
+            ),
+        ];
+        let zz = &ZOOMS[1];
+        let [(name, theme, ink), _] = themes_at(zz.z);
+        for (case, ppp, (win_w, win_h)) in cases {
+            let msg = format!("{name} ({case}) ppp {ppp}");
+            assert_theme_premise(&msg, &theme, zz, ink);
+            let origin = vec2(
+                ((win_w / ppp - POPUP.0) / 2.0 + MARGIN) * ppp,
+                ((win_h / ppp - POPUP.1) / 2.0 + MARGIN) * ppp,
+            );
+            let width_px = ((POPUP.0 - 2.0 * MARGIN) * ppp).round();
+            let width = width_px / ppp;
+            let ctx = paint_probe::probe_context();
+            let f = band_frame_at(&ctx, &theme, "j", width, ppp, Vec::new(), 0.0);
+            assert_eq!(f.out.pixels_per_point, ppp, "{msg}: ppp");
+            let painted = paint_probe::collect(&ctx, &f.out);
+            let text = painted.text(&msg, "j");
+            let mesh = text
+                .galley
+                .mesh_bounds
+                .translate(text.pos.round_to_pixels(ppp).to_vec2());
+            let room = mesh.min.x * ppp - text.clip.min.x * ppp;
+            println!(
+                "{msg}: 원점 ({}, {}), 물리 폭 {width_px}, 메시 왼쪽 {}px, 클립 왼쪽 {}px, 차이 {room}px",
+                origin.x,
+                origin.y,
+                mesh.min.x * ppp,
+                text.clip.min.x * ppp
+            );
+            assert!(
+                room > 0.0 && room < ERROR_CLIP_START_MARGIN_PX,
+                "{msg}: 전제 — 로컬에서 메시 시작이 클립 경계보다 {room}px(0 초과 1/64 미만) 뒤"
+            );
+            assert!(
+                host_cut_edges(text, text.clip, ppp, origin)[0],
+                "{msg}: 전제 — 원점을 더하면 호스트가 첫 열을 자른다"
+            );
+            assert!(
+                !error_text_fits(&ctx, &text.galley, text.pos, text.clip),
+                "{msg}: 잘림 판정"
+            );
+            assert!(
+                hover_shows_tooltip_at(&theme, "j", width, ppp),
                 "{msg}: hover 툴팁의 원문"
             );
         }
