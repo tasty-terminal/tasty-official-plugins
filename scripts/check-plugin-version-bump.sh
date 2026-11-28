@@ -740,11 +740,12 @@ outside_text_string() {  # <src> <commit> <dir> <name> <file> <lit>
     outside_text_directives "$@"
 }
 
-# The text <lit> of <file>, checked as a path that package <name> in <dir> reads, as the
-# caller says: a directive value is the path that a build script names, from the package
-# that runs it, a path the path of a file from <file>; cut at a { (a format string). Stops
-# when git cannot look up whether a manifest sits next to a build.rs, and when a .. step of
-# a directive path, as joined, may go up from a link (check_link_steps).
+# The text <lit> of <file>, cut at a { (a format string), checked as a path that package
+# <name> in <dir> reads, of the kind the caller gives: a directive value from the root of the
+# package that runs the build script (a build.rs next to a manifest is run by that
+# package), a path from the directory of <file>. The outside check is outside_resolved; a
+# directive value also goes through check_link_steps. Stops when git cannot look up the
+# manifest next to a build.rs.
 outside_text_path() {  # <src> <commit> <dir> <name> <file> <path|directive> <lit>
     local dir="$3" file="$5" lit="$7" base fdir rc
     case "$6" in
@@ -871,16 +872,15 @@ pin_check_build_script() {  # <src> <commit> <dir> <name>
     fi
 }
 
-# Stops as undecidable when a Rust source of package <name> in <dir> at <commit> (the files of
-# crate_rust_records, with the files that their include! calls open) uses the build.rs next
-# to the manifest of another package through include!: Cargo reads the paths of a build
-# script from the package that runs it, the crate judged, but pin_check_outside_inputs reads
-# them from that other package. A file that include! opens through a link is judged by its
-# target, so another name does not hide such a script. An include! path that cannot be
-# decoded and ends in build.rs stops it too, as does a manifest lookup that git cannot do.
-# A module that #[path] declares is such a source too, at each file that git has of the
-# candidates that rust_records gives for it. So is any file that another package names
-# with its build key (declared_build_check).
+# Stops as undecidable when a Rust source of package <name> in <dir> at <commit>, of the
+# files that crate_rust_records reads, is the build script of another package: Cargo reads
+# the paths of a build script from the package that runs it, the crate judged, but
+# pin_check_outside_inputs reads them from that other package. Such a script is a build.rs
+# next to the manifest of another package, or a file that another package names with its
+# build key (declared_build_check). A file opened through a link is judged by its target
+# (its open record), a #[path] module at each of its candidates that git has (its cand
+# records). An include! path that cannot be decoded and ends in build.rs stops it too, as
+# does a lookup that git cannot do.
 pin_check_included_build_scripts() {  # <src> <commit> <dir> <name>
     local tab t kind f l a b p q fdir rc via
     tab=$(printf '\t')
@@ -1474,19 +1474,17 @@ END { NAME = ENVIRON["RS_NAME"]; scan() }
 '
 
 # Runs RUST_SCAN_AWK on the Rust files <path>... of <src> at <commit> and on the files that
-# their include! calls outside doc attributes open, also from those files, appending the
-# records to <out>. A file is read from <root>/<path> when <root> is given and holds it as
-# a regular file, otherwise from git: a <path> as git stores it, an included file through
-# open_tree_file. An include! path that is absolute or climbs above the repository root is
-# not followed, nor one that git has not got; each file is read once, and a literal path of
-# any include kind with a .. step that leaves no directory of the tree stops the check
-# (check_link_steps); a call inside a doc attribute counts only when <docs> is 1. The
-# path of a call in an included file is resolved from that file as include! names it (a
-# link, not its target); a file read through a link adds the record
-# "open include <name> 0 0 <target>". A module declared with #[path] (a pathmod record) is
-# followed too, at each file that pathmod_candidates gives, which adds the record "cand path
-# <file> 0 <line> <candidate as joined>" for each; a candidate with a .. step goes through
-# check_link_steps, and a file opened that way counts as a mod-rs file. A #[path] that
+# their include! calls outside doc attributes and their #[path] modules open, also from
+# those files, appending the records to <out>. A file is read from <root>/<path> when <root>
+# is given and holds it as a regular file, otherwise from git: a <path> as git stores it,
+# an opened file through open_tree_file (one read through a link adds the record "open
+# include <name> 0 0 <target>"). Each file is read once; an include! path that is absolute
+# or climbs above the repository root is not followed, nor one that git has not got. The
+# literal paths of every include kind with a .. step (of a doc attribute only when <docs>
+# is 1) and the #[path] candidates go through check_link_steps. An include! path is
+# resolved from the file that holds the call, as include! names it (a link, not its
+# target). The files of a #[path] module are those pathmod_candidates gives, each with the
+# record "cand path <file> 0 <line> <candidate as joined>" (pathmod_take). A #[path] that
 # cannot be decoded stops the check.
 rust_records() {  # <src> <commit> <root> <out> <docs> <path>...
     local src="$1" c="$2" root="$3" out="$4" docs="$5" queue=() i=0 first f p q seen nl tab
