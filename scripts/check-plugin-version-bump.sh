@@ -1688,7 +1688,8 @@ tree_soft() {  # <command>...
     exit 2
 }
 
-# open_tree_file that prints the path it read.
+# open_tree_file that prints the path it read, run through tree_soft.
+# shellcheck disable=SC2329
 open_tree_at() {  # <src> <commit> <path> <out>
     open_tree_file "$@" && printf '%s' "$OPEN_TREE_PATH"
 }
