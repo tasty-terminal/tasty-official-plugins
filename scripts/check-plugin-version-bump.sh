@@ -744,7 +744,7 @@ outside_text_string() {  # <src> <commit> <dir> <name> <file> <lit>
 # caller says: a directive value is the path that a build script names, from the package
 # that runs it, a path the path of a file from <file>; cut at a { (a format string). Stops
 # when git cannot look up whether a manifest sits next to a build.rs, and when a .. step of
-# the path, as joined, may go up from a link (check_link_steps).
+# a directive path, as joined, may go up from a link (check_link_steps).
 outside_text_path() {  # <src> <commit> <dir> <name> <file> <path|directive> <lit>
     local dir="$3" file="$5" lit="$7" base fdir rc
     case "$6" in
@@ -764,8 +764,11 @@ outside_text_path() {  # <src> <commit> <dir> <name> <file> <path|directive> <li
     esac
     lit=${lit%%\{*}
     outside_resolved "$dir" "$4" "$file" "$lit" "$(norm_path "$base/$lit")"
-    # A path that is read stays where it is only when no .. step goes up from a link. The
-    # outside check comes first, so a path that leaves the crate keeps that reason.
+    # A directive path stays where it is only when no .. step goes up from a link. The
+    # outside check comes first, so a path that leaves the crate keeps that reason. A
+    # string read as a path gets only the outside check: it may hold the key of a
+    # directive, which is no directory.
+    [ "$6" = directive ] || return 0
     check_link_steps "$1" "$2" "$(repo_path "$base" "$lit")" "$file"
 }
 

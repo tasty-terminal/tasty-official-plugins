@@ -9819,3 +9819,65 @@ fn an_include_path_that_cannot_be_read_and_ends_in_build_rs_is_undecidable() {
     let files: Vec<(&str, String)> = files.iter().map(|(p, b)| (p.as_str(), b.clone())).collect();
     outside_txt_cases(&[("an escaped line break", files, 2, ESCAPED_BUILD_RS)]);
 }
+
+/// A string that holds the key of a build directive is read as a path too, but only for
+/// the outside check: the key is no directory, so the .. step after it is no step up from
+/// a link. The listed lang/ of tasty-i18n is judged, with the key with blanks in build.rs
+/// and with the plain key in a text line of another file, as with the plain key and an
+/// include. A directive value that goes up from a tracked directory of its crate passes.
+#[test]
+fn the_key_of_a_directive_read_as_a_path_is_no_directory() {
+    let mut failures = Vec::new();
+    for (label, path, body) in [
+        (
+            "the key with blanks in build.rs",
+            "crates/tasty-i18n/build.rs",
+            "fn main() {\n    println!(\"cargo::rerun-if-changed =../../lang/en.toml\");\n}\n",
+        ),
+        (
+            "the plain key in a text line",
+            "crates/tasty-i18n/README.md",
+            "    println!(\"cargo:rerun-if-changed=../../lang/en.toml\");\n",
+        ),
+        (
+            "the plain key in build.rs",
+            "crates/tasty-i18n/build.rs",
+            "fn main() {\n    println!(\"cargo::rerun-if-changed=../../lang/en.toml\");\n}\n",
+        ),
+        (
+            "an include in a text line",
+            "crates/tasty-i18n/README.md",
+            "    include_str!(\"../../lang/en.toml\");\n",
+        ),
+    ] {
+        let f = PinFixture::tasty_moved_twice(&[(path, body)], &[("lang/en.toml", "x = 2\n")]);
+        let (code, text) = f.check(&HEAD_RANGE);
+        let judged = reasons_of(&text, "alpha")
+            .iter()
+            .any(|r| r.starts_with("tasty-i18n ") && r.contains("lang/en.toml"));
+        if code != 1 || !judged {
+            failures.push(format!(
+                "{label}: want exit 1 with lang/en.toml of tasty-i18n, got exit {code}:\n{text}"
+            ));
+        }
+    }
+    let f = PinFixture::tasty_moved_twice(
+        &[
+            ("crates/outside.txt", "one\n"),
+            (
+                "crates/tasty-b/build.rs",
+                "fn main() {\n    println!(\"cargo:rerun-if-changed =scratch/../local.txt\");\n}\n",
+            ),
+            ("crates/tasty-b/scratch/keep", "keep\n"),
+            ("crates/tasty-b/local.txt", "local\n"),
+        ],
+        &[("crates/outside.txt", "two\n")],
+    );
+    let (code, text) = f.check(&HEAD_RANGE);
+    if code != 0 {
+        failures.push(format!(
+            "a value that goes up from a tracked directory: want exit 0, got exit {code}:\n{text}"
+        ));
+    }
+    assert_cases(failures);
+}
