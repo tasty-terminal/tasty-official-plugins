@@ -9184,3 +9184,199 @@ fn a_build_directive_path_that_goes_up_from_a_link_is_undecidable() {
         "crates/tasty-b/build.rs reads crates/tasty-b/l/../x, a path that goes up from the link crates/tasty-b/l",
     );
 }
+
+/// Each `(label, build.rs body, exit)`: tasty-b with that build script, then a pin move that
+/// changes only crates/outside.txt; exit 2 must name it as read outside the crate.
+fn directive_cases(cases: &[(&str, String, i32)]) {
+    let want = "tasty-b reads crates/outside.txt outside its crate (crates/tasty-b/build.rs)";
+    let mut failures = Vec::new();
+    for (label, build, code_want) in cases {
+        let f = PinFixture::tasty_moved_twice(
+            &[
+                ("crates/outside.txt", "one\n"),
+                ("crates/tasty-b/build.rs", build),
+            ],
+            &[("crates/outside.txt", "two\n")],
+        );
+        let (code, text) = f.check(&HEAD_RANGE);
+        if code != *code_want || (*code_want == 2 && !text.contains(want)) {
+            failures.push(format!(
+                "{label}: want exit {code_want}, got exit {code}:\n{text}"
+            ));
+        }
+    }
+    assert_cases(failures);
+}
+
+fn build_main(call: &str) -> String {
+    format!("fn main() {{\n    {call}\n}}\n")
+}
+
+/// A build directive with blanks between its name and the = is read, whether Cargo trims the
+/// name or not: a space, a tab written as \t, \x09 or \u{9}, and a tab in a raw and in a
+/// plain string.
+#[test]
+fn a_build_directive_with_blanks_before_the_equals_sign_is_read() {
+    directive_cases(&[
+        (
+            "a space",
+            build_main(r#"println!("cargo::rerun-if-changed =../outside.txt");"#),
+            2,
+        ),
+        (
+            "an escaped tab",
+            build_main(r#"println!("cargo:rerun-if-changed\t=../outside.txt");"#),
+            2,
+        ),
+        (
+            "an escaped byte 0x09",
+            build_main(r#"println!("cargo:rerun-if-changed\x09=../outside.txt");"#),
+            2,
+        ),
+        (
+            "an escaped U+0009",
+            build_main(r#"println!("cargo:rerun-if-changed\u{9}=../outside.txt");"#),
+            2,
+        ),
+        (
+            "a tab in a raw string",
+            build_main("println!(r\"cargo:rerun-if-changed\t=../outside.txt\");"),
+            2,
+        ),
+        (
+            "a tab in a plain string",
+            build_main("println!(\"cargo:rerun-if-changed\t=../outside.txt\");"),
+            2,
+        ),
+    ]);
+}
+
+/// The key with blanks in the value of another directive is no directive: a warning that
+/// names it. Read as the path of a file, the string stays in the crate.
+#[test]
+fn a_warning_that_names_the_key_with_blanks_is_no_directive() {
+    directive_cases(&[(
+        "a warning",
+        build_main(r#"println!("cargo::warning=see rerun-if-changed =../outside.txt");"#),
+        0,
+    )]);
+}
+
+/// A file whose only directive key with blanks sits on a line of a raw string without a
+/// quote is read as Rust tokens: the text search sees no string on that line.
+#[test]
+fn a_directive_with_blanks_inside_a_multi_line_raw_string_is_read() {
+    directive_cases(&[(
+        "the middle line",
+        "fn main() {\n    println!(r\"building\ncargo::rerun-if-changed =../outside.txt\ndone\");\n}\n"
+            .to_string(),
+        2,
+    )]);
+}
+
+/// A key with blanks before a directive that a format brace may start does not hide that
+/// directive: rerun-if-changed= is read where it first comes.
+#[test]
+fn a_key_with_blanks_does_not_hide_a_later_directive() {
+    directive_cases(&[(
+        "a warning, then a brace",
+        build_main(
+            r#"println!("cargo::warning=rerun-if-changed ={}rerun-if-changed=../outside.txt", "\ncargo:");"#,
+        ),
+        2,
+    )]);
+}
+
+/// The awk program RUST_SCAN_AWK of the gate script, as the script runs it.
+fn rust_scan_awk() -> String {
+    let src = fs::read_to_string(script()).expect("read the gate script");
+    let head = "\nRUST_SCAN_AWK='";
+    let start = src.find(head).expect("RUST_SCAN_AWK in the script") + head.len();
+    let end = start
+        + src[start..]
+            .find("\n'\n")
+            .expect("the end of RUST_SCAN_AWK");
+    src[start..end].to_string()
+}
+
+/// The records RUST_SCAN_AWK gives for the Rust text `body` of `name`.
+fn rust_scan(name: &str, body: &str) -> String {
+    use std::io::Write;
+    let mut child = Command::new("awk")
+        .arg(rust_scan_awk())
+        .env("RS_NAME", name)
+        .env("LC_ALL", "C")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("run awk");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(body.as_bytes())
+        .expect("write the Rust text");
+    let out = child.wait_with_output().expect("wait for awk");
+    assert!(out.status.success(), "awk failed");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// A file path that holds the key with blanks is still read as a path: as the path of an
+/// include argument, and as a string that holds the key only with blanks. Its value after
+/// the key would stay in the crate. The tokens give both an arg record and a directive
+/// record, whose string is the whole text.
+#[test]
+fn a_file_path_that_holds_the_key_with_blanks_is_read_as_a_path() {
+    let lit = "../../outside/rerun-if-changed =data.txt";
+    let line = format!("pub const X: &str = include_str!(concat!(\"{lit}\"));");
+    let records = rust_scan("crates/tasty-b/src/lib.rs", &format!("{line}\n"));
+    assert!(
+        records.lines().any(|r| r
+            .starts_with("arg\tinclude_str\tcrates/tasty-b/src/lib.rs\t0\t1\t")
+            && r.contains(lit)),
+        "no arg record:\n{records}"
+    );
+    assert!(
+        records.lines().any(
+            |r| r.starts_with("str\trerun\tcrates/tasty-b/src/lib.rs\t0\t1\t")
+                && r.ends_with(&format!("\t0\t{lit}\tdata.txt"))
+        ),
+        "no directive record with the whole string:\n{records}"
+    );
+    let f = PinFixture::tasty_moved_twice(
+        &[
+            ("crates/outside/rerun-if-changed =data.txt", "one\n"),
+            (
+                "crates/tasty-b/src/lib.rs",
+                &format!("{line}\n{TASTY_B_FN}"),
+            ),
+        ],
+        &[("crates/outside/rerun-if-changed =data.txt", "two\n")],
+    );
+    assert_undecidable_with(
+        &f.check(&HEAD_RANGE),
+        "tasty-b reads crates/outside/rerun-if-changed =data.txt outside its crate (crates/tasty-b/src/lib.rs)",
+    );
+}
+
+/// A string that holds the key only with blanks and that reads as a warning is still read
+/// as a path: blanked out of its line as a directive string, it would otherwise not be read
+/// at all.
+#[test]
+fn a_warning_string_that_holds_the_key_with_blanks_is_read_as_a_path() {
+    let f = PinFixture::tasty_moved_twice(
+        &[
+            ("crates/outside/rerun-if-changed =data.txt", "one\n"),
+            ("crates/tasty-b/cargo::warning=/keep", "keep\n"),
+            (
+                "crates/tasty-b/build.rs",
+                "fn main() {\n    let file = concat!(\"cargo::warning=/../../outside/rerun-if-changed =data.txt\");\n    let _ = std::fs::read_to_string(file);\n}\n",
+            ),
+        ],
+        &[("crates/outside/rerun-if-changed =data.txt", "two\n")],
+    );
+    assert_undecidable_with(
+        &f.check(&HEAD_RANGE),
+        "tasty-b reads crates/outside/rerun-if-changed =data.txt outside its crate (crates/tasty-b/build.rs)",
+    );
+}

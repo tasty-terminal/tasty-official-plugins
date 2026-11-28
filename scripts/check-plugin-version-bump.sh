@@ -632,9 +632,10 @@ repo_path() {  # <dir> <rel>
 # Stops as undecidable when package <name> in <dir> reads a file outside its directory that
 # tasty-extra-inputs.txt does not list. Lines that name include_str!, include_bytes!, concat!
 # or rerun-if-changed and ../ are read as text, test files and comment lines skipped: the
-# first string with ../ and each string with rerun-if-changed= (outside_text_path). Before
-# that, the string literals of the include calls and the strings with rerun-if-changed=
-# that the Rust tokens give (crate_rust_records) are blanked out of the line; they are
+# first string with ../ as a path and as directives (outside_text_string), and each string
+# with the key of a directive as directives (outside_text_directives). Before that, the
+# string literals of the include calls and the directive strings that the Rust tokens give
+# (crate_rust_records) are blanked out of the line; they are
 # resolved here instead, decoded and within their own quotes, so a quote of another string
 # or a comment on the line does not swallow them, also when the call spans lines, is
 # escaped, or sits in an included file (doc attributes too, as for the lines). The arguments of a call that are no literal are
@@ -646,7 +647,7 @@ repo_path() {  # <dir> <rel>
 # as its directory. A text search that git cannot do stops the check.
 pin_check_outside_inputs() {  # <src> <commit> <dir> <name>
     local src="$1" c="$2" dir="$3" name="$4" hits line rest file content lno masked cand tab
-    local t kind f l a p partial rc=0
+    local t kind f l a p partial text value rc=0
     tab=$(printf '\t')
     # A search that git cannot do is no search without matches (grep returns 1 for those).
     hits="$WORK/outside-hits"
@@ -669,26 +670,33 @@ pin_check_outside_inputs() {  # <src> <commit> <dir> <name>
         # A line that cannot be blanked would read as empty and drop its candidates.
         masked=$(mask_literals "$CRATE_RECORDS" "$file" "$lno" "$content") \
             || die "cannot blank the literals of $file line $lno at ${c:0:8}."
+        cand=$(printf '%s\n' "$masked" | grep -oE '"[^"]*\.\./[^"]*"' | sed -n '1p')
+        [ -z "$cand" ] || outside_text_string "$src" "$c" "$dir" "$name" "$file" "$cand"
         while IFS= read -r cand; do
-            [ -n "$cand" ] && outside_text_path "$src" "$c" "$dir" "$name" "$file" "$cand"
+            [ -n "$cand" ] && outside_text_directives "$src" "$c" "$dir" "$name" "$file" "$cand"
         done <<EOF3
-$(printf '%s\n' "$masked" | grep -oE '"[^"]*\.\./[^"]*"' | sed -n '1p'
-  printf '%s\n' "$masked" | grep -oE '"[^"]*rerun-if-changed=[^"]*"')
+$(printf '%s\n' "$masked" | grep -oE '"[^"]*rerun-if-changed[[:blank:]]*=[^"]*"')
 EOF3
     done < "$hits"
-    while IFS="$tab" read -r t kind f _ l a p partial; do
+    while IFS="$tab" read -r t kind f _ l a p partial text value; do
         case "$t" in
             lit)
                 # a is the start column, p the end column, partial the decoded path.
                 case "/$partial/" in */../*) ;; *) continue ;; esac
                 outside_resolved "$dir" "$name" "$f" "$partial" "$(norm_path "$(dirname "$f")/$partial")" ;;
             str)
-                # A build directive string, as decoded; partial is its text.
-                case "$partial" in *..*) ;; *) continue ;; esac
-                outside_text_path "$src" "$c" "$dir" "$name" "$f" "\"$partial\"" ;;
+                # A build directive string, as decoded: partial tells whether it holds
+                # rerun-if-changed=, text is the string, value the text after its key. A
+                # string that holds the key only with blanks is read as a path too, as it
+                # was before such a key was read, also when it names another directive.
+                if [ "$partial" = 0 ]; then
+                    case "$text" in *..*) outside_text_path "$src" "$c" "$dir" "$name" "$f" path "$text" ;; esac
+                fi
+                case "$value" in *..*) ;; *) continue ;; esac
+                outside_text_path "$src" "$c" "$dir" "$name" "$f" directive "$value" ;;
             arg)
                 cand=$(printf '%s\n' "$a" | grep -oE '"[^"]*\.\./[^"]*"' | sed -n '1p')
-                [ -n "$cand" ] && outside_text_path "$src" "$c" "$dir" "$name" "$f" "$cand" ;;
+                [ -z "$cand" ] || outside_text_string "$src" "$c" "$dir" "$name" "$f" "$cand" ;;
             bad)
                 case "/$p/" in
                     */../*) die "$name has a $kind! in $f line $l whose path cannot be read ($a) and climbs out of its directory; judge the plugin versions by hand." ;;
@@ -697,17 +705,46 @@ EOF3
     done < "$CRATE_RECORDS"
 }
 
-# A string <lit> (with its quotes) that line text of <file> holds, checked as a path that
-# package <name> in <dir> reads: after rerun-if-changed= the path that a build script names,
-# from the package that runs it, otherwise a path from <file>; cut at a { (a format string).
-# Stops when git cannot look up whether a manifest sits next to a build.rs, and when a ..
-# step of the path, as joined, may go up from a link (check_link_steps).
-outside_text_path() {  # <src> <commit> <dir> <name> <file> <lit>
-    local dir="$3" file="$5" lit="$6" base fdir rc
-    lit=${lit#\"}; lit=${lit%\"}
-    case "$lit" in
-        *rerun-if-changed=*)
-            lit=${lit#*rerun-if-changed=}
+# The values after the keys of build directives in the text on stdin, one per line: after
+# the first rerun-if-changed=, and after each rerun-if-changed with blanks before the =.
+directive_values() {
+    awk '{
+        k = index($0, "rerun-if-changed="); if (k) print substr($0, k + 17)
+        r = $0
+        while (match(r, /rerun-if-changed[[:blank:]]+=/)) { r = substr(r, RSTART + RLENGTH); print r }
+    }'
+}
+
+# A string <lit> (with its quotes) of <file> that the text search found, checked as the
+# values of its build directives (outside_text_path directive).
+outside_text_directives() {  # <src> <commit> <dir> <name> <file> <lit>
+    local v lit=${6#\"}
+    lit=${lit%\"}
+    while IFS= read -r v; do
+        [ -n "$v" ] && outside_text_path "$1" "$2" "$3" "$4" "$5" directive "$v"
+    done <<EOF4
+$(printf '%s\n' "$lit" | directive_values)
+EOF4
+}
+
+# A string <lit> (with its quotes) of <file>, checked as a path from <file> and, when it holds
+# the key of a build directive, also as the values of its directives.
+outside_text_string() {  # <src> <commit> <dir> <name> <file> <lit>
+    local lit=${6#\"}
+    lit=${lit%\"}
+    outside_text_path "$1" "$2" "$3" "$4" "$5" path "$lit"
+    outside_text_directives "$@"
+}
+
+# The text <lit> of <file>, checked as a path that package <name> in <dir> reads, as the
+# caller says: a directive value is the path that a build script names, from the package
+# that runs it, a path the path of a file from <file>; cut at a { (a format string). Stops
+# when git cannot look up whether a manifest sits next to a build.rs, and when a .. step of
+# the path, as joined, may go up from a link (check_link_steps).
+outside_text_path() {  # <src> <commit> <dir> <name> <file> <path|directive> <lit>
+    local dir="$3" file="$5" lit="$7" base fdir rc
+    case "$6" in
+        directive)
             # Cargo runs a build script in the root of the package that owns it. A
             # build.rs right next to a package manifest is read from that package; any
             # other file (a helper a build script includes) from the crate judged. A
@@ -996,11 +1033,14 @@ open_tree_file() {  # <src> <commit> <path> <out>
 # the first token of its arguments is a plain or raw string, "bad <kind> <file> <doc>
 # <line> <reason> <path with ? for what is not decoded>" when that string cannot be
 # decoded to one line, and "arg <kind> <file> <doc> <line> <arguments as written>"
-# otherwise; and "str rerun <file> <doc> <line> <start> <end> <text>" for each line in the
-# text of a plain or raw string that holds rerun-if-changed= and names no other directive
-# outright (an LF, written or escaped, ends a line; an escaped CR, a tab or a byte that is
-# not decoded reads as ?), or one with an empty <text> when every line names another, so
-# that the string is still blanked out of its line. <file> is RS_NAME, <line> the line of the macro
+# otherwise; and "str rerun <file> <doc> <line> <start> <end> <old> <string> <value>" for
+# each key of a build directive in the text of a plain or raw string (tok) that names no
+# other directive outright (an LF, written or escaped, ends a line; an escaped CR or a byte
+# that is not decoded reads as ?), <value> the text after the key, or one with an empty
+# <value> when every line names another, so that the string is still blanked out of its
+# line. <old> is 1 when the string holds rerun-if-changed=, 0 when it holds the key only
+# with blanks before the =; <string> is the whole text, an LF or a tab as ?, which the
+# outside input check reads as a path when <old> is 0. <file> is RS_NAME, <line> the line of the macro
 # name (of the string for str), <doc> 1 inside a doc attribute (#[doc = ...] or
 # #![doc = ...], to the bracket that closes it), and the columns those of the literal with
 # its prefix and quotes, in bytes.
@@ -1061,7 +1101,7 @@ function hexval(h,    i, c, d, n) {
 }
 function addc(n) {
     if (n == 0 || n == 9 || n == 10 || n == 13) {
-        SB = "a control character in the path"; SV = SV "?"; SD = SD (n == 10 ? "\n" : "?"); return
+        SB = "a control character in the path"; SV = SV "?"; SD = SD (n == 10 ? "\n" : n == 9 ? "\t" : "?"); return
     }
     SV = SV sprintf("%c", n); SD = SD sprintf("%c", n)
 }
@@ -1097,12 +1137,12 @@ function plain(sl, sc, kind,    c, e, h) {
                 if (e < 0 || e > 127) { SB = "the escape \\u{" h "}"; SV = SV "?"; SD = SD "?" } else addc(e)
                 continue
             }
-            SB = "the escape \\" e; SV = SV "?"; SD = SD (e == "n" ? "\n" : "?"); adv(); continue
+            SB = "the escape \\" e; SV = SV "?"; SD = SD (e == "n" ? "\n" : e == "t" ? "\t" : "?"); adv(); continue
         }
         if (c == "\n" || c == "\t" || c == "\r") {
             # A CR before LF is the CR LF line end that rustc reads as LF.
             SB = "a line break or a tab in the path"; SV = SV "?"
-            SD = SD ((c == "\n") ? "\n" : (c == "\r" && peek(1) == "\n") ? "" : "?"); adv(); continue
+            SD = SD ((c == "\n" || c == "\t") ? c : (c == "\r" && peek(1) == "\n") ? "" : "?"); adv(); continue
         }
         SV = SV c; SD = SD c; adv()
     }
@@ -1117,7 +1157,7 @@ function raw(sl, sc, h, kind,    c, j) {
             while (j < h && peek(j + 1) == "#") j++
             if (j == h) { advn(h + 1); return lit(kind, sl, sc) }
         }
-        SD = SD ((c == "\n") ? "\n" : (c == "\r" && peek(1) == "\n") ? "" : (c == "\r" || c == "\t") ? "?" : c)
+        SD = SD ((c == "\n") ? "\n" : (c == "\r" && peek(1) == "\n") ? "" : (c == "\r") ? "?" : c)
         if (c == "\n" || c == "\t" || c == "\r") { SB = "a line break or a tab in the path"; c = "?" }
         SV = SV c; adv()
     }
@@ -1163,32 +1203,51 @@ function span(l1, c1, l2, c2,    s, i) {
 function out(type, kind, doc, line, rest) {
     print type "\t" kind "\t" NAME "\t" (doc + 0) "\t" line "\t" rest
 }
-function tok(t, x, sl, sc,    open, nd, nr, i, dt, dn) {
+# Whether the line dt of a directive string (blanks in front dropped) is read as the
+# directive whose key rerun-if-changed starts at k: it is not, when no format brace comes
+# before k and dt names another directive outright, cargo: or cargo:: and a name before
+# the first = other than rerun-if-changed with blanks after it.
+function rerun_key(dt, k,    dn) {
+    # A format brace anywhere before the key may give an LF and a new prefix, so only a
+    # line without one names another directive for sure.
+    if (!index(substr(dt, 1, k - 1), "{") && match(dt, /^cargo::?[^={]*=/)) {
+        dn = substr(dt, 1, RLENGTH - 1); sub(/^cargo::?/, "", dn); sub(/[ \t?\013\014]+$/, "", dn)
+        if (dn != "rerun-if-changed") return 0
+    }
+    return 1
+}
+function rerun_out(sl, sc, v) {
+    gsub(/\t/, "?", v)
+    out("str", "rerun", INDOC, sl, sl ":" sc "\t" SEL ":" SEC "\t" SOLD "\t" STX "\t" v)
+}
+function tok(t, x, sl, sc,    open, nd, nr, i, dt, k, e, r) {
     # A string that names rerun-if-changed= is a build directive for the outside input check,
-    # read within its own quotes. Cargo splits the output of a build script at LF only and
-    # trims each line, so each line of the string text (SD: LF kept, an escaped CR, a tab or
-    # a byte that is not decoded as ?) is read on its own, after the blanks and ? in front of
-    # it. A line is left out only when it then names another directive outright: cargo: or
-    # cargo:: and a name before the first =, other than rerun-if-changed with blanks after
-    # it (cargo::warning=... rerun-if-changed=x is a warning), and no format brace before
-    # rerun-if-changed=, since a format argument may print an LF and a new prefix there
-    # (cargo::warning=x{}rerun-if-changed=x with "\ncargo:"). Every other line
-    # that holds rerun-if-changed= is read as one, also one without the prefix or with a
-    # brace, whose format arguments may give it.
-    if (t == "s" && (SK == "plain" || SK == "raw") && index(SD, "rerun-if-changed=")) {
+    # read within its own quotes; so is one that names rerun-if-changed with blanks before
+    # the =, whether Cargo trims the key or not. Cargo splits the output of a build script at
+    # LF only and trims each line, so each line of the string text (SD: LF and tab kept, an
+    # escaped CR or a byte that is not decoded as ?) is read on its own, after the blanks
+    # and ? in front of it. A line is left out only when it names another directive
+    # outright (rerun_key): cargo::warning=... rerun-if-changed=x is a warning, and
+    # cargo::warning=x{}rerun-if-changed=x is not, since a format argument may print an LF
+    # and a new prefix there ("\ncargo:"). Every other line that holds the key is read as
+    # one, also one without the prefix or with a brace, whose format arguments may give it.
+    # The key rerun-if-changed= is read where it first comes, as before blanks were allowed,
+    # and each key with blanks on its own, so that one key does not hide the other.
+    if (t == "s" && (SK == "plain" || SK == "raw") && (index(SD, "rerun-if-changed=") || match(SD, /rerun-if-changed[[:blank:]]+=/))) {
+        SOLD = index(SD, "rerun-if-changed=") ? 1 : 0
+        STX = SD; gsub(/\n/, "?", STX); gsub(/\t/, "?", STX)
         nd = split(SD, DL, "\n"); nr = 0
         for (i = 1; i <= nd; i++) {
-            if (!index(DL[i], "rerun-if-changed=")) continue
-            dt = DL[i]; sub(/^[ ?\013\014]+/, "", dt)
-            # A format brace anywhere before rerun-if-changed= may give an LF and a new
-            # prefix, so only a line without one names another directive for sure.
-            if (!index(substr(dt, 1, index(dt, "rerun-if-changed=") - 1), "{") && match(dt, /^cargo::?[^={]*=/)) {
-                dn = substr(dt, 1, RLENGTH - 1); sub(/^cargo::?/, "", dn); sub(/[ ?\013\014]+$/, "", dn)
-                if (dn != "rerun-if-changed") continue
+            dt = DL[i]; sub(/^[ \t?\013\014]+/, "", dt)
+            k = index(dt, "rerun-if-changed=")
+            if (k && rerun_key(dt, k)) { rerun_out(sl, sc, substr(dt, k + 17)); nr++ }
+            r = dt; e = 0
+            while (match(r, /rerun-if-changed[[:blank:]]+=/)) {
+                k = e + RSTART; e += RSTART + RLENGTH - 1; r = substr(dt, e + 1)
+                if (rerun_key(dt, k)) { rerun_out(sl, sc, r); nr++ }
             }
-            out("str", "rerun", INDOC, sl, sl ":" sc "\t" SEL ":" SEC "\t" DL[i]); nr++
         }
-        if (nr == 0) out("str", "rerun", INDOC, sl, sl ":" sc "\t" SEL ":" SEC "\t")
+        if (nr == 0) rerun_out(sl, sc, "")
     }
     if (CS == 3) {
         if (t == "s" && (SK == "plain" || SK == "raw")) {
@@ -1315,7 +1374,7 @@ rust_records() {  # <src> <commit> <root> <out> <docs> <path>...
 }
 
 # The rust_records of the Rust files of package <dir> of <src> at <commit> that hold the word
-# include or rerun-if-changed=, outside its tests, benches and examples (the files that pin_check_outside_inputs
+# include or rerun-if-changed, outside its tests, benches and examples (the files that pin_check_outside_inputs
 # reads), with the files their include! calls open, into the file CRATE_RECORDS. The result
 # of the last arguments is kept. Stops when git cannot list the files.
 CRATE_KEY=""; CRATE_SEQ=0; CRATE_RECORDS=""; OPEN_TREE_PATH=""
@@ -1323,7 +1382,7 @@ crate_rust_records() {  # <src> <commit> <dir>
     local f rs=() rc=0
     [ "$CRATE_KEY" = "$1 $2 $3" ] && return 0
     CRATE_SEQ=$((CRATE_SEQ + 1)); CRATE_RECORDS="$WORK/crate-rust.$CRATE_SEQ"
-    xgit -C "$1" grep -z -l -F -e include -e rerun-if-changed= "$2" -- \
+    xgit -C "$1" grep -z -l -F -e include -e rerun-if-changed "$2" -- \
         "$3" ":(exclude)$3/tests" ":(exclude)$3/**/tests.rs" ":(exclude)$3/**/tests/**" \
         ":(exclude)$3/benches" ":(exclude)$3/examples" > "$CRATE_RECORDS.list" || rc=$?
     [ "$rc" -le 1 ] || die "cannot list the Rust files of $3 at ${2:0:8} in $1."
