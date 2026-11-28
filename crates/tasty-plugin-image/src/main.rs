@@ -1902,6 +1902,11 @@ mod tests {
                                     vec![before.to_owned()],
                                     "{what}: 클릭 전 문구를 그린다"
                                 );
+                                assert_eq!(
+                                    s.rect("zoom_pct").width(),
+                                    pct_width(&b, before),
+                                    "{what}: 클릭 전 비율 칸 폭"
+                                );
                                 assert_eq!(s.probe.zoom_pct, before, "{what}: 클릭 전 기록 문구");
 
                                 let out = b.run(800.0, click(s.rect("zoom_out").center()));
