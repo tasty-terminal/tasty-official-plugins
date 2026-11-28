@@ -816,6 +816,14 @@ mod tests {
             theme: Theme,
             tr: Translator,
             doc: ImageDoc,
+            width_px: u32,
+            height_px: u32,
+            ppp: f32,
+        }
+
+        /// 내장 언어 문구 폴더.
+        fn lang_dir() -> std::path::PathBuf {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("lang")
         }
 
         impl Rig {
@@ -829,15 +837,37 @@ mod tests {
                     ),
                     tr: Translator::default(),
                     doc,
+                    width_px: 800,
+                    height_px: 600,
+                    ppp: 1.0,
+                }
+            }
+
+            /// UI 배율과 내장 언어 문구로 그리는 표면. 제품처럼 시스템 CJK 대체 글꼴을 설치한다.
+            fn with_setup(doc: ImageDoc, scale: f32, locale: &str) -> Self {
+                let mesh = EguiMeshSurface::new(1);
+                install_fonts(mesh.context());
+                Self {
+                    mesh,
+                    theme: Theme::with_colors_and_zoom(
+                        tasty_themes::mocha_fallback_colors(),
+                        false,
+                        scale,
+                    ),
+                    tr: Translator::load(&lang_dir(), locale),
+                    doc,
+                    width_px: 800,
+                    height_px: 600,
+                    ppp: 1.0,
                 }
             }
 
             fn frame(&mut self, events: Vec<RawInputEventWire>, read: Reader<'_>) -> Outcomes {
                 let params = SurfaceSetContextParams {
                     surface_id: 1,
-                    width_px: 800,
-                    height_px: 600,
-                    pixels_per_point: 1.0,
+                    width_px: self.width_px,
+                    height_px: self.height_px,
+                    pixels_per_point: self.ppp,
                     raw_input: RawInputWire {
                         events,
                         ..Default::default()
@@ -1270,6 +1300,742 @@ mod tests {
                 canvas.rect
             );
             let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+        }
+
+        /// 툴바 배치 시험. 렌더가 `render::probe`에 남긴 역할별 Id 로 직전 프레임 위젯 rect 를 읽는다.
+        /// 경계 폭은 이 환경의 글꼴로 넓은 폭 프레임에서 잰 rect 로 구한다.
+        mod toolbar {
+            use super::*;
+            use render::probe::Toolbar;
+
+            /// 지원 UI 배율. 정본은 tasty `crates/tasty-settings/src/appearance.rs`의 `ui_scale_factor_for`다
+            /// (공개 상수가 없다).
+            const SCALES: [f32; 3] = [0.85, 1.0, 1.2];
+            const LANGS: [&str; 2] = ["en", "ko"];
+
+            #[derive(Clone, Copy, Debug, PartialEq)]
+            enum Mode {
+                View,
+                Edit,
+            }
+
+            #[derive(Clone, Copy, Debug, PartialEq)]
+            enum Name {
+                Short,
+                Long,
+            }
+
+            /// 시험 하나가 쓰는 문서와 표면. 폴더는 drop 에서 지운다.
+            struct Case {
+                rig: Rig,
+                dir: std::path::PathBuf,
+                mode: Mode,
+                name: Name,
+                scale: f32,
+                lang: &'static str,
+            }
+
+            impl Drop for Case {
+                fn drop(&mut self) {
+                    let _ = std::fs::remove_dir_all(&self.dir); // best-effort 정리 — 실패 무시.
+                }
+            }
+
+            impl std::fmt::Display for Case {
+                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    write!(
+                        f,
+                        "{:?} {:?} 배율 {} {} 폭 {}px ppp {}",
+                        self.mode,
+                        self.name,
+                        self.scale,
+                        self.lang,
+                        self.rig.width_px,
+                        self.rig.ppp
+                    )
+                }
+            }
+
+            /// 긴 이름(W 100자) PNG 두 장 폴더의 첫 장을 연 문서.
+            fn long_name_doc(what: &str) -> (std::path::PathBuf, ImageDoc) {
+                let dir = probe_path(what).with_extension("");
+                std::fs::create_dir_all(&dir).expect("시험 폴더 생성 실패");
+                let stem = "W".repeat(100);
+                let first = dir.join(format!("{stem}-a.png"));
+                let second = dir.join(format!("{stem}-b.png"));
+                for (path, rgb) in [(&first, [255, 0, 0]), (&second, [0, 0, 255])] {
+                    image::RgbImage::from_pixel(4, 4, image::Rgb(rgb))
+                        .save(path)
+                        .expect("probe png 저장 실패");
+                }
+                let mut doc = ImageDoc::new(Some(first.to_string_lossy().into_owned()));
+                doc.ensure_loaded();
+                (dir, doc)
+            }
+
+            fn case(
+                what: &str,
+                mode: Mode,
+                name: Name,
+                scale: f32,
+                lang: &'static str,
+                ppp: f32,
+            ) -> Case {
+                let (dir, mut doc) = match name {
+                    Name::Short => loaded_doc(what),
+                    Name::Long => long_name_doc(what),
+                };
+                if mode == Mode::Edit {
+                    doc.enter_edit_mode();
+                }
+                let mut rig = Rig::with_setup(doc, scale, lang);
+                rig.ppp = ppp;
+                Case {
+                    rig,
+                    dir,
+                    mode,
+                    name,
+                    scale,
+                    lang,
+                }
+            }
+
+            /// 그 표면 폭으로 두 프레임을 그린다.
+            fn settle(rig: &mut Rig, width_px: u32) {
+                rig.width_px = width_px;
+                rig.height_px = (600.0 * rig.ppp) as u32;
+                rig.frame(Vec::new(), &mut no_read);
+                rig.frame(Vec::new(), &mut no_read);
+            }
+
+            /// 한 프레임의 툴바 위젯. 역할 순서는 왼쪽 컨트롤, 캡션, 줌 묶음이다.
+            struct Shot {
+                probe: Toolbar,
+                surface: egui::Rect,
+                items: Vec<(&'static str, egui::WidgetRect)>,
+                canvas: egui::WidgetRect,
+            }
+
+            impl Shot {
+                fn rect(&self, role: &str) -> egui::Rect {
+                    self.items
+                        .iter()
+                        .find(|(r, _)| *r == role)
+                        .map(|(_, w)| w.rect)
+                        .unwrap_or_else(|| panic!("{role} 이 그려지지 않았다"))
+                }
+
+                fn left_end(&self) -> f32 {
+                    let n = self.probe.left.len();
+                    self.items[..n]
+                        .iter()
+                        .map(|(_, w)| w.rect.right())
+                        .fold(f32::MIN, f32::max)
+                }
+
+                /// 그려진 줌 묶음 폭. Fit 왼쪽부터 `−` 오른쪽 + 오른쪽 여백까지다.
+                fn zoom_w(&self, theme: &Theme) -> f32 {
+                    self.rect("zoom_out").right() + theme.spacing_sm.value()
+                        - self.rect("fit").left()
+                }
+
+                fn zoom_rects(&self) -> [egui::Rect; 4] {
+                    ["zoom_out", "zoom_pct", "zoom_in", "fit"].map(|r| self.rect(r))
+                }
+
+                fn roles(&self) -> Vec<&'static str> {
+                    self.items.iter().map(|(r, _)| *r).collect()
+                }
+            }
+
+            fn widget(ctx: &egui::Context, id: egui::Id) -> egui::WidgetRect {
+                ctx.viewport(|v| v.prev_pass.widgets.get(id).copied())
+                    .unwrap_or_else(|| panic!("직전 프레임에 그린 위젯이어야 한다: {id:?}"))
+            }
+
+            fn shot(ctx: &egui::Context) -> Shot {
+                let probe = render::probe::read(ctx);
+                let mut items: Vec<(&'static str, egui::WidgetRect)> = probe
+                    .left
+                    .iter()
+                    .map(|(r, id)| (*r, widget(ctx, *id)))
+                    .collect();
+                if let Some(id) = probe.caption {
+                    items.push(("caption", widget(ctx, id)));
+                }
+                items.extend(probe.zoom.iter().map(|(r, id)| (*r, widget(ctx, *id))));
+                let canvas = widget(ctx, probe.canvas.expect("캔버스가 그려져야 한다"));
+                Shot {
+                    probe,
+                    surface: ctx.screen_rect(),
+                    items,
+                    canvas,
+                }
+            }
+
+            /// 포커스 링이 컨트롤 rect 밖으로 나가는 폭.
+            fn ring_outer(theme: &Theme) -> f32 {
+                tasty_ui_widgets::control_ring_gap(theme).value() + theme.focus_ring_width.value()
+            }
+
+            /// 넓은 폭에서 잰 한 줄 경계 `W1 = left_end + gap + zoom_w`.
+            fn one_line_width(theme: &Theme, wide: &Shot) -> f32 {
+                wide.left_end() + theme.spacing_xs.value() + wide.zoom_w(theme)
+            }
+
+            /// 이 ppp 로 Rig 에 넘겼을 때 egui 화면 폭이 `w1` 이상인 가장 작은 물리 픽셀 값.
+            fn smallest_one_line_px(rig: &mut Rig, w1: f32) -> u32 {
+                let mut px = ((w1 * rig.ppp).floor() as u32).saturating_sub(2);
+                loop {
+                    settle(rig, px);
+                    if rig.ctx().screen_rect().width() >= w1 {
+                        return px;
+                    }
+                    px += 1;
+                }
+            }
+
+            /// 경계 폭들. 넓은 폭, `P`·`P−1`, 512, 왼쪽 고정 합보다 좁은 220, 링 하한 폭.
+            fn widths(c: &mut Case) -> Vec<u32> {
+                settle(&mut c.rig, 800);
+                let wide = shot(c.rig.ctx());
+                let w1 = one_line_width(&c.rig.theme, &wide);
+                let p = smallest_one_line_px(&mut c.rig, w1);
+                let theme = &c.rig.theme;
+                let ring_min = theme.spacing_sm.value()
+                    + tasty_ui_widgets::ControlSize::Sm.height(theme)
+                    + ring_outer(theme);
+                let ring_px = ring_min.ceil() as u32 + 1;
+                assert!(
+                    (ring_px as f32) < wide.zoom_w(theme),
+                    "{c}: 링 하한 폭은 줌 묶음보다 좁아야 한다"
+                );
+                vec![800, p, p - 1, 512, 220, ring_px]
+            }
+
+            /// 모든 조합에서 각 폭의 프레임을 `check`에 넘긴다.
+            fn sweep(what: &str, check: impl Fn(&Case, &Shot)) {
+                for mode in [Mode::View, Mode::Edit] {
+                    for name in [Name::Short, Name::Long] {
+                        for scale in SCALES {
+                            for lang in LANGS {
+                                let mut c = case(what, mode, name, scale, lang, 1.0);
+                                for w in widths(&mut c) {
+                                    settle(&mut c.rig, w);
+                                    let s = shot(c.rig.ctx());
+                                    check(&c, &s);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            /// T1: 역할로 고른 툴바 위젯의 원본 rect 가 쌍마다 넓이 있는 교집합이 없다.
+            #[test]
+            fn toolbar_widgets_never_overlap() {
+                sweep("tb-overlap", |c, s| {
+                    for (i, (ra, a)) in s.items.iter().enumerate() {
+                        for (rb, b) in &s.items[i + 1..] {
+                            let x = a.rect.intersect(b.rect);
+                            assert!(
+                                !(x.width() > 0.0 && x.height() > 0.0),
+                                "{c}: {ra} {:?} 와 {rb} {:?} 가 겹친다",
+                                a.rect,
+                                b.rect
+                            );
+                        }
+                    }
+                });
+            }
+
+            /// T2: `−`의 포커스 링은 링 하한 이상인 폭에서 표면 안에 든다. 줌 묶음과 링 바깥 폭이 다 들어가는
+            /// 폭이면 줌 네 요소와 Fit 링도 표면 안이다.
+            #[test]
+            fn zoom_out_ring_and_zoom_group_stay_inside_the_surface() {
+                sweep("tb-ring", |c, s| {
+                    let theme = &c.rig.theme;
+                    let outer = ring_outer(theme);
+                    let ring = s.rect("zoom_out").expand(outer);
+                    assert!(
+                        s.surface.contains_rect(ring),
+                        "{c}: 링 {ring:?} 이 표면 {:?} 밖이다",
+                        s.surface
+                    );
+                    if s.surface.width() >= s.probe.zoom_w + outer {
+                        for r in s.zoom_rects() {
+                            assert!(s.surface.contains_rect(r), "{c}: 줌 {r:?} 이 표면 밖이다");
+                        }
+                        let fit_ring = s.rect("fit").expand(outer);
+                        assert!(
+                            s.surface.contains_rect(fit_ring),
+                            "{c}: Fit 링 {fit_ring:?} 이 표면 밖이다"
+                        );
+                    }
+                });
+            }
+
+            /// T3: 캔버스 좌우가 표면 좌우와 같고 바닥이 표면 바닥이다. 왼쪽 컨트롤이 표면보다 넓어도 같다.
+            #[test]
+            fn the_canvas_spans_the_surface_at_every_width() {
+                sweep("tb-canvas", |c, s| {
+                    let canvas = s.canvas;
+                    assert!(
+                        canvas.sense.senses_click() && canvas.sense.senses_drag(),
+                        "{c}: 캔버스는 클릭과 끌기를 받는다"
+                    );
+                    assert_eq!(
+                        (
+                            canvas.rect.left(),
+                            canvas.rect.right(),
+                            canvas.rect.bottom()
+                        ),
+                        (s.surface.left(), s.surface.right(), s.surface.bottom()),
+                        "{c}: 캔버스 {:?} 가 표면 {:?} 을 덮어야 한다",
+                        canvas.rect,
+                        s.surface
+                    );
+                });
+            }
+
+            /// 한 줄·두 줄 배치를 단언한다. `one_top`은 같은 조합의 넓은 폭(한 줄) 캔버스 top 이다.
+            fn assert_rows(c: &Case, s: &Shot, one_line: bool, one_top: f32) {
+                let ui_row_gap = c.rig.ctx().style().spacing.item_spacing.y;
+                let sm = tasty_ui_widgets::ControlSize::Sm.height(&c.rig.theme);
+                let pad = c.rig.theme.spacing_sm.value();
+                assert_eq!(s.probe.one_line, one_line, "{c}: 한 줄 여부");
+                let row1 = pad..=pad + s.probe.h1;
+                for r in s.zoom_rects() {
+                    if one_line {
+                        assert!(
+                            row1.contains(&r.top()) && row1.contains(&r.bottom()),
+                            "{c}: 한 줄이면 줌 {r:?} 이 첫 줄 {row1:?} 안이다"
+                        );
+                    } else {
+                        assert!(
+                            r.top() >= pad + s.probe.h1 + ui_row_gap,
+                            "{c}: 두 줄이면 줌 {r:?} 이 첫 줄 아래다"
+                        );
+                    }
+                }
+                let top = if one_line {
+                    one_top
+                } else {
+                    one_top + ui_row_gap + sm
+                };
+                assert_eq!(s.canvas.rect.top(), top, "{c}: 캔버스 top");
+                assert_eq!(s.probe.sep_y, s.canvas.rect.top(), "{c}: 구분선 y");
+            }
+
+            fn boundary_case(c: &mut Case) {
+                let wide_px = (800.0 * c.rig.ppp) as u32;
+                settle(&mut c.rig, wide_px);
+                let wide = shot(c.rig.ctx());
+                let theme = c.rig.theme.clone();
+                let w1 = one_line_width(&theme, &wide);
+                assert_eq!(w1, wide.probe.one_line_width, "{c}: 잰 W1 = 기록한 W1");
+                assert_rows(c, &wide, true, wide.canvas.rect.top());
+                let one_top = wide.canvas.rect.top();
+                let p = smallest_one_line_px(&mut c.rig, w1);
+                settle(&mut c.rig, p);
+                assert_rows(c, &shot(c.rig.ctx()), true, one_top);
+                settle(&mut c.rig, p - 1);
+                assert_rows(c, &shot(c.rig.ctx()), false, one_top);
+                // 512 는 그 환경의 경계로 기대값을 정한다(영어 편집 1.0 은 두 줄, 한국어는 한 줄이 되는 폭).
+                if c.rig.ppp == 1.0 {
+                    settle(&mut c.rig, 512);
+                    assert_rows(c, &shot(c.rig.ctx()), 512.0 >= w1, one_top);
+                }
+            }
+
+            /// T4: 한 줄 경계. `P`에서 한 줄, `P−1`에서 두 줄이고 구분선은 캔버스 top 에 있다.
+            #[test]
+            fn the_zoom_group_wraps_exactly_below_the_one_line_width() {
+                for mode in [Mode::View, Mode::Edit] {
+                    for scale in SCALES {
+                        for lang in LANGS {
+                            boundary_case(&mut case("tb-w1", mode, Name::Short, scale, lang, 1.0));
+                        }
+                    }
+                    // 배율 1.2 의 긴 Fit 문구.
+                    for lang in ["ja", "zh-Hans"] {
+                        boundary_case(&mut case("tb-w1", mode, Name::Short, 1.2, lang, 1.0));
+                    }
+                    // 물리 픽셀을 ppp 로 나눈 화면 폭은 1/32 로 반올림된다.
+                    boundary_case(&mut case("tb-w1", mode, Name::Short, 1.0, "en", 1.25));
+                }
+            }
+
+            /// 논리 좌표로 그리는 표면. 화면 rect·시간·이벤트를 직접 준다.
+            struct Bench {
+                ctx: egui::Context,
+                theme: Theme,
+                tr: Translator,
+                doc: ImageDoc,
+                dir: std::path::PathBuf,
+                time: f64,
+            }
+
+            impl Drop for Bench {
+                fn drop(&mut self) {
+                    let _ = std::fs::remove_dir_all(&self.dir); // best-effort 정리 — 실패 무시.
+                }
+            }
+
+            impl Bench {
+                fn new(dir: std::path::PathBuf, doc: ImageDoc, scale: f32, lang: &str) -> Self {
+                    let ctx = egui::Context::default();
+                    install_fonts(&ctx);
+                    Self {
+                        ctx,
+                        theme: Theme::with_colors_and_zoom(
+                            tasty_themes::mocha_fallback_colors(),
+                            false,
+                            scale,
+                        ),
+                        tr: Translator::load(&lang_dir(), lang),
+                        doc,
+                        dir,
+                        time: 0.0,
+                    }
+                }
+
+                fn run(&mut self, width: f32, events: Vec<egui::Event>) -> egui::FullOutput {
+                    let raw = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 600.0),
+                        )),
+                        time: Some(self.time),
+                        events,
+                        ..Default::default()
+                    };
+                    let Self {
+                        ctx,
+                        theme,
+                        tr,
+                        doc,
+                        ..
+                    } = self;
+                    ctx.run(raw, |ctx| render::draw(ctx, theme, tr, doc))
+                }
+
+                fn settle(&mut self, width: f32) -> egui::FullOutput {
+                    self.run(width, Vec::new());
+                    self.run(width, Vec::new())
+                }
+            }
+
+            /// T4 논리 좌표: 화면 폭 `W1`에서 한 줄, `W1 − 1/32`에서 두 줄.
+            #[test]
+            fn the_one_line_width_is_exact_in_logical_points() {
+                for mode in [Mode::View, Mode::Edit] {
+                    for lang in LANGS {
+                        let (dir, mut doc) = loaded_doc("tb-logical");
+                        if mode == Mode::Edit {
+                            doc.enter_edit_mode();
+                        }
+                        let mut b = Bench::new(dir, doc, 1.0, lang);
+                        b.settle(800.0);
+                        let wide = shot(&b.ctx);
+                        let w1 = one_line_width(&b.theme, &wide);
+                        for (w, one) in [(w1, true), (w1 - 1.0 / 32.0, false)] {
+                            b.settle(w);
+                            let s = shot(&b.ctx);
+                            assert_eq!(s.surface.width(), w, "{mode:?} {lang}: 화면 폭");
+                            assert_eq!(
+                                s.probe.one_line, one,
+                                "{mode:?} {lang}: 폭 {w}의 한 줄 여부"
+                            );
+                        }
+                    }
+                }
+            }
+
+            /// T5: 기록한 줌 묶음 폭이 그려진 폭과 같다. `−`를 누른 프레임에서도 그 프레임에 그린 비율 칸으로 같다.
+            #[test]
+            fn the_measured_zoom_width_is_the_drawn_width() {
+                for mode in [Mode::View, Mode::Edit] {
+                    for scale in SCALES {
+                        for lang in LANGS {
+                            for zoom in [1.0, 20.0] {
+                                let mut c = case("tb-zoomw", mode, Name::Short, scale, lang, 1.0);
+                                c.rig.doc.zoom = zoom;
+                                settle(&mut c.rig, 800);
+                                let s = shot(c.rig.ctx());
+                                let theme = c.rig.theme.clone();
+                                assert_eq!(s.probe.zoom_w, s.zoom_w(&theme), "{c} 비율 {zoom}");
+                                let before = s.probe.zoom_pct.clone();
+                                c.rig
+                                    .frame(click_at(s.rect("zoom_out").center()), &mut no_read);
+                                let clicked = shot(c.rig.ctx());
+                                assert!(c.rig.doc.zoom < zoom, "{c}: `−` 가 눌려야 한다");
+                                assert_eq!(clicked.probe.zoom_pct, before, "{c}: 프레임 시작 문구");
+                                assert_eq!(
+                                    clicked.probe.zoom_w,
+                                    clicked.zoom_w(&theme),
+                                    "{c} 비율 {zoom}: 누른 프레임"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+
+            fn tab() -> Vec<RawInputEventWire> {
+                [true, false]
+                    .map(|pressed| RawInputEventWire::Key {
+                        key: "Tab".into(),
+                        pressed,
+                        repeat: false,
+                        modifiers: Default::default(),
+                    })
+                    .to_vec()
+            }
+
+            fn focused(rig: &Rig) -> Option<egui::Id> {
+                rig.ctx().memory(|m| m.focused())
+            }
+
+            /// T6(a): 포커스 없는 상태에서 Tab 으로 도는 순서가 왼쪽 컨트롤, `−`, `+`, Fit, 캔버스다.
+            #[test]
+            fn tab_visits_the_left_controls_then_the_zoom_group_then_the_canvas() {
+                for (mode, width) in [
+                    (Mode::View, 800),
+                    (Mode::View, 250),
+                    (Mode::Edit, 800),
+                    (Mode::Edit, 512),
+                ] {
+                    let mut c = case("tb-tab", mode, Name::Short, 1.0, "en", 1.0);
+                    settle(&mut c.rig, width);
+                    let s = shot(c.rig.ctx());
+                    assert!(
+                        s.surface.right() >= s.left_end(),
+                        "{c}: 첫 줄 컨트롤이 모두 보이는 폭이어야 한다"
+                    );
+                    assert_eq!(focused(&c.rig), None, "{c}: 처음에는 포커스가 없다");
+                    let canvas = s.probe.canvas.expect("캔버스");
+                    let role = |id: egui::Id| {
+                        s.probe
+                            .left
+                            .iter()
+                            .chain(s.probe.zoom.iter())
+                            .find(|(_, x)| *x == id)
+                            .map(|(r, _)| *r)
+                            .or((id == canvas).then_some("canvas"))
+                            .unwrap_or("?")
+                    };
+                    let mut stops = Vec::new();
+                    for _ in 0..30 {
+                        c.rig.frame(tab(), &mut no_read);
+                        c.rig.frame(Vec::new(), &mut no_read);
+                        let Some(id) = focused(&c.rig) else {
+                            continue;
+                        };
+                        stops.push(role(id));
+                        if id == canvas {
+                            break;
+                        }
+                    }
+                    let mut want: Vec<&str> = s
+                        .items
+                        .iter()
+                        .take(s.probe.left.len())
+                        .filter(|(_, w)| w.sense.is_focusable() && w.enabled)
+                        .map(|(r, _)| *r)
+                        .collect();
+                    want.extend(["zoom_out", "zoom_in", "fit", "canvas"]);
+                    assert_eq!(stops, want, "{c}: Tab 순서 (그린 역할 {:?})", s.roles());
+                }
+            }
+
+            /// T6(b): `−`의 포커스는 폭이 캡션 생략 경계를 넘나들어도 유지된다.
+            #[test]
+            fn the_zoom_out_focus_survives_the_caption_coming_and_going() {
+                let mut c = case("tb-focus", Mode::View, Name::Long, 1.0, "en", 1.0);
+                settle(&mut c.rig, 800);
+                let s = shot(c.rig.ctx());
+                assert!(s.probe.caption.is_some(), "{c}: 넓은 폭에서는 캡션이 있다");
+                let minus = s.probe.zoom_id("zoom_out");
+                c.rig.ctx().memory_mut(|m| m.request_focus(minus));
+                settle(&mut c.rig, 800);
+                assert_eq!(focused(&c.rig), Some(minus), "{c}: `−`가 포커스를 받는다");
+                let w1 = one_line_width(&c.rig.theme, &s);
+                let p = smallest_one_line_px(&mut c.rig, w1);
+                for w in [p, 800] {
+                    settle(&mut c.rig, w);
+                    let now = shot(c.rig.ctx());
+                    assert_eq!(
+                        now.probe.caption.is_some(),
+                        w == 800,
+                        "{c}: 폭 {w}의 캡션 여부"
+                    );
+                    assert_eq!(now.probe.zoom_id("zoom_out"), minus, "{c}: `−` Id 가 같다");
+                    assert_eq!(
+                        focused(&c.rig),
+                        Some(minus),
+                        "{c}: 폭 {w}에서도 포커스 유지"
+                    );
+                }
+            }
+
+            /// T7: 모드를 바꾸는 클릭 프레임은 이전 모드로, 그다음 첫 프레임은 새 모드의 배치로 그린다.
+            #[test]
+            fn a_mode_switch_lays_out_the_new_mode_in_the_next_frame() {
+                for width in [512, 800] {
+                    let mut c = case("tb-switch", Mode::View, Name::Short, 1.0, "en", 1.0);
+                    settle(&mut c.rig, 800);
+                    let wide = shot(c.rig.ctx());
+                    let one_top = wide.canvas.rect.top();
+                    let view_w1 = wide.probe.one_line_width;
+                    let edit_w1 = {
+                        let mut e = case("tb-switch-e", Mode::Edit, Name::Short, 1.0, "en", 1.0);
+                        settle(&mut e.rig, 800);
+                        shot(e.rig.ctx()).probe.one_line_width
+                    };
+                    if width == 512 {
+                        assert!(
+                            view_w1 <= 512.0 && 512.0 < edit_w1,
+                            "{c}: 512 는 편집 W1 {edit_w1} 보다 좁고 보기 W1 {view_w1} 이상이다"
+                        );
+                    }
+                    let edit_one = width as f32 >= edit_w1;
+                    let is_view = |s: &Shot| {
+                        s.probe.left_id("refresh").is_some() && s.probe.left_id("save").is_none()
+                    };
+                    let is_edit = |s: &Shot| {
+                        s.probe.left_id("save").is_some()
+                            && s.probe.left_id("cancel").is_some()
+                            && s.probe.left_id("refresh").is_none()
+                    };
+
+                    settle(&mut c.rig, width);
+                    let view = shot(c.rig.ctx());
+                    assert!(is_view(&view), "{c}: 보기 모드");
+                    c.rig
+                        .frame(click_at(view.rect("edit").center()), &mut no_read);
+                    assert!(c.rig.doc.is_editing(), "{c}: Edit 클릭으로 편집 모드");
+                    let click = shot(c.rig.ctx());
+                    assert!(is_view(&click), "{c}: 클릭 프레임은 이전 모드(보기)");
+                    assert_rows(&c, &click, true, one_top);
+
+                    c.rig.frame(Vec::new(), &mut no_read);
+                    let next = shot(c.rig.ctx());
+                    assert!(is_edit(&next), "{c}: 다음 첫 프레임은 편집 모드");
+                    assert_rows(&c, &next, edit_one, one_top);
+
+                    c.rig
+                        .frame(click_at(next.rect("cancel").center()), &mut no_read);
+                    assert!(!c.rig.doc.is_editing(), "{c}: Cancel 클릭으로 보기 모드");
+                    let click = shot(c.rig.ctx());
+                    assert!(is_edit(&click), "{c}: 클릭 프레임은 이전 모드(편집)");
+                    assert_rows(&c, &click, edit_one, one_top);
+
+                    c.rig.frame(Vec::new(), &mut no_read);
+                    let back = shot(c.rig.ctx());
+                    assert!(is_view(&back), "{c}: 다음 첫 프레임은 보기 모드");
+                    assert_rows(&c, &back, true, one_top);
+                }
+            }
+
+            /// 출력 도형 중 글자 도형과 그 클립.
+            fn texts(out: &egui::FullOutput) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+                fn walk(
+                    clip: egui::Rect,
+                    shape: &egui::Shape,
+                    acc: &mut Vec<(egui::Rect, std::sync::Arc<egui::Galley>)>,
+                ) {
+                    match shape {
+                        egui::Shape::Text(t) => acc.push((clip, t.galley.clone())),
+                        egui::Shape::Vec(v) => v.iter().for_each(|s| walk(clip, s, acc)),
+                        _ => {}
+                    }
+                }
+                let mut acc = Vec::new();
+                for c in &out.shapes {
+                    walk(c.clip_rect, &c.shape, &mut acc);
+                }
+                acc
+            }
+
+            /// T8: 한 줄의 긴 이름은 끝을 말줄임하고 칸 안에 그리며, hover 하면 전체 `name (i/n)`이 보인다.
+            /// 칸이 말줄임표보다 좁으면 캡션을 그리지 않는다.
+            #[test]
+            fn a_long_caption_is_elided_inside_its_cell_and_shown_whole_on_hover() {
+                for scale in SCALES {
+                    let (dir, doc) = long_name_doc("tb-elide");
+                    let full = format!(
+                        "{} ({}/{})",
+                        std::path::Path::new(doc.file_path.as_deref().expect("경로"))
+                            .file_name()
+                            .expect("이름")
+                            .to_string_lossy(),
+                        doc.current_index + 1,
+                        doc.dir_images.len()
+                    );
+                    let mut b = Bench::new(dir, doc, scale, "en");
+                    let out = b.settle(800.0);
+                    let s = shot(&b.ctx);
+                    assert!(s.probe.one_line, "배율 {scale}: 800 은 한 줄");
+                    let cell = s.probe.caption_cell.expect("캡션 칸");
+                    let caption = s
+                        .items
+                        .iter()
+                        .find(|(r, _)| *r == "caption")
+                        .expect("캡션")
+                        .1;
+                    let shown = texts(&out);
+                    let (clip, galley) = shown
+                        .iter()
+                        .find(|(_, g)| g.text() == full)
+                        .unwrap_or_else(|| panic!("배율 {scale}: 캡션 글자 도형이 없다"));
+                    assert!(galley.elided, "배율 {scale}: 긴 이름은 말줄임된다");
+                    let last = galley
+                        .rows
+                        .last()
+                        .and_then(|r| r.glyphs.last())
+                        .map(|g| g.chr);
+                    assert_eq!(last, Some('…'), "배율 {scale}: 끝 글리프");
+                    assert!(
+                        cell.contains_rect(caption.interact_rect),
+                        "배율 {scale}: 캡션 반응 rect {:?} 가 칸 {cell:?} 안",
+                        caption.interact_rect
+                    );
+                    assert!(
+                        cell.contains_rect(*clip),
+                        "배율 {scale}: 글자 클립 {clip:?} 이 칸 {cell:?} 안"
+                    );
+                    let whole = |out: &egui::FullOutput| {
+                        texts(out)
+                            .iter()
+                            .any(|(_, g)| !g.elided && g.text() == full)
+                    };
+                    assert!(!whole(&out), "배율 {scale}: hover 전에는 말풍선이 없다");
+
+                    b.run(
+                        800.0,
+                        vec![egui::Event::PointerMoved(caption.rect.center())],
+                    );
+                    let mut seen = false;
+                    for _ in 0..20 {
+                        b.time += 0.2;
+                        seen |= whole(&b.run(800.0, Vec::new()));
+                    }
+                    assert!(seen, "배율 {scale}: hover 하면 전체 {full:?} 가 보인다");
+
+                    // 말줄임표도 안 들어가는 칸: 한 줄 경계 폭이면 캡션 칸 폭이 음수다.
+                    b.run(800.0, vec![egui::Event::PointerGone]);
+                    let w1 = one_line_width(&b.theme, &s);
+                    let out = b.settle(w1);
+                    let narrow = shot(&b.ctx);
+                    assert!(narrow.probe.one_line, "배율 {scale}: W1 은 한 줄");
+                    assert_eq!(narrow.probe.caption, None, "배율 {scale}: 캡션 생략");
+                    assert!(
+                        !texts(&out).iter().any(|(_, g)| g.text() == full),
+                        "배율 {scale}: 생략한 캡션 글자가 그려지지 않는다"
+                    );
+                }
+            }
         }
     }
 

@@ -66,6 +66,10 @@ fn probed_input(
 pub(crate) fn draw(ctx: &egui::Context, theme: &Theme, tr: &Translator, doc: &mut ImageDoc) {
     let frame = egui::Frame::new().fill(theme.bg_panel().to_egui());
     egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+        #[cfg(test)]
+        {
+            probe::reset(ui.ctx());
+        }
         if doc.new_image_popup {
             draw_new_image_popup(ui, theme, tr, doc);
             return;
@@ -76,233 +80,419 @@ pub(crate) fn draw(ctx: &egui::Context, theme: &Theme, tr: &Translator, doc: &mu
         }
 
         let pad = theme.spacing_sm.value();
+        // 표시 모드와 비율 문구는 프레임 시작 값으로 고정한다. Edit·Cancel 과 줌 버튼은 그리는 도중 문서를
+        // 바꾸므로, 고정하지 않으면 툴바의 측정과 그리기가 다른 값을 본다. 바뀐 값은 다음 프레임에 그려진다.
+        let editing = doc.is_editing();
+        let zoom_pct = zoom_text(doc.zoom);
 
         ui.add_space(pad);
-        ui.horizontal(|ui| {
-            ui.add_space(pad);
-            ui.spacing_mut().item_spacing.x = theme.spacing_xs.value();
-            if doc.is_editing() {
-                draw_edit_controls(ui, theme, tr, doc);
-            } else {
-                draw_viewer_controls(ui, theme, tr, doc);
-            }
-        });
+        draw_toolbar(ui, theme, tr, doc, editing, &zoom_pct);
         ui.add_space(pad);
 
-        let sep_y = ui.min_rect().bottom();
+        // 구분선은 툴바 아래(캔버스 top)에 긋는다. 캔버스 바탕이 획을 덮지 않도록 캔버스 다음에 그린다.
+        let sep_y = ui.available_rect_before_wrap().top();
+        let sep_x = ui.max_rect().x_range();
+        draw_canvas(ui, theme, tr, doc);
         ui.painter().hline(
-            ui.max_rect().x_range(),
+            sep_x,
             sep_y,
             egui::Stroke::new(
                 theme.border_width.value(),
                 theme.separator.to_egui_premultiplied(),
             ),
         );
-
-        draw_canvas(ui, theme, tr, doc);
+        #[cfg(test)]
+        {
+            probe::update(ui.ctx(), |p| p.sep_y = sep_y);
+        }
     });
+}
+
+/// 보기·편집 툴바. 왼쪽 고정 컨트롤, 캡션, 줌 묶음을 따로 잡은 rect 에 그려 서로 겹치지 않게 하고 줌 묶음의
+/// 오른쪽 기준을 늘 표면 오른쪽 끝에 둔다. 한 줄에 다 들어가지 않으면 줌 묶음을 둘째 줄 오른쪽 끝에 둔다.
+/// 부모에는 툴바 전체 rect 만 한 번 반영하므로, 표면보다 넓은 왼쪽 컨트롤이 패널과 캔버스를 넓히지 않는다.
+fn draw_toolbar(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    tr: &Translator,
+    doc: &mut ImageDoc,
+    editing: bool,
+    zoom_pct: &str,
+) {
+    let pad = theme.spacing_sm.value();
+    let gap = theme.spacing_xs.value();
+    let sm = ControlSize::Sm.height(theme);
+    let row = ui.available_rect_before_wrap();
+    let (top, row_left, row_right) = (row.top(), row.left(), row.right());
+
+    // 왼쪽 고정 컨트롤을 먼저 그린다. 그래서 Tab 순서가 왼쪽 컨트롤 다음 줌 묶음이다.
+    let left_max = egui::Rect::from_min_max(
+        egui::pos2(row_left + pad, top),
+        egui::pos2(
+            row_right.max(row_left + pad),
+            top + ui.spacing().interact_size.y,
+        ),
+    );
+    let mut left = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("image.toolbar.left")
+            .max_rect(left_max)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    left.spacing_mut().item_spacing.x = gap;
+    if editing {
+        draw_edit_controls(&mut left, theme, tr, doc);
+    } else {
+        draw_viewer_controls(&mut left, theme, tr, doc);
+    }
+    // 마지막 컨트롤의 오른쪽 끝(시작 여백 포함 x). 커서에는 그 뒤 간격이 들어 있어 min_rect 를 쓴다.
+    let left_end = left.min_rect().right();
+    let left_h = left.min_rect().bottom() - top;
+
+    // 한 줄에 필요한 폭. 왼쪽 컨트롤, 간격 하나, 줌 묶음이다.
+    let zoom_w = zoom_group_width(ui, theme, tr, zoom_pct);
+    let one_line_width = (left_end + gap + zoom_w).round_ui();
+    let one_line = row_right >= one_line_width;
+    let zoom_left = (row_right - zoom_w).round_ui();
+
+    // 캡션(보기의 `name (i/n)`)은 왼쪽 컨트롤과 줌 묶음 사이에 남은 구간에 말줄임해 그린다.
+    let caption_text = if editing { None } else { viewer_caption(doc) };
+    let ellipsis = ui.painter().layout_no_wrap(
+        "…".to_owned(),
+        egui::FontId::proportional(theme.font_size_caption.value()),
+        egui::Color32::PLACEHOLDER,
+    );
+    let caption_h = if caption_text.is_some() {
+        ellipsis.size().y
+    } else {
+        0.0
+    };
+    let h1 = left_h.max(sm).max(caption_h);
+    let cell_left = (left_end + gap + theme.spacing_sm.value()).clamp(row_left, row_right);
+    let cell_right = if one_line {
+        zoom_left - gap
+    } else {
+        row_right - pad
+    }
+    .clamp(cell_left, row_right);
+    let cell =
+        egui::Rect::from_min_max(egui::pos2(cell_left, top), egui::pos2(cell_right, top + h1));
+    match caption_text {
+        // 말줄임표 하나도 안 들어가는 칸에 그리면 글자 rect 가 칸을 넘어 줌 묶음과 겹친다.
+        Some(text) if cell.width() >= ellipsis.size().x => {
+            let mut cap = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("image.toolbar.caption")
+                    .max_rect(cell)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            cap.set_clip_rect(cell.intersect(ui.clip_rect()));
+            // 잘리면 egui 가 전체 문자열을 hover 말풍선으로 보여 준다.
+            let _resp = cap.add(egui::Label::new(caption(theme, &text)).truncate());
+            #[cfg(test)]
+            {
+                probe::update(ui.ctx(), |p| {
+                    p.caption = Some(_resp.id);
+                    p.caption_cell = Some(cell);
+                });
+            }
+        }
+        _ => {
+            // 캡션 자식이 쓸 자동 Id 하나를 건너뛴다. 캡션이 있든 없든 줌 버튼의 Id 가 같아 포커스가 유지된다.
+            ui.skip_ahead_auto_ids(1);
+        }
+    }
+
+    let row_gap = ui.spacing().item_spacing.y;
+    let zoom_rect = if one_line {
+        egui::Rect::from_min_max(egui::pos2(zoom_left, top), egui::pos2(row_right, top + h1))
+    } else {
+        let top2 = top + h1 + row_gap;
+        egui::Rect::from_min_max(
+            egui::pos2(zoom_left, top2),
+            egui::pos2(row_right, top2 + sm),
+        )
+    };
+    let mut zoom = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("image.toolbar.zoom")
+            .max_rect(zoom_rect)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    zoom.spacing_mut().item_spacing.x = gap;
+    // 왼쪽과 같은 여백이다. 마지막 버튼의 포커스 링이 표면 오른쪽 끝에 잘리지 않는다.
+    zoom.add_space(theme.spacing_sm.value());
+    draw_zoom_controls(&mut zoom, theme, tr, doc, zoom_pct);
+
+    let height = if one_line { h1 } else { h1 + row_gap + sm };
+    ui.advance_cursor_after_rect(egui::Rect::from_min_size(
+        egui::pos2(row_left, top),
+        egui::vec2(row_right - row_left, height),
+    ));
+    #[cfg(test)]
+    {
+        probe::update(ui.ctx(), |p| {
+            p.editing = editing;
+            p.zoom_pct = zoom_pct.to_owned();
+            p.left_end = left_end;
+            p.zoom_w = zoom_w;
+            p.one_line_width = one_line_width;
+            p.one_line = one_line;
+            p.h1 = h1;
+            p.height = height;
+        });
+    }
+}
+
+/// 보기 툴바의 파일 이름. 같은 폴더에 이미지가 여럿이면 순번을 붙인다.
+fn viewer_caption(doc: &ImageDoc) -> Option<String> {
+    let path = doc.file_path.as_ref()?;
+    let name = std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    Some(if doc.dir_images.len() > 1 {
+        format!(
+            "{} ({}/{})",
+            name,
+            doc.current_index + 1,
+            doc.dir_images.len()
+        )
+    } else {
+        name
+    })
 }
 
 fn draw_viewer_controls(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, doc: &mut ImageDoc) {
     let has_dir = doc.dir_images.len() > 1;
 
     if has_dir {
-        if icon_button(
+        let prev = icon_button(
             ui,
             theme,
             baked_icons::CHEVRON_LEFT,
             tr.t("image_viewer.prev"),
             true,
-        )
-        .clicked()
-            && !doc.is_editing()
-            && doc.step_prev().is_some()
+        );
+        #[cfg(test)]
         {
+            probe::left(ui.ctx(), "prev", prev.id);
+        }
+        if prev.clicked() && !doc.is_editing() && doc.step_prev().is_some() {
             doc.load_after_navigation();
         }
-        if icon_button(
+        let next = icon_button(
             ui,
             theme,
             baked_icons::CHEVRON_RIGHT,
             tr.t("image_viewer.next"),
             true,
-        )
-        .clicked()
-            && !doc.is_editing()
-            && doc.step_next().is_some()
+        );
+        #[cfg(test)]
         {
+            probe::left(ui.ctx(), "next", next.id);
+        }
+        if next.clicked() && !doc.is_editing() && doc.step_next().is_some() {
             doc.load_after_navigation();
         }
     }
 
-    if icon_button(
+    let refresh = icon_button(
         ui,
         theme,
         baked_icons::REFRESH,
         tr.t("image_viewer.refresh"),
         true,
-    )
-    .clicked()
+    );
+    #[cfg(test)]
     {
+        probe::left(ui.ctx(), "refresh", refresh.id);
+    }
+    if refresh.clicked() {
         doc.reload_from_disk();
     }
 
-    if doc.original_image.is_some()
-        && icon_button(
+    if doc.original_image.is_some() {
+        let edit = icon_button(
             ui,
             theme,
             baked_icons::EDIT,
             tr.t("image_viewer.edit"),
             true,
-        )
-        .clicked()
-    {
-        doc.enter_edit_mode();
+        );
+        #[cfg(test)]
+        {
+            probe::left(ui.ctx(), "edit", edit.id);
+        }
+        if edit.clicked() {
+            doc.enter_edit_mode();
+        }
     }
 
-    if icon_button(
+    let new_image = icon_button(
         ui,
         theme,
         baked_icons::PLUS,
         tr.t("image_viewer.new_image"),
         true,
-    )
-    .clicked()
+    );
+    #[cfg(test)]
     {
+        probe::left(ui.ctx(), "new_image", new_image.id);
+    }
+    if new_image.clicked() {
         doc.new_image_popup = true;
     }
-
-    ui.add_space(theme.spacing_sm.value());
-
-    if let Some(ref path) = doc.file_path {
-        let name = std::path::Path::new(path)
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let info = if doc.dir_images.len() > 1 {
-            format!(
-                "{} ({}/{})",
-                name,
-                doc.current_index + 1,
-                doc.dir_images.len()
-            )
-        } else {
-            name
-        };
-        ui.label(caption(theme, &info));
-    }
-
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        // 왼쪽과 같은 여백이다. 마지막 버튼의 포커스 링이 표면 오른쪽 끝에 잘리지 않는다.
-        ui.add_space(theme.spacing_sm.value());
-        draw_zoom_controls(ui, theme, tr, doc);
-    });
 }
 
 fn draw_edit_controls(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, doc: &mut ImageDoc) {
-    if Button::new(tr.t("image_viewer.save"))
+    let save = Button::new(tr.t("image_viewer.save"))
         .variant(ButtonVariant::Secondary)
         .size(ControlSize::Sm)
-        .show(ui, theme)
-        .clicked()
+        .show(ui, theme);
+    #[cfg(test)]
     {
+        probe::left(ui.ctx(), "save", save.id);
+    }
+    if save.clicked() {
         doc.save_from_toolbar();
     }
 
-    if Button::new(tr.t("image_viewer.cancel"))
+    let cancel = Button::new(tr.t("image_viewer.cancel"))
         .variant(ButtonVariant::Ghost)
         .size(ControlSize::Sm)
-        .show(ui, theme)
-        .clicked()
+        .show(ui, theme);
+    #[cfg(test)]
     {
+        probe::left(ui.ctx(), "cancel", cancel.id);
+    }
+    if cancel.clicked() {
         doc.exit_edit_mode();
     }
 
     let undo_enabled = doc.can_undo();
-    if icon_button(
+    let undo = icon_button(
         ui,
         theme,
         baked_icons::UNDO,
         tr.t("image_viewer.undo"),
         undo_enabled,
-    )
-    .clicked()
+    );
+    #[cfg(test)]
     {
+        probe::left(ui.ctx(), "undo", undo.id);
+    }
+    if undo.clicked() {
         doc.undo();
     }
     let redo_enabled = doc.can_redo();
-    if icon_button(
+    let redo = icon_button(
         ui,
         theme,
         baked_icons::REDO,
         tr.t("image_viewer.redo"),
         redo_enabled,
-    )
-    .clicked()
+    );
+    #[cfg(test)]
     {
+        probe::left(ui.ctx(), "redo", redo.id);
+    }
+    if redo.clicked() {
         doc.redo();
     }
 
-    ui.separator();
-
-    ui.label(caption(theme, tr.t("image_viewer.brush_size")));
-    ui.add(egui::Slider::new(&mut doc.brush_size, 1.0..=20.0).show_value(false));
-
-    ui.label(caption(theme, tr.t("image_viewer.color")));
+    let _sep = ui.separator();
+    let _size_label = ui.label(caption(theme, tr.t("image_viewer.brush_size")));
+    let _slider = ui.add(egui::Slider::new(&mut doc.brush_size, 1.0..=20.0).show_value(false));
+    let _color_label = ui.label(caption(theme, tr.t("image_viewer.color")));
+    #[cfg(test)]
+    {
+        probe::left(ui.ctx(), "separator", _sep.id);
+        probe::left(ui.ctx(), "brush_size_label", _size_label.id);
+        probe::left(ui.ctx(), "brush_size", _slider.id);
+        probe::left(ui.ctx(), "color_label", _color_label.id);
+    }
     let mut color_arr = [
         doc.brush_color.r(),
         doc.brush_color.g(),
         doc.brush_color.b(),
     ];
-    if ui.color_edit_button_srgb(&mut color_arr).changed() {
+    let color = ui.color_edit_button_srgb(&mut color_arr);
+    #[cfg(test)]
+    {
+        probe::left(ui.ctx(), "color", color.id);
+    }
+    if color.changed() {
         // 사용자가 색상 선택기에서 고른 값이다.
         #[allow(clippy::disallowed_methods)]
         let new_color = egui::Color32::from_rgb(color_arr[0], color_arr[1], color_arr[2]);
         doc.brush_color = new_color;
     }
+}
 
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        // 왼쪽과 같은 여백이다. 마지막 버튼의 포커스 링이 표면 오른쪽 끝에 잘리지 않는다.
-        ui.add_space(theme.spacing_sm.value());
-        draw_zoom_controls(ui, theme, tr, doc);
-    });
+/// 확대 비율 문구.
+fn zoom_text(zoom: f32) -> String {
+    format!("{}%", (zoom * 100.0).round_ui() as i32)
+}
+
+/// 시안 ZoomGroup 의 Fit: Secondary sm Button. 폭 측정과 그리기가 같은 버튼을 쓴다.
+fn fit_button(tr: &Translator) -> Button<'_> {
+    Button::new(tr.t("image_viewer.fit"))
+        .variant(ButtonVariant::Secondary)
+        .size(ControlSize::Sm)
+}
+
+/// 줌 묶음이 차지할 폭(오른쪽 여백 포함). 각 칸은 [`draw_zoom_controls`]가 그리는 것과 같은 함수로 재고,
+/// egui 가 칸마다 하는 반올림(1/32)을 거친 값을 더한다.
+fn zoom_group_width(ui: &egui::Ui, theme: &Theme, tr: &Translator, zoom_pct: &str) -> f32 {
+    let gap = theme.spacing_xs.value();
+    let sm = ControlSize::Sm.height(theme).round_ui();
+    let pct = zoom_label_width(theme, &zoom_label_galley(ui, theme, zoom_pct)).round_ui();
+    let fit = fit_button(tr).desired_width(ui, theme).value().round_ui();
+    theme.spacing_sm.value() + sm + gap + pct + gap + sm + gap + fit
 }
 
 /// 시안 ZoomGroup: Fit은 Secondary sm Button, +/−는 sm IconButton이다.
-fn draw_zoom_controls(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, doc: &mut ImageDoc) {
+fn draw_zoom_controls(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    tr: &Translator,
+    doc: &mut ImageDoc,
+    zoom_pct: &str,
+) {
     // right_to_left layout: add in reverse visual order (-, %, +, Fit).
-    if icon_button(
+    let zoom_out = icon_button(
         ui,
         theme,
         baked_icons::MINUS,
         tr.t("image_viewer.zoom_out"),
         true,
-    )
-    .clicked()
-    {
+    );
+    if zoom_out.clicked() {
         doc.zoom = (doc.zoom / 1.25).max(0.1);
     }
-    let zoom_pct = format!("{}%", (doc.zoom * 100.0).round_ui() as i32);
-    zoom_label(ui, theme, &zoom_pct);
-    if icon_button(
+    let _pct = zoom_label(ui, theme, zoom_pct);
+    let zoom_in = icon_button(
         ui,
         theme,
         baked_icons::PLUS,
         tr.t("image_viewer.zoom_in"),
         true,
-    )
-    .clicked()
-    {
+    );
+    if zoom_in.clicked() {
         doc.zoom = (doc.zoom * 1.25).min(20.0);
     }
-    if Button::new(tr.t("image_viewer.fit"))
-        .variant(ButtonVariant::Secondary)
-        .size(ControlSize::Sm)
-        .show(ui, theme)
-        .clicked()
-    {
+    let fit = fit_button(tr).show(ui, theme);
+    if fit.clicked() {
         doc.zoom = 1.0;
         doc.pan_offset = egui::Vec2::ZERO;
+    }
+    #[cfg(test)]
+    {
+        probe::zoom(ui.ctx(), "zoom_out", zoom_out.id);
+        probe::zoom(ui.ctx(), "zoom_pct", _pct.id);
+        probe::zoom(ui.ctx(), "zoom_in", zoom_in.id);
+        probe::zoom(ui.ctx(), "fit", fit.id);
     }
 }
 
@@ -338,6 +528,10 @@ fn draw_canvas(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, doc: &mut Imag
         egui::vec2(available.width(), available.height()),
         egui::Sense::click_and_drag(),
     );
+    #[cfg(test)]
+    {
+        probe::update(ui.ctx(), |p| p.canvas = Some(response.id));
+    }
 
     ui.painter()
         .rect_filled(rect, 0.0, theme.bg_sidebar().to_egui());
@@ -575,20 +769,31 @@ fn resize_handle_rects(sel_rect: egui::Rect, handle_size: f32) -> Vec<(ResizeHan
 }
 
 /// 확대 비율 — 시안 ZoomGroup 의 mono caption. 최소 폭 칸 가운데에 두어 자릿수가 바뀌어도 버튼이 흔들리지 않는다.
-fn zoom_label(ui: &mut egui::Ui, theme: &Theme, text: &str) {
-    let galley = ui.painter().layout_no_wrap(
-        text.to_owned(),
-        egui::FontId::monospace(theme.image_zoom_font_size().value()),
-        theme.text_muted().to_egui(),
-    );
-    let w = galley.size().x.max(theme.image_zoom_min_width().value());
-    let (rect, _) = ui.allocate_exact_size(
+fn zoom_label(ui: &mut egui::Ui, theme: &Theme, text: &str) -> egui::Response {
+    let galley = zoom_label_galley(ui, theme, text);
+    let w = zoom_label_width(theme, &galley);
+    let (rect, resp) = ui.allocate_exact_size(
         egui::vec2(w, ControlSize::Sm.height(theme)),
         egui::Sense::hover(),
     );
     let at = rect.center() - galley.size() * 0.5;
     ui.painter()
         .galley(at, galley, theme.text_muted().to_egui());
+    resp
+}
+
+/// 확대 비율 글자를 배치한다. 그리기와 [`zoom_group_width`]가 같이 쓴다.
+fn zoom_label_galley(ui: &egui::Ui, theme: &Theme, text: &str) -> std::sync::Arc<egui::Galley> {
+    ui.painter().layout_no_wrap(
+        text.to_owned(),
+        egui::FontId::monospace(theme.image_zoom_font_size().value()),
+        theme.text_muted().to_egui(),
+    )
+}
+
+/// 확대 비율 칸의 폭. 최소 폭보다 좁지 않다.
+fn zoom_label_width(theme: &Theme, galley: &egui::Galley) -> f32 {
+    galley.size().x.max(theme.image_zoom_min_width().value())
 }
 
 /// New Image · Save As 가 공유하는 카드 — 시안 `image-popup-*`. 제목 · 본문 줄 · 오른쪽 정렬 Cancel + 확인.
@@ -942,4 +1147,75 @@ fn icon_button(
             );
         })
         .on_hover_text(tooltip)
+}
+
+/// 시험이 읽는 툴바 기록. 한 프레임의 역할별 응답 Id 와 배치 측정값을 egui 임시 데이터에 남긴다.
+#[cfg(test)]
+pub(crate) mod probe {
+    #[derive(Clone, Debug, Default)]
+    pub(crate) struct Toolbar {
+        /// 이 프레임의 툴바가 쓴 표시 모드(프레임 시작 값).
+        pub(crate) editing: bool,
+        /// 이 프레임의 비율 문구(프레임 시작 값).
+        pub(crate) zoom_pct: String,
+        /// 왼쪽 고정 컨트롤. 그린 순서다.
+        pub(crate) left: Vec<(&'static str, egui::Id)>,
+        pub(crate) caption: Option<egui::Id>,
+        /// 캡션을 그린 칸.
+        pub(crate) caption_cell: Option<egui::Rect>,
+        /// 줌 묶음. 그린 순서(−, 비율, +, Fit)다.
+        pub(crate) zoom: Vec<(&'static str, egui::Id)>,
+        pub(crate) canvas: Option<egui::Id>,
+        pub(crate) left_end: f32,
+        pub(crate) zoom_w: f32,
+        pub(crate) one_line_width: f32,
+        pub(crate) one_line: bool,
+        /// 첫 줄 높이.
+        pub(crate) h1: f32,
+        /// 툴바 전체 높이.
+        pub(crate) height: f32,
+        pub(crate) sep_y: f32,
+    }
+
+    impl Toolbar {
+        pub(crate) fn zoom_id(&self, role: &str) -> egui::Id {
+            self.zoom
+                .iter()
+                .find(|(r, _)| *r == role)
+                .map(|(_, id)| *id)
+                .unwrap_or_else(|| panic!("줌 묶음에 {role} 이 없다: {self:?}"))
+        }
+
+        pub(crate) fn left_id(&self, role: &str) -> Option<egui::Id> {
+            self.left
+                .iter()
+                .find(|(r, _)| *r == role)
+                .map(|(_, id)| *id)
+        }
+    }
+
+    fn key() -> egui::Id {
+        egui::Id::new("image.toolbar.probe")
+    }
+
+    pub(crate) fn reset(ctx: &egui::Context) {
+        ctx.data_mut(|d| d.insert_temp(key(), Toolbar::default()));
+    }
+
+    pub(crate) fn update(ctx: &egui::Context, f: impl FnOnce(&mut Toolbar)) {
+        ctx.data_mut(|d| f(d.get_temp_mut_or_default::<Toolbar>(key())));
+    }
+
+    pub(crate) fn left(ctx: &egui::Context, role: &'static str, id: egui::Id) {
+        update(ctx, |p| p.left.push((role, id)));
+    }
+
+    pub(crate) fn zoom(ctx: &egui::Context, role: &'static str, id: egui::Id) {
+        update(ctx, |p| p.zoom.push((role, id)));
+    }
+
+    pub(crate) fn read(ctx: &egui::Context) -> Toolbar {
+        ctx.data(|d| d.get_temp::<Toolbar>(key()))
+            .unwrap_or_default()
+    }
 }
