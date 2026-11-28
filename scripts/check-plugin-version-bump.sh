@@ -786,18 +786,23 @@ outside_text_path() {  # <src> <commit> <dir> <name> <file> <path|directive> <li
     fi
 }
 
-# The path <path> without each part that holds the key rerun-if-changed, the parts below it
-# and the .. steps that leave them, which go up from no directory of the tree, so that
-# check_link_steps reads every other step as written.
+# The path <path> without each part that holds the key of a directive (rerun-if-changed and
+# an =, with blanks or ? for a tab between, as RUST_SCAN_AWK writes the string), the parts
+# below it and the .. steps that leave them, which go up from no directory of the tree, so
+# that check_link_steps reads every other step as written. A part that holds only the
+# name, such as a link named rerun-if-changed-link, is a step like any other.
 key_free_steps() {  # <path>
-    local part rest=$1 kept=() n
+    local part rest=$1 kept=() n k=-1 re='rerun-if-changed[[:blank:]?]*='
     while [ -n "$rest" ]; do
         part=${rest%%/*}
         if [ "$part" = "$rest" ]; then rest=""; else rest=${rest#*/}; fi
         n=${#kept[@]}
-        if [ "$part" = .. ] && [ "$n" -gt 0 ]; then
-            case "/${kept[*]}" in *rerun-if-changed*) kept=("${kept[@]:0:n-1}"); continue ;; esac
+        if [ "$part" = .. ] && [ "$k" -ge 0 ]; then
+            kept=("${kept[@]:0:n-1}")
+            [ "$((n - 1))" -gt "$k" ] || k=-1
+            continue
         fi
+        if [ "$k" -lt 0 ] && [[ $part =~ $re ]]; then k=$n; fi
         kept+=("$part")
     done
     [ "${#kept[@]}" -gt 0 ] || { echo; return 0; }

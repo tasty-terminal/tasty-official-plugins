@@ -9967,33 +9967,42 @@ fn the_key_of_a_directive_read_as_a_path_is_no_directory() {
 }
 
 /// A string read as a path goes through the link steps, also when it is no directive: a
-/// concat! that goes up from a link, and a string whose .. step before the key of a
-/// directive goes up from one. Only the part that holds the key is no directory.
+/// concat! that goes up from a link, a string whose .. step before the key of a directive
+/// goes up from one, and a link whose name holds the name of the key without an =. Only
+/// the part that holds the key is no directory.
 #[test]
 fn a_path_read_from_a_string_that_goes_up_from_a_link_is_undecidable() {
-    let want = "a path that goes up from the link crates/tasty-b/src/link";
     let mut failures = Vec::new();
-    for (label, lib) in [
+    for (label, link, lib) in [
         (
             "a concat! with no key",
+            "link",
             "pub const X: &str = include_str!(concat!(\"link/../\", \"x.txt\"));\n",
         ),
         (
             "a .. step before the key",
+            "link",
             "pub const X: &str = \"link/../cargo:rerun-if-changed =x.txt\";\n",
         ),
+        (
+            "a link named after the key",
+            "rerun-if-changed-link",
+            "pub const X: &str = include_str!(concat!(\"rerun-if-changed-link/../\", \"x.txt\"));\n",
+        ),
     ] {
+        let want = format!("a path that goes up from the link crates/tasty-b/src/{link}");
+        let at = format!("crates/tasty-b/src/{link}");
         let f = PinFixture::tasty_moved_twice_with_links(
             &[
                 ("other/sub/keep", "keep\n"),
                 ("other/x.txt", "one\n"),
                 ("crates/tasty-b/src/lib.rs", &format!("{lib}{TASTY_B_FN}")),
             ],
-            &[("crates/tasty-b/src/link", "../../../other/sub")],
+            &[(&at, "../../../other/sub")],
             &[("other/x.txt", "two\n")],
         );
         let (code, text) = f.check(&HEAD_RANGE);
-        if code != 2 || !text.contains(want) {
+        if code != 2 || !text.contains(&want) {
             failures.push(format!(
                 "{label}: want exit 2 with {want:?}, got exit {code}:\n{text}"
             ));
