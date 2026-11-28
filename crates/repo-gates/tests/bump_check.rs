@@ -9874,9 +9874,13 @@ fn the_key_of_a_directive_read_as_a_path_is_no_directory() {
     ] {
         let f = PinFixture::tasty_moved_twice(&[(path, body)], &[("lang/en.toml", "x = 2\n")]);
         let (code, text) = f.check(&HEAD_RANGE);
-        let judged = reasons_of(&text, "alpha")
-            .iter()
-            .any(|r| r.starts_with("tasty-i18n ") && r.contains("lang/en.toml"));
+        // reasons_of stops on a text without the violation of alpha, so it is looked for
+        // first.
+        let judged = code == 1
+            && text.contains("crates/tasty-plugin-alpha: shipped content changed")
+            && reasons_of(&text, "alpha")
+                .iter()
+                .any(|r| r.starts_with("tasty-i18n ") && r.contains("lang/en.toml"));
         if code != 1 || !judged {
             failures.push(format!(
                 "{label}: want exit 1 with lang/en.toml of tasty-i18n, got exit {code}:\n{text}"
