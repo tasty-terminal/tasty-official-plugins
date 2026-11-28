@@ -9971,3 +9971,115 @@ fn a_build_script_declared_through_a_link_is_found_under_its_target() {
          (crates/tasty-b/owner/Cargo.toml), as a source",
     );
 }
+
+/// `(label, files, links, exit, text a stop names)` of a pin move that changes only
+/// crates/outside.txt.
+type DeclCase<'a> = (
+    &'a str,
+    Vec<(&'a str, String)>,
+    &'a [(&'a str, &'a str)],
+    i32,
+    &'a str,
+);
+
+/// A build script that another package names below a link or through a link out of the
+/// repository is kept as written: a pinned crate that does not open it is judged, and one
+/// whose source opens it stops where that source does.
+#[test]
+fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
+    let manifest = |build: &str| {
+        format!("[package]\nname = \"other-pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{build}")
+    };
+    let inc = [
+        (
+            "crates/tasty-b/build.rs",
+            "include!(\"inc.rs\");\n".to_string(),
+        ),
+        ("crates/tasty-b/inc.rs", "fn main() {}\n".to_string()),
+    ];
+    let below_link = [
+        (
+            "crates/other-pkg/Cargo.toml",
+            manifest("build = \"gen/build.rs\"\n"),
+        ),
+        ("crates/other-src/build.rs", "fn main() {}\n".to_string()),
+    ];
+    let out_link = [(
+        "crates/other-pkg/Cargo.toml",
+        manifest("build = \"b.rs\"\n"),
+    )];
+    let no_build = [("crates/other-pkg/Cargo.toml", manifest(""))];
+    let assets = [
+        (
+            "owner/Cargo.toml",
+            "[package]\nname = \"owner\"\nversion = \"0.1.0\"\nedition = \"2021\"\nbuild = \"assets/build.rs\"\n"
+                .to_string(),
+        ),
+        ("tools/build.rs", "fn main() {}\n".to_string()),
+        ("crates/tasty-b/build.rs", "include!(\"shared/helper.inc\");\n".to_string()),
+        ("crates/tasty-b/shared/helper.inc", "fn main() {}\n".to_string()),
+    ];
+    let user = [(
+        "crates/tasty-b/build.rs",
+        "include!(\"../other-pkg/gen/build.rs\");\n".to_string(),
+    )];
+    let gen_link = [("crates/other-pkg/gen", "../other-src")];
+    let out = [("crates/other-pkg/b.rs", "/usr/share/other-b.rs")];
+    let assets_link = [("owner/assets", "../tools")];
+    let cases: [DeclCase; 5] = [
+        (
+            "below a link",
+            [&inc[..], &below_link[..]].concat(),
+            &gen_link,
+            0,
+            "",
+        ),
+        (
+            "a link out of the repository",
+            [&inc[..], &out_link[..]].concat(),
+            &out,
+            0,
+            "",
+        ),
+        (
+            "no build key",
+            [&inc[..], &no_build[..]].concat(),
+            &out,
+            0,
+            "",
+        ),
+        (
+            "a directory link of another owner",
+            assets.to_vec(),
+            &assets_link,
+            0,
+            "",
+        ),
+        (
+            "a source that opens it",
+            [&user[..], &below_link[..]].concat(),
+            &gen_link,
+            2,
+            "crates/other-pkg/gen/build.rs at ",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (label, files, links, code_want, want) in cases {
+        let mut files: Vec<(&str, &str)> = files.iter().map(|(p, b)| (*p, b.as_str())).collect();
+        files.push(("crates/outside.txt", "one\n"));
+        let f = PinFixture::tasty_moved_twice_with_links(
+            &files,
+            links,
+            &[("crates/outside.txt", "two\n")],
+        );
+        let (code, text) = f.check(&HEAD_RANGE);
+        let named = code_want != 2
+            || (text.contains(want) && text.contains("is below crates/other-pkg/gen"));
+        if code != code_want || !named {
+            failures.push(format!(
+                "{label}: want exit {code_want}, got exit {code}:\n{text}"
+            ));
+        }
+    }
+    assert_cases(failures);
+}

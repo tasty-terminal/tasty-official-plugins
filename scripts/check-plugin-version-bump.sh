@@ -578,6 +578,15 @@ norm_path() {
     }'
 }
 
+# A stop on what the tree holds at a path (check_link_steps, open_tree_file), which a caller
+# may take back: with TREE_SOFT set, in a subshell of the caller, the message goes to
+# stderr and the subshell exits 3, not 2 as for die.
+tree_stop() {
+    printf 'undecidable: %s\n' "$*" >&2
+    [ -z "${TREE_SOFT:-}" ] || exit 3
+    exit 2
+}
+
 # Stops as undecidable when the path <path> of <src> at <commit>, joined as written, has a ..
 # step that may go up from a link: the system goes up from the target of a link, while
 # norm_path drops the link. Each directory that a .. step leaves is looked up as a tree
@@ -585,7 +594,8 @@ norm_path() {
 # path that git has no entry for stops it too: it may be below a link, which has no entry
 # of its own, or something the build script makes, a directory or a link, which the tree
 # cannot tell. The nearest entry above it only names the reason. A lookup that fails stops
-# the check too. A path without a .. step is not looked up.
+# the check too. A path without a .. step is not looked up. The stops on what the tree
+# holds are tree_stop.
 check_link_steps() {  # <src> <commit> <path> <file>
     local part up="" rest rc a
     case "/$3/" in */../*) ;; *) return 0 ;; esac
@@ -600,7 +610,7 @@ check_link_steps() {  # <src> <commit> <path> <file>
                 rc=0; tree_entry "$1" "$2" "$up" || rc=$?
                 [ "$rc" -le 1 ] || die "cannot read the tree entry of $up at ${2:0:8} in $1."
                 if [ "$rc" = 0 ] && [ "$TREE_MODE" = 120000 ]; then
-                    die "$4 reads $3, a path that goes up from the link $up; judge the plugin versions by hand."
+                    tree_stop "$4 reads $3, a path that goes up from the link $up; judge the plugin versions by hand."
                 fi
                 if [ "$rc" = 1 ]; then
                     a=$up
@@ -611,12 +621,12 @@ check_link_steps() {  # <src> <commit> <path> <file>
                         [ "$rc" = 1 ] && continue
                         [ "$TREE_MODE" = 040000 ] && break
                         [ "$TREE_MODE" = 120000 ] \
-                            && die "$4 reads $3, a path that goes up from $up, which is below the link $a; judge the plugin versions by hand."
-                        die "$4 reads $3, a path that goes up from $up, which is below $a (mode $TREE_MODE) at ${2:0:8}; judge the plugin versions by hand."
+                            && tree_stop "$4 reads $3, a path that goes up from $up, which is below the link $a; judge the plugin versions by hand."
+                        tree_stop "$4 reads $3, a path that goes up from $up, which is below $a (mode $TREE_MODE) at ${2:0:8}; judge the plugin versions by hand."
                     done
-                    die "$4 reads $3, a path that goes up from $up, which is no directory of the tree at ${2:0:8} (the build may make it, as a directory or a link); judge the plugin versions by hand."
+                    tree_stop "$4 reads $3, a path that goes up from $up, which is no directory of the tree at ${2:0:8} (the build may make it, as a directory or a link); judge the plugin versions by hand."
                 elif [ "$TREE_MODE" != 040000 ]; then
-                    die "$4 reads $3, a path that goes up from $up, which is no directory of the tree at ${2:0:8}; judge the plugin versions by hand."
+                    tree_stop "$4 reads $3, a path that goes up from $up, which is no directory of the tree at ${2:0:8}; judge the plugin versions by hand."
                 fi
                 case "$up" in */*) up=${up%/*} ;; *) up="" ;; esac ;;
             *) up=${up:+$up/}$part ;;
@@ -966,9 +976,11 @@ declared_build_check() {  # <src> <commit> <dir> <name> <path> <via>
 # <commit> (package_dirs_at, which judge_pin_moves runs first) name with the build key of
 # their package: "path<TAB>manifest", the path folded from the directory of the manifest,
 # and once more as the file it leads to when it goes through a link, or "<bad><TAB>manifest"
-# when that key cannot be read (package_build_of). Once per commit.
+# when that key cannot be read (package_build_of). A script that open_tree_file does not
+# open (a path below a link, a link out of the repository) is kept as written only: a
+# source that opens it stops the check there. Once per commit.
 declared_build_scripts() {  # <src> <commit>
-    local f b
+    local f b t rc
     BUILD_DECLS="$WORK/builds.$2"
     [ -f "$BUILD_DECLS" ] && return 0
     [ -f "$WORK/dirs.$2.manifests" ] || die "no list of the manifests of $1 at ${2:0:8}."
@@ -984,9 +996,14 @@ declared_build_scripts() {  # <src> <commit>
                 printf '%s\t%s\n' "$b" "$f"
                 # A script named through a link is also the file the link leads to, which
                 # a source may open under that name (open_tree_file).
-                if open_tree_file "$1" "$2" "$b" "$WORK/builds.target" && [ "$OPEN_TREE_PATH" != "$b" ]; then
-                    printf '%s\t%s\n' "$OPEN_TREE_PATH" "$f"
-                fi ;;
+                rc=0
+                t=$(TREE_SOFT=1; open_tree_file "$1" "$2" "$b" "$WORK/builds.target" 2> "$WORK/builds.err" \
+                    && printf '%s' "$OPEN_TREE_PATH") || rc=$?
+                case "$rc" in
+                    0) [ "$t" = "$b" ] || printf '%s\t%s\n' "$t" "$f" ;;
+                    1|3) ;;
+                    *) cat "$WORK/builds.err" >&2; exit 2 ;;
+                esac ;;
         esac >> "$BUILD_DECLS.part" || die "cannot write the work directory."
     done < "$WORK/dirs.$2.manifests"
     mv "$BUILD_DECLS.part" "$BUILD_DECLS" || die "cannot write the work directory."
@@ -1105,7 +1122,8 @@ tree_entry() {  # <src> <rev> <path>
 # (each resolved from its own directory, at most 8 in a row). Returns 1 when git listed the
 # tree and has no entry there, and no directory above it is a link or a submodule: rustc
 # finds nothing there either. Stops on a link that leaves the repository, a submodule or
-# a directory, a path below a link or a submodule, and a tree that git cannot list.
+# a directory, a path below a link or a submodule (tree_stop), and a tree that git cannot
+# list.
 open_tree_file() {  # <src> <commit> <path> <out>
     local p="$3" hops=0 rc t up
     while :; do
@@ -1119,7 +1137,7 @@ open_tree_file() {  # <src> <commit> <path> <out>
                 [ "$rc" -le 1 ] || die "cannot read the tree entry of $up at ${2:0:8} in $1."
                 [ "$rc" = 1 ] && continue
                 [ "$TREE_MODE" = 040000 ] && break
-                die "$3 at ${2:0:8} is below $up, which is not a directory (mode $TREE_MODE); judge the plugin versions by hand."
+                tree_stop "$3 at ${2:0:8} is below $up, which is not a directory (mode $TREE_MODE); judge the plugin versions by hand."
             done
             return 1
         fi
@@ -1130,14 +1148,14 @@ open_tree_file() {  # <src> <commit> <path> <out>
                 return 0 ;;
             120000)
                 hops=$((hops + 1))
-                [ "$hops" -le 8 ] || die "$3 at ${2:0:8} goes through more than 8 links; judge the plugin versions by hand."
+                [ "$hops" -le 8 ] || tree_stop "$3 at ${2:0:8} goes through more than 8 links; judge the plugin versions by hand."
                 t=$(xgit -C "$1" cat-file blob "$TREE_OID") || die "cannot read the link $p at ${2:0:8} in $1."
                 # The target is folded as written, so it goes through the link step check.
                 case "$t" in /*) up="" ;; *) check_link_steps "$1" "$2" "$(dirname "$p")/$t" "$3"
                     up=$(norm_path "$(dirname "$p")/$t") ;; esac
-                [ -n "$up" ] || die "$3 at ${2:0:8} is a link that leaves the repository ($p -> $t); judge the plugin versions by hand."
+                [ -n "$up" ] || tree_stop "$3 at ${2:0:8} is a link that leaves the repository ($p -> $t); judge the plugin versions by hand."
                 p=$up ;;
-            *) die "$3 at ${2:0:8} is not a file ($p is a $TREE_TYPE, mode $TREE_MODE); judge the plugin versions by hand." ;;
+            *) tree_stop "$3 at ${2:0:8} is not a file ($p is a $TREE_TYPE, mode $TREE_MODE); judge the plugin versions by hand." ;;
         esac
     done
 }
