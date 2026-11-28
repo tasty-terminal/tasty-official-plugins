@@ -823,9 +823,10 @@ fn a_change_in_a_linked_path_dependency_outside_the_workspace_demands_a_bump() {
 /// A build input of a linked path dependency outside the workspace whose name git quotes
 /// stops the check, on the index (staged) and on a commit (range). The quoted line of a
 /// build.rs or a Cargo.toml ends in a quote and matches no build input pattern, so only the
-/// -z list brings in the path dependency for it.
+/// -z list brings in the path dependency for it. Every input is run in both modes and reported.
 #[test]
 fn a_quoted_name_in_a_linked_path_dependency_is_undecidable() {
+    let mut failures = Vec::new();
     for (path, body) in [
         ("vendor/upstream/src/a\"b.rs", "pub fn quoted() {}\n"),
         ("vendor/upstream/a\"b/build.rs", "fn main() {}\n"),
@@ -841,14 +842,24 @@ fn a_quoted_name_in_a_linked_path_dependency_is_undecidable() {
         let want = format!(
             "{path} changed in the path dependency vendor/upstream, but git prints its name quoted"
         );
+        let mut wrong = Vec::new();
         let (code, text) = check(d, &["--staged"]);
-        assert_eq!(code, 2, "{path}:\n{text}");
-        assert!(text.contains(&want), "{path}:\n{text}");
+        if code != 2 || !text.contains(&want) {
+            wrong.push(format!("staged: got exit {code}:\n{text}"));
+        }
         commit_all(d, "feat(upstream): add a file with a quote in its name");
         let (code, text) = check(d, &["--range", "HEAD^", "HEAD"]);
-        assert_eq!(code, 2, "{path}:\n{text}");
-        assert!(text.contains(&want), "{path}:\n{text}");
+        if code != 2 || !text.contains(&want) {
+            wrong.push(format!("range: got exit {code}:\n{text}"));
+        }
+        if !wrong.is_empty() {
+            failures.push(format!(
+                "{path}: want exit 2 with {want:?}\n{}",
+                wrong.join("\n")
+            ));
+        }
     }
+    assert_cases(failures);
 }
 
 #[test]
