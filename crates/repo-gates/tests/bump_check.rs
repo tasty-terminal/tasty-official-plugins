@@ -9649,6 +9649,64 @@ fn a_path_module_inside_inline_modules_is_read_where_rustc_reads_it() {
     ]);
 }
 
+/// A file is a mod-rs file only when every way it is opened makes it one: opened through
+/// #[path] and as a plain module, also from a file that only declares the plain module, it
+/// keeps the place below its stem. A #[path] that the reading meets late, in a file it reaches
+/// through another #[path], still makes the file it opens a mod-rs file.
+#[test]
+fn a_path_module_file_is_judged_by_every_way_it_is_opened() {
+    let lib = |body: &str| ("crates/tasty-b/src/lib.rs", format!("{body}{TASTY_B_FN}"));
+    let s = |p: &'static str, b: &str| (p, b.to_string());
+    let custom = "mod outer {\n    #[path = \"leaf.inc\"]\n    pub(super) mod child;\n}\n";
+    outside_txt_cases(&[
+        (
+            "opened through #[path] and as a plain module",
+            vec![
+                lib("#[path = \"custom.rs\"]\nmod alias;\nmod custom;\n"),
+                s("crates/tasty-b/src/custom.rs", custom),
+                s("crates/tasty-b/src/outer/leaf.inc", HARMLESS_LEAF),
+                ("crates/tasty-b/src/custom/outer/leaf.inc", outside_leaf(4)),
+            ],
+            2,
+            OUTSIDE_TXT,
+        ),
+        (
+            "a plain module in a file without #[path]",
+            vec![
+                lib("#[path = \"custom.rs\"]\nmod alias;\n"),
+                s("crates/tasty-b/src/main.rs", "mod custom;\nfn main() {}\n"),
+                s("crates/tasty-b/src/custom.rs", custom),
+                s("crates/tasty-b/src/outer/leaf.inc", HARMLESS_LEAF),
+                ("crates/tasty-b/src/custom/outer/leaf.inc", outside_leaf(4)),
+            ],
+            2,
+            OUTSIDE_TXT,
+        ),
+        (
+            "a #[path] met late",
+            vec![
+                lib("mod z;\n"),
+                s(
+                    "crates/tasty-b/src/z.rs",
+                    "mod outer {\n    #[path = \"leaf.inc\"]\n    mod child;\n}\n",
+                ),
+                s(
+                    "crates/tasty-b/src/z/outer/leaf.inc",
+                    "#[path = \"../../a.rs\"]\nmod a;\n",
+                ),
+                s(
+                    "crates/tasty-b/src/a.rs",
+                    "mod outer {\n    #[path = \"a_leaf.inc\"]\n    mod child;\n}\n",
+                ),
+                s("crates/tasty-b/src/outer/a_leaf.inc", HARMLESS_LEAF),
+                ("crates/tasty-b/src/a/outer/a_leaf.inc", outside_leaf(4)),
+            ],
+            0,
+            "",
+        ),
+    ]);
+}
+
 /// A #[path] module file outside the crate is an outside input; a module file named
 /// build.rs without a manifest next to it is an ordinary source.
 #[test]

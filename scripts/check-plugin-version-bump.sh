@@ -1177,7 +1177,7 @@ open_tree_file() {  # <src> <commit> <path> <out>
 # name (of the string for str), <doc> 1 inside a doc attribute (#[doc = ...] or
 # #![doc = ...], to the bracket that closes it), and the columns those of the literal with
 # its prefix and quotes, in bytes. A module declared with #[path] gives a pathmod record
-# (pathmod_out).
+# (pathmod_out), one without it a plainmod record (plainmod_out).
 # Line, block (nested) and doc comments, strings, byte and C strings, raw strings (closed
 # by a quote and as many hashes as opened them), character and byte literals, lifetimes and
 # raw identifiers are tokens, so a call written inside them is not read. Rust whitespace
@@ -1358,22 +1358,34 @@ function rerun_out(sl, sc, v) {
 # <end> <path> <chain>", or "bad path <file> <doc> <line> <reason> <path>" when the path, or
 # the #[path] of an inline module around it, cannot be decoded. <chain> holds the inline
 # modules around it, outermost first, joined by the byte \037: each "e" and its #[path], or
-# "n" and its name.
-function pathmod_out(    i, ch, bad) {
-    ch = ""; bad = PPB
-    for (i = 1; i <= NCH; i++) {
-        if (CHB[i] != "") bad = CHB[i]
-        ch = ch (i > 1 ? "\037" : "") (CHE[i] ? "e" : "n") CHV[i]
-    }
+# "n" and its name (chain_of).
+function pathmod_out(    ch, bad) {
+    ch = chain_of(); bad = (CHAINBAD != "") ? CHAINBAD : PPB
     if (bad != "") out("bad", "path", INDOC, PPL, bad "\t" PPV)
     else out("pathmod", "path", INDOC, PPL, PPS "\t" PPE "\t" PPV "\t" ch)
 }
+# The module declared without a #[path] attribute: "plainmod path <file> <doc> <line> <name>
+# <chain> <bad>", <bad> 1 when the #[path] of an inline module around it cannot be decoded.
+function plainmod_out(    ch) {
+    ch = chain_of()
+    out("plainmod", "path", INDOC, ML, MN "\t" ch "\t" (CHAINBAD != "" ? 1 : 0))
+}
+# The chain of the inline modules around the module item read now; CHAINBAD the reason of
+# the innermost #[path] in it that cannot be decoded, or "".
+function chain_of(    i, ch) {
+    ch = ""; CHAINBAD = ""
+    for (i = 1; i <= NCH; i++) {
+        if (CHB[i] != "") CHAINBAD = CHB[i]
+        ch = ch (i > 1 ? "\037" : "") (CHE[i] ? "e" : "n") CHV[i]
+    }
+    return ch
+}
 # Reads the module items: an outer attribute #[path = <plain or raw string>] (path also as
 # r#path) is kept for the first item after it, over other outer attributes and a
-# visibility (pub, pub(...)); mod <name>; with one gives a pathmod record, mod <name> { a
-# level of the chain, with its path or its name, to the brace that closes it. A raw
-# identifier (RID, r#pub) is a name, never the keyword pub or mod. Called before tok counts
-# the brackets of the token.
+# visibility (pub, pub(...)); mod <name>; with one gives a pathmod record, without one a
+# plainmod record, mod <name> { a level of the chain, with its path or its name, to the
+# brace that closes it. A raw identifier (RID, r#pub) is a name, never the keyword pub or
+# mod. Called before tok counts the brackets of the token.
 function modtok(t, x, sl, sc,    open, shut) {
     open = (t == "p" && (x == "(" || x == "[" || x == "{"))
     shut = (t == "p" && (x == ")" || x == "]" || x == "}"))
@@ -1404,7 +1416,7 @@ function modtok(t, x, sl, sc,    open, shut) {
     if (PS == 1 && t == "i" && x == "pub" && !RID) { PS = 2; return }
     if (MS == 2) {
         MS = 0
-        if (t == "p" && x == ";") { if (PP) pathmod_out(); PP = 0; PS = 0; return }
+        if (t == "p" && x == ";") { if (PP) pathmod_out(); else plainmod_out(); PP = 0; PS = 0; return }
         if (open && x == "{") {
             NCH++; CHD[NCH] = BD + 1
             if (PP) { CHE[NCH] = 1; CHV[NCH] = PPV; CHB[NCH] = PPB }
@@ -1413,7 +1425,7 @@ function modtok(t, x, sl, sc,    open, shut) {
         }
     }
     if (MS == 1) { MS = 0; if (t == "i") { MS = 2; MN = x; return } }
-    if (t == "i" && x == "mod" && !RID) { MS = 1; return }
+    if (t == "i" && x == "mod" && !RID) { MS = 1; ML = sl; return }
     PP = 0; PS = 0
 }
 function tok(t, x, sl, sc,    open, nd, nr, i, dt, k, e, r) {
@@ -1525,100 +1537,191 @@ END { NAME = ENVIRON["RS_NAME"]; scan() }
 # target). The files of a #[path] module are those pathmod_candidates gives, each with the
 # record "cand path <file> 0 <line> <candidate as joined>" (pathmod_take). A #[path] that
 # cannot be decoded stops the check.
+# Whether a file is a mod-rs file depends on the ways the files read open it, so the files
+# are read again (rust_pass) until the ways agree with what the reading took: a file is
+# taken as a mod-rs file only when it is mod.rs, or a file read opens it through #[path]
+# and none opens it as a plain module (plainmod_marks). A file that stops being taken so
+# is never taken so again, so the reading ends. The stops of a reading on what the tree
+# holds (tree_stop) count only for the reading that agrees: the files of another one may
+# be no module at all.
 rust_records() {  # <src> <commit> <root> <out> <docs> <path>...
-    local src="$1" c="$2" root="$3" out="$4" docs="$5" queue=() i=0 first f p q seen nl tab
-    local pmseen rs l ch modrs bad n
+    local src="$1" c="$2" root="$3" out="$4" docs="$5" queue=() i first seen nl tab rs
+    local pmonly pinned pway oway oname asked f used now changed
     shift 5
     nl='
 '
     tab=$(printf '\t')
     rs=$(printf '\036')
-    pmseen=$nl
-    first=$#
-    seen=$nl
-    for f in "$@"; do queue+=("$f"); seen="$seen$f$nl"; done
-    : > "$out.defer" || die "cannot write the work directory."
+    pmonly=$nl
+    pinned=$nl
     while :; do
-        while [ "$i" -lt "${#queue[@]}" ]; do
-            f=${queue[$i]}; i=$((i + 1))
-            if [ -n "$root" ] && [ -f "$root/$f" ] && [ ! -L "$root/$f" ]; then
-                cp "$root/$f" "$out.src" || die "cannot copy $f."
-            elif [ "$i" -le "$first" ]; then
-                xgit -C "$src" show "$c:$f" > "$out.src" || die "cannot read $f at ${c:0:8} in $src."
-            else
-                open_tree_file "$src" "$c" "$f" "$out.src" || continue
-                # Through a link: the file read, for a caller that asks what was opened.
-                if [ "$OPEN_TREE_PATH" != "$f" ]; then
-                    printf 'open\tinclude\t%s\t0\t0\t%s\n' "$f" "$OPEN_TREE_PATH" >> "$out" \
-                        || die "cannot write the work directory."
-                fi
+        rust_pass "$@"
+        changed=0
+        while IFS="$tab" read -r f used; do
+            [ -n "$f" ] || continue
+            now=0
+            case "$f" in mod.rs|*/mod.rs) now=1 ;; *) if pm_only "$f"; then now=1; fi ;; esac
+            [ "$now" = "$used" ] && continue
+            changed=1
+            [ "$used" = 1 ] && pinned="$pinned$f$nl"
+        done <<EOF5
+$asked
+EOF5
+        [ "$changed" = 1 ] || break
+        pmonly=$nl
+        while IFS= read -r f; do
+            if [ -n "$f" ] && pm_only "$f"; then pmonly="$pmonly$f$nl"; fi
+        done <<EOF6
+$pway
+EOF6
+    done
+    if [ -s "$out.err" ]; then
+        head -n 1 "$out.err" >&2
+        exit 2
+    fi
+    cat "$out.try" >> "$out" || die "cannot write the work directory."
+}
+
+# Whether <file> is taken as a mod-rs file after the reading of rust_pass (whose variables it
+# uses): opened through #[path], not as a plain module, and never dropped from that before.
+pm_only() {  # <file>
+    local stem=${1##*/}
+    stem=${stem%.rs}
+    case "$pway" in *"$nl$1$nl"*) ;; *) return 1 ;; esac
+    case "$oway$pinned" in *"$nl$1$nl"*) return 1 ;; esac
+    case "$oname" in *"$nl$stem$nl"*) return 1 ;; esac
+    return 0
+}
+
+# One reading of the files for rust_records (whose variables it uses), with the files in
+# pmonly taken as mod-rs files: the records go to <out>.try, the stops on what the tree holds
+# to <out>.err, the files opened through #[path] to pway, as a plain module to oway (or by
+# name only to oname), and each file whose #[path] modules lie inside inline modules, with
+# the mod-rs value taken for it, to asked.
+rust_pass() {  # <path>...
+    local f p q l ch modrs bad needs
+    queue=(); i=0; first=$#; seen=$nl; pway=$nl; oway=$nl; oname=$nl; asked=""
+    for f in "$@"; do queue+=("$f"); seen="$seen$f$nl"; done
+    : > "$out.try" || die "cannot write the work directory."
+    : > "$out.err" || die "cannot write the work directory."
+    while [ "$i" -lt "${#queue[@]}" ]; do
+        f=${queue[$i]}; i=$((i + 1))
+        if [ -n "$root" ] && [ -f "$root/$f" ] && [ ! -L "$root/$f" ]; then
+            cp "$root/$f" "$out.src" || die "cannot copy $f."
+        elif [ "$i" -le "$first" ]; then
+            xgit -C "$src" show "$c:$f" > "$out.src" || die "cannot read $f at ${c:0:8} in $src."
+        else
+            tree_soft open_tree_at "$src" "$c" "$f" "$out.src" || continue
+            # Through a link: the file read, for a caller that asks what was opened.
+            if [ "$SOFT_OUT" != "$f" ]; then
+                printf 'open\tinclude\t%s\t0\t0\t%s\n' "$f" "$SOFT_OUT" >> "$out.try" \
+                    || die "cannot write the work directory."
             fi
-            RS_NAME="$f" LC_ALL=C awk "$RUST_SCAN_AWK" "$out.src" > "$out.one" \
-                || die "cannot read the Rust tokens of $f at ${c:0:8}."
-            cat "$out.one" >> "$out" || die "cannot write the work directory."
-            # Every literal path with a .. step, of any include kind, is checked here once, before
-            # a caller folds it, the calls in doc attributes only for a caller that reads them.
-            # The list is a file, so an awk that fails stops the check instead of reading as no
-            # such path.
-            awk -F '\t' -v docs="$docs" '$1 == "lit" && (docs == 1 || $4 == 0) && index($8, "..") && substr($8, 1, 1) != "/" { print $8 "\t" $3 }' \
-                "$out.one" > "$out.steps" || die "cannot list the include paths of $f at ${c:0:8}."
-            while IFS="$tab" read -r p q; do
-                check_link_steps "$src" "$c" "$(dirname "$q")/$p" "$q"
-            done < "$out.steps"
-            awk -F '\t' '$1 == "lit" && $2 == "include" && $4 == 0 { print $8 }' "$out.one" > "$out.next" \
-                || die "cannot list the include! paths of $f at ${c:0:8}."
-            while IFS= read -r p; do
-                case "$p" in ""|/*) continue ;; esac
-                q=$(norm_path "$(dirname "$f")/$p")
-                [ -n "$q" ] || continue
-                case "$seen" in *"$nl$q$nl"*) continue ;; esac
-                seen="$seen$q$nl"; queue+=("$q")
-            done < "$out.next"
-            bad=$(awk -F '\t' '$1 == "bad" && $2 == "path" { print $5 " (" $6 ")"; exit }' "$out.one") \
-                || die "cannot look for the #[path] attributes that cannot be read in $f at ${c:0:8}."
-            [ -z "$bad" ] || die "cannot read the #[path] of a module in $f line $bad; judge the plugin versions by hand."
-            awk -F '\t' '$1 == "pathmod" { print $5 "\036" $8 "\036" $9 }' "$out.one" > "$out.mods" \
-                || die "cannot list the #[path] modules of $f at ${c:0:8}."
-            [ -s "$out.mods" ] || continue
-            case "$f" in mod.rs|*/mod.rs) modrs=1 ;; *) case "$pmseen" in *"$nl$f$nl"*) modrs=1 ;; *) modrs=0 ;; esac ;; esac
-            while IFS="$rs" read -r l p ch; do
-                pathmod_candidates "$f" "$modrs" "$p" "$ch" > "$out.cands" \
-                    || die "cannot resolve the #[path] module of $f line $l."
-                n=0
-                while IFS= read -r q; do
-                    n=$((n + 1))
-                    # The candidate below the stem of a file that may be no mod-rs file waits
-                    # until the queue is read: a file met later may open <f> through #[path].
-                    if [ "$n" -gt 1 ]; then
-                        printf '%s\036%s\036%s\n' "$f" "$l" "$q" >> "$out.defer" \
-                            || die "cannot write the work directory."
-                        continue
-                    fi
-                    pathmod_take "$f" "$l" "$q"
-                done < "$out.cands"
-            done < "$out.mods"
-        done
-        [ -s "$out.defer" ] || break
-        mv "$out.defer" "$out.later" || die "cannot write the work directory."
-        : > "$out.defer" || die "cannot write the work directory."
-        while IFS="$rs" read -r f l q; do
-            case "$pmseen" in *"$nl$f$nl"*) continue ;; esac
-            pathmod_take "$f" "$l" "$q"
-        done < "$out.later"
+        fi
+        RS_NAME="$f" LC_ALL=C awk "$RUST_SCAN_AWK" "$out.src" > "$out.one" \
+            || die "cannot read the Rust tokens of $f at ${c:0:8}."
+        cat "$out.one" >> "$out.try" || die "cannot write the work directory."
+        # Every literal path with a .. step, of any include kind, is checked here once, before
+        # a caller folds it, the calls in doc attributes only for a caller that reads them.
+        # The list is a file, so an awk that fails stops the check instead of reading as no
+        # such path.
+        awk -F '\t' -v docs="$docs" '$1 == "lit" && (docs == 1 || $4 == 0) && index($8, "..") && substr($8, 1, 1) != "/" { print $8 "\t" $3 }' \
+            "$out.one" > "$out.steps" || die "cannot list the include paths of $f at ${c:0:8}."
+        while IFS="$tab" read -r p q; do
+            tree_soft check_link_steps "$src" "$c" "$(dirname "$q")/$p" "$q"
+        done < "$out.steps"
+        awk -F '\t' '$1 == "lit" && $2 == "include" && $4 == 0 { print $8 }' "$out.one" > "$out.next" \
+            || die "cannot list the include! paths of $f at ${c:0:8}."
+        while IFS= read -r p; do
+            case "$p" in ""|/*) continue ;; esac
+            q=$(norm_path "$(dirname "$f")/$p")
+            [ -n "$q" ] || continue
+            case "$seen" in *"$nl$q$nl"*) continue ;; esac
+            seen="$seen$q$nl"; queue+=("$q")
+        done < "$out.next"
+        awk -F '\t' '$1 == "plainmod" { print $6 "\036" $7 "\036" $8 }' "$out.one" > "$out.plain" \
+            || die "cannot list the modules of $f at ${c:0:8}."
+        while IFS="$rs" read -r p ch bad; do
+            if [ "$bad" = 1 ]; then oname="$oname$p$nl"; continue; fi
+            plainmod_marks "$f" "$p" "$ch" > "$out.marks" || die "cannot resolve the modules of $f."
+            while IFS= read -r q; do
+                [ -n "$q" ] && oway="$oway$q$nl"
+            done < "$out.marks"
+        done < "$out.plain"
+        bad=$(awk -F '\t' '$1 == "bad" && $2 == "path" { print $5 " (" $6 ")"; exit }' "$out.one") \
+            || die "cannot look for the #[path] attributes that cannot be read in $f at ${c:0:8}."
+        if [ -n "$bad" ]; then
+            printf 'undecidable: cannot read the #[path] of a module in %s line %s; judge the plugin versions by hand.\n' "$f" "$bad" >> "$out.err" \
+                || die "cannot write the work directory."
+            continue
+        fi
+        awk -F '\t' '$1 == "pathmod" { print $5 "\036" $8 "\036" $9 }' "$out.one" > "$out.mods" \
+            || die "cannot list the #[path] modules of $f at ${c:0:8}."
+        [ -s "$out.mods" ] || continue
+        modrs=0
+        case "$f" in mod.rs|*/mod.rs) modrs=1 ;; *) case "$pmonly" in *"$nl$f$nl"*) modrs=1 ;; esac ;; esac
+        needs=0
+        while IFS="$rs" read -r l p ch; do
+            [ -z "$ch" ] || needs=1
+            pathmod_candidates "$f" "$modrs" "$p" "$ch" > "$out.cands" \
+                || die "cannot resolve the #[path] module of $f line $l."
+            while IFS= read -r q; do
+                pathmod_take "$f" "$l" "$q"
+            done < "$out.cands"
+        done < "$out.mods"
+        [ "$needs" = 0 ] || asked="$asked$f$tab$modrs$nl"
     done
 }
 
-# One candidate <cand> of a #[path] module of <file> line <line>, for rust_records (whose
-# variables it uses): the cand record, the link steps, and the queue. The file counts as
-# opened through #[path] also when it was queued already.
+# Runs <command>... in a subshell with TREE_SOFT set, for rust_pass (whose variables it
+# uses): a stop on what the tree holds (tree_stop) goes to <out>.err and returns 3, any
+# other stop stops the check. The output of the command is in SOFT_OUT.
+SOFT_OUT=""
+tree_soft() {  # <command>...
+    local rc=0
+    SOFT_OUT=$(TREE_SOFT=1; "$@" 2> "$out.err1") || rc=$?
+    case "$rc" in
+        0|1) return "$rc" ;;
+        3) cat "$out.err1" >> "$out.err" || die "cannot write the work directory."
+            return 3 ;;
+    esac
+    cat "$out.err1" >&2
+    exit 2
+}
+
+# open_tree_file that prints the path it read.
+open_tree_at() {  # <src> <commit> <path> <out>
+    open_tree_file "$@" && printf '%s' "$OPEN_TREE_PATH"
+}
+
+# The files that a plain module <name> (mod <name>; without #[path]) of <file> may be, one
+# per line, folded: <name>.rs inside its inline modules (<chain>, as for pathmod_candidates),
+# from the directory of <file> and from the directory named after its stem, for a mod-rs
+# file and any other. A file a plain module opens is no mod-rs file.
+plainmod_marks() {  # <file> <name> <chain>
+    local dir stem base part parts=() us
+    dir=$(dirname "$1")
+    stem=$(basename "$1"); stem=${stem%.*}
+    us=$(printf '\037')
+    [ -z "$3" ] || IFS="$us" read -r -a parts <<<"$3"
+    for base in "$dir" "$(repo_path "$dir" "$stem")"; do
+        if [ "${#parts[@]}" -gt 0 ]; then
+            for part in "${parts[@]}"; do base=$(repo_path "$base" "${part#?}"); done
+        fi
+        norm_path "$(repo_path "$base" "$2.rs")"
+    done
+}
+
+# One candidate <cand> of a #[path] module of <file> line <line>, for rust_pass (whose
+# variables it uses): the cand record, the link steps, the way it is opened, and the queue.
 pathmod_take() {  # <file> <line> <cand>
     local q
-    printf 'cand\tpath\t%s\t0\t%s\t%s\n' "$1" "$2" "$3" >> "$out" \
+    printf 'cand\tpath\t%s\t0\t%s\t%s\n' "$1" "$2" "$3" >> "$out.try" \
         || die "cannot write the work directory."
-    check_link_steps "$src" "$c" "$3" "$1"
+    tree_soft check_link_steps "$src" "$c" "$3" "$1"
     q=$(norm_path "$3")
     [ -n "$q" ] || return 0
-    pmseen="$pmseen$q$nl"
+    case "$pway" in *"$nl$q$nl"*) ;; *) pway="$pway$q$nl" ;; esac
     case "$seen" in *"$nl$q$nl"*) return 0 ;; esac
     seen="$seen$q$nl"; queue+=("$q")
 }
@@ -1626,11 +1729,11 @@ pathmod_take() {  # <file> <line> <cand>
 # The files that a module declared in <file> with #[path = <path>] may be, one per line, as
 # joined (not folded), after the Rust Reference, "The path attribute": without inline
 # modules around it, <path> from the directory of <file>. Inside inline modules (<chain>, as
-# RUST_SCAN_AWK writes it), a mod-rs file (<mod-rs> 1: mod.rs or a file opened through
-# #[path]) adds each level to its directory, its #[path] or its name; any other file adds
-# them below a directory named after its stem, unless the outermost level has a #[path],
-# which starts from the directory of <file>. A file that may be either (a crate root is not
-# told apart) gives both.
+# RUST_SCAN_AWK writes it), a mod-rs file (<mod-rs> 1, as rust_records takes it) adds each
+# level to its directory, its #[path] or its name; any other file adds them below a
+# directory named after its stem, unless the outermost level has a #[path], which starts
+# from the directory of <file>. A file that may be either (a crate root is not told apart)
+# gives both.
 pathmod_candidates() {  # <file> <mod-rs> <path> <chain>
     local dir stem part base i parts=() us
     dir=$(dirname "$1")
@@ -1655,7 +1758,8 @@ pathmod_candidates() {  # <file> <mod-rs> <path> <chain>
 }
 
 # The rust_records of the Rust files of package <dir> of <src> at <commit> that hold the word
-# include, rerun-if-changed or path, outside its tests, benches and examples (the files that pin_check_outside_inputs
+# include, rerun-if-changed, path or mod (a file that declares a module tells how it opens
+# it), outside its tests, benches and examples (the files that pin_check_outside_inputs
 # reads), with the files their include! calls and #[path] modules open, into the file
 # CRATE_RECORDS. The result of the last arguments is kept. Stops when git cannot list the
 # files.
@@ -1664,7 +1768,7 @@ crate_rust_records() {  # <src> <commit> <dir>
     local f rs=() rc=0
     [ "$CRATE_KEY" = "$1 $2 $3" ] && return 0
     CRATE_SEQ=$((CRATE_SEQ + 1)); CRATE_RECORDS="$WORK/crate-rust.$CRATE_SEQ"
-    xgit -C "$1" grep -z -l -F -e include -e rerun-if-changed -e path "$2" -- \
+    xgit -C "$1" grep -z -l -F -e include -e rerun-if-changed -e path -e mod "$2" -- \
         "$3" ":(exclude)$3/tests" ":(exclude)$3/**/tests.rs" ":(exclude)$3/**/tests/**" \
         ":(exclude)$3/benches" ":(exclude)$3/examples" > "$CRATE_RECORDS.list" || rc=$?
     [ "$rc" -le 1 ] || die "cannot list the Rust files of $3 at ${2:0:8} in $1."
@@ -1694,7 +1798,7 @@ include_paths() {  # <root> <src> <commit>
         || die "cannot list the Rust files of $root."
     : > "$rec.files" || die "cannot write the work directory."
     if [ -s "$rec.all" ]; then
-        (cd "$root" && xargs -0 sh -c '[ "$#" -gt 0 ] || exit 0; grep -l --null -e include -e path -- "$@"; [ "$?" -le 1 ]' sh) \
+        (cd "$root" && xargs -0 sh -c '[ "$#" -gt 0 ] || exit 0; grep -l --null -e include -e path -e mod -- "$@"; [ "$?" -le 1 ]' sh) \
             < "$rec.all" > "$rec.files" || die "cannot search the Rust files of $root."
     fi
     while IFS= read -r -d '' f; do rs+=("${f#./}"); done < "$rec.files"
