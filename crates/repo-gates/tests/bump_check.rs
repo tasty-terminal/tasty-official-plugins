@@ -9762,3 +9762,43 @@ fn a_source_that_another_package_names_as_its_build_script_is_undecidable() {
         ),
     ]);
 }
+
+/// An include path that cannot be decoded stops the outside input check when its decoded
+/// part climbs out of the directory of its file. The call name and the path are on two
+/// lines, so that the text search does not stop the check first.
+#[test]
+fn an_include_path_that_cannot_be_read_and_climbs_out_is_undecidable() {
+    let f = PinFixture::tasty_moved_twice(
+        &[
+            ("crates/\u{e9}/x.txt", "one\n"),
+            (
+                "crates/tasty-b/build.rs",
+                "fn main() {\n    let _ = include_str!(\n        \"../\\u{e9}/x.txt\");\n}\n",
+            ),
+        ],
+        &[("crates/\u{e9}/x.txt", "two\n")],
+    );
+    let got = f.check(&HEAD_RANGE);
+    assert_undecidable_with(
+        &got,
+        "tasty-b has a include_str! in crates/tasty-b/build.rs line ",
+    );
+    assert_undecidable_with(&got, "whose path cannot be read (the escape \\u{e9})");
+    assert_undecidable_with(&got, "and climbs out of its directory");
+}
+
+const ESCAPED_BUILD_RS: &str = "tasty-b includes a file in crates/tasty-b/build.rs line 1 \
+    whose path cannot be read (the escape \\n) and may be the build script of another package";
+
+/// An include! path that cannot be decoded and ends in build.rs may name the build script
+/// of another package, so it stops the check.
+#[test]
+fn an_include_path_that_cannot_be_read_and_ends_in_build_rs_is_undecidable() {
+    let mut files = nested_package_at("nested");
+    files.push((
+        "crates/tasty-b/build.rs".to_string(),
+        "include!(\"nested\\n/build.rs\");\n".to_string(),
+    ));
+    let files: Vec<(&str, String)> = files.iter().map(|(p, b)| (p.as_str(), b.clone())).collect();
+    outside_txt_cases(&[("an escaped line break", files, 2, ESCAPED_BUILD_RS)]);
+}
