@@ -10471,57 +10471,142 @@ fn a_build_script_declared_where_no_file_opens_stops_only_its_users() {
     assert_cases(failures);
 }
 
-/// A build script that another package names inside a submodule, whose files git has not
-/// got, stops only a crate whose source may lie below the submodule; tasty-b, which
-/// includes only its own inc.rs, is judged. The submodule stays at one commit.
+/// A build script that another package names at a submodule, whose files git has not got,
+/// stops only a crate whose source may lie below the submodule; tasty-b, which includes
+/// only its own inc.rs, is judged. One that parts go on past a submodule may lead anywhere
+/// through the links in its files, so it stops every crate that checks its sources: a
+/// script in the submodule, a link that goes up out of it again, and a link in its files
+/// out of it, the last two to the file that tasty-b includes. The submodule stays at one
+/// commit.
 #[test]
 fn a_build_script_declared_in_a_submodule_stops_only_the_sources_below_it() {
-    let f = PinFixture::new();
-    let sub = f.repo.parent().expect("temp dir").join("gen-src");
-    fs::create_dir_all(&sub).expect("sub dir");
-    init_repo(&sub);
-    write(&sub, "other.rs", "fn main() {}\n");
-    commit_all(&sub, "gen 1");
-    let sub_head = git_out(&sub, &["rev-parse", "HEAD"]);
-    for (rel, body) in [
-        (
-            "crates/tasty-b/owner/Cargo.toml",
-            "[package]\nname = \"owner\"\nversion = \"0.1.0\"\nedition = \"2021\"\nbuild = \"gen/other.rs\"\n"
-                .to_string(),
-        ),
+    let inc = [
+        ("crates/tasty-b/build.rs", "include!(\"inc.rs\");\n"),
+        ("crates/tasty-b/inc.rs", "fn main() {}\n"),
+    ];
+    let shared = [
         (
             "crates/tasty-b/build.rs",
-            "include!(\"inc.rs\");\n".to_string(),
+            "include!(\"owner/shared/other.rs\");\n",
         ),
-        ("crates/tasty-b/inc.rs", "fn main() {}\n".to_string()),
-        ("crates/outside.txt", "one\n".to_string()),
-        (
-            ".gitmodules",
-            format!(
-                "[submodule \"gen\"]\n\tpath = crates/tasty-b/owner/gen\n\turl = file://{}\n",
-                sub.display()
-            ),
-        ),
-    ] {
-        f.tasty_write(rel, &body);
+        ("crates/tasty-b/owner/shared/other.rs", "fn main() {}\n"),
+    ];
+    let past = "cannot follow the links of the build script crates/tasty-b/owner/gen/other.rs that \
+                crates/tasty-b/owner/Cargo.toml names";
+    let past_used =
+        "which may be crates/tasty-b/owner/shared/other.rs that tasty-b uses as a source";
+    /// A pin move of one declaration at a submodule.
+    struct SubCase<'a> {
+        label: &'a str,
+        build: &'a str,
+        /// The path of the submodule.
+        at: &'a str,
+        links: &'a [(&'a str, &'a str)],
+        /// other.rs in the submodule is a link to ../shared/other.rs.
+        sub_link: bool,
+        files: &'a [(&'a str, &'a str)],
+        code: i32,
+        want: &'a str,
     }
-    fs::create_dir_all(f.tasty.join("crates/tasty-b/owner/gen")).expect("submodule dir");
-    run_git(
-        &f.tasty,
-        &[
-            "update-index",
-            "--add",
-            "--cacheinfo",
-            &format!("160000,{sub_head},crates/tasty-b/owner/gen"),
-        ],
-    );
-    let t2 = f.tasty_commit("add the inputs");
-    f.move_pin(&t2);
-    f.commit("move the pin to the inputs");
-    f.tasty_write("crates/outside.txt", "two\n");
-    let t3 = f.tasty_commit("change an input");
-    f.move_pin(&t3);
-    f.commit("move the pin past the change");
-    let (code, text) = f.check(&HEAD_RANGE);
-    assert_eq!(code, 0, "{text}");
+    let cases = [
+        SubCase {
+            label: "the submodule itself, a source outside it",
+            build: "gen",
+            at: "crates/tasty-b/owner/gen",
+            links: &[],
+            sub_link: false,
+            files: &inc,
+            code: 0,
+            want: "",
+        },
+        SubCase {
+            label: "a script in the submodule, a source outside it",
+            build: "gen/other.rs",
+            at: "crates/tasty-b/owner/gen",
+            links: &[],
+            sub_link: false,
+            files: &inc,
+            code: 2,
+            want: past,
+        },
+        SubCase {
+            label: "a link that goes up out of the submodule",
+            build: "gen/other.rs",
+            at: "crates/tasty-b/owner/sub",
+            links: &[("crates/tasty-b/owner/gen", "sub/../shared")],
+            sub_link: false,
+            files: &shared,
+            code: 2,
+            want: past_used,
+        },
+        SubCase {
+            label: "a link in the submodule out of it",
+            build: "gen/other.rs",
+            at: "crates/tasty-b/owner/sub",
+            links: &[("crates/tasty-b/owner/gen", "sub")],
+            sub_link: true,
+            files: &shared,
+            code: 2,
+            want: past_used,
+        },
+    ];
+    let mut failures = Vec::new();
+    for c in cases {
+        let (label, build, at, links, sub_link, files, code_want, want) = (
+            c.label, c.build, c.at, c.links, c.sub_link, c.files, c.code, c.want,
+        );
+        let f = PinFixture::new();
+        let sub = f.repo.parent().expect("temp dir").join("gen-src");
+        fs::create_dir_all(&sub).expect("sub dir");
+        init_repo(&sub);
+        if sub_link {
+            std::os::unix::fs::symlink("../shared/other.rs", sub.join("other.rs")).expect("link");
+        } else {
+            write(&sub, "other.rs", "fn main() {}\n");
+        }
+        commit_all(&sub, "gen 1");
+        let sub_head = git_out(&sub, &["rev-parse", "HEAD"]);
+        let manifest = format!(
+            "[package]\nname = \"owner\"\nversion = \"0.1.0\"\nedition = \"2021\"\nbuild = \"{build}\"\n"
+        );
+        let modules = format!(
+            "[submodule \"gen\"]\n\tpath = {at}\n\turl = file://{}\n",
+            sub.display()
+        );
+        f.tasty_write("crates/tasty-b/owner/Cargo.toml", &manifest);
+        f.tasty_write("crates/outside.txt", "one\n");
+        f.tasty_write(".gitmodules", &modules);
+        for (rel, body) in files {
+            f.tasty_write(rel, body);
+        }
+        for (rel, target) in links {
+            let path = f.tasty.join(rel);
+            fs::create_dir_all(path.parent().expect("a parent")).expect("create the parent");
+            std::os::unix::fs::symlink(target, &path).expect("link");
+        }
+        fs::create_dir_all(f.tasty.join(at)).expect("submodule dir");
+        run_git(
+            &f.tasty,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{sub_head},{at}"),
+            ],
+        );
+        let t2 = f.tasty_commit("add the inputs");
+        f.move_pin(&t2);
+        f.commit("move the pin to the inputs");
+        f.tasty_write("crates/outside.txt", "two\n");
+        let t3 = f.tasty_commit("change an input");
+        f.move_pin(&t3);
+        f.commit("move the pin past the change");
+        let (code, text) = f.check(&HEAD_RANGE);
+        if code != code_want || (code_want == 2 && !text.contains(want)) {
+            failures.push(format!(
+                "{label}: want exit {code_want} with {want:?}, got exit {code}:\n{text}"
+            ));
+        }
+    }
+    assert_cases(failures);
 }

@@ -1019,8 +1019,8 @@ declared_build_check() {  # <src> <commit> <dir> <name> <path> <via>
 # and once more as the file of the repository it is (tree_real_path) when that differs, or
 # "<bad><TAB>manifest" when that key cannot be read (package_build_of). A script that is no
 # file of the repository is kept as written only. One that tree_real_path cannot follow
-# to its end gives "<links><TAB>manifest<TAB>path<TAB>prefix", the prefix it reached (empty
-# when it reached none), which declared_build_check stops on. Once per commit.
+# to its end gives "<links><TAB>manifest<TAB>path<TAB>prefix", the prefix it gives (empty
+# when it gives none), which declared_build_check stops on. Once per commit.
 declared_build_scripts() {  # <src> <commit>
     local f b t rc
     BUILD_DECLS="$WORK/builds.$2"
@@ -1056,8 +1056,10 @@ declared_build_scripts() {  # <src> <commit>
 # that holds it (40 links in all, the limit of Linux), a .. step going up from the
 # directory reached so far, empty and . parts left out. Returns 1 when the system finds no
 # file there: no entry, a part below a file, a directory at the end, a step above the root,
-# an absolute link (out of the repository). Returns 3 with the prefix it reached when it
-# cannot read on: a submodule, whose files git has not got, or more links (no prefix).
+# an absolute link (out of the repository). Returns 3 when it cannot read on: with the
+# path of a submodule that the path ends at, whose files git has not got; with no prefix
+# when parts are left after a submodule, whose files may hold links that lead anywhere, or
+# after more links.
 # Stops when git cannot look up an entry.
 tree_real_path() {  # <src> <commit> <path>
     local done="" rest="$3" part cur hops=0 rc t file=0
@@ -1084,7 +1086,7 @@ tree_real_path() {  # <src> <commit> <path>
                 t=$(xgit -C "$1" cat-file blob "$TREE_OID") || die "cannot read the link $cur at ${2:0:8} in $1."
                 case "$t" in /*) return 1 ;; esac
                 rest=$t${rest:+/$rest} ;;
-            160000) printf '%s\n' "$cur"; return 3 ;;
+            160000) [ -n "$rest" ] || printf '%s\n' "$cur"; return 3 ;;
             *) [ -z "$rest" ] || return 1; done=$cur; file=1 ;;
         esac
     done
