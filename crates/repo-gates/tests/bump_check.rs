@@ -9411,3 +9411,267 @@ fn a_shipped_rust_link_to_an_export_ignored_target_is_read_through_the_link() {
         "want exit 1 with help.md changed, got exit {code}:\n{text}"
     );
 }
+
+/// Each `(label, files, exit, text)`: tasty with `files` and crates/outside.txt, then a pin
+/// move that changes only crates/outside.txt; the gate must exit with `exit` and, for 2,
+/// print `text`.
+fn outside_txt_cases(cases: &[(&str, Vec<(&str, String)>, i32, &str)]) {
+    let mut failures = Vec::new();
+    for (label, files, code_want, want) in cases {
+        let mut all: Vec<(&str, &str)> = vec![("crates/outside.txt", "one\n")];
+        all.extend(files.iter().map(|(p, b)| (*p, b.as_str())));
+        let f = PinFixture::tasty_moved_twice(&all, &[("crates/outside.txt", "two\n")]);
+        let (code, text) = f.check(&HEAD_RANGE);
+        if code != *code_want || (*code_want == 2 && !text.contains(want)) {
+            failures.push(format!(
+                "{label}: want exit {code_want} with {want:?}, got exit {code}:\n{text}"
+            ));
+        }
+    }
+    assert_cases(failures);
+}
+
+/// A nested package `dir` of tasty-b with its build.rs, which names crates/outside.txt.
+fn nested_package_at(dir: &str) -> Vec<(String, String)> {
+    vec![
+        (
+            format!("crates/tasty-b/{dir}/Cargo.toml"),
+            NESTED_MANIFEST.to_string(),
+        ),
+        (
+            format!("crates/tasty-b/{dir}/build.rs"),
+            NESTED_OUTSIDE_BUILD.to_string(),
+        ),
+    ]
+}
+
+/// The build script of a nested package used as a module of the build script of tasty-b
+/// through #[path] is undecidable, as through include!: at the top, with r#path, inside an
+/// inline module and with a visibility, and below an inline module with its own #[path].
+#[test]
+fn a_nested_build_script_used_through_a_path_module_is_undecidable() {
+    let mut cases = Vec::new();
+    for (label, build, dir) in [
+        (
+            "at the top",
+            "#[path = \"nested/build.rs\"]\nmod worker;\nfn main() {}\n",
+            "nested",
+        ),
+        (
+            "r#path",
+            "#[r#path = \"nested/build.rs\"]\nmod worker;\nfn main() {}\n",
+            "nested",
+        ),
+        (
+            "inside an inline module",
+            "mod outer {\n    #[path = \"nested/build.rs\"]\n    pub(crate) mod worker;\n}\nfn main() {}\n",
+            "outer/nested",
+        ),
+        (
+            "below an inline module with a path",
+            "#[path = \"elsewhere\"]\nmod outer {\n    mod inner {\n        #[path = \"build.rs\"]\n        pub mod child;\n    }\n}\nfn main() {}\n",
+            "elsewhere/inner",
+        ),
+    ] {
+        cases.push((label, build, dir));
+    }
+    let owned: Vec<(&str, Vec<(String, String)>, String)> = cases
+        .iter()
+        .map(|(label, build, dir)| {
+            let mut files = nested_package_at(dir);
+            files.push(("crates/tasty-b/build.rs".to_string(), build.to_string()));
+            (
+                *label,
+                files,
+                format!(
+                    "tasty-b uses crates/tasty-b/{dir}/build.rs, the build script of another package \
+                     (crates/tasty-b/{dir}/Cargo.toml), as a source through #[path]"
+                ),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, Vec<(&str, String)>, i32, &str)> = owned
+        .iter()
+        .map(|(label, files, want)| {
+            (
+                *label,
+                files.iter().map(|(p, b)| (p.as_str(), b.clone())).collect(),
+                2,
+                want.as_str(),
+            )
+        })
+        .collect();
+    outside_txt_cases(&refs);
+}
+
+/// leaf.inc reads crates/outside.txt, `up` directories up, with the call name and the path
+/// on two lines, so that only the module it is read as finds it.
+fn outside_leaf(up: usize) -> String {
+    format!(
+        "pub const X: &str = include_str!(\n    \"{}outside.txt\"\n);\n",
+        "../".repeat(up)
+    )
+}
+
+const HARMLESS_LEAF: &str = "pub const X: &str = \"\";\n";
+const OUTSIDE_TXT: &str = "tasty-b reads crates/outside.txt outside its crate";
+
+/// The file of a #[path] module inside inline modules depends on the file it is declared
+/// in: a mod.rs, a file that is no mod.rs (below the directory of its stem), and a file
+/// opened through #[path] add the levels to their own directory; an explicit path on the
+/// outermost level starts from the directory of the file, and one below a plain level does
+/// not. Each input has one file at the place it names; the controls have a harmless file
+/// there and one that reads outside at the place a wrong rule would name.
+#[test]
+fn a_path_module_inside_inline_modules_is_read_where_rustc_reads_it() {
+    let chain = "mod outer {\n    mod inner {\n        #[path = \"leaf.inc\"]\n        mod child;\n    }\n}\n";
+    let lib = |body: &str| ("crates/tasty-b/src/lib.rs", format!("{body}{TASTY_B_FN}"));
+    let s = |p: &'static str, b: &str| (p, b.to_string());
+    let explicit_first = "#[path = \"elsewhere\"]\npub(crate) mod outer {\n    pub(in crate) mod inner {\n        #[r#path = \"leaf.inc\"]\n        pub(super) mod child;\n    }\n}\n";
+    let below_plain = "mod wrapper {\n    #[path = \"elsewhere\"]\n    mod outer {\n        mod inner {\n            #[path = \"leaf.inc\"]\n            mod child;\n        }\n    }\n}\n";
+    outside_txt_cases(&[
+        (
+            "a mod.rs",
+            vec![
+                lib("mod mod_dir;\n"),
+                s("crates/tasty-b/src/mod_dir/mod.rs", chain),
+                (
+                    "crates/tasty-b/src/mod_dir/outer/inner/leaf.inc",
+                    outside_leaf(5),
+                ),
+            ],
+            2,
+            OUTSIDE_TXT,
+        ),
+        (
+            "a file that is no mod.rs",
+            vec![
+                lib("mod foo;\n"),
+                s("crates/tasty-b/src/foo.rs", chain),
+                (
+                    "crates/tasty-b/src/foo/outer/inner/leaf.inc",
+                    outside_leaf(5),
+                ),
+            ],
+            2,
+            OUTSIDE_TXT,
+        ),
+        (
+            "a file opened through #[path]",
+            vec![
+                lib("#[path = \"custom.inc\"]\nmod container;\n"),
+                s("crates/tasty-b/src/custom.inc", chain),
+                ("crates/tasty-b/src/outer/inner/leaf.inc", outside_leaf(4)),
+            ],
+            2,
+            OUTSIDE_TXT,
+        ),
+        (
+            "a file opened through #[path], not below its stem",
+            vec![
+                lib("#[path = \"custom.inc\"]\nmod container;\n"),
+                s("crates/tasty-b/src/custom.inc", chain),
+                s("crates/tasty-b/src/outer/inner/leaf.inc", HARMLESS_LEAF),
+                (
+                    "crates/tasty-b/src/custom/outer/inner/leaf.inc",
+                    outside_leaf(5),
+                ),
+            ],
+            0,
+            "",
+        ),
+        (
+            "an explicit path on the outermost level, not below the stem",
+            vec![
+                lib("mod foo;\n"),
+                s("crates/tasty-b/src/foo.rs", explicit_first),
+                s("crates/tasty-b/src/elsewhere/inner/leaf.inc", HARMLESS_LEAF),
+                (
+                    "crates/tasty-b/src/foo/elsewhere/inner/leaf.inc",
+                    outside_leaf(5),
+                ),
+            ],
+            0,
+            "",
+        ),
+        (
+            "an explicit path below a plain level",
+            vec![
+                lib("mod foo;\n"),
+                s("crates/tasty-b/src/foo.rs", below_plain),
+                (
+                    "crates/tasty-b/src/foo/wrapper/elsewhere/inner/leaf.inc",
+                    outside_leaf(6),
+                ),
+            ],
+            2,
+            OUTSIDE_TXT,
+        ),
+    ]);
+}
+
+/// A #[path] module file outside the crate is an outside input; a module file named
+/// build.rs without a manifest next to it is an ordinary source.
+#[test]
+fn a_path_module_outside_its_crate_is_undecidable() {
+    outside_txt_cases(&[
+        (
+            "outside",
+            vec![
+                (
+                    "crates/tasty-b/src/lib.rs",
+                    format!("#[path = \"../../outside/x.rs\"]\nmod x;\n{TASTY_B_FN}"),
+                ),
+                ("crates/outside/x.rs", "pub fn x() {}\n".to_string()),
+            ],
+            2,
+            "tasty-b reads crates/outside/x.rs outside its crate (crates/tasty-b/src/lib.rs)",
+        ),
+        (
+            "a build.rs without a manifest",
+            vec![
+                (
+                    "crates/tasty-b/src/lib.rs",
+                    format!("#[path = \"tools/build.rs\"]\nmod tools;\n{TASTY_B_FN}"),
+                ),
+                (
+                    "crates/tasty-b/src/tools/build.rs",
+                    "pub fn t() {}\n".to_string(),
+                ),
+            ],
+            0,
+            "",
+        ),
+    ]);
+}
+
+/// A file is read for its #[path] modules even when it does not name include; a #[path] of
+/// an inline module that cannot be decoded leaves the file of the modules below it unknown.
+#[test]
+fn a_path_module_is_read_in_any_file_and_an_unreadable_one_is_undecidable() {
+    outside_txt_cases(&[
+        (
+            "no include in the file",
+            vec![
+                (
+                    "crates/tasty-b/src/lib.rs",
+                    format!("#[path = \"sub/leaf.inc\"]\nmod leaf;\n{TASTY_B_FN}"),
+                ),
+                ("crates/tasty-b/src/sub/leaf.inc", outside_leaf(3)),
+            ],
+            2,
+            OUTSIDE_TXT,
+        ),
+        (
+            "an inline module path that cannot be decoded",
+            vec![(
+                "crates/tasty-b/src/lib.rs",
+                format!(
+                    "#[path = \"\\u{{e9}}\"]\nmod outer {{\n    #[path = \"leaf.inc\"]\n    mod child;\n}}\n{TASTY_B_FN}"
+                ),
+            )],
+            2,
+            "cannot read the #[path] of a module in crates/tasty-b/src/lib.rs line ",
+        ),
+    ]);
+}

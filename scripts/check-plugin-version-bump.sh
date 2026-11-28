@@ -697,6 +697,9 @@ EOF3
             arg)
                 cand=$(printf '%s\n' "$a" | grep -oE '"[^"]*\.\./[^"]*"' | sed -n '1p')
                 [ -z "$cand" ] || outside_text_string "$src" "$c" "$dir" "$name" "$f" "$cand" ;;
+            cand)
+                # A file that a #[path] module may be, as joined.
+                case "/$a/" in */../*) outside_resolved "$dir" "$name" "$f" "$a" "$(norm_path "$a")" ;; esac ;;
             bad)
                 case "/$p/" in
                     */../*) die "$name has a $kind! in $f line $l whose path cannot be read ($a) and climbs out of its directory; judge the plugin versions by hand." ;;
@@ -871,14 +874,26 @@ pin_check_build_script() {  # <src> <commit> <dir> <name>
 # them from that other package. A file that include! opens through a link is judged by its
 # target, so another name does not hide such a script. An include! path that cannot be
 # decoded and ends in build.rs stops it too, as does a manifest lookup that git cannot do.
-# A #[path] attribute is not read.
+# A module that #[path] declares is such a source too, at each file that git has of the
+# candidates that rust_records gives for it.
 pin_check_included_build_scripts() {  # <src> <commit> <dir> <name>
-    local tab t kind f l a b p q fdir rc
+    local tab t kind f l a b p q fdir rc via
     tab=$(printf '\t')
     crate_rust_records "$1" "$2" "$3"
     while IFS="$tab" read -r t kind f _ l a b p; do
-        [ "$kind" = include ] || continue
+        via=""
         case "$t" in
+            cand)
+                q=$(norm_path "$a")
+                case "$q" in build.rs|*/build.rs) ;; *) continue ;; esac
+                rc=0; tree_entry "$1" "$2" "$q" || rc=$?
+                [ "$rc" -le 1 ] || die "cannot read the tree entry of $q at ${2:0:8} in $1."
+                [ "$rc" = 0 ] || continue
+                via=" through #[path]" ;;
+            *) [ "$kind" = include ] || continue ;;
+        esac
+        case "$t" in
+            cand) ;;
             lit)
                 case "$p" in ""|/*) continue ;; esac
                 q=$(norm_path "$(dirname "$f")/$p") ;;
@@ -898,7 +913,7 @@ pin_check_included_build_scripts() {  # <src> <commit> <dir> <name>
         rc=0; tree_entry "$1" "$2" "$(repo_path "$fdir" Cargo.toml)" || rc=$?
         [ "$rc" -le 1 ] || die "cannot read the tree entry of $(repo_path "$fdir" Cargo.toml) at ${2:0:8} in $1."
         if [ "$rc" = 0 ]; then
-            die "$4 uses $q, the build script of another package ($(repo_path "$fdir" Cargo.toml)), as a source; its paths are not resolved here, so judge the plugin versions by hand."
+            die "$4 uses $q, the build script of another package ($(repo_path "$fdir" Cargo.toml)), as a source$via; its paths are not resolved here, so judge the plugin versions by hand."
         fi
     done < "$CRATE_RECORDS"
 }
@@ -1043,7 +1058,8 @@ open_tree_file() {  # <src> <commit> <path> <out>
 # outside input check reads as a path when <old> is 0. <file> is RS_NAME, <line> the line of the macro
 # name (of the string for str), <doc> 1 inside a doc attribute (#[doc = ...] or
 # #![doc = ...], to the bracket that closes it), and the columns those of the literal with
-# its prefix and quotes, in bytes.
+# its prefix and quotes, in bytes. A module declared with #[path] gives a pathmod record
+# (pathmod_out).
 # Line, block (nested) and doc comments, strings, byte and C strings, raw strings (closed
 # by a quote and as many hashes as opened them), character and byte literals, lifetimes and
 # raw identifiers are tokens, so a call written inside them is not read. Rust whitespace
@@ -1220,7 +1236,69 @@ function rerun_out(sl, sc, v) {
     gsub(/\t/, "?", v)
     out("str", "rerun", INDOC, sl, sl ":" sc "\t" SEL ":" SEC "\t" SOLD "\t" STX "\t" v)
 }
+# The module declared with a #[path] attribute: "pathmod path <file> <doc> <line> <start>
+# <end> <path> <chain>", or "bad path <file> <doc> <line> <reason> <path>" when the path, or
+# the #[path] of an inline module around it, cannot be decoded. <chain> holds the inline
+# modules around it, outermost first, joined by the byte \037: each "e" and its #[path], or
+# "n" and its name.
+function pathmod_out(    i, ch, bad) {
+    ch = ""; bad = PPB
+    for (i = 1; i <= NCH; i++) {
+        if (CHB[i] != "") bad = CHB[i]
+        ch = ch (i > 1 ? "\037" : "") (CHE[i] ? "e" : "n") CHV[i]
+    }
+    if (bad != "") out("bad", "path", INDOC, PPL, bad "\t" PPV)
+    else out("pathmod", "path", INDOC, PPL, PPS "\t" PPE "\t" PPV "\t" ch)
+}
+# Reads the module items: an outer attribute #[path = <plain or raw string>] (path also as
+# r#path) is kept for the first item after it, over other outer attributes and a
+# visibility (pub, pub(...)); mod <name>; with one gives a pathmod record, mod <name> { a
+# level of the chain, with its path or its name, to the brace that closes it. Called before
+# tok counts the brackets of the token.
+function modtok(t, x, sl, sc,    open, shut) {
+    open = (t == "p" && (x == "(" || x == "[" || x == "{"))
+    shut = (t == "p" && (x == ")" || x == "]" || x == "}"))
+    if (AT >= 2) {
+        # Inside the brackets of an outer attribute.
+        if (shut && BD == ATL) {
+            if (AT == 5) { PP = 1; PS = 1; PPV = APV; PPB = APB; PPL = APL; PPS = APS; PPE = APE }
+            AT = 0; return
+        }
+        if (BD != ATL) return
+        if (AT == 2) AT = (t == "i" && x == "path") ? 3 : 9
+        else if (AT == 3) AT = (t == "p" && x == "=") ? 4 : 9
+        else if (AT == 4) {
+            if (t == "s" && (SK == "plain" || SK == "raw")) {
+                AT = 5; APV = SV; APB = SB; APL = sl; APS = sl ":" sc; APE = SEL ":" SEC
+            } else AT = 9
+        } else if (AT == 5) AT = 9
+        return
+    }
+    if (AT == 1) {
+        AT = 0
+        if (open && x == "[") { AT = 2; ATL = BD + 1; return }
+    }
+    if (shut && x == "}") while (NCH > 0 && CHD[NCH] == BD) NCH--
+    if (t == "p" && x == "#") { AT = 1; return }
+    if (PS == 3) { if (shut && BD == VL) PS = 1; return }
+    if (PS == 2) { PS = 1; if (open && x == "(") { PS = 3; VL = BD + 1; return } }
+    if (PS == 1 && t == "i" && x == "pub") { PS = 2; return }
+    if (MS == 2) {
+        MS = 0
+        if (t == "p" && x == ";") { if (PP) pathmod_out(); PP = 0; PS = 0; return }
+        if (open && x == "{") {
+            NCH++; CHD[NCH] = BD + 1
+            if (PP) { CHE[NCH] = 1; CHV[NCH] = PPV; CHB[NCH] = PPB }
+            else { CHE[NCH] = 0; CHV[NCH] = MN; CHB[NCH] = "" }
+            PP = 0; PS = 0; return
+        }
+    }
+    if (MS == 1) { MS = 0; if (t == "i") { MS = 2; MN = x; return } }
+    if (t == "i" && x == "mod") { MS = 1; return }
+    PP = 0; PS = 0
+}
 function tok(t, x, sl, sc,    open, nd, nr, i, dt, k, e, r) {
+    modtok(t, x, sl, sc)
     # A string that names rerun-if-changed= is a build directive for the outside input check,
     # read within its own quotes; so is one that names rerun-if-changed with blanks before
     # the =, whether Cargo trims the key or not. Cargo splits the output of a build script at
@@ -1325,13 +1403,20 @@ END { NAME = ENVIRON["RS_NAME"]; scan() }
 # (check_link_steps); a call inside a doc attribute counts only when <docs> is 1. The
 # path of a call in an included file is resolved from that file as include! names it (a
 # link, not its target); a file read through a link adds the record
-# "open include <name> 0 0 <target>".
+# "open include <name> 0 0 <target>". A module declared with #[path] (a pathmod record) is
+# followed too, at each file that pathmod_candidates gives, which adds the record "cand path
+# <file> 0 <line> <candidate as joined>" for each; a candidate with a .. step goes through
+# check_link_steps, and a file opened that way counts as a mod-rs file. A #[path] that
+# cannot be decoded stops the check.
 rust_records() {  # <src> <commit> <root> <out> <docs> <path>...
     local src="$1" c="$2" root="$3" out="$4" docs="$5" queue=() i=0 first f p q seen nl tab
+    local pmseen rs l ch modrs bad
     shift 5
     nl='
 '
     tab=$(printf '\t')
+    rs=$(printf '\036')
+    pmseen=$nl
     first=$#
     seen=$nl
     for f in "$@"; do queue+=("$f"); seen="$seen$f$nl"; done
@@ -1370,19 +1455,71 @@ rust_records() {  # <src> <commit> <root> <out> <docs> <path>...
             case "$seen" in *"$nl$q$nl"*) continue ;; esac
             seen="$seen$q$nl"; queue+=("$q")
         done < "$out.next"
+        bad=$(awk -F '\t' '$1 == "bad" && $2 == "path" { print $5 " (" $6 ")"; exit }' "$out.one") \
+            || die "cannot look for the #[path] attributes that cannot be read in $f at ${c:0:8}."
+        [ -z "$bad" ] || die "cannot read the #[path] of a module in $f line $bad; judge the plugin versions by hand."
+        awk -F '\t' '$1 == "pathmod" { print $5 "\036" $8 "\036" $9 }' "$out.one" > "$out.mods" \
+            || die "cannot list the #[path] modules of $f at ${c:0:8}."
+        [ -s "$out.mods" ] || continue
+        case "$f" in mod.rs|*/mod.rs) modrs=1 ;; *) case "$pmseen" in *"$nl$f$nl"*) modrs=1 ;; *) modrs=0 ;; esac ;; esac
+        while IFS="$rs" read -r l p ch; do
+            pathmod_candidates "$f" "$modrs" "$p" "$ch" > "$out.cands" \
+                || die "cannot resolve the #[path] module of $f line $l."
+            while IFS= read -r q; do
+                printf 'cand\tpath\t%s\t0\t%s\t%s\n' "$f" "$l" "$q" >> "$out" \
+                    || die "cannot write the work directory."
+                check_link_steps "$src" "$c" "$q" "$f"
+                q=$(norm_path "$q")
+                [ -n "$q" ] || continue
+                case "$seen" in *"$nl$q$nl"*) continue ;; esac
+                seen="$seen$q$nl"; pmseen="$pmseen$q$nl"; queue+=("$q")
+            done < "$out.cands"
+        done < "$out.mods"
     done
 }
 
+# The files that a module declared in <file> with #[path = <path>] may be, one per line, as
+# joined (not folded), after the Rust Reference, "The path attribute": without inline
+# modules around it, <path> from the directory of <file>. Inside inline modules (<chain>, as
+# RUST_SCAN_AWK writes it), a mod-rs file (<mod-rs> 1: mod.rs or a file opened through
+# #[path]) adds each level to its directory, its #[path] or its name; any other file adds
+# them below a directory named after its stem, unless the outermost level has a #[path],
+# which starts from the directory of <file>. A file that may be either (a crate root is not
+# told apart) gives both.
+pathmod_candidates() {  # <file> <mod-rs> <path> <chain>
+    local dir stem part base i parts=() us
+    dir=$(dirname "$1")
+    if [ -z "$4" ]; then repo_path "$dir" "$3"; echo; return 0; fi
+    us=$(printf '\037')
+    IFS="$us" read -r -a parts <<<"$4"
+    base=$dir
+    for part in "${parts[@]}"; do base=$(repo_path "$base" "${part#?}"); done
+    repo_path "$base" "$3"; echo
+    [ "$2" = 1 ] && return 0
+    stem=$(basename "$1"); stem=${stem%.*}
+    base=""
+    for i in "${!parts[@]}"; do
+        part=${parts[$i]}
+        if [ "$i" = 0 ]; then
+            case "$part" in e*) base=$(repo_path "$dir" "${part#?}") ;; *) base=$(repo_path "$(repo_path "$dir" "$stem")" "${part#?}") ;; esac
+        else
+            base=$(repo_path "$base" "${part#?}")
+        fi
+    done
+    repo_path "$base" "$3"; echo
+}
+
 # The rust_records of the Rust files of package <dir> of <src> at <commit> that hold the word
-# include or rerun-if-changed, outside its tests, benches and examples (the files that pin_check_outside_inputs
-# reads), with the files their include! calls open, into the file CRATE_RECORDS. The result
-# of the last arguments is kept. Stops when git cannot list the files.
+# include, rerun-if-changed or path, outside its tests, benches and examples (the files that pin_check_outside_inputs
+# reads), with the files their include! calls and #[path] modules open, into the file
+# CRATE_RECORDS. The result of the last arguments is kept. Stops when git cannot list the
+# files.
 CRATE_KEY=""; CRATE_SEQ=0; CRATE_RECORDS=""; OPEN_TREE_PATH=""
 crate_rust_records() {  # <src> <commit> <dir>
     local f rs=() rc=0
     [ "$CRATE_KEY" = "$1 $2 $3" ] && return 0
     CRATE_SEQ=$((CRATE_SEQ + 1)); CRATE_RECORDS="$WORK/crate-rust.$CRATE_SEQ"
-    xgit -C "$1" grep -z -l -F -e include -e rerun-if-changed "$2" -- \
+    xgit -C "$1" grep -z -l -F -e include -e rerun-if-changed -e path "$2" -- \
         "$3" ":(exclude)$3/tests" ":(exclude)$3/**/tests.rs" ":(exclude)$3/**/tests/**" \
         ":(exclude)$3/benches" ":(exclude)$3/examples" > "$CRATE_RECORDS.list" || rc=$?
     [ "$rc" -le 1 ] || die "cannot list the Rust files of $3 at ${2:0:8} in $1."
@@ -1398,8 +1535,8 @@ crate_rust_records() {  # <src> <commit> <dir>
 # The repository paths that the Rust files under <root> (the shipped sources of a crate of
 # <src> at <commit>) read with include_str! or include_bytes! and a string literal, one per
 # line, resolved against the file that holds the call. The files are read as tokens
-# (RUST_SCAN_AWK, rust_records), with the files that their include! calls open, which are
-# read from git when <root> has not got them. A call inside a doc attribute is crate
+# (RUST_SCAN_AWK, rust_records), with the files that their include! calls and #[path]
+# modules open, which are read from git when <root> has not got them. A call inside a doc attribute is crate
 # documentation and is left out. A literal path that cannot be decoded stops the check, as
 # does a failure to list or search the files.
 # Paths built by macros are not read.
@@ -1412,7 +1549,7 @@ include_paths() {  # <root> <src> <commit>
         || die "cannot list the Rust files of $root."
     : > "$rec.files" || die "cannot write the work directory."
     if [ -s "$rec.all" ]; then
-        (cd "$root" && xargs -0 sh -c '[ "$#" -gt 0 ] || exit 0; grep -l --null -e include -- "$@"; [ "$?" -le 1 ]' sh) \
+        (cd "$root" && xargs -0 sh -c '[ "$#" -gt 0 ] || exit 0; grep -l --null -e include -e path -- "$@"; [ "$?" -le 1 ]' sh) \
             < "$rec.all" > "$rec.files" || die "cannot search the Rust files of $root."
     fi
     while IFS= read -r -d '' f; do rs+=("${f#./}"); done < "$rec.files"
