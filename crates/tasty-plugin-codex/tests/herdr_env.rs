@@ -73,13 +73,32 @@ fn run(mode: &str, herdr: Option<&str>) -> (Option<String>, Option<String>) {
         None => cmd.env_remove("HERDR_ENV"),
     };
     let output = cmd.output().unwrap();
-    assert!(output.status.success(), "{mode} {herdr:?}: {output:?}");
+    assert!(
+        output.status.success(),
+        "{mode} {herdr:?}: {output:?}\n{}",
+        diagnosis(&state)
+    );
     let read = |role: &str| {
-        let text = std::fs::read_to_string(out.join(role))
-            .unwrap_or_else(|e| panic!("{mode} {herdr:?} {role}: {e}: {output:?}"));
+        let text = std::fs::read_to_string(out.join(role)).unwrap_or_else(|e| {
+            panic!(
+                "{mode} {herdr:?} {role}: {e}: {output:?}\n{}",
+                diagnosis(&state)
+            )
+        });
         text.strip_prefix("set:").map(str::to_owned)
     };
     (read("server"), read("tui"))
+}
+
+/// 실패 메시지에 붙일 helper 상태 기록과 서버 출력. stderr에는 오류 키만 남을 수 있어 원인 문구는
+/// 이 기록에서 본다. 읽지 못한 파일은 그 읽기 오류를 적는다.
+fn diagnosis(state: &Path) -> String {
+    ["helper.json", "server.log"]
+        .map(|name| match std::fs::read_to_string(state.join(name)) {
+            Ok(text) => format!("{name}: {text}"),
+            Err(e) => format!("{name}: (not read: {e})"),
+        })
+        .join("\n")
 }
 
 #[test]
