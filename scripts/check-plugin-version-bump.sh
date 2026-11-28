@@ -1324,8 +1324,9 @@ function pathmod_out(    i, ch, bad) {
 # Reads the module items: an outer attribute #[path = <plain or raw string>] (path also as
 # r#path) is kept for the first item after it, over other outer attributes and a
 # visibility (pub, pub(...)); mod <name>; with one gives a pathmod record, mod <name> { a
-# level of the chain, with its path or its name, to the brace that closes it. Called before
-# tok counts the brackets of the token.
+# level of the chain, with its path or its name, to the brace that closes it. A raw
+# identifier (RID, r#pub) is a name, never the keyword pub or mod. Called before tok counts
+# the brackets of the token.
 function modtok(t, x, sl, sc,    open, shut) {
     open = (t == "p" && (x == "(" || x == "[" || x == "{"))
     shut = (t == "p" && (x == ")" || x == "]" || x == "}"))
@@ -1353,7 +1354,7 @@ function modtok(t, x, sl, sc,    open, shut) {
     if (t == "p" && x == "#") { AT = 1; return }
     if (PS == 3) { if (shut && BD == VL) PS = 1; return }
     if (PS == 2) { PS = 1; if (open && x == "(") { PS = 3; VL = BD + 1; return } }
-    if (PS == 1 && t == "i" && x == "pub") { PS = 2; return }
+    if (PS == 1 && t == "i" && x == "pub" && !RID) { PS = 2; return }
     if (MS == 2) {
         MS = 0
         if (t == "p" && x == ";") { if (PP) pathmod_out(); PP = 0; PS = 0; return }
@@ -1365,7 +1366,7 @@ function modtok(t, x, sl, sc,    open, shut) {
         }
     }
     if (MS == 1) { MS = 0; if (t == "i") { MS = 2; MN = x; return } }
-    if (t == "i" && x == "mod") { MS = 1; return }
+    if (t == "i" && x == "mod" && !RID) { MS = 1; return }
     PP = 0; PS = 0
 }
 function tok(t, x, sl, sc,    open, nd, nr, i, dt, k, e, r) {
@@ -1451,7 +1452,7 @@ function scan(    c, k, sl, sc, id, h) {
                 h = 0
                 while (peek(h) == "#") h++
                 if (peek(h) == "\"") { if (!raw(sl, sc, h, id == "r" ? "raw" : id)) return; continue }
-                if (id == "r" && h == 1 && idc(peek(1))) { adv(); tok("i", ident(), sl, sc); continue }
+                if (id == "r" && h == 1 && idc(peek(1))) { adv(); RID = 1; tok("i", ident(), sl, sc); RID = 0; continue }
             }
             if ((id == "b" || id == "c") && c == "\"") { if (!plain(sl, sc, id)) return; continue }
             if (id == "b" && c == "\047") { quote(sl, sc); continue }

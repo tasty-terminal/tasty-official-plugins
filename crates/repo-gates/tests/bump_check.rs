@@ -9464,7 +9464,8 @@ type OwnedCase<'a> = (&'a str, Vec<(String, String)>, String);
 
 /// The build script of a nested package used as a module of the build script of tasty-b
 /// through #[path] is undecidable, as through include!: at the top, with r#path, inside an
-/// inline module and with a visibility, and below an inline module with its own #[path].
+/// inline module and with a visibility, below an inline module with its own #[path], and
+/// with a raw identifier as the module name (r#pub is a name, not a visibility).
 #[test]
 fn a_nested_build_script_used_through_a_path_module_is_undecidable() {
     let mut cases = Vec::new();
@@ -9477,6 +9478,11 @@ fn a_nested_build_script_used_through_a_path_module_is_undecidable() {
         (
             "r#path",
             "#[r#path = \"nested/build.rs\"]\nmod worker;\nfn main() {}\n",
+            "nested",
+        ),
+        (
+            "a raw module name",
+            "#[path = \"nested/build.rs\"]\nmod r#pub;\nfn main() {\n    r#pub::emit();\n}\n",
             "nested",
         ),
         (
