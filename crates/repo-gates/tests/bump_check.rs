@@ -10004,26 +10004,36 @@ fn the_key_of_a_directive_read_as_a_path_is_no_directory() {
 
 /// A string read as a path goes through the link steps, also when it is no directive: a
 /// concat! that goes up from a link, a string whose .. step before the key of a directive
-/// goes up from one, and a link whose name holds the name of the key without an =. Only
-/// the part that holds the key is no directory.
+/// goes up from one, and links whose names hold the name of the key, also with an = after
+/// it. Only a part that holds the key and that the tree has not got is no directory; the
+/// tracked tag/ keeps the same string read as a directive value from stopping.
 #[test]
 fn a_path_read_from_a_string_that_goes_up_from_a_link_is_undecidable() {
+    let concat = |link: &str| {
+        format!("pub const X: &str = include_str!(concat!(\"{link}/../\", \"x.txt\"));\n")
+    };
     let mut failures = Vec::new();
     for (label, link, lib) in [
-        (
-            "a concat! with no key",
-            "link",
-            "pub const X: &str = include_str!(concat!(\"link/../\", \"x.txt\"));\n",
-        ),
+        ("a concat! with no key", "link", concat("link")),
         (
             "a .. step before the key",
             "link",
-            "pub const X: &str = \"link/../cargo:rerun-if-changed =x.txt\";\n",
+            "pub const X: &str = \"link/../cargo:rerun-if-changed =x.txt\";\n".to_string(),
         ),
         (
             "a link named after the key",
             "rerun-if-changed-link",
-            "pub const X: &str = include_str!(concat!(\"rerun-if-changed-link/../\", \"x.txt\"));\n",
+            concat("rerun-if-changed-link"),
+        ),
+        (
+            "a link named like a key and its value",
+            "cache-rerun-if-changed=tag",
+            concat("cache-rerun-if-changed=tag"),
+        ),
+        (
+            "a link named like a directive",
+            "cargo:rerun-if-changed=tag",
+            concat("cargo:rerun-if-changed=tag"),
         ),
     ] {
         let want = format!("a path that goes up from the link crates/tasty-b/src/{link}");
@@ -10032,6 +10042,7 @@ fn a_path_read_from_a_string_that_goes_up_from_a_link_is_undecidable() {
             &[
                 ("other/sub/keep", "keep\n"),
                 ("other/x.txt", "one\n"),
+                ("crates/tasty-b/tag/keep", "keep\n"),
                 ("crates/tasty-b/src/lib.rs", &format!("{lib}{TASTY_B_FN}")),
             ],
             &[(&at, "../../../other/sub")],
