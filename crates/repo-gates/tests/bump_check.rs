@@ -9544,7 +9544,8 @@ const OUTSIDE_TXT: &str = "tasty-b reads crates/outside.txt outside its crate";
 /// opened through #[path] add the levels to their own directory; an explicit path on the
 /// outermost level starts from the directory of the file, and one below a plain level does
 /// not. Each input has one file at the place it names; the controls have a harmless file
-/// there and one that reads outside at the place a wrong rule would name.
+/// there and one that reads outside at the place a wrong rule would name, also for a file
+/// that is read on its own before a #[path] opens it.
 #[test]
 fn a_path_module_inside_inline_modules_is_read_where_rustc_reads_it() {
     let chain = "mod outer {\n    mod inner {\n        #[path = \"leaf.inc\"]\n        mod child;\n    }\n}\n";
@@ -9629,6 +9630,20 @@ fn a_path_module_inside_inline_modules_is_read_where_rustc_reads_it() {
             ],
             2,
             OUTSIDE_TXT,
+        ),
+        (
+            "a file read on its own and opened through #[path]",
+            vec![
+                lib("#[path = \"custom.rs\"]\nmod container;\n"),
+                s(
+                    "crates/tasty-b/src/custom.rs",
+                    "mod outer {\n    #[path = \"leaf.inc\"]\n    mod child;\n}\n",
+                ),
+                s("crates/tasty-b/src/outer/leaf.inc", HARMLESS_LEAF),
+                ("crates/tasty-b/src/custom/outer/leaf.inc", outside_leaf(4)),
+            ],
+            0,
+            "",
         ),
     ]);
 }
