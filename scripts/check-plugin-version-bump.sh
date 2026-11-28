@@ -757,7 +757,7 @@ outside_text_string() {  # <src> <commit> <dir> <name> <file> <lit>
 # link steps check_link_steps (of a path, after key_free_steps). Stops when git cannot look
 # up the manifest next to a build.rs.
 outside_text_path() {  # <src> <commit> <dir> <name> <file> <path|directive> <lit>
-    local dir="$3" file="$5" lit="$7" base fdir rc
+    local dir="$3" file="$5" lit="$7" base fdir rc steps
     case "$6" in
         directive)
             # Cargo runs a build script in the root of the package that owns it. A
@@ -782,7 +782,9 @@ outside_text_path() {  # <src> <commit> <dir> <name> <file> <path|directive> <li
     if [ "$6" = directive ]; then
         check_link_steps "$1" "$2" "$(repo_path "$base" "$lit")" "$file"
     else
-        check_link_steps "$1" "$2" "$(key_free_steps "$1" "$2" "$(repo_path "$base" "$lit")")" "$file"
+        # A lookup that fails ends only the command substitution; its exit ends the check.
+        steps=$(key_free_steps "$1" "$2" "$(repo_path "$base" "$lit")") || exit 2
+        check_link_steps "$1" "$2" "$steps" "$file"
     fi
 }
 

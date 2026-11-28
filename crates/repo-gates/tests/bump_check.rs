@@ -8834,6 +8834,79 @@ fn a_failed_manifest_lookup_next_to_a_named_build_script_is_undecidable() {
     );
 }
 
+/// A failed lookup of a part with the name of the key of a directive, in a string read as a
+/// path, stops the check: the stand-in fails the lookup of that part at the new pin, which
+/// runs in a command substitution. Read as no entry, the part and the .. step after it would
+/// be left out and the pin move judged.
+#[test]
+fn a_failed_lookup_of_a_key_part_is_undecidable() {
+    let f = PinFixture::tasty_moved_twice(
+        &[
+            ("crates/outside.txt", "one\n"),
+            (
+                "crates/tasty-b/build.rs",
+                "fn main() {\n    println!(\"cargo:rerun-if-changed =scratch/../local.txt\");\n}\n",
+            ),
+            ("crates/tasty-b/scratch/keep", "keep\n"),
+            ("crates/tasty-b/local.txt", "local\n"),
+        ],
+        &[("crates/outside.txt", "two\n")],
+    );
+    let new = f.tasty_rev("HEAD");
+    let m = "crates/tasty-b/cargo:rerun-if-changed =scratch";
+    let stub = GitStub::new(&[(
+        "key",
+        &format!("*\" ls-tree -z --full-tree {new} -- {m} \"*"),
+        1,
+        "",
+    )]);
+    assert_stub_stop(
+        &stub.check(&f),
+        &stub,
+        "key",
+        1,
+        &format!("ls-tree -z --full-tree {new} -- {m}"),
+        &format!("cannot read the tree entry of {m} at "),
+    );
+}
+
+/// The same for the lookup that follows the links of a build script another package
+/// declares (tree_real_path, also in a command substitution): the stand-in fails the lookup
+/// of the directory link on its way.
+#[test]
+fn a_failed_lookup_on_the_way_to_a_declared_build_script_is_undecidable() {
+    let f = PinFixture::tasty_moved_twice_with_links(
+        &[
+            ("crates/outside.txt", "one\n"),
+            (
+                "crates/tasty-b/owner/Cargo.toml",
+                "[package]\nname = \"owner\"\nversion = \"0.1.0\"\nedition = \"2021\"\nbuild = \"gen/other.rs\"\n",
+            ),
+            ("crates/tasty-b/shared/other.rs", "fn main() {}\n"),
+            ("crates/tasty-b/build.rs", "include!(\"inc.rs\");\n"),
+            ("crates/tasty-b/inc.rs", "fn main() {}\n"),
+        ],
+        &[("crates/tasty-b/owner/gen", "../shared")],
+        &[("crates/outside.txt", "two\n")],
+    );
+    let new = f.tasty_rev("HEAD");
+    let m = "crates/tasty-b/owner/gen";
+    let stub = GitStub::new(&[(
+        "link",
+        &format!("*\" ls-tree -z --full-tree {new} -- {m} \"*"),
+        1,
+        "",
+    )]);
+    assert_stub_stop(
+        &stub.check(&f),
+        &stub,
+        "link",
+        1,
+        &format!("ls-tree -z --full-tree {new} -- {m}"),
+        &format!("cannot read the tree entry of {m} at "),
+    );
+}
+
 /// The same for the manifest next to a build.rs whose rerun-if-changed path is read: the
 /// crate names no build script, so the first lookup of the nested manifest is the one that
 /// picks the package the path is read from. Read as missing, ../outside.txt would be read
