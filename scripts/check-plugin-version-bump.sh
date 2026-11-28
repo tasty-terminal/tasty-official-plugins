@@ -481,7 +481,8 @@ pin_source() {  # <url> <commit>...
 # <unreadable>, which stops every lookup in the list (package_dir_in).
 package_dirs_at() {  # <src> <commit> <file>
     local f n dir
-    : > "$3" && : > "$3.manifests" || die "cannot write the work directory."
+    : > "$3" || die "cannot write the work directory."
+    : > "$3.manifests" || die "cannot write the work directory."
     xgit -C "$1" ls-tree -r -z --name-only "$2" > "$3.list" \
         || die "cannot list the files of $1 at ${2:0:8}."
     while IFS= read -r -d '' f; do
