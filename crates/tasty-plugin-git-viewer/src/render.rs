@@ -249,6 +249,13 @@ fn error_line(ui: &mut egui::Ui, theme: &Theme, err: &str) {
 /// 오류 글자가 실제 글자 클립 안에 다 그려지는가.
 /// 테셀레이터가 글자 원점을 물리 픽셀에 맞춘 뒤의 메시 경계를, 호스트가 반올림해 쓰는
 /// 물리 픽셀 클립과 비교한다. 레이아웃 폭(`galley.rect`)은 글리프 메시보다 좁을 수 있어 쓰지 않는다.
+///
+/// 호스트는 메시와 클립을 팝업 표면의 물리 픽셀 원점만큼 옮긴 뒤 scissor를 반올림하는데,
+/// 플러그인은 그 원점을 받지 못한다(popup.open·popup.set_context 인자에 없다). 원점이
+/// 정수 물리 픽셀이라는 전제에서, ppp가 2의 거듭제곱이면 그 이동과 반올림이 f32에서 정확해
+/// 여기서 계산한 경계가 호스트와 같다. 그 밖의 ppp에서는 경계가 한 픽셀 어긋날 수 있으므로,
+/// 잘렸는데 툴팁이 없는 일을 막으려고 오른쪽·아래 끝이 클립 경계에서 한 픽셀 안이면 잘린
+/// 것으로 본다([`error_clip_slack_px`]). 왼쪽·위는 글자 시작이 클립 경계에 붙어 있어 여유를 두지 않는다.
 fn error_text_fits(ctx: &egui::Context, galley: &Galley, pos: Pos2, clip: Rect) -> bool {
     if clip.width() <= 0.0 || clip.height() <= 0.0 {
         return false;
@@ -267,10 +274,25 @@ fn error_text_fits(ctx: &egui::Context, galley: &Galley, pos: Pos2, clip: Rect) 
     let mesh = mesh.translate(origin.to_vec2());
     let px = |v: f32| v * ppp;
     let clip_px = |v: f32| (v * ppp).round();
+    let slack = error_clip_slack_px(ppp);
+    let end_fits = |end: f32, edge: f32| {
+        if slack > 0.0 {
+            edge - end > slack
+        } else {
+            end <= edge
+        }
+    };
     px(mesh.min.x) >= clip_px(clip.min.x)
-        && px(mesh.max.x) <= clip_px(clip.max.x)
+        && end_fits(px(mesh.max.x), clip_px(clip.max.x))
         && px(mesh.min.y) >= clip_px(clip.min.y)
-        && px(mesh.max.y) <= clip_px(clip.max.y)
+        && end_fits(px(mesh.max.y), clip_px(clip.max.y))
+}
+
+/// 오른쪽·아래 끝의 잘림 여유(물리 px). ppp가 2의 거듭제곱이면 호스트와 같은 경계를
+/// 계산할 수 있어 0, 그 밖에는 1이다.
+fn error_clip_slack_px(ppp: f32) -> f32 {
+    let power_of_two = ppp.is_normal() && ppp > 0.0 && ppp.to_bits() & 0x007f_ffff == 0;
+    if power_of_two { 0.0 } else { 1.0 }
 }
 
 /// 구운 아이콘을 SDK 경로로 그리되, 길이가 stroke 폭보다 짧은 서브패스(점)는 그 중심에
@@ -1141,13 +1163,32 @@ mod tests {
         events: Vec<Event>,
         time: f64,
     ) -> BandFrame {
+        band_frame_at(ctx, theme, err, width, 1.0, events, time)
+    }
+
+    /// [`band_frame`]을 호스트가 보내는 pixels-per-point `ppp`로 그린다(SDK와 같이
+    /// viewport의 `native_pixels_per_point`로 넣는다). `width`는 논리 포인트다.
+    fn band_frame_at(
+        ctx: &egui::Context,
+        theme: &Theme,
+        err: &str,
+        width: f32,
+        ppp: f32,
+        events: Vec<Event>,
+        time: f64,
+    ) -> BandFrame {
         let panel = theme.bg_panel().to_egui();
-        let input = egui::RawInput {
+        let mut input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 600.0))),
             time: Some(time),
             events,
             ..Default::default()
         };
+        input
+            .viewports
+            .entry(input.viewport_id)
+            .or_default()
+            .native_pixels_per_point = Some(ppp);
         let mut next_top = f32::NAN;
         let mut panel_clip = Rect::NOTHING;
         let mut tooltip = Vec::new();
@@ -1188,10 +1229,15 @@ mod tests {
     /// 단조 증가하는 시간으로 프레임을 이어 돌려 툴팁 크기 측정 뒤 프레임까지 간 다음,
     /// 마지막 프레임의 툴팁 층에 원문 글자가 보이는지 돌려준다.
     fn hover_shows_tooltip(theme: &Theme, err: &str, width: f32) -> bool {
+        hover_shows_tooltip_at(theme, err, width, 1.0)
+    }
+
+    /// [`hover_shows_tooltip`]을 pixels-per-point `ppp`로 확인한다.
+    fn hover_shows_tooltip_at(theme: &Theme, err: &str, width: f32, ppp: f32) -> bool {
         const FRAMES: u32 = 10;
         let ctx = paint_probe::probe_context();
         ctx.style_mut(|s| s.interaction.tooltip_delay = 0.0);
-        let _ = band_frame(&ctx, theme, err, width, Vec::new(), 0.0);
+        let _ = band_frame_at(&ctx, theme, err, width, ppp, Vec::new(), 0.0);
         let at = egui::pos2(width * 0.5, 10.0);
         let mut shown = false;
         for i in 1..=FRAMES {
@@ -1200,7 +1246,7 @@ mod tests {
             } else {
                 Vec::new()
             };
-            let f = band_frame(&ctx, theme, err, width, events, f64::from(i) * 0.1);
+            let f = band_frame_at(&ctx, theme, err, width, ppp, events, f64::from(i) * 0.1);
             shown = paint_probe::text_visible(&ctx, &f.tooltip, err, f.out.pixels_per_point);
         }
         shown
@@ -1518,6 +1564,117 @@ mod tests {
                     "{msg}: hover 툴팁의 원문"
                 );
             }
+        }
+    }
+
+    /// pixels-per-point가 2의 거듭제곱이 아니면 호스트가 표면 원점만큼 옮긴 뒤의 scissor 경계를
+    /// 알 수 없으므로, 오른쪽 끝이 물리 픽셀 클립에서 한 픽셀 안인 오류는 잘린 것으로 보고 hover
+    /// 툴팁으로 원문을 보인다. 2의 거듭제곱이면 경계에 닿아도 다 보인다(배율 1은 T3).
+    #[test]
+    fn error_band_treats_the_uncertain_pixel_edge_as_cut() {
+        let wide_w = format!("repo lost at /segment/{}i", "w".repeat(101));
+        let wide_a = format!("repo lost at /segment/{}i", "a".repeat(124));
+        // (사례, 배율 번호, ppp, 오류, 화면 폭(None이면 메시 오른쪽에 클립을 맞춘 폭), 잘림)
+        type EdgeCase<'a> = (&'a str, usize, f32, &'a str, Option<f32>, bool);
+        let cases: [EdgeCase; 5] = [
+            (
+                "가 경계 바로 밖",
+                0,
+                1.25,
+                wide_w.as_str(),
+                Some(952.0),
+                true,
+            ),
+            (
+                "나 경계에 닿음",
+                1,
+                1.75,
+                wide_a.as_str(),
+                Some(952.0),
+                true,
+            ),
+            ("다 원점 반올림", 0, 1.25, "bad index", Some(86.0), true),
+            ("라 클립 반올림", 0, 1.25, "bad index", Some(86.4375), true),
+            ("마 2배 경계에 닿음", 1, 2.0, "f", None, false),
+        ];
+        // 물리 px로 잰 (물리 픽셀 클립 오른쪽 − 메시 오른쪽).
+        let right_room =
+            |text: &paint_probe::PaintedText, ppp: f32, round_origin: bool, round_clip: bool| {
+                let origin = if round_origin {
+                    text.pos.round_to_pixels(ppp)
+                } else {
+                    text.pos
+                };
+                let mesh = text.galley.mesh_bounds.translate(origin.to_vec2());
+                let edge = text.clip.max.x * ppp;
+                let edge = if round_clip { edge.round() } else { edge };
+                edge - mesh.max.x * ppp
+            };
+        for (case, zi, ppp, err, width, cut) in cases {
+            let zz = &ZOOMS[zi];
+            let [(name, theme, ink), _] = themes_at(zz.z);
+            let msg = format!("{name} ({case}) 배율 {} ppp {ppp}", zz.z);
+            assert_theme_premise(&msg, &theme, zz, ink);
+            let width = width.unwrap_or_else(|| {
+                let ctx = paint_probe::probe_context();
+                let f = band_frame_at(&ctx, &theme, err, 900.0, ppp, Vec::new(), 0.0);
+                let painted = paint_probe::collect(&ctx, &f.out);
+                let text = painted.text(&msg, err);
+                let origin = text.pos.round_to_pixels(ppp);
+                text.galley.mesh_bounds.translate(origin.to_vec2()).max.x + zz.pad
+            });
+            let ctx = paint_probe::probe_context();
+            let f = band_frame_at(&ctx, &theme, err, width, ppp, Vec::new(), 0.0);
+            assert_eq!(f.out.pixels_per_point, ppp, "{msg}: ppp");
+            let painted = paint_probe::collect(&ctx, &f.out);
+            let text = painted.text(&msg, err);
+            let room = right_room(text, ppp, true, true);
+            println!(
+                "{msg}: 폭 {width}, 원점 ({}, {}), 클립 {}, 오른쪽 여유 {room}px",
+                text.pos.x,
+                text.pos.y,
+                paint_probe_rect(text.clip)
+            );
+            if case.starts_with("가") {
+                assert!(
+                    room.abs() <= 1.0,
+                    "{msg}: 전제 — 오른쪽 여유 {room}px가 경계에서 한 픽셀 안"
+                );
+            } else if case.starts_with("마") {
+                assert_eq!(
+                    room, 0.0,
+                    "{msg}: 전제 — 메시 오른쪽이 물리 픽셀 클립에 닿는다"
+                );
+            } else {
+                assert!(
+                    (0.0..=1.0).contains(&room),
+                    "{msg}: 전제 — 오른쪽 여유 {room}px가 0 이상 한 픽셀 이하"
+                );
+            }
+            if case.starts_with("다") {
+                let unrounded = right_room(text, ppp, false, true);
+                assert!(
+                    unrounded > 1.0,
+                    "{msg}: 전제 — 원점을 반올림하지 않으면 여유 {unrounded}px가 한 픽셀을 넘는다"
+                );
+            }
+            if case.starts_with("라") {
+                let unrounded = right_room(text, ppp, true, false);
+                assert!(
+                    unrounded > 1.0,
+                    "{msg}: 전제 — 클립을 반올림하지 않으면 여유 {unrounded}px가 한 픽셀을 넘는다"
+                );
+            }
+            assert_eq!(
+                !error_text_fits(&ctx, &text.galley, text.pos, text.clip),
+                cut,
+                "{msg}: 잘림 판정"
+            );
+            assert_eq!(
+                hover_shows_tooltip_at(&theme, err, width, ppp),
+                cut,
+                "{msg}: hover 툴팁의 원문"
+            );
         }
     }
 }
