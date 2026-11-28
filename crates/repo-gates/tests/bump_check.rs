@@ -9423,10 +9423,13 @@ fn a_shipped_rust_link_to_an_export_ignored_target_is_read_through_the_link() {
     );
 }
 
+/// One input of outside_txt_cases: label, files, exit code, and the text for exit 2.
+type OutsideCase<'a> = (&'a str, Vec<(&'a str, String)>, i32, &'a str);
+
 /// Each `(label, files, exit, text)`: tasty with `files` and crates/outside.txt, then a pin
 /// move that changes only crates/outside.txt; the gate must exit with `exit` and, for 2,
 /// print `text`.
-fn outside_txt_cases(cases: &[(&str, Vec<(&str, String)>, i32, &str)]) {
+fn outside_txt_cases(cases: &[OutsideCase]) {
     let mut failures = Vec::new();
     for (label, files, code_want, want) in cases {
         let mut all: Vec<(&str, &str)> = vec![("crates/outside.txt", "one\n")];
@@ -9455,6 +9458,9 @@ fn nested_package_at(dir: &str) -> Vec<(String, String)> {
         ),
     ]
 }
+
+/// An input of the #[path] build script test with its files owned: label, files, text.
+type OwnedCase<'a> = (&'a str, Vec<(String, String)>, String);
 
 /// The build script of a nested package used as a module of the build script of tasty-b
 /// through #[path] is undecidable, as through include!: at the top, with r#path, inside an
@@ -9486,7 +9492,7 @@ fn a_nested_build_script_used_through_a_path_module_is_undecidable() {
     ] {
         cases.push((label, build, dir));
     }
-    let owned: Vec<(&str, Vec<(String, String)>, String)> = cases
+    let owned: Vec<OwnedCase> = cases
         .iter()
         .map(|(label, build, dir)| {
             let mut files = nested_package_at(dir);
@@ -9501,7 +9507,7 @@ fn a_nested_build_script_used_through_a_path_module_is_undecidable() {
             )
         })
         .collect();
-    let refs: Vec<(&str, Vec<(&str, String)>, i32, &str)> = owned
+    let refs: Vec<OutsideCase> = owned
         .iter()
         .map(|(label, files, want)| {
             (
