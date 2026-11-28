@@ -8710,3 +8710,147 @@ fn a_commented_include_in_a_quoted_document_does_not_stop_the_check() {
     let (code, text) = f.check(&HEAD_RANGE);
     assert_eq!(code, 0, "{text}");
 }
+
+// Git lookups of a pin move whose status the check reads. A stand-in fails one call of the
+// shape a rule names and logs every call of that shape, so a test can say which call failed.
+
+/// A git stand-in on PATH. Each rule `(label, pattern, nth, before)` counts the calls whose
+/// arguments, as `" $* "`, match the shell case pattern `pattern`; the call numbered `nth`
+/// runs the shell commands `before`, writes `zz-<label>-died-here` to stderr and exits 68.
+/// Every counted call goes to the log as `<label> <n>: <arguments>`; the others reach git.
+struct GitStub {
+    dir: tempfile::TempDir,
+}
+
+impl GitStub {
+    fn new(rules: &[(&str, &str, u32, &str)]) -> Self {
+        let dir = tempfile::tempdir().expect("stub dir");
+        let d = dir.path().display().to_string();
+        let mut body = String::from("#!/bin/sh\n");
+        for (i, (label, pattern, nth, before)) in rules.iter().enumerate() {
+            body.push_str(&format!(
+                "case \" $* \" in {pattern})\n    n=$(( $(cat \"{d}/n.{i}\" 2>/dev/null || echo 0) + 1 ))\n    echo \"$n\" > \"{d}/n.{i}\"\n    printf '%s %s: %s\\n' '{label}' \"$n\" \"$*\" >> \"{d}/calls\"\n    if [ \"$n\" = {nth} ]; then {before}\n        echo zz-{label}-died-here >&2; exit 68\n    fi ;;\nesac\n"
+            ));
+        }
+        body.push_str(&format!("exec \"{}\" \"$@\"\n", real_git()));
+        support::write_executable(&dir.path().join("git"), body).expect("write the stub");
+        Self { dir }
+    }
+
+    /// The gate of `f` with this stand-in first on PATH.
+    fn check(&self, f: &PinFixture) -> (i32, String) {
+        let mut cmd = f.command(false);
+        cmd.env("PATH", path_with(self.dir.path()));
+        run(cmd, &HEAD_RANGE)
+    }
+
+    /// The calls the rules counted, one per line.
+    fn calls(&self) -> String {
+        fs::read_to_string(self.dir.path().join("calls")).unwrap_or_default()
+    }
+}
+
+impl PinFixture {
+    /// The full id of `rev` in the tasty repository.
+    fn tasty_rev(&self, rev: &str) -> String {
+        git_out(&self.tasty, &["rev-parse", rev])
+    }
+}
+
+/// Exit 2 with `what`, the mark of `label` and its failed call `nth` in the log, whose
+/// arguments hold `shape`.
+fn assert_stub_stop(
+    r: &(i32, String),
+    stub: &GitStub,
+    label: &str,
+    nth: u32,
+    shape: &str,
+    what: &str,
+) {
+    let (code, text) = r;
+    let calls = stub.calls();
+    let failed = calls
+        .lines()
+        .find(|l| l.starts_with(&format!("{label} {nth}: ")))
+        .unwrap_or("");
+    assert!(
+        *code == 2
+            && text.contains(what)
+            && text.contains(&format!("zz-{label}-died-here"))
+            && failed.contains(shape),
+        "want exit 2 with {what:?} after the failed call {label} {nth} ({shape:?}), got exit {code}:\n{text}\ncalls:\n{calls}"
+    );
+}
+
+const NESTED_MANIFEST: &str =
+    "[package]\nname = \"nested\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+const NESTED_OUTSIDE_BUILD: &str =
+    "fn main() {\n    println!(\"cargo:rerun-if-changed=../outside.txt\");\n}\n";
+
+/// The lookup of the manifest next to the build script that a crate names (`build =
+/// "nested/build.rs"`) is not taken as no manifest when git cannot do it. The stand-in fails
+/// the first lookup of that manifest, as `cat-file -e` before and as a tree entry now; read
+/// as missing, the path of the build script would be resolved from the nested package.
+#[test]
+fn a_failed_manifest_lookup_next_to_a_named_build_script_is_undecidable() {
+    let f = PinFixture::tasty_moved_twice(
+        &[
+            (
+                "crates/tasty-b/Cargo.toml",
+                "[package]\nname = \"tasty-b\"\nversion = \"0.1.0\"\nedition = \"2021\"\nbuild = \"nested/build.rs\"\n",
+            ),
+            ("crates/tasty-b/nested/Cargo.toml", NESTED_MANIFEST),
+            ("crates/tasty-b/nested/build.rs", NESTED_OUTSIDE_BUILD),
+            ("crates/outside.txt", "one\n"),
+        ],
+        &[("crates/outside.txt", "two\n")],
+    );
+    let new = f.tasty_rev("HEAD");
+    let m = "crates/tasty-b/nested/Cargo.toml";
+    let stub = GitStub::new(&[(
+        "manifest",
+        &format!("*\" cat-file -e {new}:{m} \"|*\" ls-tree -z --full-tree {new} -- {m} \""),
+        1,
+        "",
+    )]);
+    assert_stub_stop(
+        &stub.check(&f),
+        &stub,
+        "manifest",
+        1,
+        &format!("ls-tree -z --full-tree {new} -- {m}"),
+        &format!("cannot read the tree entry of {m} at "),
+    );
+}
+
+/// The same for the manifest next to a build.rs whose rerun-if-changed path is read: the
+/// crate names no build script, so the first lookup of the nested manifest is the one that
+/// picks the package the path is read from. Read as missing, ../outside.txt would be read
+/// from the crate and stop the check with another reason.
+#[test]
+fn a_failed_manifest_lookup_next_to_a_build_rs_with_a_directive_is_undecidable() {
+    let f = PinFixture::tasty_moved_twice(
+        &[
+            ("crates/tasty-b/nested/Cargo.toml", NESTED_MANIFEST),
+            ("crates/tasty-b/nested/build.rs", NESTED_OUTSIDE_BUILD),
+            ("crates/outside.txt", "one\n"),
+        ],
+        &[("crates/outside.txt", "two\n")],
+    );
+    let new = f.tasty_rev("HEAD");
+    let m = "crates/tasty-b/nested/Cargo.toml";
+    let stub = GitStub::new(&[(
+        "manifest",
+        &format!("*\" cat-file -e {new}:{m} \"|*\" ls-tree -z --full-tree {new} -- {m} \""),
+        1,
+        "",
+    )]);
+    assert_stub_stop(
+        &stub.check(&f),
+        &stub,
+        "manifest",
+        1,
+        &format!("ls-tree -z --full-tree {new} -- {m}"),
+        &format!("cannot read the tree entry of {m} at "),
+    );
+}

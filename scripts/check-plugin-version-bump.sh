@@ -656,20 +656,23 @@ EOF2
 # A string <lit> (with its quotes) that line text of <file> holds, checked as a path that
 # package <name> in <dir> reads: after rerun-if-changed= the path that a build script names,
 # from the package that runs it, otherwise a path from <file>; cut at a { (a format string).
+# Stops when git cannot look up whether a manifest sits next to a build.rs.
 outside_text_path() {  # <src> <commit> <dir> <name> <file> <lit>
-    local dir="$3" file="$5" lit="$6" base fdir
+    local dir="$3" file="$5" lit="$6" base fdir rc
     lit=${lit#\"}; lit=${lit%\"}
     case "$lit" in
         *rerun-if-changed=*)
             lit=${lit#*rerun-if-changed=}
             # Cargo runs a build script in the root of the package that owns it. A
             # build.rs right next to a package manifest is read from that package; any
-            # other file (a helper a build script includes) from the crate judged.
+            # other file (a helper a build script includes) from the crate judged. A
+            # manifest that git cannot look up is not taken as missing.
             base="$dir"
             fdir=$(dirname "$file")
-            if [ "$(basename "$file")" = build.rs ] \
-                && xgit -C "$1" cat-file -e "$2:$(repo_path "$fdir" Cargo.toml)" 2>/dev/null; then
-                base="$fdir"
+            if [ "$(basename "$file")" = build.rs ]; then
+                rc=0; tree_entry "$1" "$2" "$(repo_path "$fdir" Cargo.toml)" || rc=$?
+                [ "$rc" -le 1 ] || die "cannot read the tree entry of $(repo_path "$fdir" Cargo.toml) at ${2:0:8} in $1."
+                [ "$rc" = 1 ] || base="$fdir"
             fi ;;
         *) base=$(dirname "$file") ;;
     esac
@@ -733,9 +736,10 @@ pin_edition() {  # <src> <commit> <dir> <name>
 # a build script next to the manifest of another package, or cannot be read. Cargo reads the
 # paths of a build script from the package that runs it, but pin_check_outside_inputs takes
 # a build.rs next to a manifest as a script of that manifest. true, false, no build, and a
-# script without another manifest next to it (./build.rs too) go on as before.
+# script without another manifest next to it (./build.rs too) go on as before. A lookup of
+# that other manifest that git cannot do stops the check too.
 pin_check_build_script() {  # <src> <commit> <dir> <name>
-    local man b p fdir
+    local man b p fdir rc
     man=$(repo_path "$3" Cargo.toml)
     b=$(xgit -C "$1" show "$2:$man" | awk "$TOML_KEY_AWK"'
         /^[[:space:]]*\[/ {
@@ -767,7 +771,10 @@ pin_check_build_script() {  # <src> <commit> <dir> <name>
     [ -n "$p" ] || die "$4 names a build script above the source root ($man: $b)"
     fdir=$(dirname "$p")
     [ "$fdir" != "$3" ] || return
-    if xgit -C "$1" cat-file -e "$2:$(repo_path "$fdir" Cargo.toml)" 2>/dev/null; then
+    # A manifest that git cannot look up is not taken as missing.
+    rc=0; tree_entry "$1" "$2" "$(repo_path "$fdir" Cargo.toml)" || rc=$?
+    [ "$rc" -le 1 ] || die "cannot read the tree entry of $(repo_path "$fdir" Cargo.toml) at ${2:0:8} in $1."
+    if [ "$rc" = 0 ]; then
         die "$4 uses $p as its build script, which sits next to the manifest of another package ($(repo_path "$fdir" Cargo.toml)); its paths are not resolved here, so judge the plugin versions by hand."
     fi
 }
