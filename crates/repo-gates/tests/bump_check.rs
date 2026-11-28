@@ -8854,3 +8854,208 @@ fn a_failed_manifest_lookup_next_to_a_build_rs_with_a_directive_is_undecidable()
         &format!("cannot read the tree entry of {m} at "),
     );
 }
+
+/// The text search for outside inputs is no search without matches when git cannot do it:
+/// the stand-in fails that search, and only it sees the concat! below, which no include
+/// call reads.
+#[test]
+fn a_failed_text_search_for_outside_inputs_is_undecidable() {
+    let f = PinFixture::tasty_moved_twice(
+        &[
+            ("other/x.txt", "one\n"),
+            (
+                "crates/tasty-b/src/lib.rs",
+                &format!("pub const P: &str = concat!(\"../../../other/x.txt\");\n{TASTY_B_FN}"),
+            ),
+        ],
+        &[("other/x.txt", "two\n")],
+    );
+    let new = f.tasty_rev("HEAD");
+    let stub = GitStub::new(&[(
+        "search",
+        &format!("*\" grep -nE \"*\" {new} -- crates/tasty-b \"*"),
+        1,
+        "",
+    )]);
+    assert_stub_stop(
+        &stub.check(&f),
+        &stub,
+        "search",
+        1,
+        &format!("{new} -- crates/tasty-b "),
+        "cannot search the sources of tasty-b at ",
+    );
+}
+
+/// A manifest whose [workspace.metadata] holds the text of another package section, with
+/// the name of tasty-b, then a change of tasty-b.
+fn tasty_b_with_a_bait_manifest() -> PinFixture {
+    PinFixture::tasty_moved_twice(
+        &[(
+            "fixture/Cargo.toml",
+            "[workspace]\n\n[workspace.metadata]\nnote = \"\"\"\n[package]\nname = \"tasty-b\"\nedition = \"2021\"\n\"\"\"\n",
+        )],
+        &[(
+            "crates/tasty-b/src/lib.rs",
+            "pub fn b() -> u32 {\n    3\n}\n",
+        )],
+    )
+}
+
+/// The list of manifests of a pin is not used when git gives only a part of it. The
+/// stand-in writes the bait manifest alone and fails the list: of both commits (read as a
+/// list, that part would compare the bait directory on both sides), of the new commit
+/// only, and of the old commit only.
+#[test]
+fn a_manifest_list_that_git_gives_only_a_part_of_is_undecidable() {
+    let f = tasty_b_with_a_bait_manifest();
+    let new = f.tasty_rev("HEAD");
+    let old = f.tasty_rev("HEAD^");
+    let part = "printf 'fixture/Cargo.toml\\000'";
+    let list = |label: &str, rev: &str| {
+        (
+            label.to_string(),
+            format!("*\" ls-tree -r -z --name-only {rev} \""),
+        )
+    };
+    let (ln, pn) = list("list-new", &new);
+    let (lo, po) = list("list-old", &old);
+    let mut failures = Vec::new();
+    for (input, rules, label, rev) in [
+        (
+            "both lists",
+            vec![
+                (ln.as_str(), pn.as_str(), 1, part),
+                (lo.as_str(), po.as_str(), 1, part),
+            ],
+            "list-new",
+            &new,
+        ),
+        (
+            "the new list",
+            vec![(ln.as_str(), pn.as_str(), 1, part)],
+            "list-new",
+            &new,
+        ),
+        (
+            "the old list",
+            vec![(lo.as_str(), po.as_str(), 1, part)],
+            "list-old",
+            &old,
+        ),
+    ] {
+        let stub = GitStub::new(&rules);
+        let r = stub.check(&f);
+        let what = format!("at {}.", &rev[..8]);
+        let failed = stub
+            .calls()
+            .lines()
+            .any(|l| l.starts_with(&format!("{label} 1: ")));
+        if !(r.0 == 2
+            && r.1.contains("cannot list the files of ")
+            && r.1.contains(&what)
+            && r.1.contains(&format!("zz-{label}-died-here"))
+            && failed)
+        {
+            failures.push(format!(
+                "{input}: want exit 2, the list of {label} failed, got exit {}:\n{}\ncalls:\n{}",
+                r.0,
+                r.1,
+                stub.calls()
+            ));
+        }
+    }
+    assert_cases(failures);
+}
+
+/// tasty-b inherits its description from the root [workspace.package], whose description
+/// is the only change.
+fn tasty_b_with_an_inherited_change() -> PinFixture {
+    let root = |d: &str| {
+        format!(
+            "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n\n[workspace.package]\ndescription = \"{d}\"\n"
+        )
+    };
+    PinFixture::tasty_moved_twice(
+        &[
+            ("Cargo.toml", &root("one")),
+            (
+                "crates/tasty-b/Cargo.toml",
+                "[package]\nname = \"tasty-b\"\nversion = \"0.1.0\"\nedition = \"2021\"\ndescription.workspace = true\n",
+            ),
+        ],
+        &[("Cargo.toml", &root("two"))],
+    )
+}
+
+/// The root manifest that the inherited sources are read from is no empty manifest when git
+/// cannot look it up or read it. The list of manifests reads it first, so the stand-in lets
+/// that read through and fails the read for the inherited sources: on both commits (read as
+/// empty, both sides would be the same), the tree entry of the new commit, the read of the
+/// new commit after that entry, and the read of the old commit.
+#[test]
+fn a_root_manifest_that_git_cannot_read_for_the_inherited_sources_is_undecidable() {
+    let f = tasty_b_with_an_inherited_change();
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 1, "the inherited change itself:\n{text}");
+    let new = f.tasty_rev("HEAD");
+    let old = f.tasty_rev("HEAD^");
+    let show_new = format!("*\" show {new}:Cargo.toml \"");
+    let show_old = format!("*\" show {old}:Cargo.toml \"");
+    let entry_new = format!("*\" ls-tree -z --full-tree {new} -- Cargo.toml \"");
+    let read = "cannot read the root Cargo.toml of ";
+    let mut failures = Vec::new();
+    for (input, rules, label, nth, what) in [
+        (
+            "both reads",
+            vec![
+                ("show-old", show_old.as_str(), 2, ""),
+                ("show-new", show_new.as_str(), 2, ""),
+            ],
+            "show-old",
+            2,
+            read,
+        ),
+        (
+            "the tree entry of the new commit",
+            vec![("entry-new", entry_new.as_str(), 1, "")],
+            "entry-new",
+            1,
+            "cannot read the tree entry of Cargo.toml at ",
+        ),
+        (
+            "the read of the new commit",
+            vec![("show-new", show_new.as_str(), 2, "")],
+            "show-new",
+            2,
+            read,
+        ),
+        (
+            "the read of the old commit",
+            vec![("show-old", show_old.as_str(), 2, "")],
+            "show-old",
+            2,
+            read,
+        ),
+    ] {
+        let stub = GitStub::new(&rules);
+        let r = stub.check(&f);
+        let failed = stub
+            .calls()
+            .lines()
+            .any(|l| l.starts_with(&format!("{label} {nth}: ")));
+        if !(r.0 == 2
+            && r.1.contains(what)
+            && r.1.contains(&format!("zz-{label}-died-here"))
+            && failed)
+        {
+            failures.push(format!(
+                "{input}: want exit 2 with {what:?} after {label} {nth}, got exit {}:\n{}\ncalls:\n{}",
+                r.0,
+                r.1,
+                stub.calls()
+            ));
+        }
+    }
+    assert_cases(failures);
+}

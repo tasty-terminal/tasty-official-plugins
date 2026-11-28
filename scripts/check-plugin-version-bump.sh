@@ -472,21 +472,28 @@ pin_source() {  # <url> <commit>...
     return 1
 }
 
-# Writes "name<TAB>dir" for every package manifest in <src> at <commit> to <file>. The paths
-# are read as they are (-z). A manifest whose path git quotes gets the directory <quoted>,
-# which stops the check only when a package that is looked up has it.
+# Writes "name<TAB>dir" for every package manifest in <src> at <commit> to <file>, and the
+# paths of the manifests, NUL separated, to <file>.manifests. The paths are read as they are
+# (-z). A manifest whose path git quotes gets the directory <quoted>, which stops the check
+# only when a package that is looked up has it. A list or a manifest that git cannot give
+# stops the check: a part of the list could leave out the package looked up.
 package_dirs_at() {  # <src> <commit> <file>
     local f n dir
-    : > "$3"
+    : > "$3" && : > "$3.manifests" || die "cannot write the work directory."
+    xgit -C "$1" ls-tree -r -z --name-only "$2" > "$3.list" \
+        || die "cannot list the files of $1 at ${2:0:8}."
     while IFS= read -r -d '' f; do
         case "$f" in Cargo.toml|*/Cargo.toml) ;; *) continue ;; esac
-        n=$(xgit -C "$1" show "$2:$f" | awk '
+        printf '%s\0' "$f" >> "$3.manifests" || die "cannot write the work directory."
+        xgit -C "$1" show "$2:$f" > "$3.man" || die "cannot read $f at ${2:0:8} in $1."
+        n=$(awk '
             /^\[/ { in_pkg = ($0 == "[package]") }
-            in_pkg && /^name[[:space:]]*=/ { sub(/^name[[:space:]]*=[[:space:]]*"/, ""); sub(/".*/, ""); print; exit }')
+            in_pkg && /^name[[:space:]]*=/ { sub(/^name[[:space:]]*=[[:space:]]*"/, ""); sub(/".*/, ""); print; exit }' "$3.man") \
+            || die "cannot read the package name of $f at ${2:0:8}."
         [ -n "$n" ] || continue
         if git_quotes "$f"; then dir="<quoted>"; else dir=$(dirname "$f"); fi
         printf '%s\t%s\n' "$n" "$dir" >> "$3"
-    done < <(xgit -C "$1" ls-tree -r -z --name-only "$2")
+    done < "$3.list"
 }
 
 # Sets PKG_DIR to the directory of package <name> in <file>; returns 1 when missing,
@@ -600,14 +607,17 @@ repo_path() {  # <dir> <rel>
 # doc attributes out and stops on any such literal, this check reads them too, so it stops
 # only on a .. step: a part that is not decoded is never a . or a /, so every .. step that
 # could climb out is kept. A crate at the root of its repository has the whole repository
-# as its directory.
+# as its directory. A text search that git cannot do stops the check.
 pin_check_outside_inputs() {  # <src> <commit> <dir> <name>
     local src="$1" c="$2" dir="$3" name="$4" hits line rest file content lno masked cand tab
-    local t kind f l a p partial
+    local t kind f l a p partial rc=0
     tab=$(printf '\t')
-    hits=$(xgit -C "$src" -c core.quotePath=false grep -nE '(include_(str|bytes)!|concat!|rerun-if-changed).*\.\./' "$c" -- \
+    # A search that git cannot do is no search without matches (grep returns 1 for those).
+    hits="$WORK/outside-hits"
+    xgit -C "$src" -c core.quotePath=false grep -nE '(include_(str|bytes)!|concat!|rerun-if-changed).*\.\./' "$c" -- \
         "$dir" ":(exclude)$dir/tests" ":(exclude)$dir/**/tests.rs" ":(exclude)$dir/**/tests/**" \
-        ":(exclude)$dir/benches" ":(exclude)$dir/examples")
+        ":(exclude)$dir/benches" ":(exclude)$dir/examples" > "$hits" || rc=$?
+    [ "$rc" -le 1 ] || die "cannot search the sources of $name at ${c:0:8} in $src."
     crate_rust_records "$src" "$c" "$dir"
     while IFS= read -r line; do
         [ -n "$line" ] || continue
@@ -629,9 +639,7 @@ pin_check_outside_inputs() {  # <src> <commit> <dir> <name>
 $(printf '%s\n' "$masked" | grep -oE '"[^"]*\.\./[^"]*"' | sed -n '1p'
   printf '%s\n' "$masked" | grep -oE '"[^"]*rerun-if-changed=[^"]*"')
 EOF3
-    done <<EOF2
-$hits
-EOF2
+    done < "$hits"
     while IFS="$tab" read -r t kind f _ l a p partial; do
         case "$t" in
             lit)
@@ -1501,11 +1509,19 @@ pin_package_changed() {  # <src> <old> <new> <dir> <name> <edition>
 # blanks, which come before its key. Only matters to a crate that inherits from them. Stops
 # when a record that cannot be read could be in those sources, or when a multi-line value
 # in them changed; a multi-line string elsewhere, or one in them that did not change, is
-# passed over.
+# passed over. A root manifest that git cannot look up or read stops it too.
 pin_root_inherited_changed() {  # <src> <old> <new>
-    local c bad
+    local c bad rc
     for c in "$2" "$3"; do
-        { xgit -C "$1" show "$c:Cargo.toml" 2>/dev/null || true; } | TOML_MULTI=1 toml_lines_body \
+        # No root manifest reads as empty; a lookup or a read that git cannot do stops.
+        rc=0; tree_entry "$1" "$c" Cargo.toml || rc=$?
+        [ "$rc" -le 1 ] || die "cannot read the tree entry of Cargo.toml at ${c:0:8} in $1."
+        : > "$WORK/root-inherit.$c.toml" || die "cannot write the work directory."
+        if [ "$rc" = 0 ]; then
+            xgit -C "$1" show "$c:Cargo.toml" > "$WORK/root-inherit.$c.toml" \
+                || die "cannot read the root Cargo.toml of $1 at ${c:0:8}."
+        fi
+        TOML_MULTI=1 toml_lines_body < "$WORK/root-inherit.$c.toml" \
             > "$WORK/root-inherit.$c.lines" || die "cannot read the root Cargo.toml of $1 at ${c:0:8}."
         awk -F '\t' "$TOML_KEY_AWK"'
             function source(sec, line,    n, e, m) {
