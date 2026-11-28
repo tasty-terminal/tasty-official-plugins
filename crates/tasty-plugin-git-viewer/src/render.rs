@@ -2024,8 +2024,9 @@ mod tests {
                 text.clip.min.x * ppp
             );
             assert!(
-                room > 0.0 && room < ERROR_CLIP_START_MARGIN_PX,
-                "{msg}: 전제 — 로컬에서 메시 시작이 클립 경계보다 {room}px(0 초과 1/64 미만) 뒤"
+                // 판정 여유 상수와 독립인 값으로 잰다. 여유를 이 차이보다 작게 줄이면 아래 잘림 판정이 실패한다.
+                room > 0.0 && room < 1.0e-4,
+                "{msg}: 전제 — 로컬에서 메시 시작이 클립 경계보다 {room}px(0 초과 1e-4 미만) 뒤"
             );
             assert!(
                 host_cut_edges(text, text.clip, ppp, origin)[0],
