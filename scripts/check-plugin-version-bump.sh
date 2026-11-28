@@ -1575,12 +1575,12 @@ END { NAME = ENVIRON["RS_NAME"]; scan() }
 # those files, appending the records to <out>. A file is read from <root>/<path> when <root>
 # is given and holds it as a regular file, otherwise from git: a <path> as git stores it,
 # an opened file through open_tree_file (one read through a link adds the record "open
-# include <name> 0 0 <target>"). Each file is read once; an include! path that is absolute
-# or climbs above the repository root is not followed, nor one that git has not got. The
-# literal paths of every include kind with a .. step (of a doc attribute only when <docs>
-# is 1) and the #[path] candidates go through check_link_steps. An include! path is
-# resolved from the file that holds the call, as include! names it (a link, not its
-# target). The files of a #[path] module are those pathmod_candidates gives, each with the
+# include <name> 0 0 <target>"). Each reading (rust_pass, below) reads a file once; an
+# include! path that is absolute or climbs above the repository root is not followed, nor
+# one that git has not got. The literal paths of every include kind with a .. step (of a
+# doc attribute only when <docs> is 1) and the #[path] candidates go through
+# check_link_steps. An include! path is resolved from the file that holds the call, as
+# include! names it (a link, not its target). The files of a #[path] module are those pathmod_candidates gives, each with the
 # record "cand path <file> 0 <line> <candidate as joined>" (pathmod_take). A #[path] that
 # cannot be decoded stops the check.
 # Whether a file is a mod-rs file depends on the ways the files read open it, so the files
