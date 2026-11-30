@@ -22,7 +22,7 @@ hook_delegate_realpath() {
 # for a setting that cannot be used (the hook fails; it does not fall back to local checks).
 # Only the local scope counts. Values in other scopes are named and ignored.
 hook_delegate_path() {
-    local tmp rc=0 scope value chosen="" count=0 real wt wreal rel
+    local tmp rc=0 scope value chosen="" count=0 real wt wreal rel refuse=""
     # Without any value the hook runs as it did before the setting existed: no temporary file.
     git config --get-all tasty.hookDelegate >/dev/null 2>&1 || rc=$?
     [ "$rc" -ne 1 ] || return 1
@@ -82,9 +82,8 @@ hook_delegate_path() {
             # A worktree whose directory is gone holds no file. One that exists but cannot be
             # read cannot be checked.
             if [ -e "$wt" ] || [ -L "$wt" ]; then
-                rm -f "$tmp"
-                echo "[hook] cannot enter the worktree $wt to check tasty.hookDelegate" >&2
-                return 2
+                refuse="cannot enter the worktree $wt to check tasty.hookDelegate"
+                break
             fi
             continue
         fi
@@ -98,12 +97,15 @@ hook_delegate_path() {
             git -C "$wreal" check-ignore -q -- "$rel"
         ) || rc=$?
         if [ "$rc" -ne 0 ]; then
-            rm -f "$tmp"
-            echo "[hook] tasty.hookDelegate resolves to $rel in the worktree $wreal, which is not an ignored file" >&2
-            return 2
+            refuse="tasty.hookDelegate resolves to $rel in the worktree $wreal, which is not an ignored file"
+            break
         fi
     done < "$tmp"
     rm -f "$tmp"
+    if [ -n "$refuse" ]; then
+        echo "[hook] $refuse" >&2
+        return 2
+    fi
     printf '%s\n' "$chosen"
 }
 
