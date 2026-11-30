@@ -19,7 +19,9 @@
 #   manifest_version   MANIFEST_VERSION in the same file
 #   protocol_version   version of the tasty-plugin-protocol package
 #   epaint_version     version of epaint in Cargo.lock
-#   epaint_patch_tree  git tree id of vendor/epaint at tasty_rev
+#   epaint_patch_tree  the copy tree id that tasty's epaint contract row (ACTIVE in
+#                      crates/tasty-doc-guards/src/epaint_fork.rs at tasty_rev, read
+#                      from the commit) ties to the locked epaint commit
 # The tasty values are read from the cargo git checkout of the tasty crates at
 # tasty_rev, so they follow the pin. Each [[plugin]] entry (id, version, bundle)
 # comes from the tasty-plugin.toml of a crate in `scripts/check.sh list-bins`;
@@ -39,7 +41,7 @@ die() {
 }
 
 usage() {
-  sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-2}"
 }
 
@@ -141,7 +143,9 @@ host_api_version=$(one_value "HOST_API_VERSION in $types" "$(
 manifest_version=$(one_value "MANIFEST_VERSION in $types" "$(
   sed -n 's/^pub const MANIFEST_VERSION: u32 = \([0-9][0-9]*\);.*/\1/p' "$types"
 )")
-epaint_patch_tree=$(git -C "$checkout" rev-parse "$tasty_rev:vendor/epaint")
+# shellcheck source=scripts/lib/epaint-row.sh
+. scripts/lib/epaint-row.sh
+epaint_patch_tree=$(release_meta_epaint_value "$checkout" "$tasty_rev" Cargo.lock) || exit 1
 
 epaint_version=$(one_value "epaint in Cargo.lock" "$(
   awk '/^\[\[package\]\]/ { name = "" }

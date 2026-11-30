@@ -6,7 +6,8 @@
 //! from a path outside the repository or from a path [patch] in the committed
 //! manifest and cargo config, which a clean clone cannot build. It also ties the
 //! Lucide and Feather license texts and the Lucide version to tasty at the pin, and the
-//! Lucide row of THIRD_PARTY_LICENSES.md to the plugins that link tasty-icons.
+//! Lucide row of THIRD_PARTY_LICENSES.md to the plugins that link tasty-icons. epaint comes
+//! from the fork commit that tasty locks at the pin, tied to the epaint row of tasty.
 //!
 //! The source checks read Cargo.lock, which is what the build uses.
 
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
+use tasty_doc_guards::epaint_fork;
 use tasty_doc_guards::floored_walk::{CountedOn, Descend, Floor, Walked, walk_with_floor};
 use tasty_plugin_manifest::Manifest;
 
@@ -230,38 +232,305 @@ fn all_tasty_crates_come_from_one_pinned_commit() {
     }
 }
 
+/// The commit of a lock source git+<url>?rev=<sha>#<the same sha> with a 40 digit sha, or
+/// None for any other form. The url is not read.
+fn source_sha(source: &str) -> Option<&str> {
+    let rest = source.strip_prefix("git+")?;
+    let (url, query) = rest.split_once('?')?;
+    if url.is_empty() || url.contains('#') {
+        return None;
+    }
+    let (rev, frag) = query.strip_prefix("rev=")?.split_once('#')?;
+    let is_sha = rev.len() == 40 && rev.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (is_sha && rev == frag).then_some(rev)
+}
+
+/// What ties the epaint of this Cargo.lock (`ours`) to the epaint row of tasty and to the
+/// tasty Cargo.lock: one locked epaint at the row version, in the form
+/// git+<url>?rev=<sha>#<the same sha>, at the commit of the row and of the tasty lock. The
+/// url of this source is not compared; the row and the tasty lock are read with fork_sha,
+/// which checks the url of tasty too.
+fn epaint_lock_problems(ours: &str, tasty: &str, row: &epaint_fork::ForkRow) -> Vec<String> {
+    let mut out = Vec::new();
+    let mine = parse_lock_packages(ours, "Cargo.lock");
+    let entries = mine.get("epaint").map(Vec::as_slice).unwrap_or_default();
+    let [(version, source)] = entries else {
+        out.push(format!(
+            "Cargo.lock locks epaint {} times (once expected)",
+            entries.len()
+        ));
+        return out;
+    };
+    if version != row.version {
+        out.push(format!(
+            "Cargo.lock locks epaint {version}, the epaint row of tasty {}",
+            row.version
+        ));
+    }
+    let Some(sha) = source_sha(source) else {
+        out.push(format!(
+            "the locked epaint source is not git+<url>?rev=<sha>#<the same sha>: {source}"
+        ));
+        return out;
+    };
+    match epaint_fork::fork_sha(row.source) {
+        Ok(r) if r != sha => out.push(format!(
+            "epaint is locked at {sha}, the epaint row of tasty at {r}"
+        )),
+        Ok(_) => {}
+        Err(e) => out.push(format!("the epaint row of tasty: {e}")),
+    }
+    let theirs = parse_lock_packages(tasty, "the tasty Cargo.lock");
+    match theirs.get("epaint").map(Vec::as_slice) {
+        Some([(_, s)]) => match epaint_fork::fork_sha(s) {
+            Ok(t) if t != sha => out.push(format!(
+                "epaint is locked at {sha}, the tasty Cargo.lock at {t}"
+            )),
+            Ok(_) => {}
+            Err(e) => out.push(format!("the tasty Cargo.lock: {e}")),
+        },
+        other => out.push(format!(
+            "the tasty Cargo.lock locks epaint {} times (once expected)",
+            other.map_or(0, <[_]>::len)
+        )),
+    }
+    out
+}
+
 #[test]
-fn epaint_comes_from_the_patched_copy_at_the_pin() {
-    let lock = lock_packages();
-    let entries = lock.get("epaint").expect("epaint in Cargo.lock");
-    assert_eq!(entries.len(), 1, "epaint locked more than once");
-    assert_eq!(
-        entries[0].1,
-        pinned_source(),
-        "epaint must come from the pin"
-    );
+fn epaint_comes_from_the_fork_commit_tasty_locks_at_the_pin() {
+    let ours = read_root_file("Cargo.lock");
+    let tasty_lock = tasty_checkout().join("Cargo.lock");
+    let tasty = std::fs::read_to_string(&tasty_lock)
+        .unwrap_or_else(|e| panic!("read {}: {e}", tasty_lock.display()));
+    let problems = epaint_lock_problems(&ours, &tasty, &epaint_fork::ACTIVE);
+    assert!(problems.is_empty(), "{problems:#?}");
 
     // Cargo only warns about a [patch] that matches nothing, and records it here.
-    let table: toml::Table = read_root_file("Cargo.lock")
-        .parse()
-        .expect("parse Cargo.lock");
+    let table: toml::Table = ours.parse().expect("parse Cargo.lock");
     assert!(
         !table.contains_key("patch"),
         "Cargo.lock records an unused [patch]: {:?}",
         table.get("patch")
     );
 
-    let atlas = tasty_checkout().join("vendor/epaint/src/texture_atlas.rs");
+    // The fork takes emath, ecolor and epaint_default_fonts by workspace path; the second
+    // [patch] table points them back at the crates.io copies tasty checked.
+    let common = epaint_fork::common_crate_problems(&ours);
+    assert!(common.is_empty(), "{common:#?}");
+
+    // The atlas patches are in the epaint that the build reads.
+    let locked = lock_packages();
+    let locked_source = &locked["epaint"][0].1;
+    let meta = cargo_metadata();
+    let pkg = meta["packages"]
+        .as_array()
+        .expect("packages")
+        .iter()
+        .find(|p| p["name"] == "epaint")
+        .expect("epaint in metadata");
+    assert_eq!(pkg["source"].as_str(), Some(locked_source.as_str()));
+    let atlas = Path::new(pkg["manifest_path"].as_str().expect("manifest_path"))
+        .parent()
+        .expect("the epaint directory")
+        .join("src/texture_atlas.rs");
     let source =
         std::fs::read_to_string(&atlas).unwrap_or_else(|e| panic!("read {}: {e}", atlas.display()));
     assert!(
         source
             .contains("while required_height >= image.height() && image.height() < image.width()"),
-        "the atlas height limit is gone from the copy"
+        "the atlas height limit is gone from the fork"
     );
     assert!(
         source.contains("pub fn can_always_allocate"),
-        "the atlas size check is gone from the copy"
+        "the atlas size check is gone from the fork"
+    );
+}
+
+fn epaint_lock_text(source: &str) -> String {
+    format!("[[package]]\nname = \"epaint\"\nversion = \"0.31.1\"\nsource = \"{source}\"\n")
+}
+
+fn fork_source(url: &str, sha: &str) -> String {
+    format!("git+{url}?rev={sha}#{sha}")
+}
+
+/// Each tie of epaint_lock_problems catches its own mismatch.
+#[test]
+fn the_epaint_lock_check_refuses_each_mismatch() {
+    let ours_url = "https://github.com/tasty-terminal/egui-fix";
+    let row_sha = epaint_fork::fork_sha(epaint_fork::ACTIVE.source).expect("the row sha");
+    let other = "0123456789abcdef0123456789abcdef01234567";
+    let row = epaint_fork::ACTIVE;
+    let other_row = epaint_fork::ForkRow {
+        source: Box::leak(fork_source(epaint_fork::FORK_URL, other).into_boxed_str()),
+        ..row
+    };
+
+    // The real values: no problem.
+    let ours = epaint_lock_text(&fork_source(ours_url, &row_sha));
+    let tasty = epaint_lock_text(&fork_source(epaint_fork::FORK_URL, &row_sha));
+    assert_eq!(
+        epaint_lock_problems(&ours, &tasty, &row),
+        Vec::<String>::new()
+    );
+
+    // This lock and the tasty lock agree, the row does not.
+    let ours = epaint_lock_text(&fork_source(ours_url, other));
+    let tasty = epaint_lock_text(&fork_source(epaint_fork::FORK_URL, other));
+    let p = epaint_lock_problems(&ours, &tasty, &row);
+    assert_eq!(p.len(), 1, "{p:#?}");
+    assert!(p[0].contains("the epaint row of tasty at"), "{p:#?}");
+
+    // This lock and the row agree, the tasty lock does not.
+    let ours = epaint_lock_text(&fork_source(ours_url, other));
+    let p = epaint_lock_problems(
+        &ours,
+        &epaint_lock_text(&fork_source(epaint_fork::FORK_URL, &row_sha)),
+        &other_row,
+    );
+    assert_eq!(p.len(), 1, "{p:#?}");
+    assert!(p[0].contains("the tasty Cargo.lock at"), "{p:#?}");
+
+    // A branch source whose fragment is the row commit is not a pinned rev.
+    let ours = epaint_lock_text(&format!("git+{ours_url}?branch=x#{row_sha}"));
+    let tasty = epaint_lock_text(&fork_source(epaint_fork::FORK_URL, &row_sha));
+    let p = epaint_lock_problems(&ours, &tasty, &row);
+    assert_eq!(p.len(), 1, "{p:#?}");
+    assert!(
+        p[0].contains("is not git+<url>?rev=<sha>#<the same sha>"),
+        "{p:#?}"
+    );
+}
+
+/// What a function of scripts/lib/epaint-row.sh prints for the arguments, with `stdin` on
+/// its standard input.
+fn epaint_row_lib(script: &str, args: &[&str], stdin: &str) -> String {
+    use std::io::Write;
+    let lib = workspace_root().join("scripts/lib/epaint-row.sh");
+    let mut child = Command::new("bash")
+        .args(["-c", &format!("source \"$0\" && {script}")])
+        .arg(&lib)
+        .args(args)
+        .current_dir(workspace_root())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("run bash for {}: {e}", lib.display()));
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(stdin.as_bytes())
+        .expect("write to the epaint row reader");
+    let out = child
+        .wait_with_output()
+        .expect("wait for the epaint row reader");
+    assert!(
+        out.status.success(),
+        "the epaint row reader failed: {out:?}"
+    );
+    String::from_utf8(out.stdout)
+        .expect("the reader prints UTF-8")
+        .trim_end_matches('\n')
+        .to_string()
+}
+
+#[test]
+fn the_release_epaint_tree_is_the_tree_of_the_tasty_fork_row() {
+    let checkout = tasty_checkout();
+    let got = epaint_row_lib(
+        "release_epaint_patch_tree \"$1\" \"$2\" Cargo.lock",
+        &[&checkout.display().to_string(), &pinned_rev()],
+        "",
+    );
+    assert_eq!(got, format!("tree\t{}", epaint_fork::ACTIVE.vendor_tree));
+}
+
+/// epaint_patch_tree_of on a row text and a lock text.
+fn epaint_tree_of(row: &str, lock: &str) -> String {
+    epaint_row_lib("epaint_patch_tree_of - <(printf '%s' \"$1\")", &[lock], row)
+}
+
+fn row_text(source: &str, tree: &str) -> String {
+    format!(
+        "pub const ACTIVE: ForkRow = ForkRow {{\n    version: \"0.31.1\",\n    source: \"{source}\",\n    vendor_tree: \"{tree}\",\n    markers: 7,\n}};\n"
+    )
+}
+
+#[test]
+fn the_epaint_row_reader_refuses_what_it_cannot_tie() {
+    let a = "68b3f02d85de99ac7a87e605566370c7653c3f78";
+    let b = "0123456789abcdef0123456789abcdef01234567";
+    let tree = "37251c43b1d13d12fb6d4c81f3589ace67a0ac12";
+    let other_tree = "1111111111111111111111111111111111111111";
+    let tasty_url = "https://github.com/zilhak/egui.git";
+    let ours_url = "https://github.com/tasty-terminal/egui-fix";
+    let row = row_text(&fork_source(tasty_url, a), tree);
+    let lock = epaint_lock_text(&fork_source(ours_url, a));
+    let ok = format!("tree\t{tree}");
+    let refused = |row: &str, lock: &str, why: &str| {
+        let got = epaint_tree_of(row, lock);
+        assert!(got.starts_with("bad\t"), "{why}: {got}");
+    };
+
+    // Only the url differs: allowed.
+    assert_eq!(epaint_tree_of(&row, &lock), ok, "the url is not compared");
+    refused(
+        &row,
+        &epaint_lock_text(&fork_source(ours_url, b)),
+        "the lock commit differs from the row",
+    );
+    refused(
+        &row,
+        &epaint_lock_text(&fork_source(ours_url, a)).replace("0.31.1", "0.31.2"),
+        "the lock version differs from the row",
+    );
+    refused(
+        &row,
+        &format!("{lock}\n{lock}"),
+        "two locked epaint packages",
+    );
+    refused(
+        &row,
+        "[[package]]\nname = \"epaint\"\nversion = \"0.31.1\"\n",
+        "a locked epaint without a source",
+    );
+    refused("pub const OTHER: u32 = 1;\n", &lock, "no ACTIVE block");
+    let before = row_text(&fork_source(tasty_url, a), other_tree)
+        .replace("pub const ACTIVE", "pub const OLD");
+    assert_eq!(
+        epaint_tree_of(&format!("{before}{row}"), &lock),
+        ok,
+        "a value outside the ACTIVE block is not read"
+    );
+    refused(
+        &row.replace(
+            &format!("    vendor_tree: \"{tree}\",\n"),
+            &format!("    vendor_tree: \"{tree}\",\n    vendor_tree: \"{other_tree}\",\n"),
+        ),
+        &lock,
+        "two vendor_tree lines in the block",
+    );
+    refused(
+        &row_text(&fork_source(tasty_url, a), &tree[..39]),
+        &lock,
+        "a 39 digit tree id",
+    );
+    refused(
+        &row,
+        &epaint_lock_text(&format!("git+{ours_url}?branch=x#{a}")),
+        "a branch source with the row commit as its fragment",
+    );
+    refused(
+        &row,
+        &epaint_lock_text(&format!("git+{ours_url}?rev={a}#{b}")),
+        "a rev and a fragment that differ in the lock",
+    );
+    refused(
+        &row_text(&format!("git+{tasty_url}?rev={a}#{b}"), tree),
+        &lock,
+        "a rev and a fragment that differ in the row",
     );
 }
 
