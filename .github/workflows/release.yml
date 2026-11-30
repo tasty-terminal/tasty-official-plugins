@@ -40,11 +40,11 @@ defaults:
     shell: bash
 
 jobs:
-  # create-release, release-meta, and publish build nothing for a platform, so any Linux
-  # runner takes them. Only the package matrix is tied to its platform's runner.
+  # create-release, release-meta, and publish build nothing for a platform, so they run
+  # on the x64 Linux runner. Only the package matrix is tied to its platform's runner.
   create-release:
     if: github.event_name == 'push'
-    runs-on: [self-hosted, Linux]
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 10
     permissions:
       contents: write
@@ -124,7 +124,7 @@ jobs:
   release-meta:
     needs: create-release
     if: ${{ !cancelled() && (needs.create-release.result == 'success' || github.event_name == 'workflow_dispatch') }}
-    runs-on: [self-hosted, Linux]
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -183,7 +183,7 @@ jobs:
             runner: [self-hosted, Linux, X64]
           - platform: linux-arm64
             target: aarch64-unknown-linux-gnu
-            runner: [self-hosted, Linux, ARM64]
+            runner: [ubuntu-24.04-arm]
     steps:
       # Git for Windows may be installed without its bash on PATH, and the WSL
       # bash in System32 may come first on PATH. Find bash.exe next to git and put
@@ -231,13 +231,68 @@ jobs:
           bash --version | sed -n 1p
 
       # The runner service may start without the rustup proxies on PATH, as on
-      # tasty's Linux runners.
+      # tasty's Linux runners. The GitHub-hosted linux-arm64 runner does not use the
+      # image's ~/.cargo/bin: it installs its own Rust below.
       - name: Setup PATH (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.platform != 'linux-arm64'
         run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
-      # The toolchain in rust-toolchain.toml must already be on the runner; see
-      # docs/ci.md. Jobs do not install toolchains, targets, or packages.
+      # The GitHub-hosted runner is a fresh image. The job expects these tools of the
+      # image and installs none of them; the tar kind is checked by package-plugin.sh.
+      - name: Check build tools (GitHub-hosted)
+        if: matrix.platform == 'linux-arm64'
+        run: |
+          missing=()
+          for tool in curl sha256sum cc tar gzip od awk; do
+            command -v "$tool" >/dev/null || missing+=("$tool")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing on this runner: ${missing[*]}; see docs/ci.md#what-the-runners-need"
+            exit 1
+          fi
+
+      # Installs the toolchain of rust-toolchain.toml under $RUNNER_TEMP with a
+      # rustup-init pinned by version and SHA-256. Every rustup and rustc call in this
+      # step uses the path of the new install, so none of them can reach a copy of the
+      # image. RUSTUP_AUTO_INSTALL stays "0": the install is named here, and the later
+      # steps only check it.
+      - name: Install Rust (GitHub-hosted)
+        if: matrix.platform == 'linux-arm64'
+        env:
+          RUSTUP_VERSION: 1.29.3
+          RUSTUP_INIT_SHA256: 9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
+        run: |
+          export CARGO_HOME="$RUNNER_TEMP/rust/cargo"
+          export RUSTUP_HOME="$RUNNER_TEMP/rust/rustup"
+          init="$RUNNER_TEMP/rustup-init"
+          curl -fsSL --retry 3 -o "$init" \
+            "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/aarch64-unknown-linux-gnu/rustup-init"
+          got=$(sha256sum "$init" | awk '{ print $1 }')
+          if [ "$got" != "$RUSTUP_INIT_SHA256" ]; then
+            echo "::error::SHA-256 of rustup-init $RUSTUP_VERSION is $got, expected $RUSTUP_INIT_SHA256"
+            exit 1
+          fi
+          echo "rustup-init $RUSTUP_VERSION: SHA-256 $got matches the pinned sum"
+          chmod +x "$init"
+          "$init" --no-modify-path --default-toolchain none -y
+          channel=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::No channel in rust-toolchain.toml"
+            exit 1
+          fi
+          "$CARGO_HOME/bin/rustup" set profile minimal
+          "$CARGO_HOME/bin/rustup" toolchain install "$channel" --component rustfmt,clippy --no-self-update
+          "$CARGO_HOME/bin/rustup" --version
+          "$CARGO_HOME/bin/rustc" -vV
+          {
+            echo "CARGO_HOME=$CARGO_HOME"
+            echo "RUSTUP_HOME=$RUSTUP_HOME"
+          } >> "$GITHUB_ENV"
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+
+      # On the self-hosted runners the toolchain in rust-toolchain.toml must already be
+      # installed; see docs/ci.md. Jobs there do not install toolchains, targets, or
+      # packages. Only the GitHub-hosted linux-arm64 job installs Rust, in the step above.
       - name: Show toolchain
         run: |
           if ! rustup show active-toolchain || ! cargo --version; then
@@ -262,6 +317,44 @@ jobs:
           scripts/package-plugin.sh stage --all --platform ${{ matrix.platform }} \
             --out "$PKG_OUT" --target ${{ matrix.target }} --profile dist
 
+      # .cargo/config.toml links the MSVC C runtime statically. Fail if a staged plugin
+      # executable imports the VC++ runtime DLLs. Each plugin folder must hold exactly
+      # one executable, and dumpbin must succeed on every file.
+      - name: Inspect DLL imports with dumpbin (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\dumpbin.exe' | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0) { throw "vswhere.exe failed with exit code $LASTEXITCODE" }
+          if (-not $dumpbin) { throw 'dumpbin.exe not found' }
+          $want = [int]$env:PLUGIN_COUNT
+          $stage = Join-Path $env:PKG_OUT (Join-Path $env:PLATFORM 'stage')
+          $dirs = @(Get-ChildItem -LiteralPath $stage -Directory)
+          if ($dirs.Count -ne $want) { throw "$($dirs.Count) plugin folders in $stage; expected $want" }
+          $exes = @()
+          foreach ($dir in $dirs) {
+            $found = @(Get-ChildItem -LiteralPath $dir.FullName -File | Where-Object { $_.Extension -eq '.exe' })
+            if ($found.Count -ne 1) { throw "$($found.Count) executables in $($dir.FullName); expected 1" }
+            $exes += $found[0].FullName
+          }
+          if ($exes.Count -ne $want) { throw "$($exes.Count) executables in $stage; expected $want" }
+          $bad = @()
+          $checked = 0
+          foreach ($exe in $exes) {
+            $deps = & $dumpbin /nologo /dependents $exe
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin failed on $exe with exit code $LASTEXITCODE" }
+            Write-Output "== $exe"
+            $deps | Select-String '\.dll' | ForEach-Object { Write-Output $_.Line.Trim() }
+            if ($deps -match '(?i)vcruntime|msvcp|api-ms-win-crt') { $bad += $exe }
+            $checked++
+          }
+          if ($bad) { throw "dynamic CRT imports in: $($bad -join ', ')" }
+          Write-Output "static CRT: $checked executables import no VC++ runtime DLLs"
+
       # 2. Archive each <id>/ folder and write the SHA-256 lists. The packages are
       # not signed, and pack fails if a .sig file would go into an archive.
       - name: Pack
@@ -280,7 +373,7 @@ jobs:
   publish:
     needs: [create-release, release-meta, package]
     if: github.event_name == 'push'
-    runs-on: [self-hosted, Linux]
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 30
     permissions:
       contents: write

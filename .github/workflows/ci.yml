@@ -1,9 +1,10 @@
 name: CI
 
-# Checks, tests, and builds the plugin crates in this repository on every
-# supported platform. Every command except the WebKitGTK tests goes through
-# scripts/check.sh, so CI and local checks run the same steps. Runners and
-# action pins are described in docs/ci.md.
+# Checks, tests, and builds the plugin crates in this repository on x64 Windows,
+# x64 Linux, and macOS. Windows ARM64 and Linux ARM64 are built only by the
+# package job of release.yml. Every command except the WebKitGTK tests goes
+# through scripts/check.sh, so CI and local checks run the same steps. Runners
+# and action pins are described in docs/ci.md.
 
 on:
   push:
@@ -35,11 +36,10 @@ defaults:
     shell: bash
 
 jobs:
-  # Any Linux runner, x64 or ARM64, whichever is free: the plugin code branches on the
-  # operating system, not the CPU, so both run the same Linux code paths; see docs/ci.md.
+  # The x64 Linux runner: checks for ARM64 run only in release.yml; see docs/ci.md.
   check:
     name: fmt, clippy, test
-    runs-on: [self-hosted, Linux]
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,8 +97,8 @@ jobs:
             cargo test -p tasty-plugin-markdown --locked --no-fail-fast -- --ignored --exact \
               render::bed_focus_webkit_tests::bed_focus_sheet_switches_state_values_in_place
 
-  # Unit tests with the Windows and macOS code paths. The Windows ARM64 target is only
-  # built, in the build job; see docs/ci.md.
+  # Unit tests with the Windows and macOS code paths. Windows ARM64 and Linux ARM64 are
+  # built only by the package job of release.yml; see docs/ci.md.
   test:
     name: test ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
@@ -203,11 +203,11 @@ jobs:
 
   # shellcheck on every shell script and actionlint on every workflow. Both tools are
   # downloaded from their release pages, checked against pinned SHA-256 sums, and kept
-  # in the runner tool cache, so the runner needs nothing but network access. Any Linux
-  # runner: the install script pins both x86_64 and aarch64 releases.
+  # in the runner tool cache, so the runner needs nothing but network access. The x64
+  # Linux runner: checks for ARM64 run only in release.yml.
   lint:
     name: shellcheck, actionlint
-    runs-on: [self-hosted, Linux]
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -226,10 +226,10 @@ jobs:
         run: bash scripts/lint-scripts.sh
 
   # Separate job: a new advisory fails this job without touching check and build.
-  # Any Linux runner: the result depends only on Cargo.lock.
+  # The x64 Linux runner: checks for ARM64 run only in release.yml.
   audit:
     name: cargo audit
-    runs-on: [self-hosted, Linux]
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 15
     env:
       CARGO_AUDIT_VERSION: 0.22.2
@@ -265,10 +265,11 @@ jobs:
 
   # Separate job: the license result depends only on the commit, while audit can fail on a
   # new advisory. Only the license policy in deny.toml is checked; see docs/ci.md.
-  # Any Linux runner: deny.toml checks every target, whatever the host.
+  # The x64 Linux runner: checks for ARM64 run only in release.yml. deny.toml checks
+  # every target, whatever the host.
   licenses:
     name: cargo deny licenses
-    runs-on: [self-hosted, Linux]
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -310,18 +311,12 @@ jobs:
           - platform: windows-x64
             target: x86_64-pc-windows-msvc
             runner: [self-hosted, Windows, X64]
-          - platform: windows-arm64
-            target: aarch64-pc-windows-msvc
-            runner: [win-arm64]
           - platform: macos-arm64
             target: aarch64-apple-darwin
             runner: [self-hosted, macOS, ARM64]
           - platform: linux-x64
             target: x86_64-unknown-linux-gnu
             runner: [self-hosted, Linux, X64]
-          - platform: linux-arm64
-            target: aarch64-unknown-linux-gnu
-            runner: [self-hosted, Linux, ARM64]
     steps:
       # Git for Windows may be installed without its bash on PATH, and the WSL
       # bash in System32 may come first on PATH. Find bash.exe next to git and put
@@ -383,7 +378,6 @@ jobs:
             exit 1
           fi
 
-      # windows-arm64 is cross-built on an x64 Windows host, as in tasty.
       - name: Check target
         run: |
           # Read first, then grep: with pipefail, grep -q ending early can make the

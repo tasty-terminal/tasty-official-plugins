@@ -57,12 +57,10 @@ defaults:
     shell: bash
 
 jobs:
-  # Any Linux runner, x64 or ARM64: the check reads every target's dependencies (cargo tree
-  # --target all) and compares sources as text, so the host CPU does not change the result;
-  # see docs/ci.md.
+  # The x64 Linux runner: checks for ARM64 run only in release.yml; see docs/ci.md.
   check:
     name: plugin version check
-    runs-on: [self-hosted, Linux]
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 20
     steps:
       # Both commits of the range must be readable.
