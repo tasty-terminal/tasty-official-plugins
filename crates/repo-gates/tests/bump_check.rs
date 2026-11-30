@@ -1623,9 +1623,10 @@ fn not_outside_cases(cases: &[(&str, Vec<(&str, String)>)]) {
 }
 
 /// A call written in a comment or a string is no call, also when the text search finds its
-/// name and a ../ path on the line: the comment is blanked out of a line whose tokens name a
-/// real call, and a line whose tokens name none is no candidate. In the last file only
-/// concat names the file for the token reading.
+/// name and a ../ path on the line: comments are blanked out of the line, and a quote inside
+/// a string opens no candidate. A line with the key of a directive takes its first quoted
+/// text as a candidate wherever it opens, so a path there is no input only because its
+/// comment is blanked. In the last file only concat names the file for the token reading.
 #[test]
 fn an_include_name_in_a_comment_or_a_string_is_no_outside_input() {
     not_outside_cases(&[
@@ -1633,6 +1634,18 @@ fn an_include_name_in_a_comment_or_a_string_is_no_outside_input() {
             "a block comment next to a real concat!",
             tasty_b_lib(
                 "pub const A: &str = concat!(\"a\"); /* include_str!(\"../../../other/x.txt\") */",
+            ),
+        ),
+        (
+            "a directive in a block comment",
+            tasty_b_lib(
+                "pub const A: &str = concat!(\"a\"); /* \"cargo:rerun-if-changed=../../../other/x.txt\" */",
+            ),
+        ),
+        (
+            "a block comment on a line with the key of a directive",
+            tasty_b_lib(
+                "pub const A: &str = concat!(\"a\"); /* rerun-if-changed include_str!(\"../../../other/x.txt\") */",
             ),
         ),
         (
