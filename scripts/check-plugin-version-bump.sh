@@ -644,9 +644,12 @@ repo_path() {  # <dir> <rel>
 # tasty-extra-inputs.txt does not list. Lines that name include_str!, include_bytes!, concat!
 # or rerun-if-changed and ../ are read as text, test files and comment lines skipped: the
 # first string with ../ as a path and as directives (outside_text_string), and each string
-# with the key of a directive as directives (outside_text_directives). Before that, the
+# with the key of a directive as directives (outside_text_directives). In a file whose
+# tokens crate_rust_records read to the end, a line without rerun-if-changed counts only
+# when its tokens name one of those calls, so a name in a comment or a string is no
+# candidate; a file it did not read is searched as text. Before that, the comments, the
 # string literals of the include calls and the directive strings that the Rust tokens give
-# (crate_rust_records) are blanked out of the line; they are
+# (crate_rust_records) are blanked out of the line; the literals are
 # resolved here instead, decoded and within their own quotes, so a quote of another string
 # or a comment on the line does not swallow them, also when the call spans lines, is
 # escaped, or sits in an included file (doc attributes too, as for the lines). The arguments of a call that are no literal are
@@ -658,7 +661,7 @@ repo_path() {  # <dir> <rel>
 # as its directory. A text search that git cannot do stops the check.
 pin_check_outside_inputs() {  # <src> <commit> <dir> <name>
     local src="$1" c="$2" dir="$3" name="$4" hits line rest file content lno masked cand tab
-    local t kind f l a p partial text value rc=0
+    local t kind f l a p partial text value rc=0 named nl
     tab=$(printf '\t')
     # A search that git cannot do is no search without matches (grep returns 1 for those).
     hits="$WORK/outside-hits"
@@ -667,6 +670,13 @@ pin_check_outside_inputs() {  # <src> <commit> <dir> <name>
         ":(exclude)$dir/benches" ":(exclude)$dir/examples" > "$hits" || rc=$?
     [ "$rc" -le 1 ] || die "cannot search the sources of $name at ${c:0:8} in $src."
     crate_rust_records "$src" "$c" "$dir"
+    # The files whose tokens were read to the end ("<file><TAB><TAB>") and the lines of their
+    # names ("<file><TAB><line><TAB>"), one per line.
+    nl='
+'
+    named=$(awk -F '\t' '$1 == "read" { print $3 "\t\t" } $1 == "name" { print $3 "\t" $5 "\t" }' "$CRATE_RECORDS") \
+        || die "cannot list the names of the Rust tokens of $name at ${c:0:8}."
+    [ -z "$named" ] || named="$nl$named$nl"
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         rest=${line#"$c":}
@@ -676,6 +686,19 @@ pin_check_outside_inputs() {  # <src> <commit> <dir> <name>
         content=${content#*:}
         case "$content" in *[![:space:]]*) ;; *) continue ;; esac
         if grep -qE '^[[:space:]]*//' <<<"$content"; then continue; fi
+        # In a file whose tokens were all read, a line is a candidate only when it holds
+        # the key of a directive or the tokens name an include call or concat! on it: the
+        # names in a comment or a string are no call. A file the tokens did not read is
+        # searched as text.
+        if [ -n "$named" ]; then
+            case "$named" in
+                *"$nl$file$tab$tab$nl"*)
+                    case "$content" in
+                        *rerun-if-changed*) ;;
+                        *) case "$named" in *"$nl$file$tab$lno$tab$nl"*) ;; *) continue ;; esac ;;
+                    esac ;;
+            esac
+        fi
         # A quoted file name cannot be split from the line or resolved.
         case "$rest" in '"'*) die "$name has a file $file that may read outside its crate, but $QUOTED_NOTE." ;; esac
         # A line that cannot be blanked would read as empty and drop its candidates.
@@ -852,10 +875,11 @@ outside_resolved() {  # <dir> <name> <file> <lit> <resolved>
 }
 
 # <text>, line <line> of <file>, with the bytes of the string literals that the lit and str
-# records in <records> give for that line turned into blanks.
+# records in <records> give for that line, and of the comments that the cmt records give,
+# turned into blanks.
 mask_literals() {  # <records> <file> <line> <text>
     F="$2" N="$3" X="$4" LC_ALL=C awk -F '\t' '
-        ($1 == "lit" || $1 == "str") && $3 == ENVIRON["F"] {
+        ($1 == "lit" || $1 == "str" || $1 == "cmt") && $3 == ENVIRON["F"] {
             n = ENVIRON["N"] + 0; split($6, a, ":"); split($7, b, ":")
             if (a[1] + 0 > n || b[1] + 0 < n) next
             k++; S[k] = (a[1] + 0 < n) ? 1 : a[2] + 0; E[k] = (b[1] + 0 > n) ? -1 : b[2] + 0
@@ -1350,7 +1374,11 @@ open_tree_file() {  # <src> <commit> <path> <out>
 # name (of the string for str), <doc> 1 inside a doc attribute (#[doc = ...] or
 # #![doc = ...], to the bracket that closes it), and the columns those of the literal with
 # its prefix and quotes, in bytes. A module declared with #[path] gives a pathmod record
-# (pathmod_out), one without it a plainmod record (plainmod_out).
+# (pathmod_out), one without it a plainmod record (plainmod_out). Each line or block comment
+# gives "cmt comment <file> <doc> <line> <start> <end>", each identifier include,
+# include_str, include_bytes or concat "name <identifier> <file> <doc> <line>", and a file
+# read to its end, with no string or comment left open, the last record "read file <file>
+# 0 0".
 # Line, block (nested) and doc comments, strings, byte and C strings, raw strings (closed
 # by a quote and as many hashes as opened them), character and byte literals, lifetimes and
 # raw identifiers are tokens, so a call written inside them is not read. Rust whitespace
@@ -1603,6 +1631,7 @@ function modtok(t, x, sl, sc,    open, shut) {
 }
 function tok(t, x, sl, sc,    open, nd, nr, i, dt, k, e, r) {
     modtok(t, x, sl, sc)
+    if (t == "i" && (x == "include" || x == "include_str" || x == "include_bytes" || x == "concat")) out("name", x, INDOC, sl, "")
     # A string that names rerun-if-changed= is a build directive for the outside input check,
     # read within its own quotes; so is one that names rerun-if-changed with blanks before
     # the =, whether Cargo trims the key or not. Cargo splits the output of a build script at
@@ -1674,8 +1703,8 @@ function scan(    c, k, sl, sc, id, h) {
         k = wslen()
         if (k) { advn(k); continue }
         c = cur(); sl = ln; sc = cl
-        if (c == "/" && peek(1) == "/") { ln++; cl = 1; continue }
-        if (c == "/" && peek(1) == "*") { if (!comment()) return; continue }
+        if (c == "/" && peek(1) == "/") { out("cmt", "comment", INDOC, sl, sl ":" sc "\t" sl ":" LN[sl]); ln++; cl = 1; continue }
+        if (c == "/" && peek(1) == "*") { if (!comment()) return; out("cmt", "comment", INDOC, sl, sl ":" sc "\t" ln ":" (cl - 1)); continue }
         if (c == "\"") { if (!plain(sl, sc, "plain")) return; continue }
         if (c == "\047") { quote(sl, sc); continue }
         if (idc(c)) {
@@ -1692,9 +1721,10 @@ function scan(    c, k, sl, sc, id, h) {
         }
         adv(); tok("p", c, sl, sc)
     }
+    return 1
 }
 { L[++N] = $0; LN[N] = length($0) }
-END { NAME = ENVIRON["RS_NAME"]; scan() }
+END { NAME = ENVIRON["RS_NAME"]; if (scan()) out("read", "file", 0, 0, "") }
 '
 
 # Runs RUST_SCAN_AWK on the Rust files <path>... of <src> at <commit> and on the files that
@@ -1933,7 +1963,7 @@ pathmod_candidates() {  # <file> <mod-rs> <path> <chain>
 }
 
 # The rust_records of the Rust files of package <dir> of <src> at <commit> that hold the word
-# include, rerun-if-changed, path or mod (a file that declares a module tells how it opens
+# include, rerun-if-changed, path, mod or concat (a file that declares a module tells how it opens
 # it), outside its tests, benches and examples (the files that pin_check_outside_inputs
 # reads), with the files their include! calls and #[path] modules open, into the file
 # CRATE_RECORDS. The result of the last arguments is kept. Stops when git cannot list the
@@ -1943,7 +1973,7 @@ crate_rust_records() {  # <src> <commit> <dir>
     local f rs=() rc=0
     [ "$CRATE_KEY" = "$1 $2 $3" ] && return 0
     CRATE_SEQ=$((CRATE_SEQ + 1)); CRATE_RECORDS="$WORK/crate-rust.$CRATE_SEQ"
-    xgit -C "$1" grep -z -l -F -e include -e rerun-if-changed -e path -e mod "$2" -- \
+    xgit -C "$1" grep -z -l -F -e include -e rerun-if-changed -e path -e mod -e concat "$2" -- \
         "$3" ":(exclude)$3/tests" ":(exclude)$3/**/tests.rs" ":(exclude)$3/**/tests/**" \
         ":(exclude)$3/benches" ":(exclude)$3/examples" > "$CRATE_RECORDS.list" || rc=$?
     [ "$rc" -le 1 ] || die "cannot list the Rust files of $3 at ${2:0:8} in $1."

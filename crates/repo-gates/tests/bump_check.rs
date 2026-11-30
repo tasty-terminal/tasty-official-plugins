@@ -1606,24 +1606,75 @@ fn an_included_fragment_reading_outside_its_crate_is_undecidable() {
     outside_cases(&cases, OTHER_X);
 }
 
-/// A call written inside a raw string is no include, but the line still names concat! and
-/// ../, which the text search reads.
+/// Each `(label, files)`: tasty-b with `files` and other/x.txt, then a pin move that changes
+/// only other/x.txt, passes: the files name no call that reads it.
+fn not_outside_cases(cases: &[(&str, Vec<(&str, String)>)]) {
+    let mut failures = Vec::new();
+    for (label, files) in cases {
+        let mut all: Vec<(&str, &str)> = vec![("other/x.txt", "one\n")];
+        all.extend(files.iter().map(|(p, b)| (*p, b.as_str())));
+        let f = PinFixture::tasty_moved_twice(&all, &[("other/x.txt", "two\n")]);
+        let (code, text) = f.check(&HEAD_RANGE);
+        if code != 0 {
+            failures.push(format!("{label}: want exit 0, got exit {code}:\n{text}"));
+        }
+    }
+    assert_cases(failures);
+}
+
+/// A call written in a comment or a string is no call, also when the text search finds its
+/// name and a ../ path on the line: the comment is blanked out of a line whose tokens name a
+/// real call, and a line whose tokens name none is no candidate. In the last file only
+/// concat names the file for the token reading.
 #[test]
-fn an_outside_path_in_a_raw_string_concat_still_stops_the_check() {
-    outside_cases(
-        &[(
-            "a raw string",
+fn an_include_name_in_a_comment_or_a_string_is_no_outside_input() {
+    not_outside_cases(&[
+        (
+            "a block comment next to a real concat!",
             tasty_b_lib(
-                "pub const S: &str = r#\"include_str!(concat!(\"../../../other/\", \"x.txt\"))\"#;",
+                "pub const A: &str = concat!(\"a\"); /* include_str!(\"../../../other/x.txt\") */",
             ),
-        )],
-        "tasty-b reads other/ outside its crate",
+        ),
+        (
+            "a raw string",
+            tasty_b_lib("pub const S: &str = r#\"include_str!(\"../../../other/x.txt\")\"#;"),
+        ),
+        (
+            "a raw string with concat! alone",
+            tasty_b_lib("pub const S: &str = r#\"concat!(\"../../../other/x.txt\")\"#;"),
+        ),
+    ]);
+}
+
+/// A file that the tokens do not read, such as a build script named generator.inc, is
+/// still searched as text, line by line.
+#[test]
+fn a_file_the_tokens_do_not_read_is_still_searched_as_text() {
+    let f = PinFixture::tasty_moved_twice(
+        &[
+            ("crates/outside.txt", "one\n"),
+            (
+                "crates/tasty-b/Cargo.toml",
+                "[package]\nname = \"tasty-b\"\nversion = \"0.1.0\"\nedition = \"2021\"\nbuild = \"generator.inc\"\n",
+            ),
+            (
+                "crates/tasty-b/generator.inc",
+                "fn main() {\n    let _ = include_str!(concat!(\"../../crates/outside.txt\"));\n}\n",
+            ),
+        ],
+        &[("crates/outside.txt", "two\n")],
+    );
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 2, "{text}");
+    assert!(
+        text.contains("tasty-b reads crates/outside.txt outside its crate"),
+        "{text}"
     );
 }
 
-/// Before the text search the string literals are blanked out of the line by awk; when that
-/// awk fails, the check stops instead of searching an empty line and losing the candidate
-/// above. Only the awk that blanks the literals fails here.
+/// Before the text search the string literals and comments are blanked out of the line by
+/// awk; when that awk fails, the check stops instead of searching an empty line and losing
+/// its candidate. Only the awk that blanks the literals fails here.
 #[test]
 fn a_line_whose_literals_cannot_be_blanked_is_undecidable() {
     const MARK: &str = "zz-blank-literals-died-here";
@@ -1633,7 +1684,7 @@ fn a_line_whose_literals_cannot_be_blanked_is_undecidable() {
             (
                 "crates/tasty-b/src/lib.rs",
                 &format!(
-                    "pub const S: &str = r#\"include_str!(concat!(\"../../../other/\", \"x.txt\"))\"#;\n{TASTY_B_FN}"
+                    "pub const S: &str = include_str!(concat!(\"../../../other/\", \"x.txt\"));\n{TASTY_B_FN}"
                 ),
             ),
         ],
@@ -1643,7 +1694,7 @@ fn a_line_whose_literals_cannot_be_blanked_is_undecidable() {
     support::write_executable(
         &stub.path().join("awk"),
         format!(
-            "#!/bin/sh\ncase \"$*\" in *'($1 == \"lit\" || $1 == \"str\") && $3'*) echo {MARK} >&2; exit 68 ;; esac\nexec \"{real}\" \"$@\"\n",
+            "#!/bin/sh\ncase \"$*\" in *'($1 == \"lit\" || $1 == \"str\" || $1 == \"cmt\") && $3'*) echo {MARK} >&2; exit 68 ;; esac\nexec \"{real}\" \"$@\"\n",
             real = real_tool("awk")
         ),
     )
