@@ -595,9 +595,9 @@ tree_stop() {
 # of its own, or something the build script makes, a directory or a link, which the tree
 # cannot tell. The nearest entry above it only names the reason. A lookup that fails stops
 # the check too. A path without a .. step is not looked up. The stops on what the tree
-# holds are tree_stop.
-check_link_steps() {  # <src> <commit> <path> <file>
-    local part up="" rest rc a
+# holds are tree_stop. A stop names <file> reading <path>, or <head> when given.
+check_link_steps() {  # <src> <commit> <path> <file> [<head>]
+    local part up="" rest rc a head="${5:-$4 reads $3}"
     case "/$3/" in */../*) ;; *) return 0 ;; esac
     rest=$3
     while [ -n "$rest" ]; do
@@ -610,7 +610,7 @@ check_link_steps() {  # <src> <commit> <path> <file>
                 rc=0; tree_entry "$1" "$2" "$up" || rc=$?
                 [ "$rc" -le 1 ] || die "cannot read the tree entry of $up at ${2:0:8} in $1."
                 if [ "$rc" = 0 ] && [ "$TREE_MODE" = 120000 ]; then
-                    tree_stop "$4 reads $3, a path that goes up from the link $up; judge the plugin versions by hand."
+                    tree_stop "$head, a path that goes up from the link $up; judge the plugin versions by hand."
                 fi
                 if [ "$rc" = 1 ]; then
                     a=$up
@@ -621,12 +621,12 @@ check_link_steps() {  # <src> <commit> <path> <file>
                         [ "$rc" = 1 ] && continue
                         [ "$TREE_MODE" = 040000 ] && break
                         [ "$TREE_MODE" = 120000 ] \
-                            && tree_stop "$4 reads $3, a path that goes up from $up, which is below the link $a; judge the plugin versions by hand."
-                        tree_stop "$4 reads $3, a path that goes up from $up, which is below $a (mode $TREE_MODE) at ${2:0:8}; judge the plugin versions by hand."
+                            && tree_stop "$head, a path that goes up from $up, which is below the link $a; judge the plugin versions by hand."
+                        tree_stop "$head, a path that goes up from $up, which is below $a (mode $TREE_MODE) at ${2:0:8}; judge the plugin versions by hand."
                     done
-                    tree_stop "$4 reads $3, a path that goes up from $up, which is no directory of the tree at ${2:0:8} (the build may make it, as a directory or a link); judge the plugin versions by hand."
+                    tree_stop "$head, a path that goes up from $up, which is no directory of the tree at ${2:0:8} (the build may make it, as a directory or a link); judge the plugin versions by hand."
                 elif [ "$TREE_MODE" != 040000 ]; then
-                    tree_stop "$4 reads $3, a path that goes up from $up, which is no directory of the tree at ${2:0:8}; judge the plugin versions by hand."
+                    tree_stop "$head, a path that goes up from $up, which is no directory of the tree at ${2:0:8}; judge the plugin versions by hand."
                 fi
                 case "$up" in */*) up=${up%/*} ;; *) up="" ;; esac ;;
             *) up=${up:+$up/}$part ;;
@@ -1348,7 +1348,8 @@ open_tree_file() {  # <src> <commit> <path> <out>
                 [ "$hops" -le 8 ] || tree_stop "$3 at ${2:0:8} goes through more than 8 links; judge the plugin versions by hand."
                 t=$(xgit -C "$1" cat-file blob "$TREE_OID") || die "cannot read the link $p at ${2:0:8} in $1."
                 # The target is folded as written, so it goes through the link step check.
-                case "$t" in /*) up="" ;; *) check_link_steps "$1" "$2" "$(dirname "$p")/$t" "$3"
+                case "$t" in /*) up="" ;; *) check_link_steps "$1" "$2" "$(dirname "$p")/$t" "$3" \
+                        "$3 opens the link $p, whose target is $(dirname "$p")/$t"
                     up=$(norm_path "$(dirname "$p")/$t") ;; esac
                 [ -n "$up" ] || tree_stop "$3 at ${2:0:8} is a link that leaves the repository ($p -> $t); judge the plugin versions by hand."
                 p=$up ;;

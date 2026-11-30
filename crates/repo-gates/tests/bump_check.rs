@@ -1935,8 +1935,9 @@ fn a_link_target_that_goes_up_from_a_link_is_undecidable() {
     );
     assert_undecidable_with(
         &f.check(&HEAD_RANGE),
-        "crates/tasty-b/alias.inc reads crates/tasty-b/dirlink/../gen/build.rs, a path that goes \
-         up from the link crates/tasty-b/dirlink",
+        "crates/tasty-b/alias.inc opens the link crates/tasty-b/alias.inc, whose target is \
+         crates/tasty-b/dirlink/../gen/build.rs, a path that goes up from the link \
+         crates/tasty-b/dirlink",
     );
 }
 
