@@ -18,7 +18,7 @@ use serde_json::Value;
 use tasty_doc_guards::floored_walk::{CountedOn, Descend, Floor, Walked, walk_with_floor};
 use tasty_plugin_manifest::Manifest;
 
-const TASTY_GIT: &str = "https://github.com/zilhak/tasty";
+const TASTY_GIT: &str = "https://github.com/tasty-terminal/tasty";
 const PLUGIN_PREFIX: &str = "tasty-plugin-";
 
 fn workspace_root() -> PathBuf {
@@ -218,7 +218,7 @@ fn all_tasty_crates_come_from_one_pinned_commit() {
     }
     for (name, entries) in &lock {
         for (_, source) in entries {
-            if source.contains("github.com/zilhak/tasty") {
+            if source.contains("github.com/tasty-terminal/tasty") {
                 assert_eq!(source, &expected, "{name}");
             } else if name.starts_with(PLUGIN_PREFIX) {
                 assert!(
@@ -1306,8 +1306,8 @@ fn path_patches_are_found_in_every_spelling() {
         ("[patch.crates-io]\na.path = \"x\"\n", "patch.crates-io.a"),
         ("[patch.crates-io.a]\npath = \"x\"\n", "patch.crates-io.a"),
         (
-            "[patch.\"https://github.com/zilhak/tasty\"]\nb = { path = \"y\" }\n",
-            "patch.https://github.com/zilhak/tasty.b",
+            "[patch.\"https://github.com/tasty-terminal/tasty\"]\nb = { path = \"y\" }\n",
+            "patch.https://github.com/tasty-terminal/tasty.b",
         ),
         (
             "[\"patch\".\"crates-io\"]\nc = { path = \"z\" }\n",
@@ -1325,7 +1325,7 @@ fn path_patches_are_found_in_every_spelling() {
         assert_eq!(path_patches(&doc), [want], "{text}");
     }
     let git: toml::Value = toml::from_str(
-        "[patch.crates-io]\na = { git = \"https://github.com/zilhak/tasty\", rev = \"abc\" }\n",
+        "[patch.crates-io]\na = { git = \"https://github.com/tasty-terminal/tasty\", rev = \"abc\" }\n",
     )
     .expect("git patch");
     assert!(path_patches(&git).is_empty());

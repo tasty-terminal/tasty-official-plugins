@@ -75,7 +75,7 @@ cd "$(dirname "$0")/.."
 source scripts/lib/min-tasty.sh
 
 CHECK=scripts/release-check.sh
-TASTY_REPO=zilhak/tasty
+TASTY_REPO=tasty-terminal/tasty
 # The platforms of a release, as PLATFORMS in release.yml.
 PLATFORMS=(windows-x64 windows-arm64 macos-arm64 linux-x64 linux-arm64)
 # The platforms --verified-on must name, as "Platforms" in

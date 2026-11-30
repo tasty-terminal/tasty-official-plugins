@@ -56,7 +56,7 @@ usage() {
 # shellcheck source=scripts/lib/plugin-build.sh
 . scripts/lib/plugin-build.sh
 
-TASTY_GIT=https://github.com/zilhak/tasty
+TASTY_GIT=https://github.com/tasty-terminal/tasty
 
 OUT=""
 PROFILE=debug

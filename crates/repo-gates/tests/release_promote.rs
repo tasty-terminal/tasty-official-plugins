@@ -21,8 +21,8 @@ use std::path::Path;
 use support::fake_gh::{Entry, Fake, Reply, entry, not_found, ok, server_error};
 use support::gate_env::GateRun;
 
-const REPO: &str = "zilhak/tasty-official-plugins";
-const TASTY: &str = "zilhak/tasty";
+const REPO: &str = "tasty-terminal/tasty-official-plugins";
+const TASTY: &str = "tasty-terminal/tasty";
 const TAG: &str = "v1.2.3";
 const TAG_OBJECT: &str = "5555555555555555555555555555555555555555";
 const OTHER_COMMIT: &str = "2222222222222222222222222222222222222222";

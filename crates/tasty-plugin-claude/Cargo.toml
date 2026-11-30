@@ -1,10 +1,10 @@
 [package]
 name = "tasty-plugin-claude"
-version = "0.3.13"
+version = "0.3.14"
 edition = "2024"
 license = "MIT"
 description = "External Tasty plugin: Claude Code CLI integration"
-repository = "https://github.com/zilhak/tasty-official-plugins"
+repository = "https://github.com/tasty-terminal/tasty-official-plugins"
 
 [[bin]]
 name = "tasty-plugin-claude"

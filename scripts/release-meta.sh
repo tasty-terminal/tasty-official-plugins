@@ -12,7 +12,7 @@
 # --out     Output file. Default: standard output.
 #
 # [release] values and where they come from:
-#   repository         zilhak/tasty-official-plugins
+#   repository         tasty-terminal/tasty-official-plugins
 #   tag, commit        the options above
 #   tasty_rev          the tasty rev pinned in the root Cargo.toml
 #   host_api_version   HOST_API_VERSION in crates/tasty-plugin-manifest/src/types.rs
@@ -30,8 +30,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-REPOSITORY="zilhak/tasty-official-plugins"
-TASTY_GIT="https://github.com/zilhak/tasty"
+REPOSITORY="tasty-terminal/tasty-official-plugins"
+TASTY_GIT="https://github.com/tasty-terminal/tasty"
 
 die() {
   echo "error: $*" >&2

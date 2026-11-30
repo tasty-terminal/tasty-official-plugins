@@ -1,10 +1,10 @@
 [package]
 name = "tasty-plugin-git-viewer"
-version = "0.2.18"
+version = "0.2.19"
 edition = "2024"
 license = "MIT"
 description = "External Tasty plugin: read-only git status/log/diff viewer popup"
-repository = "https://github.com/zilhak/tasty-official-plugins"
+repository = "https://github.com/tasty-terminal/tasty-official-plugins"
 
 [[bin]]
 name = "tasty-plugin-git-viewer"

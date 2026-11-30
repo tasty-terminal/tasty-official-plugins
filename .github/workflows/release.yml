@@ -106,7 +106,7 @@ jobs:
             cat "$RUNNER_TEMP/view.err" >&2
             exit 1
           fi
-          tasty_rev=$(grep -F 'https://github.com/zilhak/tasty"' Cargo.toml |
+          tasty_rev=$(grep -F 'https://github.com/tasty-terminal/tasty"' Cargo.toml |
             grep -o 'rev = "[0-9a-f]\{40\}"' | sed 's/rev = "\(.*\)"/\1/' | sort -u)
           pending=$(scripts/release-check.sh pending-line "$tasty_rev")
           # The commit body is free text; the marker block after it is what the

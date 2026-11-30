@@ -61,7 +61,7 @@ impl Files {
         self.write(
             "release-meta.toml",
             &format!(
-                "schema = 1\n\n[release]\nrepository = \"zilhak/tasty-official-plugins\"\n\
+                "schema = 1\n\n[release]\nrepository = \"tasty-terminal/tasty-official-plugins\"\n\
                  tag = \"v1.2.3\"\ncommit = \"{commit}\"\ntasty_rev = \"{rev}\"\n\n\
                  [[plugin]]\nid = \"com.tasty.x\"\nversion = \"0.1.0\"\nbundle = true\n"
             ),
@@ -895,7 +895,7 @@ fn release_workflow_settles_and_checks_the_notes_with_the_shared_script() {
 }
 
 const TAG: &str = "v1.2.3";
-const REPO: &str = "zilhak/tasty-official-plugins";
+const REPO: &str = "tasty-terminal/tasty-official-plugins";
 
 /// The `run: |` block of the step named `step` in release.yml, without its indentation.
 fn run_block(workflow: &str, step: &str) -> String {

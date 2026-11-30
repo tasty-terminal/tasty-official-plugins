@@ -1,10 +1,10 @@
 [package]
 name = "tasty-plugin-clipboard-viewer"
-version = "0.2.9"
+version = "0.2.10"
 edition = "2024"
 license = "MIT"
 description = "External Tasty plugin: read-only viewer of the current system clipboard"
-repository = "https://github.com/zilhak/tasty-official-plugins"
+repository = "https://github.com/tasty-terminal/tasty-official-plugins"
 
 [[bin]]
 name = "tasty-plugin-clipboard-viewer"
