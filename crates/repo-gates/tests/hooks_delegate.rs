@@ -1816,3 +1816,266 @@ fn pre_commit_stops_when_the_staged_list_fails() {
     assert_eq!(r.code, 0, "{r:?}");
     assert_eq!(h.local_calls(), "");
 }
+
+// ---------------------------------------------------------------------------------------
+// pre-push with a delegate (H13, H18, H21, H24, H25).
+
+impl HookRepo {
+    /// Adds a bare remote that already has work and develop, and one more commit on work
+    /// that it does not have. Done before the hooks are armed.
+    fn with_remote(&self) -> PathBuf {
+        let bare = self.file("remote.git");
+        git(
+            self.tmp.path(),
+            &["init", "-q", "--bare", &bare.display().to_string()],
+        );
+        git(
+            &self.repo(),
+            &["remote", "add", "origin", &bare.display().to_string()],
+        );
+        git(&self.repo(), &["push", "-q", "origin", "work", "develop"]);
+        write(
+            &self.repo(),
+            "src/lib.rs",
+            "pub fn f() {}\npub fn pushed() {}\n",
+        );
+        git(&self.repo(), &["commit", "-q", "-am", "to push"]);
+        bare
+    }
+
+    fn push(&self, args: &[&str], env: &[(&str, &str)]) -> Run {
+        let mut all = vec!["push", "origin"];
+        all.extend_from_slice(args);
+        let mut cmd = self.outer(&self.repo(), &all);
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        run(&mut cmd)
+    }
+
+    fn object_count(&self) -> String {
+        git(&self.repo(), &["count-objects", "-v"])
+            .lines()
+            .filter(|l| l.starts_with("count:") || l.starts_with("in-pack:"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// H18: without the setting the range check runs here, once per existing ref.
+#[test]
+fn pre_push_without_a_delegate_runs_the_range_check_here() {
+    for (gate_rc, push_rc, words) in [
+        ("0", 0, "All pre-push checks that ran passed"),
+        ("1", 1, "a changed plugin must have a higher version"),
+        ("2", 1, "the version check could not decide (exit code 2)"),
+    ] {
+        let h = HookRepo::new();
+        h.with_remote();
+        h.hooks_only();
+        let before = h.rev("origin/work");
+        let after = h.rev("work");
+        let r = h.push(&["work"], &[("STUB_GATE_RC", gate_rc)]);
+        assert_eq!(r.code, push_rc, "gate {gate_rc}: {r:?}");
+        let log = pre_push_log(&h);
+        assert!(
+            log.contains(words) || r.output.contains(words),
+            "gate {gate_rc}: {r:?}\n{log}"
+        );
+        assert_eq!(
+            read_or_empty(&h.stubs.gate_calls()),
+            format!("gate --range {before} {after}\n")
+        );
+        assert_eq!(h.record(), "");
+    }
+
+    // A new ref, a deleted ref and a remote tip that is not here are not checked.
+    let h = HookRepo::new();
+    h.with_remote();
+    h.hooks_only();
+    let r = h.push(&["work:refs/heads/fresh"], &[]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(pre_push_log(&h).contains("a new ref"), "{r:?}");
+    let r = h.push(&[":refs/heads/develop"], &[]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(pre_push_log(&h).contains("a ref to delete"), "{r:?}");
+    assert_eq!(read_or_empty(&h.stubs.gate_calls()), "");
+}
+
+/// The B.9 log of the last pre-push run.
+fn pre_push_log(h: &HookRepo) -> String {
+    let logs = h.repo().join(".git/hook-logs");
+    let mut runs: Vec<PathBuf> = fs::read_dir(&logs)
+        .map(|d| {
+            d.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with("pre-push."))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    runs.sort_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok());
+    runs.last()
+        .map(|p| read_or_empty(&p.join("B.9.log")))
+        .unwrap_or_default()
+}
+
+/// H13: an existing ref goes to the delegate once with the remote tip as a needed commit;
+/// new and deleted refs keep their messages; no object is made; a refused check stops it.
+#[test]
+fn pre_push_hands_the_range_check_to_the_delegate() {
+    let h = HookRepo::new();
+    h.with_remote();
+    h.arm();
+    let before = h.rev("origin/work");
+    let after = h.rev("work");
+    let objects = h.object_count();
+    let r = h.push(&["work"], &[]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(h.arg_of("--target"), after);
+    assert_eq!(h.arg_of("--need"), before);
+    assert_eq!(h.arg_of("--checker"), after);
+    assert!(
+        h.calls()[0].contains(" --judge --crates -- "),
+        "{}",
+        h.record()
+    );
+    assert_eq!(
+        h.remote_args()[3..],
+        [
+            after.clone(),
+            h.rev(&format!("{after}^{{tree}}")),
+            before.clone(),
+            after.clone(),
+            "-".to_string()
+        ][..]
+    );
+    assert_eq!(
+        read_or_empty(&h.file("remote.gate")),
+        format!("gate --range {before} {after}\n")
+    );
+    assert_eq!(h.local_calls(), "");
+    assert_eq!(h.object_count(), objects, "the push made objects");
+
+    let r = h.push(&["work:refs/heads/fresh", ":refs/heads/develop"], &[]);
+    assert_eq!(r.code, 0, "{r:?}");
+    let log = pre_push_log(&h);
+    assert!(
+        log.contains("a new ref") && log.contains("a ref to delete"),
+        "{log}"
+    );
+    assert_eq!(
+        h.calls().len(),
+        1,
+        "new and deleted refs went to the delegate"
+    );
+
+    let h = HookRepo::new();
+    h.with_remote();
+    h.arm();
+    let r = h.push(&["work"], &[("FAKE_REMOTE_GATE_RC", "1")]);
+    assert_eq!(r.code, 1, "{r:?}");
+    assert!(pre_push_log(&h).contains("a changed plugin must have a higher version"));
+    let r = h.push(&["work"], &[("FAKE_EXIT", "91")]);
+    assert_eq!(r.code, 1, "{r:?}");
+    assert!(
+        pre_push_log(&h).contains("The delegate failed")
+            || pre_push_log(&h).contains("exit code 91")
+    );
+}
+
+/// H21: a tip from before the delegate existed is checked with the committed HEAD.
+#[test]
+fn pre_push_checks_an_old_tip_with_the_head_checker() {
+    let h = HookRepo::new();
+    h.with_remote();
+    git(&h.repo(), &["switch", "-q", "--orphan", "old"]);
+    for e in fs::read_dir(h.repo()).expect("read") {
+        let p = e.expect("entry").path();
+        if p.file_name().is_some_and(|n| n != ".git") {
+            if p.is_dir() {
+                fs::remove_dir_all(&p).expect("rm");
+            } else {
+                fs::remove_file(&p).expect("rm");
+            }
+        }
+    }
+    write(&h.repo(), "old.txt", "old\n");
+    git(&h.repo(), &["add", "old.txt"]);
+    git(&h.repo(), &["commit", "-q", "-m", "old 1"]);
+    git(&h.repo(), &["push", "-q", "origin", "old"]);
+    let old1 = h.rev("old");
+    write(&h.repo(), "old.txt", "old 2\n");
+    git(&h.repo(), &["commit", "-q", "-am", "old 2"]);
+    let old2 = h.rev("old");
+    git(&h.repo(), &["switch", "-q", "work"]);
+    assert!(
+        git(&h.repo(), &["ls-tree", "-r", "--name-only", &old2])
+            .lines()
+            .all(|l| !l.starts_with("scripts/"))
+    );
+    h.arm();
+    let r = h.push(&["old"], &[]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(h.arg_of("--checker"), h.rev("work"));
+    assert_eq!(
+        read_or_empty(&h.file("remote.gate")),
+        format!("gate --range {old1} {old2}\n")
+    );
+}
+
+/// H24: an updated annotated tag sends the commits it names.
+#[test]
+fn pre_push_peels_an_annotated_tag() {
+    let h = HookRepo::new();
+    h.with_remote();
+    let first = h.rev("work^");
+    git(&h.repo(), &["tag", "-a", "-m", "v1", "v1", &first]);
+    git(&h.repo(), &["push", "-q", "origin", "v1"]);
+    let second = h.rev("work");
+    git(
+        &h.repo(),
+        &["tag", "-f", "-a", "-m", "v1 again", "v1", &second],
+    );
+    h.arm();
+    let r = h.push(&["--force", "v1"], &[]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(h.arg_of("--target"), second);
+    assert_eq!(h.arg_of("--need"), first);
+    let nonce = h.remote_args()[2].clone();
+    let result = read_or_empty(&h.repo().join(format!(".git/hook-logs/{nonce}.result")));
+    assert!(
+        result.contains(&format!(" before={first} after={second} ")),
+        "{result}"
+    );
+}
+
+/// H25 for pre-push.
+#[test]
+fn pre_push_binds_the_release_baseline() {
+    for which in ["origin/main", "main", "none"] {
+        let h = HookRepo::new();
+        h.with_remote();
+        let base = h.rev("develop");
+        match which {
+            "origin/main" => git(
+                &h.repo(),
+                &["update-ref", "refs/remotes/origin/main", &base],
+            ),
+            "main" => git(&h.repo(), &["branch", "main", &base]),
+            _ => String::new(),
+        };
+        h.arm();
+        let r = h.push(&["work"], &[]);
+        assert_eq!(r.code, 0, "{which}: {r:?}");
+        let want = if which == "none" {
+            "-".to_string()
+        } else {
+            base
+        };
+        assert_eq!(h.arg_of("--release"), want, "{which}");
+        assert_eq!(h.remote_args()[7], want, "{which}");
+    }
+}

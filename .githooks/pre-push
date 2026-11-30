@@ -2,8 +2,11 @@
 # Compares the plugin versions of the commits to push with what the remote already has.
 # Install: bash scripts/dev-setup.sh. The checks: docs/branching.md.
 # Ported from tasty .githooks/pre-push (B.9 only; CI runs the builds).
+# With the local setting tasty.hookDelegate, B.9 runs through the delegate command it names,
+# once per ref (scripts/lib/hook-delegate.sh).
 set -e -o pipefail
 
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
 # Git exports repository-local paths to hooks; do not leak them into synthetic repos.
@@ -11,6 +14,32 @@ GIT_LOCAL_ENV_VARS="$(git rev-parse --local-env-vars)"
 red()    { printf '\033[31m%s\033[0m\n' "$*" >&2; }
 green()  { printf '\033[32m%s\033[0m\n' "$*"; }
 yellow() { printf '\033[33m%s\033[0m\n' "$*" >&2; }
+
+# The delegate, if this clone names one. A setting that cannot be used stops the push; the
+# check does not fall back to this machine.
+DELEGATE=""
+if [ -f "$HOOK_DIR/../scripts/lib/hook-delegate.sh" ]; then
+    # shellcheck source=scripts/lib/hook-delegate.sh
+    . "$HOOK_DIR/../scripts/lib/hook-delegate.sh"
+    _hd_rc=0
+    DELEGATE=$(hook_delegate_path) || _hd_rc=$?
+    case "$_hd_rc" in
+        0) ;;
+        1) DELEGATE="" ;;
+        *) red "✘ [hook] tasty.hookDelegate cannot be used (see above). Fix the local setting; the check does not run here instead."
+           exit 1 ;;
+    esac
+else
+    _hd_rc=0
+    git config --local --get-all tasty.hookDelegate >/dev/null || _hd_rc=$?
+    case "$_hd_rc" in
+        1) ;;
+        0) red "✘ [hook] tasty.hookDelegate is set, but this tree has no scripts/lib/hook-delegate.sh to use it."
+           exit 1 ;;
+        *) red "✘ [hook] cannot read tasty.hookDelegate (git config exit code $_hd_rc)."
+           exit 1 ;;
+    esac
+fi
 
 FAIL=0
 STARTED=$SECONDS
@@ -64,6 +93,33 @@ if [ "$#" -ge 1 ] && [ ! -t 0 ]; then
     PUSH_REFS="$(cat)"
 fi
 
+# Runs B.9 for one ref through the delegate and prints the exit code of the check, or fails
+# when the delegate or its result fails. The commits are peeled here, so an annotated tag
+# sends the commit it names. No commit is made.
+delegated_range_check() {  # <remote sha> <local sha>
+    local before after tree checker release ref sha rc
+    before=$(git rev-parse --verify --quiet "$1^{commit}") || return 2
+    after=$(git rev-parse --verify --quiet "$2^{commit}") || return 2
+    tree=$(git rev-parse --verify --quiet "$after^{tree}") || return 2
+    checker=$(git rev-parse --verify --quiet 'HEAD^{commit}') || {
+        red "This worktree has no HEAD commit to check with."
+        return 2
+    }
+    release=-
+    for ref in origin/main main; do
+        if sha=$(git rev-parse --verify --quiet "$ref^{commit}"); then release=$sha; break; fi
+    done
+    # shellcheck disable=SC2034  # read by hook_delegate_run and hook_delegate_result
+    HD_HOOK=pre-push HD_TARGET=$after HD_TREE=$tree HD_CHECKER=$checker HD_RELEASE=$release \
+        HD_FMT=0 HD_BASE=- HD_BEFORE=$before HD_AFTER=$after
+    hook_delegate_run "$DELEGATE"
+    rc=0
+    hook_delegate_result || rc=$?
+    [ "$rc" -eq 0 ] || return 2
+    [ "$HD_RC_B9" = 0 ] || hook_delegate_show_log
+    return "$HD_RC_B9"
+}
+
 # ─
 # B.9  plugin versions against the versions on the remote
 check_published_plugin_version() {
@@ -88,7 +144,11 @@ check_published_plugin_version() {
         fi
         judged=$((judged + 1))
         rc=0
-        bash scripts/check-plugin-version-bump.sh --range "$remote_sha" "$local_sha" || rc=$?
+        if [ -n "$DELEGATE" ]; then
+            delegated_range_check "$remote_sha" "$local_sha" || rc=$?
+        else
+            bash scripts/check-plugin-version-bump.sh --range "$remote_sha" "$local_sha" || rc=$?
+        fi
         if [ "$rc" -eq 1 ]; then
             red "$remote_ref: a changed plugin must have a higher version than the remote has."
             red "Raise the versions in Cargo.toml and tasty-plugin.toml of the plugins listed above together,"
