@@ -36,10 +36,12 @@ defaults:
     shell: bash
 
 jobs:
-  # The x64 Linux runner: checks for ARM64 run only in release.yml; see docs/ci.md.
+  # Any x64 Linux runner with the check label (X64-check) takes it; release and
+  # promotion jobs keep their own labels, which the check-only runner does not carry.
+  # Checks for ARM64 run only in release.yml; see docs/ci.md.
   check:
     name: fmt, clippy, test
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [X64-check]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -203,11 +205,13 @@ jobs:
 
   # shellcheck on every shell script and actionlint on every workflow. Both tools are
   # downloaded from their release pages, checked against pinned SHA-256 sums, and kept
-  # in the runner tool cache, so the runner needs nothing but network access. The x64
-  # Linux runner: checks for ARM64 run only in release.yml.
+  # in the runner tool cache, so the runner needs nothing but network access.
+  # Any x64 Linux runner with the check label (X64-check) takes it; release and
+  # promotion jobs keep their own labels, which the check-only runner does not carry.
+  # Checks for ARM64 run only in release.yml.
   lint:
     name: shellcheck, actionlint
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [X64-check]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -226,10 +230,12 @@ jobs:
         run: bash scripts/lint-scripts.sh
 
   # Separate job: a new advisory fails this job without touching check and build.
-  # The x64 Linux runner: checks for ARM64 run only in release.yml.
+  # Any x64 Linux runner with the check label (X64-check) takes it; release and
+  # promotion jobs keep their own labels, which the check-only runner does not carry.
+  # Checks for ARM64 run only in release.yml.
   audit:
     name: cargo audit
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [X64-check]
     timeout-minutes: 15
     env:
       CARGO_AUDIT_VERSION: 0.22.2
@@ -265,11 +271,13 @@ jobs:
 
   # Separate job: the license result depends only on the commit, while audit can fail on a
   # new advisory. Only the license policy in deny.toml is checked; see docs/ci.md.
-  # The x64 Linux runner: checks for ARM64 run only in release.yml. deny.toml checks
-  # every target, whatever the host.
+  # Any x64 Linux runner with the check label (X64-check) takes it; release and
+  # promotion jobs keep their own labels, which the check-only runner does not carry.
+  # Checks for ARM64 run only in release.yml. deny.toml checks every target,
+  # whatever the host.
   licenses:
     name: cargo deny licenses
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [X64-check]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -316,7 +324,7 @@ jobs:
             runner: [self-hosted, macOS, ARM64]
           - platform: linux-x64
             target: x86_64-unknown-linux-gnu
-            runner: [self-hosted, Linux, X64]
+            runner: [X64-check]
     steps:
       # Git for Windows may be installed without its bash on PATH, and the WSL
       # bash in System32 may come first on PATH. Find bash.exe next to git and put

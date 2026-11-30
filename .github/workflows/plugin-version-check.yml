@@ -57,10 +57,12 @@ defaults:
     shell: bash
 
 jobs:
-  # The x64 Linux runner: checks for ARM64 run only in release.yml; see docs/ci.md.
+  # Any x64 Linux runner with the check label (X64-check) takes it; release and
+  # promotion jobs keep their own labels, which the check-only runner does not carry.
+  # Checks for ARM64 run only in release.yml; see docs/ci.md.
   check:
     name: plugin version check
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: [X64-check]
     timeout-minutes: 20
     steps:
       # Both commits of the range must be readable.

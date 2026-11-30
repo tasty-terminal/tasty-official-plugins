@@ -1,0 +1,4 @@
+# Custom runner labels used by the workflows; a misspelled label in a job's runs-on fails actionlint.
+self-hosted-runner:
+  labels:
+    - X64-check
