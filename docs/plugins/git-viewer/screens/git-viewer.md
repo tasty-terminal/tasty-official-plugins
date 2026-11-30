@@ -10,7 +10,7 @@
 
 ## 트리거
 
-[도구 메뉴](https://github.com/zilhak/tasty/blob/develop/docs/features/tools-menu/index.md#화면) git viewer 항목 또는 명령 `open_viewer`. 단일
+[도구 메뉴](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/tools-menu/index.md#화면) git viewer 항목 또는 명령 `open_viewer`. 단일
 인스턴스 — 이미 열려 있으면 열린 뷰어를 그대로 쓴다(새로 열지 않는다).
 
 ## 레이아웃
@@ -39,7 +39,7 @@
 
 리스트 4개(worktree rail · Changes · Commits · Diff)는 모두 **보이는 행만 레이아웃한다** —
 `ScrollArea::show_rows` 로 뷰포트에 걸치는 행 범위만 그린다(근거·대안:
-[egui-mesh 렌더 채널](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/egui-mesh-channel.md)). 커밋 목록은
+[egui-mesh 렌더 채널](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/egui-mesh-channel.md)). 커밋 목록은
 조회 상한 200 행, diff 는 파일 전체 라인이라 목록 길이와 무관하게 프레임당 비용이 뷰포트 높이에
 비례한다.
 
@@ -110,7 +110,7 @@ popup`에서 확인한다. 상단 정보 영역, 섹션 제목, 두 줄로 표�
 Changes·Commits 목록과 diff 영역에 디자인의 구조와 토큰을 반영한다.
 픽셀까지 똑같이 재현하는 것은 목표가 아니며, 필요한 UI 요소를 빠짐없이 포함하는 기준은 docs/design/systems/theme.md를 따른다.
 디자인·갤러리·제품 구현의 대응표:
-[design-gallery-mapping.md](https://github.com/zilhak/tasty/blob/develop/docs/design/systems/design-gallery-mapping.md#git-viewer-plugins).
+[design-gallery-mapping.md](https://github.com/tasty-terminal/tasty/blob/develop/docs/design/systems/design-gallery-mapping.md#git-viewer-plugins).
 
 ## 시각 소스
 

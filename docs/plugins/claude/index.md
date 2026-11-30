@@ -2,11 +2,11 @@
 
 - **Status**: Implemented (bundled plugin)
 - **주체**: AI Agent / 로컬 사용자 (`tasty claude` CLI · IPC)
-- **배포/통합**: bundled · cli + ipc_namespace + 멀티에이전트 — [plugins 개념](https://github.com/zilhak/tasty/blob/develop/docs/concepts/plugins.md)
+- **배포/통합**: bundled · cli + ipc_namespace + 멀티에이전트 — [plugins 개념](https://github.com/tasty-terminal/tasty/blob/develop/docs/concepts/plugins.md)
 - **코드**: `crates/tasty-plugin-claude/`
 - **화면**: 없음 — CLI/IPC 로 터미널 surface 를 조작하는 실행 관리 플러그인 (headless).
 
-> CLI·IPC, 부모·자식 관계, 훅 설치를 함께 제공하는 예제다. 구현 구조는 [플러그인 개발](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/plugin-development.md#cli--ipc-namespace)을 참고한다.
+> CLI·IPC, 부모·자식 관계, 훅 설치를 함께 제공하는 예제다. 구현 구조는 [플러그인 개발](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/plugin-development.md#cli--ipc-namespace)을 참고한다.
 
 ## 자식 세션 모델과 effort
 
@@ -18,13 +18,13 @@
 - 모델·effort 선택 인자는 `spawn`에만 제공한다. `launch`·`respawn`·`reboot`에 새 선택 인자를 추가하지 않는다. 새 child spawn/respawn 실행은 UUID를 미리 정해 Claude의 `--session-id`로 전달하고, 옵션이 없어도 해당 실행의 소유 세션 ID를 기록한다. `reboot`는 기존 세션 ID와 선택값을 유지한다.
 - `claude-session-options` surface 메타데이터의 schema 2는 `session`·`pending`·`options`를 함께 기록한다. 첫 SessionStart가 소유 ID와 일치해야 pending 실행을 확정한다. 그 전에 도착한 다른 세션의 늦은 SessionStart는 상태·복원·프로필 기록을 변경하지 않는다. pending 중 이전 세션을 reboot하는 요청도 종료 절차 전에 거절한다.
 - 확정된 옵션은 plugin 데이터의 `session-options/<session-id>.json`과 프로필을 반영한 `restore.command`에 기록한다. 같은 세션의 닫은 탭 복원·앱 복원·reboot에 유지한다. `/resume`으로 다른 ID를 선택하거나 `startup`·`clear`·`fork`가 다른 ID를 보고하면 그 세션의 저장 기록을 읽으며, 다른 세션 surface의 선택값을 복사하지 않는다. 기록이 실제로 없으면 미지정이다. 새 respawn은 이전 선택값을 승계하지 않는다. 종료 시 live 메타데이터만 지우고 세션별 파일은 보존한다.
-- 플러그인이 셸에 입력하는 Claude 실행·spawn·복원·reboot 명령의 `--settings` 경로, 모델·effort 값, `launch`의 `--task` 값은 POSIX 셸 규칙으로 인용한다. Linux·macOS의 `--settings` 경로는 큰따옴표로 감싸고 `\` `"` `$` `` ` `` 앞에 역슬래시를 넣는다. Windows 터미널 셸은 Git Bash뿐이므로([터미널 surface "실행할 셸"](https://github.com/zilhak/tasty/blob/develop/docs/surfaces/terminal/index.md)) Windows의 `--settings` 경로는 작은따옴표 규칙을 쓴다. 모델·effort·`--task` 값은 모든 OS에서 작은따옴표 규칙을 쓴다. 작은따옴표 규칙은 ASCII 영문자·숫자와 `-` `_` `=` `/` `,` `.` `+`만 있는 값은 그대로 두고, 그 밖의 값은 작은따옴표로 감싼다. `'`는 따옴표 밖으로 빼서 `'\''`로 넣는다. `!`도 shell-escape 규칙을 따라 따옴표 밖으로 빼서 `'\!'`로 넣는다. bash에서는 `!`를 작은따옴표 안에 두어도 결과가 같다. 작은따옴표 안에서는 `\` `$` `` ` `` `"`가 글자 그대로라 Windows 경로의 역슬래시·UNC 접두(`\\server\share`)·`D$`가 바뀌지 않는다. 드라이브 문자 경로를 `/c/` 형태로 바꾸지 않는다. 결과는 Tasty가 상속한 `MSYSTEM` 값과 관계없다.
+- 플러그인이 셸에 입력하는 Claude 실행·spawn·복원·reboot 명령의 `--settings` 경로, 모델·effort 값, `launch`의 `--task` 값은 POSIX 셸 규칙으로 인용한다. Linux·macOS의 `--settings` 경로는 큰따옴표로 감싸고 `\` `"` `$` `` ` `` 앞에 역슬래시를 넣는다. Windows 터미널 셸은 Git Bash뿐이므로([터미널 surface "실행할 셸"](https://github.com/tasty-terminal/tasty/blob/develop/docs/surfaces/terminal/index.md)) Windows의 `--settings` 경로는 작은따옴표 규칙을 쓴다. 모델·effort·`--task` 값은 모든 OS에서 작은따옴표 규칙을 쓴다. 작은따옴표 규칙은 ASCII 영문자·숫자와 `-` `_` `=` `/` `,` `.` `+`만 있는 값은 그대로 두고, 그 밖의 값은 작은따옴표로 감싼다. `'`는 따옴표 밖으로 빼서 `'\''`로 넣는다. `!`도 shell-escape 규칙을 따라 따옴표 밖으로 빼서 `'\!'`로 넣는다. bash에서는 `!`를 작은따옴표 안에 두어도 결과가 같다. 작은따옴표 안에서는 `\` `$` `` ` `` `"`가 글자 그대로라 Windows 경로의 역슬래시·UNC 접두(`\\server\share`)·`D$`가 바뀌지 않는다. 드라이브 문자 경로를 `/c/` 형태로 바꾸지 않는다. 결과는 Tasty가 상속한 `MSYSTEM` 값과 관계없다.
 - schema 표지가 없는 이전 평평한 surface 옵션은 기존 settings 소유 세션 표지가 같은 ID일 때만 승계한다. 소유자를 모르는 명시값은 같은 세션의 파일 기록으로 복구하고, 그 기록도 없으면 오류로 남기며 빈값으로 덮지 않는다. 기존 평평한 세션 파일 형식은 유지한다. 호스트 조회·파일 읽기 실패, 잘못된 JSON과 알 수 없는 schema는 정상 미지정으로 취급하지 않으며, 옵션 없는 복원 명령으로 대체하지 않는다.
 - spawn 응답의 `requested_session_options`는 요청값이다. 터미널 생성·명령 전달은 provider의 모델 수락·응답 성공을 뜻하지 않는다. Tasty는 provider 거절을 성공으로 바꾸거나 다른 모델로 재시도하지 않는다. Claude 자체의 effort 조정·fallback 정책과 실제 사용 모델은 Claude 화면·응답에서 확인한다.
 
 ## Tasty 자식에서 지우는 세션 변수
 
-매니페스트 `[contributes.strip_inherited_env]`로 Claude Code가 자기 세션의 자식에 넣는 표지·비밀·세션 값을 선언한다. 이 플러그인이 설치·활성이면 Tasty는 터미널 셸·훅·작업 자식에서 이 값을 지운다([선언 형식과 적용 조건](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/plugin-development.md#상속-환경변수-제거-contributesstrip_inherited_env)). 바깥 Claude Code 세션 안에서 Tasty를 띄워도 그 터미널에서 실행한 Claude가 자식 세션 표지(`CLAUDE_CODE_CHILD_SESSION`)를 물려받아 transcript 저장을 끄지 않고, 세션 비밀(`CLAUDE_CODE_MESSAGING_TOKEN`)이 무관한 셸로 새지 않는다. 정본은 `crates/tasty-plugin-claude/tasty-plugin.toml`이며 목록은 Claude Code 2.1.291 기준이다.
+매니페스트 `[contributes.strip_inherited_env]`로 Claude Code가 자기 세션의 자식에 넣는 표지·비밀·세션 값을 선언한다. 이 플러그인이 설치·활성이면 Tasty는 터미널 셸·훅·작업 자식에서 이 값을 지운다([선언 형식과 적용 조건](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/plugin-development.md#상속-환경변수-제거-contributesstrip_inherited_env)). 바깥 Claude Code 세션 안에서 Tasty를 띄워도 그 터미널에서 실행한 Claude가 자식 세션 표지(`CLAUDE_CODE_CHILD_SESSION`)를 물려받아 transcript 저장을 끄지 않고, 세션 비밀(`CLAUDE_CODE_MESSAGING_TOKEN`)이 무관한 셸로 새지 않는다. 정본은 `crates/tasty-plugin-claude/tasty-plugin.toml`이며 목록은 Claude Code 2.1.291 기준이다.
 
 - 이름: `CLAUDECODE`·`CLAUDE_PID`·`CLAUDE_EFFORT`·`CLAUDE_PLUGIN_ROOT`·`CLAUDE_PLUGIN_DATA`·`CLAUDE_PROJECT_DIR`·`CLAUDE_ENV_FILE`·`CLAUDE_CODE_SESSION_ID`·`CLAUDE_CODE_CHILD_SESSION`·`CLAUDE_CODE_SESSION_ATTENDED`·`CLAUDE_CODE_EXECPATH`·`CLAUDE_CODE_ENTRYPOINT`·`CLAUDE_CODE_MESSAGING_SOCKET`·`CLAUDE_CODE_MESSAGING_TOKEN`·`CLAUDE_CODE_INVOKED_SKILLS`·`CLAUDE_CODE_BRIDGE_SESSION_ID`. Bash·훅 자식 env 조립, 플러그인 훅·MCP 자식 env 조립, 새 Claude를 띄울 때 스스로 지우는 목록을 기준으로 하며 Claude Code 버전에 따라 늘어날 수 있다.
 - 접두사: `CLAUDE_PLUGIN_OPTION_`. 플러그인 훅에 플러그인 옵션을 주입하는 이름공간이라 키가 옵션마다 다르다.
@@ -34,11 +34,11 @@
 
 ## Codex 호출자 요구
 
-매니페스트 `[contributes] requires_caller_context = ["codex"]`로 Codex 플러그인이 선언한 호출자 문맥을 요구한다([선언 형식](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/plugin-development.md#cli-호출자-문맥-contributescaller_context)). Codex 대화에서 부른 `tasty claude …` 명령은 CLI가 붙인 `_tasty_context.provider = "codex"`로 Codex 부모를 찾는다. `CODEX_THREAD_ID` 형식이 틀리면 CLI가 이 플러그인 명령을 실행하지 않으므로 `TASTY_SURFACE_ID`의 다른 터미널을 부모로 삼지 않는다. Codex 플러그인을 제거하면 그 선언이 없어 Codex 호출자를 알아보지 않는다.
+매니페스트 `[contributes] requires_caller_context = ["codex"]`로 Codex 플러그인이 선언한 호출자 문맥을 요구한다([선언 형식](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/plugin-development.md#cli-호출자-문맥-contributescaller_context)). Codex 대화에서 부른 `tasty claude …` 명령은 CLI가 붙인 `_tasty_context.provider = "codex"`로 Codex 부모를 찾는다. `CODEX_THREAD_ID` 형식이 틀리면 CLI가 이 플러그인 명령을 실행하지 않으므로 `TASTY_SURFACE_ID`의 다른 터미널을 부모로 삼지 않는다. Codex 플러그인을 제거하면 그 선언이 없어 Codex 호출자를 알아보지 않는다.
 
 ## 부모의 완료 수신 채널
 
-자식의 턴 종료·입력 대기·종료는 caller surface의 `<parent_home>/notify/<caller_surface>.log`에 한 줄로 기록한다. 자식 CLI 종류에 따라 수신 경로를 바꾸지 않는다. install은 훅과 부모 수신 mod를 함께 설치하지만 실제 세션의 mod 활성화·수신 확인은 설치 성공과 별개이며 idle·needs_input·interrupt·exit는 작업 성공을 뜻하지 않는다. [완료 알림 로그](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)를 따른다.
+자식의 턴 종료·입력 대기·종료는 caller surface의 `<parent_home>/notify/<caller_surface>.log`에 한 줄로 기록한다. 자식 CLI 종류에 따라 수신 경로를 바꾸지 않는다. install은 훅과 부모 수신 mod를 함께 설치하지만 실제 세션의 mod 활성화·수신 확인은 설치 성공과 별개이며 idle·needs_input·interrupt·exit는 작업 성공을 뜻하지 않는다. [완료 알림 로그](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)를 따른다.
 
 #### 부모 알림 줄이 생기는 경우
 
@@ -72,7 +72,7 @@
 Codex 대화에서 실행한 `spawn`·`tell`·`children`·`broadcast`·`kill`·`respawn`은 부모를 자동으로 정하고, 자식의 확정된 턴 결과를 그 대화로 돌려보낸다. 코드는 `codex_return.rs`에 있다.
 
 - **호출자 판별**: 요청의 `_tasty_context`가 `provider: "codex"`이고 `thread_id`가 UUID이면 Codex 호출이다. `provider`가 codex인데 thread id가 잘못됐으면 다른 부모로 대신하지 않고 `-32602`로 거절한다. 이 키가 없는 일반 호출은 기존 `surface`(기본값 `TASTY_SURFACE_ID`)·오류·응답을 그대로 쓴다.
-- **부모 해석**: Codex 호출은 자기 surface id 인자 없이 `codex.parent({_tasty_context})`를 부른다. 호스트는 GUI와 헤드리스 모두 이 호출을 Codex 플러그인에 전달한다([헤드리스 IPC 표면](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/headless-ipc-surface.md)). 응답의 `receiver_id`는 32자리 16진수, `terminal_parent`는 `{parent: u32}`와 `{parent_external: string}` 중 정확히 하나여야 한다. 호출이 실패하면(Codex 플러그인 없음·비활성 등) 그 오류 코드를 그대로 돌려주고 다른 부모로 대신하지 않는다. 명시한 `--surface`가 해석한 물리 부모와 다르면 거절한다.
+- **부모 해석**: Codex 호출은 자기 surface id 인자 없이 `codex.parent({_tasty_context})`를 부른다. 호스트는 GUI와 헤드리스 모두 이 호출을 Codex 플러그인에 전달한다([헤드리스 IPC 표면](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/headless-ipc-surface.md)). 응답의 `receiver_id`는 32자리 16진수, `terminal_parent`는 `{parent: u32}`와 `{parent_external: string}` 중 정확히 하나여야 한다. 호출이 실패하면(Codex 플러그인 없음·비활성 등) 그 오류 코드를 그대로 돌려주고 다른 부모로 대신하지 않는다. 명시한 `--surface`가 해석한 물리 부모와 다르면 거절한다.
 - **호스트 요청**: 물리 부모는 기존 키(`terminal.spawn`은 `parent`, `children`·`kill`·`broadcast`·`respawn`은 `surface`)로, 외부 부모는 `parent_external`로 싣는다. 자식 목록·index·상태는 호스트 child registry가 소유한다.
 - **외부 부모의 workspace**: 외부 부모의 요청에 싣는 workspace는 이 순서로 정한다. 자식의 workspace는 저장하지 않는다. 호스트가 모든 창의 surface를 모아 돌려주는 `surface.list`에서 그 자식 surface id를 찾아, 지금 속한 `workspace_id`를 고른다. 복원으로 다른 workspace의 새 surface로 옮겨 간 자식도 지금 위치로 찾는다. 사용자 포커스나 마지막으로 쓴 workspace로는 정하지 않는다.
   1. 명시한 `--workspace`
@@ -116,7 +116,7 @@ Codex 대화에서 실행한 `spawn`·`tell`·`children`·`broadcast`·`kill`·`
 
 ### 원격 attach 자식
 
-attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식은 서버 Tasty 에서 서버의 Claude Code·설정·프로필·토큰으로 실행된다. 부모·Codex 결과 경로·완료 알림 훅은 이 Tasty 의 mirror surface 에 묶이고, `tell`·`kill` 은 서버의 같은 메서드로 간다. 서버에서 완료를 보고하는 것은 서버에 `tasty claude install` 로 설치한 기존 Stop·StopFailure 훅이다. 서버에 그 훅이 없으면 spawn 응답에 경고가 실린다. 부모가 물리 surface(Claude 세션·셸)여도 서버가 확정한 턴 본문이 돌아와 이 Tasty 의 plugin 데이터 폴더 `attach-results/` 에 저장되고, 부모 완료 로그에 결과 ID 와 `tasty claude remote-results --id <ID>` 가 한 줄로 남는다. 원격 자식의 결과 소유자는 만든 부모로 고정되며, 다른 부모의 `tell` 은 원격에 보내기 전에 `child_of_other_parent` 로 거절한다. 세부 계약은 [원격 attach 자식](https://github.com/zilhak/tasty/blob/develop/docs/plugins/remote-attach-children.md)에 있다.
+attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식은 서버 Tasty 에서 서버의 Claude Code·설정·프로필·토큰으로 실행된다. 부모·Codex 결과 경로·완료 알림 훅은 이 Tasty 의 mirror surface 에 묶이고, `tell`·`kill` 은 서버의 같은 메서드로 간다. 서버에서 완료를 보고하는 것은 서버에 `tasty claude install` 로 설치한 기존 Stop·StopFailure 훅이다. 서버에 그 훅이 없으면 spawn 응답에 경고가 실린다. 부모가 물리 surface(Claude 세션·셸)여도 서버가 확정한 턴 본문이 돌아와 이 Tasty 의 plugin 데이터 폴더 `attach-results/` 에 저장되고, 부모 완료 로그에 결과 ID 와 `tasty claude remote-results --id <ID>` 가 한 줄로 남는다. 원격 자식의 결과 소유자는 만든 부모로 고정되며, 다른 부모의 `tell` 은 원격에 보내기 전에 `child_of_other_parent` 로 거절한다. 세부 계약은 [원격 attach 자식](https://github.com/tasty-terminal/tasty/blob/develop/docs/plugins/remote-attach-children.md)에 있다.
 
 ## 목적
 
@@ -128,8 +128,8 @@ attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식�
 
 짝 핸들러의 서로 다른 공개 응답과 번역 형식은 기존 호출자 호환을 위해 유지한다.
 `children`/`kill`의 응답 형식과 상태 훅의 공통점·차이점은
-[짝 핸들러 호환 경계](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/paired-agent-handlers.md)를 따른다. 완료 알림은
-[completion-log](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)에 기록하며 caller PTY에 메시지를 입력하지 않는다.
+[짝 핸들러 호환 경계](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/paired-agent-handlers.md)를 따른다. 완료 알림은
+[completion-log](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)에 기록하며 caller PTY에 메시지를 입력하지 않는다.
 
 - **cli `claude`** (`tasty claude …`) — 서브커맨드: `launch`(새 워크스페이스에서 실행) · `spawn`(자식 인스턴스, 페인 분할) · `children`/`parent`(관계 조회) · `tell`/`broadcast`(메시지 전송) · `kill`/`respawn` · `reboot`(같은 세션 resume 재시작, 아래) · `child-profile`(자식에게 지속 프로필 부착, 아래) · `hook`(Claude Code 훅 통합, 아래 "Claude Code 훅 통합" 절) · `checklist-hook`(`continue-checklist` 세션 프로필 전용 `Stop` 훅, 아래 "continue-checklist 세션 프로필" 절) · `checklist-enable`/`checklist-disable`/`checklist-status`(게이트별 마커 파일을 켜고 끄고 조회 — `--gate` 생략 시 `continue-checklist`, 같은 절) · `quiet`(무출력 알림 선언, 아래 "무출력 알림 선언" 절) · `notify-done`(내부용: spawn/tell 완료 훅 하나를 판정해 caller 로그에 한 줄을 쓰고 자기 이벤트의 훅을 같은 무장으로 다시 등록, 위 "부모 알림 줄이 생기는 경우") · `notify-quiet-release`(내부용: 끝난 선언의 묶음 전달, 아래) · `profile-register`/`profile-unregister`/`profile-list`/`profile-show`/`profile-current`(Claude 세션 프로필 레지스트리, 아래 "Claude 세션 프로필 레지스트리" 절).
 - `spawn`/`tell`은 필요한 호스트 호출의 응답을 받은 뒤 반환하며 자식 작업 완료까지 기다리지는 않는다. `claude-idle`/`needs-input`/`process-exit` once 훅을 이벤트마다 다른 명령으로 등록한다. 같은 부모·대상의 완료 훅 그룹(명령 앞부분 `tasty claude notify-done --caller-surface <부모> --target-surface <대상> --command `)이 이미 있으면 먼저 지우고 등록하므로, tell을 반복하거나 spawn 뒤 tell해도 부모마다 그룹은 하나이고 한 번의 턴 종료에 완료 줄은 한 줄이다. 다른 부모의 그룹은 그대로 둔다. 어떤 줄을 쓰고 언제 다시 등록하는지는 위 "부모 알림 줄이 생기는 경우"에 있다. Surface 존재는 프로세스 생존과 같지 않으며, 등록·호출·로그 기록 실패나 재등록 사이의 이벤트까지 전달한다고 보장하지 않는다.
@@ -141,7 +141,7 @@ attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식�
   전경이 계속 Claude로 보이면 resume 명령을 보내지 않고, 복귀를 확인하지 못하면 안내 문구를 보내지 않는다. 같은 surface의 중복 reboot는 거절한다.
   **턴의 마지막 행동으로 호출할 것** — delay 이후 진행 중이던 턴은 잘린다.
   - **`claude-session-id` meta 가 비어 reboot 가 실패하는 경우**: `no active claude session on surface {id} (claude-session-id meta not set …)` 에러는 hook 미설치가 아니어도 발생할 수 있다 — session-start hook 이 이 meta 를 못 심은 것이 원인.
-    조용히 실패할 수 있는 지점이 최소 3곳: ① `install.rs`의 등록 커맨드가 `if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook … || true; fi` 라 `TASTY_SURFACE_ID` 미설정 시 tasty 바이너리 자체가 실행되지 않음(로그 불가), ② `hook.rs`의 `apply_hook` session-start 분기가 stdin JSON 에 `session_id` 가 없으면 meta 기록을 건너뜀(`tracing::warn!`으로 로그, `tasty plugin logs com.tasty.claude --follow` 또는 `~/.tasty/plugins-logs/com.tasty.claude.log` 에서 확인), ③ `dynamic/stdin.rs`의 `read_stdin_json` 이 TTY/파싱 실패로 `None` 을 반환(hook 은 CLI 프로세스라 tracing 이 **stderr 로만** 나간다 — 공유 로그 파일에는 남지 않는다, [CLI 크레이트 내부 구조 — 세 갈래 대칭](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/cli-structure.md).
+    조용히 실패할 수 있는 지점이 최소 3곳: ① `install.rs`의 등록 커맨드가 `if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook … || true; fi` 라 `TASTY_SURFACE_ID` 미설정 시 tasty 바이너리 자체가 실행되지 않음(로그 불가), ② `hook.rs`의 `apply_hook` session-start 분기가 stdin JSON 에 `session_id` 가 없으면 meta 기록을 건너뜀(`tracing::warn!`으로 로그, `tasty plugin logs com.tasty.claude --follow` 또는 `~/.tasty/plugins-logs/com.tasty.claude.log` 에서 확인), ③ `dynamic/stdin.rs`의 `read_stdin_json` 이 TTY/파싱 실패로 `None` 을 반환(hook 은 CLI 프로세스라 tracing 이 **stderr 로만** 나간다 — 공유 로그 파일에는 남지 않는다, [CLI 크레이트 내부 구조 — 세 갈래 대칭](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/cli-structure.md).
     전달 실패 자체는 `$TASTY_HOME/hook-failures.log` 에 기록된다).
     수동 복구: `tasty surface-meta set --key claude-session-id --value <세션ID>`.
 - **`child-profile`** (`tasty claude child-profile [--surface <부모>] --child <index> [--delay <초>] [--prompt <추가문구>] [--profile-file <경로> | --profile <이름[,이름2,...]>] [--clear-profile] [--permission-mode <모드>]`) — **부모가 자식에게 지속 세션 프로필을 부착**한다.
@@ -153,7 +153,7 @@ attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식�
   - **`--child` 는 필수다.** 자기 자신에게 붙이는 것은 `reboot --profile` 의 몫이라 창구를 겹치지 않게 한다. 없는 index 를 주면 사용 가능한 index 목록과 함께 즉시 에러이며, **아무 자식도 죽지 않는다** — 프로필 인자 검증(상호배타 · 미등록 이름 · JSON 파싱)도 전부 Ctrl+C 시퀀스 시작 **이전**에 끝난다.
   - **`spawn`/`respawn`/`launch` 의 `--profile` 과의 차이**: 그쪽은 그 기동 명령 **1회에만** `--settings` 를 싣고 meta 를 건드리지 않는다 — 자식이 한 번이라도 `reboot` 하면 프로필이 빠진다. 지속 부착이 필요하면 이 명령을 쓴다.
 
-- **Claude 세션 프로필**([용어 정의](https://github.com/zilhak/tasty/blob/develop/docs/concepts/ubiquitous-language.md)): 이 플러그인은 `reboot`/`spawn`/`respawn`/`launch`의 기동 명령에 프로필을 전달한다. 아래 두 지정 방법은 함께 사용할 수 없다.
+- **Claude 세션 프로필**([용어 정의](https://github.com/tasty-terminal/tasty/blob/develop/docs/concepts/ubiquitous-language.md)): 이 플러그인은 `reboot`/`spawn`/`respawn`/`launch`의 기동 명령에 프로필을 전달한다. 아래 두 지정 방법은 함께 사용할 수 없다.
   - `--profile-file <경로>`(`path_kind = "file"`, CLI 가 호출자 cwd 기준 절대경로로 정규화, **반복 지정 거부** — 아래 "왜 반복 지정을 CLI 가 거부하는가") — 파일 경로를 그대로 쓴다.
   - `--profile <이름[,이름2,...]>` — 아래 "Claude 세션 프로필 레지스트리"에 등록해 둔 프로필 이름, 또는 "Stop-훅 게이트 레지스트리"에 등록해 둔 **게이트 이름**으로 부착한다(두 레지스트리는 이름 공간을 공유한다). 이름을 둘 이상 쉼표로 주면 레지스트리가 머지해 만든 파일 하나를 쓴다.
 
@@ -168,9 +168,9 @@ attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식�
 
 ### 복원을 건너 프로필이 유지되는 방식
 
-앱 재시작이나 닫은 탭 복원에서는 새 surface ID를 사용하므로 이전 surface meta를 그대로 넘기지 않는다. 플러그인은 세션 ID별 부착 기록으로 프로필 정보를 복구한다. 호스트의 [레이아웃 복원](https://github.com/zilhak/tasty/blob/develop/docs/features/layout-persistence/index.md)은 에이전트 종류와 무관하게 `restore.command`를 사용한다.
+앱 재시작이나 닫은 탭 복원에서는 새 surface ID를 사용하므로 이전 surface meta를 그대로 넘기지 않는다. 플러그인은 세션 ID별 부착 기록으로 프로필 정보를 복구한다. 호스트의 [레이아웃 복원](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/layout-persistence/index.md)은 에이전트 종류와 무관하게 `restore.command`를 사용한다.
 
-- **기록 위치**: `TASTY_PLUGIN_DATA_DIR/profiles/attachments/<session_id>.json`. 내용은 `{"kind": "names"|"path", "value": …}` — **이름으로 부착한 것은 이름을** 남긴다(복원 시 재해석 대상). data dir 은 설치 디렉터리와 분리돼 있어 `upgrade-builtins`/재설치를 건너 보존된다([plugin-development](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/plugin-development.md) §6 "data dir 수명 계약").
+- **기록 위치**: `TASTY_PLUGIN_DATA_DIR/profiles/attachments/<session_id>.json`. 내용은 `{"kind": "names"|"path", "value": …}` — **이름으로 부착한 것은 이름을** 남긴다(복원 시 재해석 대상). data dir 은 설치 디렉터리와 분리돼 있어 `upgrade-builtins`/재설치를 건너 보존된다([plugin-development](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/plugin-development.md) §6 "data dir 수명 계약").
 - **쓰기**: `reboot` 이 프로필을 부착/해제할 때 surface meta 갱신과 같은 지점에서 함께 갱신한다(`--clear-profile` 은 meta 2키와 기록을 함께 지운다).
 - **복구**: `session-start` 훅이 프로필 meta 를 먼저 보고, 비어 있으면(=복원을 건너온 세션) 기록에서 meta 를 되살린다. 그다음 이름을 **매번 다시 해석**해(레지스트리 최신 내용 반영) `restore.command` 를 `claude -r <id> --settings "<경로>"` 로 쓴다. 세션 id 는 `claude -r <id>` 를 건너 보존되므로 기록의 키로 쓸 수 있다 — 이 전제가 깨지면(Claude Code 가 resume 시 새 id 를 발급하면) 프로필만 조용히 빠지므로, 재시작 후 세션 생존 확인을 릴리스 점검에 유지한다.
 - **재기록(re-stamp)**: session-start 때 프로필 기록을 다시 쓰고 `ended_at` 종료 표시를 지운다.
@@ -203,14 +203,14 @@ attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식�
   | 스칼라(보안 민감) | `permissions.defaultMode` | 값이 다르면 **거부**(에러) — 권한 모드가 조합으로 조용히 약해지는 것을 last-wins 보다 우선 차단 |
 
 - **저장 위치** — 전부 `TASTY_PLUGIN_DATA_DIR`(`~/.tasty/plugin-data/com.tasty.claude/`) 하위. 호스트가 이 디렉토리를 미리 만들어 주므로 플러그인이 바로 쓸 수 있다. 호스트가 이 env 를 주입하지 않은 비정상 기동(`data_dir = None`)이면 등록/부착 모두 명시적 에러로 거부한다 — `~/.claude/` 나 새 경로를 조용히 쓰지 않는다.
-- IPC: `claude.profile_register`/`claude.profile_unregister`/`claude.profile_list`/`claude.profile_show`/`claude.profile_current` — CLI 서브커맨드와 1:1 대응(IPC·CLI 양면, 에이전트 조작 가능성 — [API 규약](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/api-conventions.md#ipc-메서드를-cli로-제공하는-기준)).
+- IPC: `claude.profile_register`/`claude.profile_unregister`/`claude.profile_list`/`claude.profile_show`/`claude.profile_current` — CLI 서브커맨드와 1:1 대응(IPC·CLI 양면, 에이전트 조작 가능성 — [API 규약](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/api-conventions.md#ipc-메서드를-cli로-제공하는-기준)).
 - spawn 시 조회한 parent의 자식 수가 설정 임계치를 넘으면 응답에 `warning`을 넣는다.
   Settings › Plugin › Claude Code에서 임계치를 조정한다. 후보 목록은 `idle` 보고를 받은
   자식과 `confidence: confirmed`인 `stale` 자식을 구분한다. 후자는 마지막으로 조회한
   전경 이름이 셸이라는 뜻이며, 에이전트 종료나 훅 유실을 확인한 결과는 아니다.
   훅의 idle 보고도 진위나 작업 성공을 검증한 값은 아니므로 현재 상태를 확인한 뒤 재사용한다.
   `confidence: heuristic`인 `stale`은 긴 추론·SIGSTOP·무출력 작업과 구별되지 않아
-  후보 수에 넣지 않는다. [자식 상태 판정](https://github.com/zilhak/tasty/blob/develop/docs/features/child-terminal/index.md)을 참고한다.
+  후보 수에 넣지 않는다. [자식 상태 판정](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/child-terminal/index.md)을 참고한다.
 
 ### 승인 정책 (`--permission-mode`)
 
@@ -232,7 +232,7 @@ Codex와 옵션을 억지로 맞추지 않으며, 각각의 기본값은 해당 
 ### Stop-훅 게이트 레지스트리
 
 Stop 게이트는 턴을 끝내기 전에 확인할 본문, 종료 표시 문자열(sentinel), 반복 상한을
-이름으로 등록한 것이다. 선택 이유는 [에이전트 작업 조율](https://github.com/zilhak/tasty/blob/develop/docs/features/agent-collaboration/index.md)을 따른다.
+이름으로 등록한 것이다. 선택 이유는 [에이전트 작업 조율](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/agent-collaboration/index.md)을 따른다.
 
 | 명령 | 동작 |
 |---|---|
@@ -329,7 +329,7 @@ SessionEnd는 모든 게이트에서 해당 세션의 반복 파일을 지우고
 
 ### Claude Code 훅 통합
 
-훅은 호스트 호출에 실패해도 뒤의 로컬 정리를 계속한다. 응답의 `host_call_failures`에 실패한 호출 수를 넣고, 0이 아니면 `<tasty_home>/hook-failures.log`에도 기록을 시도한다. 따라서 응답의 `ok`만으로 모든 호출이 성공했다고 판단하지 않는다. [오류 처리](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/error-handling.md)와 [훅 실행 설계](https://github.com/zilhak/tasty/blob/develop/docs/features/hooks/index.md)를 참고한다.
+훅은 호스트 호출에 실패해도 뒤의 로컬 정리를 계속한다. 응답의 `host_call_failures`에 실패한 호출 수를 넣고, 0이 아니면 `<tasty_home>/hook-failures.log`에도 기록을 시도한다. 따라서 응답의 `ok`만으로 모든 호출이 성공했다고 판단하지 않는다. [오류 처리](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/error-handling.md)와 [훅 실행 설계](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/hooks/index.md)를 참고한다.
 
 `tasty claude install`이 `~/.claude/settings.json`의 `hooks`에 아래 10개 항목을 심는다. 이벤트는 9개이며 `PostToolUse`에는 matcher가 다른 항목이 둘이다. `background-start`를 뺀 모든 항목이 같은 형태의 명령 문자열을 쓴다(`background-start`는 아래 "백그라운드 작업이 남은 `StopFailure`"의 셸 판정 명령):
 
@@ -337,7 +337,7 @@ SessionEnd는 모든 게이트에서 해당 세션의 반복 파일을 지우고
 if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 ```
 
-`TASTY_SURFACE_ID`가 없으면 Tasty 밖에서 실행한 것으로 보고 훅 명령을 호출하지 않는다. 값이 있으면 훅을 실행하며, `|| true`는 훅 실패가 에이전트 턴을 막지 않게 한다. 훅 전달 실패는 `<tasty_home>/hook-failures.log`에 기록하는 경로를 사용한다([CLI 진단 로그](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/cli-structure.md)).
+`TASTY_SURFACE_ID`가 없으면 Tasty 밖에서 실행한 것으로 보고 훅 명령을 호출하지 않는다. 값이 있으면 훅을 실행하며, `|| true`는 훅 실패가 에이전트 턴을 막지 않게 한다. 훅 전달 실패는 `<tasty_home>/hook-failures.log`에 기록하는 경로를 사용한다([CLI 진단 로그](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/cli-structure.md)).
 
 명령 문자열 생성은 `install.rs::tasty_guarded_command` 한 곳뿐이다 — 세션 프로필(`continue-checklist`)의 hook 명령도 같은 함수를 쓴다.
 
@@ -361,7 +361,7 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 `surface.completion` 은 `{ surface_id, kind }` 로 호출되며(`HostCall::SurfaceCompletion`,
 `hook.rs`), `kind` 는 위 표의 값을 그대로 싣는다 — 호스트의 `AttentionStore` 가
 `NeedsInput` 을 `Completion` 보다 높은 우선순위로 표시한다(surface 테두리 노랑, 탭
-제목·워크스페이스 배지도 동일 우선순위, [surface-highlight](https://github.com/zilhak/tasty/blob/develop/docs/features/surface-highlight/index.md)
+제목·워크스페이스 배지도 동일 우선순위, [surface-highlight](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/surface-highlight/index.md)
 참고).
 
 `UserPromptSubmit`은 child가 2번째 이후 prompt를 받을 때 직전 `Stop` hook이 남긴 `idle=true` 잔재를 지우는 데 필수다 — 미등록 시 실제로는 active인 child를 idle로 오보고하는 상태 버그가 생긴다.
@@ -371,7 +371,7 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 
 #### agent task 턴 보고
 
-훅은 [agent task](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/agent-runner.md#agent-task)의 턴 경계를 `agent.task_turn_report`(`provider: "claude"`)로 호스트에 알린다. 호스트는 보고한 플러그인이 `claude` namespace 를 소유하는지 확인한다. 상태 갱신보다 먼저 보낸다. 시작 보고(prompt-submit)에는 훅이 받은 프롬프트에 지시 끝의 회차 표지(`[tasty-task-attempt:<token>]`)가 있었는지와 그 토큰을 싣고(`prompt_seen`·`attempt_marker`), 프롬프트 본문은 보내지 않는다. 호스트는 그 surface 에 묶인 agent task 회차가 있을 때만 적용하므로 일반 세션에는 영향이 없다. 보고 실패는 경고 로그만 남기고 훅의 다른 처리를 막지 않는다. 변환은 `task_turn.rs` 에 있다.
+훅은 [agent task](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/agent-runner.md#agent-task)의 턴 경계를 `agent.task_turn_report`(`provider: "claude"`)로 호스트에 알린다. 호스트는 보고한 플러그인이 `claude` namespace 를 소유하는지 확인한다. 상태 갱신보다 먼저 보낸다. 시작 보고(prompt-submit)에는 훅이 받은 프롬프트에 지시 끝의 회차 표지(`[tasty-task-attempt:<token>]`)가 있었는지와 그 토큰을 싣고(`prompt_seen`·`attempt_marker`), 프롬프트 본문은 보내지 않는다. 호스트는 그 surface 에 묶인 agent task 회차가 있을 때만 적용하므로 일반 세션에는 영향이 없다. 보고 실패는 경고 로그만 남기고 훅의 다른 처리를 막지 않는다. 변환은 `task_turn.rs` 에 있다.
 
 | 훅 token | 보고 |
 |---|---|
@@ -411,7 +411,7 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 오류 종류는 `claude-last-stop-failure` meta에 기록한다. stdin의 `error` 값은
 `rate_limit`·`overloaded`·`authentication_failed`·`billing_error`·`invalid_request`·
 `server_error`·`max_output_tokens`·`unknown` 등이다. Surface의 Custom 훅은 값 없이
-이벤트 키만 전달하므로 이 meta를 사용한다([훅](https://github.com/zilhak/tasty/blob/develop/docs/features/hooks/index.md)).
+이벤트 키만 전달하므로 이 meta를 사용한다([훅](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/hooks/index.md)).
 Meta를 먼저 쓴 뒤 이벤트를 보내며 새 턴(`prompt-submit`/`session-start`/`active`, 압축 뒤의 `session-start`는 제외)과
 `session-end`에서는 지운다. `notify-done`은 meta가 있고 자식 상태가 `idle`이면 턴 종료 줄 뒤에 오류 종류를 붙인다. 입력 대기·종료 줄에는 붙이지 않는다.
 
@@ -466,7 +466,7 @@ Claude Code 2.1.283 실측 payload에는 `background_tasks`(항목 `id`·`type`�
 작업이라 하고 진행 중인 작업이 없으면 배열이 비어 있다고 설명하므로, 끝을 뜻하는 값이 아니면 모르는 값도
 대기로 본다. Tasty는 문서에 없는 `waiting_on_background_work`도 방어적으로 읽는다.
 끝나지 않는 백그라운드 명령(개발 서버 등)을 남긴 채 턴을 끝내면 그 자식은 idle이 되지 않는다.
-판정 근거와 재검토 조건은 [에이전트 상태와 완료 전달](https://github.com/zilhak/tasty/blob/develop/docs/features/child-terminal/index.md)에 있다.
+판정 근거와 재검토 조건은 [에이전트 상태와 완료 전달](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/child-terminal/index.md)에 있다.
 
 #### Stop 게이트와 idle
 
@@ -520,15 +520,15 @@ install이 심는 훅은 이 10개 항목뿐이다 — 위 matcher 밖의 `PreTo
 
 install은 marker substring(`tasty claude hook <token>`)으로 자기 entry를 식별해 멱등하게 동작한다 — marker가 일치하는 기존 entry는 명령 문자열만 최신 형태로 덮어쓰고(옛 버전이 심은 잘못된 명령이 남는 회귀 방지), 사용자가 직접 추가한 다른 entry는 건드리지 않는다. `PreToolUse`/`PostToolUse`처럼 matcher가 있는 이벤트는 marker 일치만으로는 matcher 값까지 보증되지 않으므로, install이 matcher도 canonical 값(`AskUserQuestion`, `Bash|Agent|Task`)으로 함께 갱신한다.
 
-이 플러그인이 fire하는 surface hook 이벤트는 `claude-idle`/`needs-input`/`claude-stop-failure`/`claude-error`/`claude-error-stalled`/`claude-quiet-released` 6개이며, 매니페스트 `contributes.hook_events`로 선언한다 — host가 (내장 ∪ 활성 plugin 선언) 집합으로 `hook.set` 등록을 검증하므로([hooks](https://github.com/zilhak/tasty/blob/develop/docs/features/hooks/index.md)), 이 플러그인이 비활성이면 저 6개 키로의 hook 등록도 거부된다.
+이 플러그인이 fire하는 surface hook 이벤트는 `claude-idle`/`needs-input`/`claude-stop-failure`/`claude-error`/`claude-error-stalled`/`claude-quiet-released` 6개이며, 매니페스트 `contributes.hook_events`로 선언한다 — host가 (내장 ∪ 활성 plugin 선언) 집합으로 `hook.set` 등록을 검증하므로([hooks](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/hooks/index.md)), 이 플러그인이 비활성이면 저 6개 키로의 hook 등록도 거부된다.
 **이 6개가 전부 위 설치 훅에서 나오는 건 아니다** — `claude-idle`은 위 `apply_hook`(Stop/StopFailure/SessionEnd)에서, `claude-stop-failure`는 `StopFailure`에서, `needs-input`은 `Notification`(`needs_input` 유형)과 `PreToolUse`(matcher `AskUserQuestion`) 두 경로에서 나오지만, `claude-error`/`claude-error-stalled`는 이 훅 메커니즘과 무관한 별도 producer다: `error_scan.rs`가 surface 출력 텍스트를 패턴 매칭해 매치 시 직접 `surface.fire_hook`으로 보낸다(정지 판정은 아래 절). `claude-quiet-released`도 별도 producer로, 무출력 알림 선언이 끝나 묶음이 생기면 선언 종료 처리(`error_scan/quiet.rs`)가 직접 보낸다(아래 "무출력 알림 선언" 절).
 API 에러로 턴이 **끝나면** `StopFailure`가 구조적 신호를 주지만, 요청이 응답 없이 매달리면 턴이 끝나지 않아 `Stop`도 `StopFailure`도 **발생하지 않는다** — 그때는 PTY에 찍히는 에러 문자열과 출력 정적이 얻을 수 있는 유일한 신호다.
-`claude-idle`/`needs-input`은 [surface-highlight](https://github.com/zilhak/tasty/blob/develop/docs/features/surface-highlight/index.md)(Stop hook → highlight)와 [telemetry](https://github.com/zilhak/tasty/blob/develop/docs/features/telemetry/index.md)(`session-start`→`stop`의 `wall_time_ms`, 압축 뒤의 `session-start`는 시작으로 치지 않음, `notification`의 `input_tokens`)가 소비하고, `SessionStart`/`SessionEnd`의 meta set/unset은 [layout-persistence](https://github.com/zilhak/tasty/blob/develop/docs/features/layout-persistence/index.md)의 `restore.command` 복원이 소비한다.
+`claude-idle`/`needs-input`은 [surface-highlight](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/surface-highlight/index.md)(Stop hook → highlight)와 [telemetry](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/telemetry/index.md)(`session-start`→`stop`의 `wall_time_ms`, 압축 뒤의 `session-start`는 시작으로 치지 않음, `notification`의 `input_tokens`)가 소비하고, `SessionStart`/`SessionEnd`의 meta set/unset은 [layout-persistence](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/layout-persistence/index.md)의 `restore.command` 복원이 소비한다.
 
 ### API 에러 뒤 자동 재개 (`auto_resume.rs`)
 
 `StopFailure`로 끝난 턴에 일정 시간 뒤 재개 문구를 보낸다. 기본은 꺼짐이다.
-선택 이유는 [에이전트 상태와 완료 전달](https://github.com/zilhak/tasty/blob/develop/docs/features/child-terminal/index.md)을 따른다.
+선택 이유는 [에이전트 상태와 완료 전달](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/child-terminal/index.md)을 따른다.
 
 | 설정 키 | 기본값 | 범위와 의미 |
 |---|---|---|
@@ -600,28 +600,28 @@ API 오류에서 실제 이벤트를 받은 실험까지 완료한 것은 아니
 
 `terminal.release`는 surface를 남기고 부모·자식 관계와 soft 점유만 해제하므로 자식은 surface 존재만으로 판단하지 않는다. `claude kill`은 호스트의 `terminal.kill` 응답에 `killed`를 더해 돌려준다. 응답에 `killed_surface_id`가 있을 때만 `killed: true`로 답하고 해당 추적을 즉시 해제한다. 원격으로 넘긴 kill(`forwarded`)은 `killed: false`로 답하며, surface가 남아 있으므로 추적을 유지한다. 일반 조회 오류로 추적을 지우면 다시 등록할 기회가 없어 오류 시에는 유지하는 쪽을 택한다.
 
-`surface.read_since_scan_mark`는 에이전트의 `tasty set mark`·`read since-mark`·`parse-since-mark`와 별도의 커서를 사용한다. 읽을 때마다 해당 커서만 전진하며, 다음 호출에는 그 이후 출력이 온다. 스캐너는 응답의 `text`와 함께 연속성 키(`stream`·`cursor`·`next_cursor`·`skipped`)와 출처 정보(`text_origins`)도 읽는다([`read_since_scan_mark`](https://github.com/zilhak/tasty/blob/develop/docs/reference/api.md), 아래 "재그리기 출력").
+`surface.read_since_scan_mark`는 에이전트의 `tasty set mark`·`read since-mark`·`parse-since-mark`와 별도의 커서를 사용한다. 읽을 때마다 해당 커서만 전진하며, 다음 호출에는 그 이후 출력이 온다. 스캐너는 응답의 `text`와 함께 연속성 키(`stream`·`cursor`·`next_cursor`·`skipped`)와 출처 정보(`text_origins`)도 읽는다([`read_since_scan_mark`](https://github.com/tasty-terminal/tasty/blob/develop/docs/reference/api.md), 아래 "재그리기 출력").
 
-패턴 비교를 위해 플러그인이 읽은 출력을 크기 제한 안에서 누적한다. 이 커서는 스캐너 하나만 소비한다는 전제다. 다른 소비자가 같은 API를 호출하면 한쪽이 읽은 출력을 다른 쪽이 놓칠 수 있어 CLI로 제공하지 않는다. [출력 스캐너 전용 커서](https://github.com/zilhak/tasty/blob/develop/docs/features/terminal-output/index.md#출력-스캐너-전용-커서)를 참고한다.
+패턴 비교를 위해 플러그인이 읽은 출력을 크기 제한 안에서 누적한다. 이 커서는 스캐너 하나만 소비한다는 전제다. 다른 소비자가 같은 API를 호출하면 한쪽이 읽은 출력을 다른 쪽이 놓칠 수 있어 CLI로 제공하지 않는다. [출력 스캐너 전용 커서](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/terminal-output/index.md#출력-스캐너-전용-커서)를 참고한다.
 
 ### 정지 알림 (`claude-error-stalled` → 부모 completion-log)
 
 `claude-error`는 부모 알림에 직접 연결하지 않는다. 자동 재시도 중에도 오류 문구가 나올 수 있기 때문이다. 일정 기간 누적 출력이 바뀌지 않으면(재그리기 출력은 세지 않는다) 정지를 의심해 `claude-error-stalled`를 발생시키며, 부모 알림은 이 이벤트를 구독한다. 재시도와 실제 멈춤을 확정적으로 구분하는 검사는 아니다.
 
-이벤트 이름에 `error`가 있지만 오류 문구가 없는 장시간 정적 상태와 호스트가 `stale`로 분류한 자식도 대상이다. 기존 등록과 호환되도록 키를 유지한다. 대기가 아닌 정지는 스캐너가 발화 직전 화면에서 오류 문구를 찾아 종류를 정한다. 찾으면 오류 뒤 정지(error)로 보고 그 줄을 힌트로 붙이고, 없으면 출력과 완료 신호가 없다는 안내(warning)를 보낸다([에이전트 상태 설계](https://github.com/zilhak/tasty/blob/develop/docs/features/child-terminal/index.md)).
+이벤트 이름에 `error`가 있지만 오류 문구가 없는 장시간 정적 상태와 호스트가 `stale`로 분류한 자식도 대상이다. 기존 등록과 호환되도록 키를 유지한다. 대기가 아닌 정지는 스캐너가 발화 직전 화면에서 오류 문구를 찾아 종류를 정한다. 찾으면 오류 뒤 정지(error)로 보고 그 줄을 힌트로 붙이고, 없으면 출력과 완료 신호가 없다는 안내(warning)를 보낸다([에이전트 상태 설계](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/child-terminal/index.md)).
 
 판정 기준은 두 조건의 **동시** 충족이다(`error_scan.rs`):
 
 | 조건 | 왜 |
 |---|---|
-| 기준 시간 동안 출력 변화가 없음 | 기준 시간은 조용해지기 직전에 오류를 봤으면 30초(아래 "30초 기준" 문단), 아니면 설정 `no_output_notice_secs`(기본 600초)다. 출력 변화는 스캐너가 보관한 크기 제한 안의 누적 텍스트로 보며 화면 전체나 프로세스 진행 상태가 아니다. 재그리기 출력은 출력 변화로 세지 않는다. 정확한 판정은 `error_scan.rs`의 `ErrorScanner::track_output`이 정본이다(아래 "재그리기 출력"). 호스트의 `CHILD_OUTPUT_SILENCE`(120초)와 별개의 값이다. 그래서 `tasty claude children`이 이 알림보다 먼저 `stale`을 보여 줄 수 있다. 호스트의 자식 출력 침묵도 재그리기 출력으로 끝나지 않으므로([적용이 일으킨 출력](https://github.com/zilhak/tasty/blob/develop/docs/design/policies/render-on-draw.md#적용이-일으킨-출력)), 응답에 출처 정보가 있으면 재그리기만 온 동안 두 조용한 구간이 함께 이어진다 |
+| 기준 시간 동안 출력 변화가 없음 | 기준 시간은 조용해지기 직전에 오류를 봤으면 30초(아래 "30초 기준" 문단), 아니면 설정 `no_output_notice_secs`(기본 600초)다. 출력 변화는 스캐너가 보관한 크기 제한 안의 누적 텍스트로 보며 화면 전체나 프로세스 진행 상태가 아니다. 재그리기 출력은 출력 변화로 세지 않는다. 정확한 판정은 `error_scan.rs`의 `ErrorScanner::track_output`이 정본이다(아래 "재그리기 출력"). 호스트의 `CHILD_OUTPUT_SILENCE`(120초)와 별개의 값이다. 그래서 `tasty claude children`이 이 알림보다 먼저 `stale`을 보여 줄 수 있다. 호스트의 자식 출력 침묵도 재그리기 출력으로 끝나지 않으므로([적용이 일으킨 출력](https://github.com/tasty-terminal/tasty/blob/develop/docs/design/policies/render-on-draw.md#적용이-일으킨-출력)), 응답에 출처 정보가 있으면 재그리기만 온 동안 두 조용한 구간이 함께 이어진다 |
 | `terminal.state`가 `active` 또는 `stale` | `idle`·`needs_input`·`exited`는 별도 상태 훅이 다루므로 제외한다. 그 훅이나 알림이 실제 전달됐음을 확인하는 조건은 아니다. `stale`은 `confidence`와 무관하게 포함한다. 대기가 아닌 오류 없는 정지가 `active`가 아닐 때(`stale`)는 훅을 그대로 발화하되, 그 자식에 idle 체크를 걸어 둔 부모와 그 조용한 구간에 idle 줄을 이미 받은 부모에게는 줄을 쓰지 않는다. 그 조용함은 그 부모의 idle 체크가 알리므로 같은 조용함을 두 알림이 따로 알리지 않는다. 체크가 없는 부모는 지금처럼 정지 줄을 받는다. `stale`은 `active`처럼 발화를 허용하는 상태라 아래의 조회 멈춤 대상이 아니다. 발화하거나, 발화하지 않고 넘긴 경우(무출력 알림 선언의 보류·버림, 아래 "무출력 알림 선언")에도 그 구간을 알린 것으로 기록해 다시 묻지 않고, 발화 요청이 실패하면 다음 회차에 다시 조회한다(`error_scan.rs`의 `maybe_notify_stall`·`fire_stall`·`mark_stall_handled`) |
 
 오류 없는 기준은 플러그인 설정 `no_output_notice_secs`(`plugin_settings."com.tasty.claude".no_output_notice_secs`)로 정한다. 설정 › Plugins › Claude Code의 "Seconds without child output before notifying the parent"(`claude.settings.no_output_notice_secs`) 항목이다. 상태가 `active`·`stale`인 자식의 오류 없는 정지와 백그라운드 작업 대기에 쓴다. `stale`인 오류 없는 정지는 위처럼 idle 체크를 건 부모에게만 쓰지 않는다. 설정 키·범위·저장 값은 0.3.6 전과 같으며 옮길 것은 없다. 기본 600초, 범위 60~86400초다. 설정 파일을 직접 고친 값도 코드에서 이 범위로 조정하고, 숫자가 아니면 기본값을 쓴다. 끄는 값은 없다. 설정 변경 이벤트가 없어 스캐너가 30초 간격으로 다시 읽으므로 재시작 없이 반영된다. 조회에 실패하면 마지막 값을 유지한다. 오류 직후 30초와 재알림 간격 5분은 설정 대상이 아니다.
 
 30초 기준은 조용해지기 직전에 오류를 본 경우만 쓴다. 기준은 정지 시계가 다시 시작되는 회차에 이번 턴의 마지막 출력(약 4 KiB, 재그리기 제외)으로 고르고, 시계가 이어지는 회차에는 바꾸지 않는다. 그래서 앞 턴의 오류나 그 뒤로 길게 이어진 출력은 세지 않는다. 정확한 판정은 `error_scan.rs`의 `RecentOutput::has_error`와 `ErrorScanner::track_output`이 정본이다. `claude-error` 이벤트와 중복 생략은 지금처럼 누적 창 전체를 본다.
 
-**재그리기 출력.** Tasty는 OS에 터미널 크기를 적용한 뒤(숨은 터미널이 보이게 될 때, 보이는 창의 크기 변경, Windows 절전 복귀의 깨우기 통지) 정해진 시간 구간 안에 들어온 출력을 재그리기로 분류한다. 응답에 `text_origins`를 실어 `text`의 각 부분이 일반 출력인지 재그리기인지 알린다([`read_since_scan_mark`](https://github.com/zilhak/tasty/blob/develop/docs/reference/api.md), [적용이 일으킨 출력](https://github.com/zilhak/tasty/blob/develop/docs/design/policies/render-on-draw.md#적용이-일으킨-출력), [출력 스캐너 전용 커서](https://github.com/zilhak/tasty/blob/develop/docs/features/terminal-output/index.md#출력-스캐너-전용-커서)). 스캐너는 이 분류를 그대로 따르고 재그리기를 스스로 추정하지 않는다.
+**재그리기 출력.** Tasty는 OS에 터미널 크기를 적용한 뒤(숨은 터미널이 보이게 될 때, 보이는 창의 크기 변경, Windows 절전 복귀의 깨우기 통지) 정해진 시간 구간 안에 들어온 출력을 재그리기로 분류한다. 응답에 `text_origins`를 실어 `text`의 각 부분이 일반 출력인지 재그리기인지 알린다([`read_since_scan_mark`](https://github.com/tasty-terminal/tasty/blob/develop/docs/reference/api.md), [적용이 일으킨 출력](https://github.com/tasty-terminal/tasty/blob/develop/docs/design/policies/render-on-draw.md#적용이-일으킨-출력), [출력 스캐너 전용 커서](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/terminal-output/index.md#출력-스캐너-전용-커서)). 스캐너는 이 분류를 그대로 따르고 재그리기를 스스로 추정하지 않는다.
 
 재그리기만 온 회차는 정지 시계를 다시 세지 않고, 조용한 구간과 보낸 알림(`claude-stall-notice` meta), 이미 고른 기준 시간, 상태 조회 멈춤을 그대로 둔다. 30초 기준에는 재그리기 텍스트를 넣지 않고, 재그리기나 응답 사이의 단절로 끊긴 오류 문구도 세지 않는다. `claude-error` 이벤트는 재그리기 화면에도 실제 오류 줄이 있을 수 있어 재그리기를 포함한 누적 창 전체를 본다. 알림 문구는 발화 직전 화면으로 고르므로 재그리기 화면의 예전 오류 줄은 문구를 오류 뒤 정지(error)로 만들 수 있지만, 기준 시간은 재그리기로 바뀌지 않는다. 정확한 판정은 `error_scan.rs`의 `TextOrigins`·`RecentOutput`·`ErrorScanner::track_output`과 시험 `error_scan/origin_tests.rs`가 정본이다.
 
@@ -696,11 +696,11 @@ API 오류에서 실제 이벤트를 받은 실험까지 완료한 것은 아니
 
 같은 caller·target의 정지 알림을 다시 등록할 때는 같은 명령 문자열로 등록된 기존 훅을 정리한다.
 
-`notify-error`는 대상의 `claude-background-wait` meta가 있으면 위 대기 문구를 쓴다. 없으면 스캐너가 `claude-stall-notice`에 남긴 종류와 오류 줄로 안내를 조립한다. 종류가 없는 기록(이 버전 전의 플러그인이 남긴 것)이면 `surface.screen_text`에서 오류 문구를 찾는다. 어느 쪽이든 조립한 문구를 `<parent_home>/notify/<caller_surface>.log`에 직접 추가한다. 다른 완료·상태 알림과 같은 [로그 경로](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)를 사용하며 화면 조회나 기록은 실패할 수 있다.
+`notify-error`는 대상의 `claude-background-wait` meta가 있으면 위 대기 문구를 쓴다. 없으면 스캐너가 `claude-stall-notice`에 남긴 종류와 오류 줄로 안내를 조립한다. 종류가 없는 기록(이 버전 전의 플러그인이 남긴 것)이면 `surface.screen_text`에서 오류 문구를 찾는다. 어느 쪽이든 조립한 문구를 `<parent_home>/notify/<caller_surface>.log`에 직접 추가한다. 다른 완료·상태 알림과 같은 [로그 경로](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)를 사용하며 화면 조회나 기록은 실패할 수 있다.
 
 #### 알림 타입 표지
 
-부모 notify 로그의 child 알림 줄은 모두 번역하지 않는 ASCII 표지 `[info] `·`[warning] `·`[error] ` 중 하나로 시작한다. 같은 파일에 호스트가 쓰는 큐 도착 줄은 `[queue] `로 시작한다([큐 도착 줄](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/external-interaction.md#큐-도착-줄--queue)). 파일의 모든 줄은 이 네 표지 중 하나로 시작한다. 기계가 읽는 계약이라 언어와 무관하다. 완료 줄의 표지는 플러그인이 `tasty-utils::notify::append_notice`로, `[queue]` 줄의 표지는 호스트가 `tasty-utils::notify::append_notice_under`로 붙인다. 타입 없이 줄을 쓰는 함수는 없다. 종류와 타입의 대응은 `notice.rs`의 `NoticeKind::notice_type`이 와일드카드 없는 `match`로 정하므로, 새 종류는 타입을 정하기 전까지 컴파일되지 않는다. 시험 `every_notify_message_key_belongs_to_a_notice_kind`는 `[claude.notify]`의 `_message` 키가 모두 어떤 종류의 문구인지 확인한다.
+부모 notify 로그의 child 알림 줄은 모두 번역하지 않는 ASCII 표지 `[info] `·`[warning] `·`[error] ` 중 하나로 시작한다. 같은 파일에 호스트가 쓰는 큐 도착 줄은 `[queue] `로 시작한다([큐 도착 줄](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/external-interaction.md#큐-도착-줄--queue)). 파일의 모든 줄은 이 네 표지 중 하나로 시작한다. 기계가 읽는 계약이라 언어와 무관하다. 완료 줄의 표지는 플러그인이 `tasty-utils::notify::append_notice`로, `[queue]` 줄의 표지는 호스트가 `tasty-utils::notify::append_notice_under`로 붙인다. 타입 없이 줄을 쓰는 함수는 없다. 종류와 타입의 대응은 `notice.rs`의 `NoticeKind::notice_type`이 와일드카드 없는 `match`로 정하므로, 새 종류는 타입을 정하기 전까지 컴파일되지 않는다. 시험 `every_notify_message_key_belongs_to_a_notice_kind`는 `[claude.notify]`의 `_message` 키가 모두 어떤 종류의 문구인지 확인한다.
 
 | 타입 | 종류 |
 |---|---|
@@ -791,7 +791,7 @@ surface 전체 선언은 작업 종료나 대기가 아닌 Stop으로 끝나지 
 ## 인터페이스
 
 - **AI Agent / 사용자**: `tasty claude launch|spawn|tell|idle-check|quiet|broadcast|kill|respawn|children|parent|codex-returns|remote-results|hook|checklist-hook|checklist-enable|checklist-disable|checklist-status|profile-register|profile-unregister|profile-list|profile-show|profile-current|gate-register|gate-unregister|gate-list|gate-show …`.
-- surface/페인 생성 자체는 [work-area](https://github.com/zilhak/tasty/blob/develop/docs/features/work-area/index.md) 도메인을 사용.
+- surface/페인 생성 자체는 [work-area](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/work-area/index.md) 도메인을 사용.
 
 ## 비-목표
 

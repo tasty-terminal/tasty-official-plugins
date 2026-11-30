@@ -1,6 +1,6 @@
 # Tasty 공식 플러그인
 
-[Tasty](https://github.com/zilhak/tasty) 개발자가 만들어 제공하는 플러그인의 소스 레포다. 공개 레포다.
+[Tasty](https://github.com/tasty-terminal/tasty) 개발자가 만들어 제공하는 플러그인의 소스 레포다. 공개 레포다.
 
 ## 역할
 
@@ -21,6 +21,6 @@
 
 ## Git 규칙
 
-- 커밋 형식과 단위는 [커밋 컨벤션](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/commit-convention.md)을 따른다.
+- 커밋 형식과 단위는 [커밋 컨벤션](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/commit-convention.md)을 따른다.
 - `--no-verify`를 쓰지 않는다. 훅이 막으면 우회하지 말고 고치거나 보고한다.
 - 에이전트가 쓰는 로컬 설정·작업 폴더(`.gitignore`가 제외한다)는 git에 넣지 않는다. 로컬 경로와 로컬 작업 문서를 이 레포에 적지 않는다.

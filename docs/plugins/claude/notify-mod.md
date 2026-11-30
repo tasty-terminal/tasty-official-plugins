@@ -1,6 +1,6 @@
 # Claude completion notification mod
 
-`tasty claude install` installs the existing status hooks, the `tasty-notify` Claude Code function-hooks mod and its companion `tasty-notify-gate` plugin. Re-run install after updating Tasty and start a new Claude process. The mod API was checked against the installed Claude Code 2.1.307 bundled declarations and validator, and the gate against 2.1.312; it is early access, not a guarantee for every older or future CLI. Unsupported CLIs can use the Monitor procedure in [external interaction](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/external-interaction.md#부모-claude-운영-규약--monitor-arm).
+`tasty claude install` installs the existing status hooks, the `tasty-notify` Claude Code function-hooks mod and its companion `tasty-notify-gate` plugin. Re-run install after updating Tasty and start a new Claude process. The mod API was checked against the installed Claude Code 2.1.307 bundled declarations and validator, and the gate against 2.1.312; it is early access, not a guarantee for every older or future CLI. Unsupported CLIs can use the Monitor procedure in [external interaction](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/external-interaction.md#부모-claude-운영-규약--monitor-arm).
 
 ## Installation and ownership
 

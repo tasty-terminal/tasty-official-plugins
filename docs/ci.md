@@ -805,7 +805,7 @@ On a tag run, `release-meta` and `package` start only after `create-release` suc
 
 The files are attached to the Release of the tag in this repository and are
 downloaded from
-`https://github.com/zilhak/tasty-official-plugins/releases/download/<tag>/<file>`.
+`https://github.com/tasty-terminal/tasty-official-plugins/releases/download/<tag>/<file>`.
 There is no merged hash list or TSV across platforms. This URL works the same for a
 pre-release and for Latest, so tasty, which pins a tag in its lock file, needs no change
 for either stage.
@@ -1042,7 +1042,7 @@ does not check that the verification took place; the report holds it.
 
 A plugin manifest may name the oldest Tasty release that accepts the plugin with the
 top-level key `min_tasty_version`. tasty defines the key and how a host judges it
-([plugin system, 최소 Tasty 버전](https://github.com/zilhak/tasty/blob/develop/docs/features/plugin-system/index.md#최소-tasty-버전)):
+([plugin system, 최소 Tasty 버전](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/plugin-system/index.md#최소-tasty-버전)):
 a Tasty release that knows the key refuses a plugin that requires a newer Tasty, and
 releases up to v0.14.0 ignore it.
 
@@ -1083,11 +1083,11 @@ releases up to v0.14.0 ignore it.
 `plugins-<platform>.tsv` files to build its official plugin lock file.
 
 ```toml
-# Release metadata of zilhak/tasty-official-plugins. Written by scripts/release-meta.sh.
+# Release metadata of tasty-terminal/tasty-official-plugins. Written by scripts/release-meta.sh.
 schema = 1
 
 [release]
-repository = "zilhak/tasty-official-plugins"
+repository = "tasty-terminal/tasty-official-plugins"
 tag = "v0.1.0"
 commit = "<40-hex commit of this repository>"
 tasty_rev = "ced1482bf2874a4160219eaadeae42e2bf6d264a"

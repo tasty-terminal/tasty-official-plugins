@@ -1,7 +1,7 @@
 # Branches
 
 This repository uses the same three branches as tasty. The rules are defined in tasty's
-[branch model](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/branching.md),
+[branch model](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/branching.md),
 which is the reference. This page summarizes them and lists what differs here.
 
 | Branch | Meaning | What goes in |

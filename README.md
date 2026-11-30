@@ -1,6 +1,6 @@
 # Tasty official plugins
 
-Build and release repository for the official plugins of [Tasty](https://github.com/zilhak/tasty).
+Build and release repository for the official plugins of [Tasty](https://github.com/tasty-terminal/tasty).
 
 The plugin sources live in this repository under `crates/`, and their documents under
 `docs/plugins/`. They were copied from tasty commit
@@ -47,7 +47,7 @@ shared libraries the plugins link, such as `tasty-i18n`, `tasty-egui-theme`, and
 `tasty-git-core`, the dev-dependencies `tasty-test-support`, `tasty-themes`, and
 `tasty-doc-guards`, and the `tiny_http` and `epaint` copies. The pin is set in the root
 `Cargo.toml`: every entry under `[workspace.dependencies]` and `[patch.crates-io]` that
-points at `https://github.com/zilhak/tasty` uses the same `rev`, a commit and not a tag.
+points at `https://github.com/tasty-terminal/tasty` uses the same `rev`, a commit and not a tag.
 
 To move the pin:
 

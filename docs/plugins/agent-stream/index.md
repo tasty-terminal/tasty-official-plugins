@@ -2,13 +2,13 @@
 
 - **Status**: Implemented — 이벤트 수집·SSE 전송·요청과 턴 매칭을 제공한다. 인바운드 웹훅은 운영자가 등록하고, `claude.tell` 배선에는 [인증을 건다](#웹훅-인증-규칙)(아래 [요청과 턴의 매칭 및 웹훅 연결](#턴-correlation--웹훅-인바운드-배선))
 - **주체**: AI Agent (CLI/IPC). 로컬 사용자 UI 없음 — headless
-- **배포/통합**: workspace 번들(`BUILTINS` 등록) · CLI + IPC namespace — [plugins 개념](https://github.com/zilhak/tasty/blob/develop/docs/concepts/plugins.md)
+- **배포/통합**: workspace 번들(`BUILTINS` 등록) · CLI + IPC namespace — [plugins 개념](https://github.com/tasty-terminal/tasty/blob/develop/docs/concepts/plugins.md)
   - `bundle = false` — 배포 패키징(DMG / AppImage / MSIX / deb)에서는 제외한다. 워크스페이스 빌드의 dev 번들 sync 는 그대로 동작한다.
 - **코드**: `crates/tasty-plugin-agent-stream/`
 - **화면**: 없음
-- **근거**: Agent Stream 설계 — 수집·SSE 노출·요청 매칭. [웹훅 신뢰 모델](https://github.com/zilhak/tasty/blob/develop/docs/features/webhook/index.md).
+- **근거**: Agent Stream 설계 — 수집·SSE 노출·요청 매칭. [웹훅 신뢰 모델](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/webhook/index.md).
 
-> 이 플러그인은 별도 수집 스레드와 HTTP 서버를 두고 CLI·IPC로 제어하는 예제다. SDK의 동기 콜백과 백그라운드 작업을 함께 사용하는 방법은 [플러그인 개발](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/plugin-development.md#cli--ipc-namespace)과 [SDK의 한계](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/plugin-development.md#10-한계-현재-sdk)를 참고한다.
+> 이 플러그인은 별도 수집 스레드와 HTTP 서버를 두고 CLI·IPC로 제어하는 예제다. SDK의 동기 콜백과 백그라운드 작업을 함께 사용하는 방법은 [플러그인 개발](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/plugin-development.md#cli--ipc-namespace)과 [SDK의 한계](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/plugin-development.md#10-한계-현재-sdk)를 참고한다.
 
 ## 목적
 
@@ -239,7 +239,7 @@ poison 이전 거부는 starter 호출 0회와 기존 엔드포인트·스냅샷
 
 `claude.tell` 인바운드 웹훅 배선에는 인증을 반드시 건다. 이 절의 매칭 시퀀스만이 아니라 `claude.tell` 스텝을 포함하는 인바운드 웹훅 등록 전체에 적용한다.
 
-본체의 웹훅 인증은 등록마다 고르는 선택 사항이며, 본체와 이 플러그인 모두 무인증 등록을 거부하지 않는다. 그래서 이 규칙은 등록하는 운영자가 지킨다. 인증을 거는 이유는 [등록 예시](#등록-예시) 끝의 주의 문단에, 인증의 동작은 본체 [선택적 인증](https://github.com/zilhak/tasty/blob/develop/docs/features/webhook/index.md#선택적-인증-가벼운-발신자-확인)에 있다.
+본체의 웹훅 인증은 등록마다 고르는 선택 사항이며, 본체와 이 플러그인 모두 무인증 등록을 거부하지 않는다. 그래서 이 규칙은 등록하는 운영자가 지킨다. 인증을 거는 이유는 [등록 예시](#등록-예시) 끝의 주의 문단에, 인증의 동작은 본체 [선택적 인증](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/webhook/index.md#선택적-인증-가벼운-발신자-확인)에 있다.
 
 <a id="correlation-모델--요청자-제공-request_id"></a>
 
@@ -286,7 +286,7 @@ FE 가 요청마다 **자기가 만든 `request_id`** 를 웹훅 페이로드에
 
 > **웹훅 JSON 입력 body 상한은 본체 리스너가 적용한다.** 요청당 기본 1 MiB이며 `TASTY_WEBHOOK_MAX_BODY_BYTES`로 조정한다. 선언된 `Content-Length`가 상한을 넘거나 chunked body가 상한을 넘으면 `413 payload too large`로 거부하고 시퀀스를 실행하지 않는다. `request_id`의 512바이트 상한은 그 다음 단계에서 이벤트마다 복제되는 값을 제한한다.
 >
-> body 크기는 경로 매칭·인증보다 먼저 검사한다. 따라서 인증은 이 크기 제한을 대신하지 않으며, 인증을 건 등록에서 토큰 없는 작은 요청은 `401 unauthorized`, 상한을 넘는 요청은 인증 전에 `413`을 받는다. 남용차단은 `401`·`413` 반복도 집계한다. 이 상한은 JSON 입력에 적용된다. 413 응답은 `Connection: close`를 싣고 잔여 body를 읽지 않은 채 연결을 닫는다([웹훅 (Inbound webhook listener)](https://github.com/zilhak/tasty/blob/develop/docs/features/webhook/index.md)). 입력 상한은 총 메모리의 보장이 아니다. 요청당 상한이 동시 요청 수나 연결 수를 제한하지는 않으므로, 외부 노출 시 프록시에서 연결 제한·타임아웃·TLS를 설정한다. 현재 보장은 [웹훅 body 상한](https://github.com/zilhak/tasty/blob/develop/docs/features/webhook/index.md#body-상한-요청당)에 있다. 본체와 같은 `tiny_http` 사본으로 빌드되지만 SSE 서버의 응답 경로는 상류 동작 그대로다.
+> body 크기는 경로 매칭·인증보다 먼저 검사한다. 따라서 인증은 이 크기 제한을 대신하지 않으며, 인증을 건 등록에서 토큰 없는 작은 요청은 `401 unauthorized`, 상한을 넘는 요청은 인증 전에 `413`을 받는다. 남용차단은 `401`·`413` 반복도 집계한다. 이 상한은 JSON 입력에 적용된다. 413 응답은 `Connection: close`를 싣고 잔여 body를 읽지 않은 채 연결을 닫는다([웹훅 (Inbound webhook listener)](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/webhook/index.md)). 입력 상한은 총 메모리의 보장이 아니다. 요청당 상한이 동시 요청 수나 연결 수를 제한하지는 않으므로, 외부 노출 시 프록시에서 연결 제한·타임아웃·TLS를 설정한다. 현재 보장은 [웹훅 body 상한](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/webhook/index.md#body-상한-요청당)에 있다. 본체와 같은 `tiny_http` 사본으로 빌드되지만 SSE 서버의 응답 경로는 상류 동작 그대로다.
 
 ### 정책 — 겹침 · 중복 · 막힌 턴 · 턴 밖 이벤트
 
@@ -330,7 +330,7 @@ curl -X POST "$WEBHOOK_URL" \
 
 그러면 surface 42 의 claude 가 그 프롬프트를 받아 실행하고, 그 실행이 만든 SSE 이벤트에 `"request_id":"req-8f3a"` 가 실린다. 그 요청의 `turn_end` 도 같은 값으로 실려 종료를 알린다.
 
-> **인증을 거는 이유**([웹훅 인증 규칙](#웹훅-인증-규칙)): 이 구성은 외부 발신자가 claude 에게 임의 자연어를 주입하게 하고 claude 는 셸에 닿는다. docs/features/webhook/index.md 은 이 경우를 이미 다룬다 — owner 가 값 슬롯에 민감한 IPC 를 열면 그 트리거 책임은 owner 몫이고, **대응책은 인증으로 트리거 주체를 좁히는 것**이다. 무인증 구성을 예시로 쓰지 않는다. 토큰 없는/틀린 호출은 본체 웹훅 리스너가 `401 unauthorized`로 거부하고 시퀀스를 실행하지 않는다. 웹훅의 거부 바디는 고정 문자열이며, SSE 구독의 빈 `401` 바디와 다르다. body 상한 초과나 남용차단 중인 요청은 각각 `413`·`429`가 먼저 적용된다. 웹훅 토큰은 SSE 토큰과 같은 신뢰 수준이고 둘 다 평문으로 저장한다. 웹훅 토큰 파일의 권한은 본체 [선택적 인증](https://github.com/zilhak/tasty/blob/develop/docs/features/webhook/index.md#선택적-인증-가벼운-발신자-확인)에 있다.
+> **인증을 거는 이유**([웹훅 인증 규칙](#웹훅-인증-규칙)): 이 구성은 외부 발신자가 claude 에게 임의 자연어를 주입하게 하고 claude 는 셸에 닿는다. docs/features/webhook/index.md 은 이 경우를 이미 다룬다 — owner 가 값 슬롯에 민감한 IPC 를 열면 그 트리거 책임은 owner 몫이고, **대응책은 인증으로 트리거 주체를 좁히는 것**이다. 무인증 구성을 예시로 쓰지 않는다. 토큰 없는/틀린 호출은 본체 웹훅 리스너가 `401 unauthorized`로 거부하고 시퀀스를 실행하지 않는다. 웹훅의 거부 바디는 고정 문자열이며, SSE 구독의 빈 `401` 바디와 다르다. body 상한 초과나 남용차단 중인 요청은 각각 `413`·`429`가 먼저 적용된다. 웹훅 토큰은 SSE 토큰과 같은 신뢰 수준이고 둘 다 평문으로 저장한다. 웹훅 토큰 파일의 권한은 본체 [선택적 인증](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/webhook/index.md#선택적-인증-가벼운-발신자-확인)에 있다.
 
 ### FE 계약 요약
 
@@ -339,7 +339,7 @@ curl -X POST "$WEBHOOK_URL" \
 - `request_id`로 이벤트와 요청을 연결한다. 값이 없으면 열린 요청 턴과 매칭되지 않은 이벤트다.
 - 끊기면 `Last-Event-ID` 로 재구독한다(SSE 절). `request_id` 는 재전송 프레임에도 그대로 실린다.
 
-근거·대안·재검토 조건은 Agent Stream 설계, 웹훅 신뢰 모델은 [웹훅 (Inbound webhook listener)](https://github.com/zilhak/tasty/blob/develop/docs/features/webhook/index.md).
+근거·대안·재검토 조건은 Agent Stream 설계, 웹훅 신뢰 모델은 [웹훅 (Inbound webhook listener)](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/webhook/index.md).
 
 ## 비-목표
 
@@ -374,9 +374,9 @@ curl -X POST "$WEBHOOK_URL" \
 ## 관련
 
 - Agent Stream 설계 — transcript 수집, SSE 공개 범위와 전달 보장, 요청 ID와 턴의 매칭을 선택한 이유
-- [웹훅 (Inbound webhook listener)](https://github.com/zilhak/tasty/blob/develop/docs/features/webhook/index.md) — 인바운드 웹훅 신뢰 모델(값/흐름 분리 · 단방향 ACK · 인증)
-- [features/webhook](https://github.com/zilhak/tasty/blob/develop/docs/features/webhook/index.md) — 웹훅 lifetime · 인증 위치 · 남용차단 · 영속화
-- [웹훅 (Inbound webhook listener)](https://github.com/zilhak/tasty/blob/develop/docs/features/webhook/index.md) — 같은 HTTP 레이어(`tiny_http`)를 고른 근거
+- [웹훅 (Inbound webhook listener)](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/webhook/index.md) — 인바운드 웹훅 신뢰 모델(값/흐름 분리 · 단방향 ACK · 인증)
+- [features/webhook](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/webhook/index.md) — 웹훅 lifetime · 인증 위치 · 남용차단 · 영속화
+- [웹훅 (Inbound webhook listener)](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/webhook/index.md) — 같은 HTTP 레이어(`tiny_http`)를 고른 근거
 - [claude](../claude/index.md) — `claude-session-id` surface meta 를 기록하는 쪽
-- [dev-guide/plugin-development](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/plugin-development.md) — §9.1 반영 절차 · §10 한계
-- [features/terminal-output](https://github.com/zilhak/tasty/blob/develop/docs/features/terminal-output/index.md) — 화면 기반 출력 구조화(다른 소스)
+- [dev-guide/plugin-development](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/plugin-development.md) — §9.1 반영 절차 · §10 한계
+- [features/terminal-output](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/terminal-output/index.md) — 화면 기반 출력 구조화(다른 소스)

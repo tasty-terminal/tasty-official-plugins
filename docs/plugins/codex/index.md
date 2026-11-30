@@ -2,25 +2,25 @@
 
 - **Status**: Implemented (bundled plugin)
 - **주체**: AI Agent / 로컬 사용자 (`tasty codex` CLI · IPC)
-- **배포/통합**: bundled · cli + ipc_namespace + 멀티에이전트 — [plugins 개념](https://github.com/zilhak/tasty/blob/develop/docs/concepts/plugins.md)
+- **배포/통합**: bundled · cli + ipc_namespace + 멀티에이전트 — [plugins 개념](https://github.com/tasty-terminal/tasty/blob/develop/docs/concepts/plugins.md)
 - **코드**: `crates/tasty-plugin-codex/`
 - **화면**: 없음 — CLI/IPC 실행 관리 플러그인 (headless).
 
-> CLI·IPC로 자식 프로세스를 실행하고 관리하는 예제다. [플러그인 개발](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/plugin-development.md#cli--ipc-namespace)을 참고한다.
+> CLI·IPC로 자식 프로세스를 실행하고 관리하는 예제다. [플러그인 개발](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/plugin-development.md#cli--ipc-namespace)을 참고한다.
 
 ## 부모의 완료 수신 채널
 
-턴 종료·승인 대기·종료는 caller surface의 `<parent_home>/notify/<caller_surface>.log`에 한 줄로 기록한다(아래 [자식 상태 알림](#자식-상태-알림)). 자식 CLI 종류로 경로를 바꾸지 않는다. 훅 설치와 부모의 수신 준비는 별개이며 idle·needs_input·interrupt·exit는 작업 성공을 뜻하지 않는다. [완료 알림 로그](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)를 따른다.
+턴 종료·승인 대기·종료는 caller surface의 `<parent_home>/notify/<caller_surface>.log`에 한 줄로 기록한다(아래 [자식 상태 알림](#자식-상태-알림)). 자식 CLI 종류로 경로를 바꾸지 않는다. 훅 설치와 부모의 수신 준비는 별개이며 idle·needs_input·interrupt·exit는 작업 성공을 뜻하지 않는다. [완료 알림 로그](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)를 따른다.
 
 Codex 대화에서 spawn한 자식의 턴 결과는 완료 로그와 별도로 [부모 대화에 돌아간다](#codex-부모에게-결과-반환).
 
 ### 원격 attach 자식
 
-attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식은 서버 Tasty 에서 서버의 Codex CLI·plugin 설정·승인 정책으로 실행된다. 부모·Codex 결과 경로·완료 알림 훅은 이 Tasty 의 mirror surface 에 묶이고, `tell`·`kill` 은 서버의 같은 메서드로 간다. 서버에서 턴을 보고하는 것은 서버에 `tasty codex install` 로 설치한 기존 훅이다. 부모가 Codex 대화면 서버가 확정한 턴 결과가 그 대화의 대기열에 들어간다. 부모가 물리 surface(Claude 세션·셸)면 결과 본문을 plugin 데이터 폴더 `attach-results/` 에 저장하고 부모 완료 로그에 결과 ID 와 `tasty codex remote-results --id <ID>` 를 남긴다. 원격 자식의 결과 소유자는 만든 부모로 고정되며, 다른 부모의 `tell` 은 원격에 보내기 전에 `child_of_other_parent` 로 거절한다. 세부 계약은 [원격 attach 자식](https://github.com/zilhak/tasty/blob/develop/docs/plugins/remote-attach-children.md)에 있다.
+attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식은 서버 Tasty 에서 서버의 Codex CLI·plugin 설정·승인 정책으로 실행된다. 부모·Codex 결과 경로·완료 알림 훅은 이 Tasty 의 mirror surface 에 묶이고, `tell`·`kill` 은 서버의 같은 메서드로 간다. 서버에서 턴을 보고하는 것은 서버에 `tasty codex install` 로 설치한 기존 훅이다. 부모가 Codex 대화면 서버가 확정한 턴 결과가 그 대화의 대기열에 들어간다. 부모가 물리 surface(Claude 세션·셸)면 결과 본문을 plugin 데이터 폴더 `attach-results/` 에 저장하고 부모 완료 로그에 결과 ID 와 `tasty codex remote-results --id <ID>` 를 남긴다. 원격 자식의 결과 소유자는 만든 부모로 고정되며, 다른 부모의 `tell` 은 원격에 보내기 전에 `child_of_other_parent` 로 거절한다. 세부 계약은 [원격 attach 자식](https://github.com/tasty-terminal/tasty/blob/develop/docs/plugins/remote-attach-children.md)에 있다.
 
 ## Tasty 자식에서 지우는 세션 변수
 
-매니페스트 `[contributes.strip_inherited_env]`로 `CODEX_THREAD_ID`를 선언한다. Codex는 도구 명령마다 그 대화의 thread ID를 이 이름으로 넣는다. Codex 도구가 Tasty를 띄우면 이 값이 남아, 그 터미널의 셸이나 그 안의 Claude가 부른 `tasty`를 바깥 Codex 대화의 호출로 해석한다. 이 플러그인이 설치·활성이면 Tasty는 터미널 셸·훅·작업 자식에서 이 값을 지운다([선언 형식과 적용 조건](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/plugin-development.md#상속-환경변수-제거-contributesstrip_inherited_env)). 그 터미널에서 실행한 Codex는 도구마다 자기 thread ID를 다시 넣으므로 Codex 호출자 판정은 그대로다. `CODEX_HOME` 등 다른 `CODEX_*` 값은 사용자 설정이라 남긴다. 플러그인을 비활성화하거나 제거하면 지우지 않는다.
+매니페스트 `[contributes.strip_inherited_env]`로 `CODEX_THREAD_ID`를 선언한다. Codex는 도구 명령마다 그 대화의 thread ID를 이 이름으로 넣는다. Codex 도구가 Tasty를 띄우면 이 값이 남아, 그 터미널의 셸이나 그 안의 Claude가 부른 `tasty`를 바깥 Codex 대화의 호출로 해석한다. 이 플러그인이 설치·활성이면 Tasty는 터미널 셸·훅·작업 자식에서 이 값을 지운다([선언 형식과 적용 조건](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/plugin-development.md#상속-환경변수-제거-contributesstrip_inherited_env)). 그 터미널에서 실행한 Codex는 도구마다 자기 thread ID를 다시 넣으므로 Codex 호출자 판정은 그대로다. `CODEX_HOME` 등 다른 `CODEX_*` 값은 사용자 설정이라 남긴다. 플러그인을 비활성화하거나 제거하면 지우지 않는다.
 
 ## 목적
 
@@ -30,8 +30,8 @@ attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식�
 
 짝 핸들러의 서로 다른 공개 응답과 번역 형식은 기존 호출자 호환을 위해 유지한다.
 `children`/`kill`의 응답 형식과 상태 훅의 공통점·차이점은
-[짝 핸들러 호환 경계](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/paired-agent-handlers.md)를 따른다. 완료 알림은
-[completion-log](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)에 기록하며 caller PTY에 메시지를 입력하지 않는다.
+[짝 핸들러 호환 경계](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/paired-agent-handlers.md)를 따른다. 완료 알림은
+[completion-log](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)에 기록하며 caller PTY에 메시지를 입력하지 않는다.
 
 - **cli `codex`** (`tasty codex …`) — 서브커맨드: `launch` · `spawn`(자식, 페인 분할) · `children`/`parent` · `tell`(메시지 전송, 줄바꿈 보존·자동 제출) · `notify-caller`(내부용, 아래) · `broadcast` · `kill`/`respawn` · `reboot`(같은 세션 resume 재시작, 아래) · `hook`(stop/prompt-submit/session-start/permission-request/post-tool-use/interrupt/session-end) · `result`(부모에게 돌아온 자식 결과 읽기) · `remote-results`(원격 attach 자식이 물리 surface 부모에게 돌려준 결과 읽기) · `session-open`(내부용, 세션 helper의 세대 발급) · `session-bind`(내부용, TUI의 대화 선택 등록). `install`/`uninstall`(Tasty 훅을 Codex CLI 설정에 설치).
 - **IPC 전용** — `codex.parent`(Codex 호출자 thread의 수신 준비), `codex.deliver`(자식 결과 기록), `codex.delivery_outcome`·`codex.delivery_wake`·`codex.turn_outcome`·`codex.turn_wake`(내부용). CLI `parent`는 자식 surface의 부모를 조회하는 `codex.parent_of`다.
@@ -67,7 +67,7 @@ POSIX는 `if [ -n "$TASTY_CODEX_GEN" ] && [ -n "$TASTY_SURFACE_ID" ]; then … |
 플러그인은 `--gen`이 그 surface의 현재 세대일 때만 훅을 적용한다. 세대가 없거나(셸 통합을 거치지 않고 직접 실행한
 `codex`, 공유 daemon) 지난 세대이거나, 세대의 thread와 다른 thread의 훅은 `ignored`로 답하고
 상태·메타데이터·턴 보고를 바꾸지 않는다.
-실패 진단은 [CLI 훅 실패 기록](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/cli-structure.md#에이전트-훅-전달-실패-기록)을 따른다.
+실패 진단은 [CLI 훅 실패 기록](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/cli-structure.md#에이전트-훅-전달-실패-기록)을 따른다.
 
 업데이트로 설치 명령이 바뀌면 `tasty codex install`을 다시 실행한다.
 `tasty codex hook` marker로 Tasty 항목만 교체하며 같은 matcher의 사용자 핸들러와 설정은 보존한다.
@@ -113,7 +113,7 @@ launch·spawn·respawn·reboot은 플러그인 실행 파일의 `session` 모드
 읽은 뒤 지운다.
 
 helper 문구는 터미널 셸이 물려받은 `TASTY_LOCALE`(설정 `general.language`) 언어로 나온다. `LANG`은
-보지 않고, 값이 없거나 비면 영어다. 번역 층과 사용자 파일은 [i18n 가이드](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/i18n.md#plugin-네임스페이스)와 같다.
+보지 않고, 값이 없거나 비면 영어다. 번역 층과 사용자 파일은 [i18n 가이드](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/i18n.md#plugin-네임스페이스)와 같다.
 
 helper는 그 터미널의 cwd와 환경에서 다음 순서로 실행한다.
 
@@ -263,7 +263,7 @@ SessionStart의 `source`나 thread ID 순서로는 판정하지 않는다. 이�
 실행하므로 cwd는 복원된 터미널의 것을 쓰고, 새 surface ID는 그 PTY의 환경에서 받는다.
 
 `tasty codex install`은 Tasty 데이터 홈의 셸 통합 디렉터리에 `shell-integrations/com.tasty.codex.sh`도 설치한다.
-Tasty의 Bash·zsh 통합은 프롬프트 준비 때 이 디렉터리의 스크립트를 읽는다([셸 통합 확장](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/plugin-development.md#셸-통합-확장-스크립트)).
+Tasty의 Bash·zsh 통합은 프롬프트 준비 때 이 디렉터리의 스크립트를 읽는다([셸 통합 확장](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/plugin-development.md#셸-통합-확장-스크립트)).
 사용자 전역 rc나 기존 `codex` 셸 함수는 덮어쓰지 않는다. 이전 이름 `codex.sh`가 남아 있으면
 install과 uninstall이 지워 같은 스크립트를 두 번 읽지 않게 한다.
 대화형 터미널에서 입력한 `codex`·`codex resume`은 플러그인의 `terminal` 모드로 연결된다.
@@ -376,7 +376,7 @@ surface를 추측으로 다른 thread에 연결하지 않는다. CWD, 포커스,
   호스트의 idle 전이는 `terminal.state`에 남아 있던 `needs_input` 상태를 해제한다.
 
   승인 직후 이벤트가 없으므로 승인해도 도구가 끝날 때까지 `terminal.state`는 `needs_input`일 수 있다.
-  화면의 attention 알림은 별도 상태이며 [사용자 확인·clear 규칙](https://github.com/zilhak/tasty/blob/develop/docs/features/surface-highlight/index.md)을 따른다.
+  화면의 attention 알림은 별도 상태이며 [사용자 확인·clear 규칙](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/surface-highlight/index.md)을 따른다.
   `PermissionRequest`에 tool ID가 없어 한 서피스의 연속 승인을 도구별로 대응시키지 못한다.
   이 제한은 codex-cli 0.154.0 관측에 근거하며 다른 버전에서는 실제 훅을 확인한다.
   일반 질문(`request_user_input` 등)의 입력 대기는 이 훅의 대상이 아니다.
@@ -384,7 +384,7 @@ surface를 추측으로 다른 thread에 연결하지 않는다. CWD, 포커스,
 
 ### agent task 턴 보고
 
-훅은 [agent task](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/agent-runner.md#agent-task)의 턴 경계를 `agent.task_turn_report`(`provider: "codex"`)로 호스트에 알린다. 호스트는 보고한 플러그인이 `codex` namespace 를 소유하는지 확인한다. `terminal.set_state` 보다 먼저 보낸다. 시작 보고(prompt-submit)에는 훅이 받은 프롬프트에 지시 끝의 회차 표지(`[tasty-task-attempt:<token>]`)가 있었는지와 그 토큰을 싣고(`prompt_seen`·`attempt_marker`), 프롬프트 본문은 보내지 않는다. 프롬프트는 UserPromptSubmit 의 stdin `prompt` 에서 읽는다. 호스트는 그 surface 에 묶인 agent task 회차가 있을 때만 적용한다. 보고 실패는 경고 로그만 남긴다. 변환은 `task_turn.rs` 에 있다.
+훅은 [agent task](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/agent-runner.md#agent-task)의 턴 경계를 `agent.task_turn_report`(`provider: "codex"`)로 호스트에 알린다. 호스트는 보고한 플러그인이 `codex` namespace 를 소유하는지 확인한다. `terminal.set_state` 보다 먼저 보낸다. 시작 보고(prompt-submit)에는 훅이 받은 프롬프트에 지시 끝의 회차 표지(`[tasty-task-attempt:<token>]`)가 있었는지와 그 토큰을 싣고(`prompt_seen`·`attempt_marker`), 프롬프트 본문은 보내지 않는다. 프롬프트는 UserPromptSubmit 의 stdin `prompt` 에서 읽는다. 호스트는 그 surface 에 묶인 agent task 회차가 있을 때만 적용한다. 보고 실패는 경고 로그만 남긴다. 변환은 `task_turn.rs` 에 있다.
 
 | 훅 token | 보고 |
 |---|---|
@@ -412,7 +412,7 @@ spawn·tell 하나에 대해 부모 로그에는 다음 줄만 생긴다. 규칙
 - 원격 attach 자식: 서버가 tell·spawn 응답에 `done_from`을 싣고, mirror는 `codex-activity-seq`와 `codex-sandbox-fail-seq`를 relay(`relay_meta`)로 받는다. relay가 늦을 수 있어 mirror의 `idle`에서 순번이 모자라면 250ms 간격으로 네 번까지 다시 읽고, 그때의 상태를 다시 읽어 판정한다. tell 응답은 턴 종료를 두 번 알릴지(`done_twice`)도 싣는다. `done_from`이 없는 응답(업그레이드 전 서버)과 늦게 도착한 원격 spawn 결과는 예전 형식으로 건다.
 - 업그레이드 전에 등록된 훅(`--event` 없는 명령)은 예전처럼 대상 상태로 줄을 정하고 새 형식으로 다시 건다(대상이 이미 `idle`이면 턴 종료 훅 없이).
 
-완료 줄은 타입 표지로 시작한다. 같은 notify 로그에 호스트가 쓰는 큐 도착 줄은 `[queue] `로 시작한다. 종료는 `[error] `(부모가 kill로 끝낸 경우도 같다), 샌드박스 안내가 붙으면 `[error] `, 승인 대기는 `[warning] `, 그 밖의 턴 종료와 원격 결과 저장은 `[info] `다. 옛 훅은 대상 상태가 `exited`면 `[error] `다. 종류와 타입의 대응은 `notice.rs`의 `NoticeKind`가 와일드카드 없는 `match`로 정한다([완료 알림 로그](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)).
+완료 줄은 타입 표지로 시작한다. 같은 notify 로그에 호스트가 쓰는 큐 도착 줄은 `[queue] `로 시작한다. 종료는 `[error] `(부모가 kill로 끝낸 경우도 같다), 샌드박스 안내가 붙으면 `[error] `, 승인 대기는 `[warning] `, 그 밖의 턴 종료와 원격 결과 저장은 `[info] `다. 옛 훅은 대상 상태가 `exited`면 `[error] `다. 종류와 타입의 대응은 `notice.rs`의 `NoticeKind`가 와일드카드 없는 `match`로 정한다([완료 알림 로그](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)).
 
 notify-caller는 이번 spawn·tell 이후(문턱 이상의 활동)의 `PostToolUse` 도구 결과에 `bwrap:`로 시작하고
 RTM_NEWADDR를 담은 줄이 있었으면 샌드박스 초기화 실패 가능성을 힌트로 덧붙인다.
@@ -427,7 +427,7 @@ RTM_NEWADDR를 담은 줄이 있었으면 샌드박스 초기화 실패 가능�
 조회 실패나 패턴 미검출은 기존 알림을 막지 않는다.
 힌트는 진단용이며 Tasty가 실행 정책을 자동으로 바꾸거나 재시작한다는 뜻은 아니다.
 
-- **훅 호출 실패 집계**: `terminal.set_state` 실패는 오류 응답으로 반환한다. 나머지 정리·알림 호출은 실패해도 계속하고 `host_call_failures`로 실패 수를 알린다. 0이 아니면 `<tasty_home>/hook-failures.log`에도 기록을 시도한다. `ok`만으로 모든 호출이 성공했다고 판단하지 않는다([오류 처리](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/error-handling.md)).
+- **훅 호출 실패 집계**: `terminal.set_state` 실패는 오류 응답으로 반환한다. 나머지 정리·알림 호출은 실패해도 계속하고 `host_call_failures`로 실패 수를 알린다. 0이 아니면 `<tasty_home>/hook-failures.log`에도 기록을 시도한다. `ok`만으로 모든 호출이 성공했다고 판단하지 않는다([오류 처리](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/error-handling.md)).
 - **훅 출력 계약** — `hook`의 IPC/직접 CLI 응답은 진단용 `host_call_failures`를 포함한다. 설치된 일곱 셸 래퍼는 CLI stdout을 버리고 Codex에는 빈 JSON 객체 `{}`만 반환한다 — `PermissionRequest` 에서 그 값은 "결정 없음"이라 승인 흐름을 바꾸지 않는다. 실패 기록(`hook-failures.log`)과 stderr는 유지한다. [Codex 훅 출력 규약](https://learn.chatgpt.com/docs/hooks)에 없는 내부 필드를 전달하지 않으며, 기존 설치에는 `tasty codex install`을 다시 실행해 래퍼를 갱신한다.
 - **훅 검토를 우회하지 않는다** — 기동 명령에 `--dangerously-bypass-hook-trust`를 넣지 않는다. `install`의 trust 표시는 선택한 파일의 metadata이며 실제 훅 실행이나 원격 daemon 신뢰의 증명이 아니다. 검토가 필요한 훅은 사용자가 Codex에서 확인하며 Tasty가 대신 승인하지 않는다.
 - **명령 셸** — helper 명령은 POSIX 작은따옴표 인용을 쓴다. Linux·macOS의 sh/bash/zsh와 Windows의 Git Bash가 대상이다. Windows 터미널 셸은 Git Bash뿐이다.
@@ -485,7 +485,7 @@ idle 보고도 진위나 작업 성공을 검증한 값은 아니므로 현재 �
 문구는 `codex.spawn_warning.{total,idle,stale}`을 현재 언어로 번역한다.
 
 `confidence: heuristic`인 stale은 후보 수에 넣지 않는다. 긴 추론·SIGSTOP·무출력 작업과
-구별되지 않기 때문이다. 판정 기준은 [자식 터미널](https://github.com/zilhak/tasty/blob/develop/docs/features/child-terminal/index.md)의
+구별되지 않기 때문이다. 판정 기준은 [자식 터미널](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/child-terminal/index.md)의
 판정 응답 필드를 참고한다.
 
 ## Codex 부모에게 결과 반환
@@ -496,7 +496,7 @@ Codex 대화(`CODEX_THREAD_ID`가 있는 호출자)에서 `tasty codex spawn`·`
 매니페스트 `[[contributes.caller_context]]`가 선언한다. `CODEX_THREAD_ID`(UUID 형식)를 `thread_id`로,
 비어 있지 않은 `CODEX_HOME`을 절대 경로 `codex_home`으로, PATH에서 찾은 `codex`를 `execution`으로 싣고
 `TASTY_SURFACE_ID`로 surface를 채우지 않는다. 형식이 틀리면 이 플러그인과 Claude 플러그인의 명령은
-실행하지 않는다([선언 형식](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/plugin-development.md#cli-호출자-문맥-contributescaller_context)). Claude 부모나 일반
+실행하지 않는다([선언 형식](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/plugin-development.md#cli-호출자-문맥-contributescaller_context)). Claude 부모나 일반
 surface 부모의 spawn은 기존 상태 알림 흐름을 그대로 쓴다.
 
 ### 수신 대상

@@ -7,7 +7,7 @@
 
 ## 트리거
 
-[도구 메뉴](https://github.com/zilhak/tasty/blob/develop/docs/features/tools-menu/index.md#화면) `Clipboard Viewer` 또는 플러그인 커맨드 `open_viewer`(설정 > 단축키 > 플러그인, 기본값 `ctrl+shift+h`).
+[도구 메뉴](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/tools-menu/index.md#화면) `Clipboard Viewer` 또는 플러그인 커맨드 `open_viewer`(설정 > 단축키 > 플러그인, 기본값 `ctrl+shift+h`).
 
 ## UI 요소 인벤토리
 
@@ -39,7 +39,7 @@ plugin 은 header~footer content 영역만 그린다(`cbFrame`/`Scrim` 은 desig
 
 헤더/푸터의 Close 버튼 클릭은 `view::draw`/`draw_already_open` 이 `bool` 로 반환하고,
 `main.rs` 가 그 값을 보고 `popup.close` IPC 로 host 에 닫기를 요청한다(host 가 셸 생애주기를
-계속 소유 — [popup-implementation.md](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/popup-implementation.md)).
+계속 소유 — [popup-implementation.md](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/popup-implementation.md)).
 
 아이콘은 빌드타임 SVG→벡터 베이크(`build.rs`, `tasty-plugin-image/build.rs` 정본 패턴)로
 `tasty_plugin_sdk::baked_icon::draw` 가 그린다.
@@ -101,11 +101,11 @@ CenterState 를 토큰으로 전사(본체/plugin crate 비의존, 픽셀 동일
 `clipboard::OtherFormatEntry` 와 동일 규칙으로 수기 정리한 샘플이다(갤러리는 plugin crate 를
 의존할 수 없다). 압축 세그먼트(타입 5종이 동시에 살아 있어 비활성 세그먼트가 아이콘 전용으로 줄어든 상태)도
 specimen 에 있다. 디자인·갤러리·제품 구현의 대응표:
-[design-gallery-mapping.md](https://github.com/zilhak/tasty/blob/develop/docs/design/systems/design-gallery-mapping.md#clipboard-viewer-plugins).
+[design-gallery-mapping.md](https://github.com/tasty-terminal/tasty/blob/develop/docs/design/systems/design-gallery-mapping.md#clipboard-viewer-plugins).
 
 ## 시각 소스
 
 tasty-page `vendor/ui_kits/terminal/overlays/clipboard_viewer.jsx`(구조 전사 소스) ·
 `clipboard_viewer.html`(standalone 프리뷰) · `shared.jsx`(`Scrim`/`Icon`/`Spinner` 공용
 프리미티브). popup 은 egui-mesh 채널로 plugin 이 자가 렌더한다
-([popup-implementation.md](https://github.com/zilhak/tasty/blob/develop/docs/dev-guide/popup-implementation.md), docs/dev-guide/egui-mesh-channel.md).
+([popup-implementation.md](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/popup-implementation.md), docs/dev-guide/egui-mesh-channel.md).
