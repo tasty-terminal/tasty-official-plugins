@@ -123,7 +123,10 @@ wait or a check on every run of the commit can count another run.
 4. Check the files of that run as `publish` would. Download its six artifacts into an
    empty temporary folder with `gh run download <ID> --dir <folder>`. Run the run block
    of the step "Verify the release files" of the candidate's `release.yml` with
-   `bash --noprofile --norc -eo pipefail`, the shell of the `publish` job. Set
+   `bash --noprofile --norc -eo pipefail`, the shell of the `publish` job. Run it from
+   the root of a checkout of `S`, such as a new worktree of that commit: the block calls
+   `scripts/release-check.sh` by a relative path, and it must be the script of the
+   candidate. Set
    `ARTIFACTS` to that folder, `DIST` and `RUNNER_TEMP` to empty temporary folders,
    `PLATFORMS` and `PLUGIN_COUNT` to the values in the top `env` of `release.yml`,
    `TAG=unreleased`, and `COMMIT` to `S`. A manual run writes that tag and the checked
