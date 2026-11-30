@@ -8444,6 +8444,499 @@ fn staged_mode_rejects_a_path_patch_too() {
     assert_path_patch_rejected(&f.check(&["--staged"]), "Cargo.toml");
 }
 
+// ── [patch] moves between git sources ────────────────────────────────────────
+// Side repositories beside the plugins repository hold other copies of ext. A copy laid out
+// as a workspace (ws_root, ws_nested) inherits its edition, as the crates of a fork do.
+
+/// The root manifest of a copy whose repository root is the workspace root.
+fn ws_root(edition: &str) -> String {
+    format!(
+        "[workspace]\nmembers = [\"crates/ext\"]\nresolver = \"2\"\n\n[workspace.package]\nedition = \"{edition}\"\n"
+    )
+}
+
+const WS_MEMBER: &str =
+    "[package]\nname = \"ext\"\nversion = \"1.0.0\"\nedition.workspace = true\n";
+
+/// The manifest of crates/ in a copy whose workspace root sits below the repository root.
+fn ws_nested(edition: &str) -> String {
+    format!(
+        "[workspace]\nmembers = [\"ext\"]\nresolver = \"2\"\n\n[workspace.package]\nedition = \"{edition}\"\n"
+    )
+}
+
+impl ExtFixture {
+    fn side_url(&self, name: &str) -> String {
+        format!("file://{}", self.side_dir(name).display())
+    }
+
+    /// Writes `files` in the side repository `name` (made on first use; an empty body removes
+    /// the file) and commits them. Returns the new commit.
+    fn side_commit(&self, name: &str, files: &[(&str, &str)]) -> String {
+        let dir = self.side_dir(name);
+        if !dir.join(".git").exists() {
+            fs::create_dir_all(&dir).expect("side repository");
+            init_repo(&dir);
+        }
+        for (rel, body) in files {
+            if body.is_empty() {
+                fs::remove_file(dir.join(rel)).expect("remove a side file");
+            } else {
+                write(&dir, rel, body);
+            }
+        }
+        commit_all(&dir, "change the copy");
+        git_out(&dir, &["rev-parse", "HEAD"])
+    }
+
+    /// Points [patch.crates-io] ext at `rev` of the side repository `name`.
+    fn patch_to(&self, name: &str, rev: &str, lock: bool) {
+        let url = self.side_url(name);
+        self.set_patch(
+            &format!("ext = {{ git = \"{url}\", rev = \"{rev}\" }}\n"),
+            lock,
+        );
+    }
+
+    /// Sets the version of a plugin from `from` to `to` in its two manifests.
+    fn set_version(&self, plugin: &str, from: &str, to: &str) {
+        for rel in [
+            format!("crates/tasty-plugin-{plugin}/Cargo.toml"),
+            format!("crates/tasty-plugin-{plugin}/tasty-plugin.toml"),
+        ] {
+            let body = fs::read_to_string(self.repo.join(&rel)).expect("read");
+            let next = body.replacen(
+                &format!("version = \"{from}\""),
+                &format!("version = \"{to}\""),
+                1,
+            );
+            assert_ne!(body, next, "{rel} is not at {from}");
+            write(&self.repo, &rel, &next);
+        }
+        self.cargo(&["metadata", "--offline", "--format-version", "1"]);
+    }
+
+    /// The gate with a cargo in front of PATH that records the output of every cargo call
+    /// (`record`) or plays it back (`replay`). Cargo cannot lock a copy whose edition cannot
+    /// be read, so the gate gets the dependency lists of a lock that Cargo could read.
+    fn check_cargo_tape(&self, mode: &str, args: &[&str]) -> (i32, String) {
+        let tape = self.side_dir("cargo-tape");
+        let bin = self.side_dir("cargo-tape-bin");
+        fs::create_dir_all(&tape).expect("tape dir");
+        let path = std::env::var("PATH").expect("PATH");
+        let mut real = std::path::PathBuf::from(real_cargo());
+        if !real.is_absolute() {
+            real = std::env::split_paths(&path)
+                .map(|d| d.join(&real))
+                .find(|c| c.is_file())
+                .expect("a cargo on PATH");
+        }
+        write(
+            &bin,
+            "cargo",
+            &format!(
+                "#!/bin/sh\n\
+                 key=$(printf '%s\\n' \"$*\" | cksum | cut -d' ' -f1)\n\
+                 t='{tape}'\n\
+                 if [ \"$CARGO_TAPE\" = record ]; then\n\
+                 \x20   '{real}' \"$@\" > \"$t/$key.out\" 2> \"$t/$key.err\"; rc=$?\n\
+                 \x20   echo \"$rc\" > \"$t/$key.rc\"\n\
+                 else\n\
+                 \x20   [ -f \"$t/$key.rc\" ] || {{ echo \"cargo tape: nothing recorded for: $*\" >&2; exit 101; }}\n\
+                 \x20   rc=$(cat \"$t/$key.rc\")\n\
+                 fi\n\
+                 cat \"$t/$key.out\"; cat \"$t/$key.err\" >&2; exit \"$rc\"\n",
+                tape = tape.display(),
+                real = real.display()
+            ),
+        );
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(bin.join("cargo"), fs::Permissions::from_mode(0o755))
+            .expect("chmod cargo");
+        let mut cmd = gate_command(&script(), &self.repo);
+        cmd.env("CARGO_HOME", &self.cargo_home)
+            .env("CARGO_TAPE", mode)
+            .env("PATH", format!("{}:{path}", bin.display()));
+        run(cmd, args)
+    }
+
+    /// Moves the patch of ext in the work tree from commit `from` to `to` of the side
+    /// repository `name` by editing the manifest and the lock as text, without Cargo.
+    fn retarget_patch_text(&self, name: &str, from: &str, to: &str) {
+        let url = self.side_url(name);
+        for rel in ["Cargo.toml", "Cargo.lock"] {
+            let body = fs::read_to_string(self.repo.join(rel)).expect("read");
+            assert!(body.contains(&url) && body.contains(from), "{rel}:\n{body}");
+            write(&self.repo, rel, &body.replace(from, to));
+        }
+    }
+}
+
+fn assert_new_source((code, text): &(i32, String), repo: &str) {
+    assert_eq!(*code, 1, "{text}");
+    for p in ["alpha", "beta"] {
+        let reasons = reasons_of(text, p);
+        assert_eq!(reasons.len(), 1, "{p}: {reasons:?}\n{text}");
+        assert!(reasons[0].contains("new in Cargo.lock"), "{text}");
+        assert!(reasons[0].contains(&format!("{repo} (new)")), "{text}");
+    }
+    assert!(!text.contains("crates/tasty-plugin-gamma:"), "{text}");
+}
+
+/// [patch] case 54: a patch that moves to another repository at another commit leaves one
+/// git source of ext on each side; the lock shows it as new, so the plugins that link ext
+/// need a bump against the parent, also above the released version, and pass with it. The
+/// other copy inherits its edition from its workspace root.
+#[test]
+fn a_patch_that_moves_to_another_repository_at_another_commit_is_new() {
+    let (f, _) = git_patched();
+    let rev = f.side_commit(
+        "ext-two",
+        &[
+            ("Cargo.toml", &ws_root("2021")),
+            ("crates/ext/Cargo.toml", WS_MEMBER),
+            ("crates/ext/src/lib.rs", "pub fn two() {}\n"),
+        ],
+    );
+    f.patch_to("ext-two", &rev, true);
+    f.commit("patch ext from another repository");
+    let out = f.check(&HEAD_RANGE);
+    assert_new_source(&out, "ext-two");
+    assert!(
+        out.1
+            .contains("note: [patch] crates-io.ext changed; judged through Cargo.lock"),
+        "{}",
+        out.1
+    );
+
+    // Above the released version, a move that keeps the versions of the parent is still a
+    // violation, and the same move with a bump passes.
+    let (f, _) = git_patched();
+    release_at(&f.repo);
+    f.bump("alpha", "0.1.1");
+    f.bump("beta", "0.1.1");
+    f.commit("raise alpha and beta after the release");
+    let parent = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    let rev = f.side_commit(
+        "ext-two",
+        &[
+            ("Cargo.toml", &ws_root("2021")),
+            ("crates/ext/Cargo.toml", WS_MEMBER),
+            ("crates/ext/src/lib.rs", "pub fn two() {}\n"),
+        ],
+    );
+    f.patch_to("ext-two", &rev, true);
+    f.commit("patch ext from another repository, versions kept");
+    let kept = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    let (code, text) = f.check(&["--range", &parent, &kept]);
+    assert_eq!(code, 1, "{text}");
+    for p in ["alpha", "beta"] {
+        assert!(
+            text.contains(&format!("crates/tasty-plugin-{p}: shipped content changed")),
+            "{text}"
+        );
+    }
+    f.set_version("alpha", "0.1.1", "0.1.2");
+    f.set_version("beta", "0.1.1", "0.1.2");
+    f.commit("bump alpha and beta");
+    let bumped = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    let (code, text) = f.check(&["--range", &parent, &bumped]);
+    assert_eq!(code, 0, "{text}");
+}
+
+/// [patch] case 55: the same commit at another url is no move; one more commit there is.
+#[test]
+fn the_same_commit_at_another_url_is_no_move() {
+    let (f, rev) = git_patched();
+    let src = f.side_dir("patch-src");
+    let clone = f.side_dir("patch-clone");
+    run_git(
+        f.repo.parent().expect("temp dir"),
+        &[
+            "clone",
+            "--quiet",
+            &src.display().to_string(),
+            &clone.display().to_string(),
+        ],
+    );
+    init_repo(&clone);
+    f.patch_to("patch-clone", &rev, true);
+    f.commit("the same commit from a clone");
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 0, "{text}");
+    assert!(!text.contains("shipped content changed"), "{text}");
+
+    let next = f.side_commit(
+        "patch-clone",
+        &[("crates/ext/src/lib.rs", "pub fn f() {}\npub fn g() {}\n")],
+    );
+    f.patch_to("patch-clone", &next, true);
+    f.commit("one more commit in the clone");
+    let (code, text) = f.check(&["--range", "HEAD~2", "HEAD"]);
+    assert_eq!(code, 1, "{text}");
+    for p in ["alpha", "beta"] {
+        let reasons = reasons_of(&text, p);
+        assert!(
+            reasons.iter().any(|r| r.contains("patch-clone (new)")),
+            "{text}"
+        );
+    }
+}
+
+/// [patch] case 56: before, ext has two git sources; after, one of them stays. The new rule
+/// needs one source on each side, so the kept source is judged as before.
+#[test]
+fn a_kept_source_of_a_name_that_had_two_git_sources_is_judged_as_before() {
+    let (f, _) = git_patched();
+    let other = f.side_dir("ext-two");
+    fs::create_dir_all(&other).expect("second source");
+    init_repo(&other);
+    write(
+        &other,
+        "Cargo.toml",
+        "[package]\nname = \"ext\"\nversion = \"2.0.0\"\nedition = \"2021\"\n",
+    );
+    write(&other, "src/lib.rs", "pub fn two() {}\n");
+    commit_all(&other, "ext 2");
+    let rev_b = git_out(&other, &["rev-parse", "HEAD"]);
+    let manifest = fs::read_to_string(f.repo.join("Cargo.toml")).expect("read");
+    let beta =
+        fs::read_to_string(f.repo.join("crates/tasty-plugin-beta/Cargo.toml")).expect("read");
+    write(
+        &f.repo,
+        "Cargo.toml",
+        &manifest.replacen(
+            "devx = \"1\"\n",
+            &format!(
+                "devx = \"1\"\nextb = {{ git = \"file://{}\", rev = \"{rev_b}\", package = \"ext\" }}\n",
+                other.display()
+            ),
+            1,
+        ),
+    );
+    write(
+        &f.repo,
+        "crates/tasty-plugin-beta/Cargo.toml",
+        &format!("{beta}extb.workspace = true\n"),
+    );
+    f.cargo(&["metadata", "--format-version", "1"]);
+    f.commit("beta links ext 2 from a second source");
+    let lock = fs::read_to_string(f.repo.join("Cargo.lock")).expect("lock");
+    assert_eq!(lock.matches("name = \"ext\"").count(), 2, "{lock}");
+
+    write(&f.repo, "Cargo.toml", &manifest);
+    write(&f.repo, "crates/tasty-plugin-beta/Cargo.toml", &beta);
+    f.cargo(&["metadata", "--format-version", "1"]);
+    f.commit("drop the second source");
+    // The last of the two sources before is taken as the old commit of the kept source, as
+    // before this rule: no git directory holds both commits, so the check stops.
+    let (url, rev) = f.patch_source();
+    let out = f.check(&HEAD_RANGE);
+    assert!(!out.1.contains("(new)"), "{}", out.1);
+    assert_undecidable_with(
+        &out,
+        &format!("cannot read {url} at {} and {}", &rev_b[..8], &rev[..8]),
+    );
+}
+
+/// [patch] case 57: a copy that inherits its edition from a workspace root without one
+/// stops the check. Cargo cannot lock that copy, so the lock is moved as text and the gate
+/// gets the dependency lists recorded at the copy that Cargo could lock, which is judged as
+/// new (the control).
+#[test]
+fn an_inherited_edition_that_the_workspace_root_lacks_is_undecidable() {
+    let (f, _) = git_patched();
+    let seeded = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    let good = f.side_commit(
+        "ext-two",
+        &[
+            ("Cargo.toml", &ws_root("2021")),
+            ("crates/ext/Cargo.toml", WS_MEMBER),
+            ("crates/ext/src/lib.rs", "pub fn two() {}\n"),
+        ],
+    );
+    f.patch_to("ext-two", &good, true);
+    f.commit("patch ext from another repository");
+    assert_new_source(&f.check_cargo_tape("record", &HEAD_RANGE), "ext-two");
+
+    let bad = f.side_commit(
+        "ext-two",
+        &[(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/ext\"]\nresolver = \"2\"\n\n[workspace.package]\nversion = \"1.0.0\"\n",
+        )],
+    );
+    f.retarget_patch_text("ext-two", &good, &bad);
+    f.commit("the copy loses the edition of its workspace");
+    let head = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    assert_undecidable_with(
+        &f.check_cargo_tape("replay", &["--range", &seeded, &head]),
+        "cannot read the edition of ext (crates/ext/Cargo.toml at",
+    );
+}
+
+/// [patch] case 58: the nearest manifest above the crate that has a workspace table is the
+/// root it inherits from, here crates/Cargo.toml and not the root manifest of the copy.
+/// Without an edition in that nearest root the check stops instead of reading the outer one.
+#[test]
+fn an_inherited_edition_is_read_from_the_nearest_workspace_root() {
+    let (f, _) = git_patched();
+    let seeded = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    let good = f.side_commit(
+        "ext-nest",
+        &[
+            ("Cargo.toml", "[workspace.package]\nedition = \"2021\"\n"),
+            ("crates/Cargo.toml", &ws_nested("2018")),
+            ("crates/ext/Cargo.toml", WS_MEMBER),
+            ("crates/ext/src/lib.rs", "pub fn nest() {}\n"),
+        ],
+    );
+    f.patch_to("ext-nest", &good, true);
+    f.commit("patch ext from a nested workspace");
+    assert_new_source(&f.check_cargo_tape("record", &HEAD_RANGE), "ext-nest");
+
+    let bad = f.side_commit(
+        "ext-nest",
+        &[(
+            "crates/Cargo.toml",
+            "[workspace]\nmembers = [\"ext\"]\nresolver = \"2\"\n\n[workspace.package]\nversion = \"1.0.0\"\n",
+        )],
+    );
+    f.retarget_patch_text("ext-nest", &good, &bad);
+    f.commit("the nested root loses its edition");
+    let head = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    assert_undecidable_with(
+        &f.check_cargo_tape("replay", &["--range", &seeded, &head]),
+        "cannot read the edition of ext (crates/ext/Cargo.toml at",
+    );
+}
+
+/// [patch] case 59: an edition written in the crate is read as before, also next to a
+/// workspace key; an inherited one with a workspace key stops, as that root is not read.
+#[test]
+fn a_workspace_key_stops_only_an_inherited_edition() {
+    let (f, _) = git_patched();
+    let explicit = f.side_commit(
+        "ext-key",
+        &[
+            ("Cargo.toml", &ws_root("2021")),
+            (
+                "crates/ext/Cargo.toml",
+                "[package]\nname = \"ext\"\nversion = \"1.0.0\"\nedition = \"2021\"\nworkspace = \"../..\"\n",
+            ),
+            ("crates/ext/src/lib.rs", "pub fn key() {}\n"),
+        ],
+    );
+    f.patch_to("ext-key", &explicit, true);
+    f.commit("patch ext from a copy that names its workspace");
+    assert_new_source(&f.check(&HEAD_RANGE), "ext-key");
+
+    let (f, _) = git_patched();
+    let inherited = f.side_commit(
+        "ext-key",
+        &[
+            ("Cargo.toml", &ws_root("2021")),
+            (
+                "crates/ext/Cargo.toml",
+                "[package]\nname = \"ext\"\nversion = \"1.0.0\"\nedition.workspace = true\nworkspace = \"../..\"\n",
+            ),
+            ("crates/ext/src/lib.rs", "pub fn key() {}\n"),
+        ],
+    );
+    f.patch_to("ext-key", &inherited, true);
+    f.commit("patch ext from a copy that names its workspace and inherits");
+    assert_undecidable_with(
+        &f.check(&HEAD_RANGE),
+        "cannot read the edition of ext (crates/ext/Cargo.toml at",
+    );
+}
+
+/// [patch] case 60: at a move of the same url, an edition inherited from a workspace root
+/// below the root of the repository is not compared, so the check stops.
+#[test]
+fn an_edition_inherited_from_a_nested_workspace_stops_a_move_at_the_same_url() {
+    let (f, _) = git_patched();
+    let a = f.side_commit(
+        "ext-nest",
+        &[
+            ("Cargo.toml", "[workspace.package]\nedition = \"2021\"\n"),
+            ("crates/Cargo.toml", &ws_nested("2018")),
+            ("crates/ext/Cargo.toml", WS_MEMBER),
+            ("crates/ext/src/lib.rs", "pub fn nest() {}\n"),
+        ],
+    );
+    f.patch_to("ext-nest", &a, true);
+    f.commit("patch ext from a nested workspace");
+    let b = f.side_commit("ext-nest", &[("crates/Cargo.toml", &ws_nested("2021"))]);
+    f.patch_to("ext-nest", &b, true);
+    f.commit("the nested root moves to edition 2021");
+    assert_undecidable_with(
+        &f.check(&HEAD_RANGE),
+        "the edition of ext is inherited from crates/Cargo.toml in",
+    );
+}
+
+/// [patch] case 61: at a move of the same url, an edition inherited from the root manifest
+/// of the repository is compared through that manifest.
+#[test]
+fn an_edition_inherited_from_the_root_of_a_moved_patch_is_compared() {
+    let (f, _) = git_patched();
+    let a = f.side_commit(
+        "ext-two",
+        &[
+            ("Cargo.toml", &ws_root("2021")),
+            ("crates/ext/Cargo.toml", WS_MEMBER),
+            ("crates/ext/src/lib.rs", "pub fn two() {}\n"),
+        ],
+    );
+    f.patch_to("ext-two", &a, true);
+    f.commit("patch ext from another repository");
+    let b = f.side_commit("ext-two", &[("Cargo.toml", &ws_root("2018"))]);
+    f.patch_to("ext-two", &b, true);
+    f.commit("the root moves to edition 2018");
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 1, "{text}");
+    for p in ["alpha", "beta"] {
+        let reasons = reasons_of(&text, p);
+        assert_eq!(reasons.len(), 1, "{p}: {reasons:?}\n{text}");
+        assert!(
+            reasons[0]
+                .contains("the inherited [workspace.dependencies] or [workspace.package] changed"),
+            "{text}"
+        );
+    }
+}
+
+/// [patch] case 62: at a move of the same url, the root manifest is compared only when both
+/// commits take the edition from it. Here the old commit took it from crates/Cargo.toml,
+/// which the move removes, so the check stops: the root manifest alone does not show that
+/// the edition changed.
+#[test]
+fn a_move_at_the_same_url_from_a_nested_workspace_root_to_the_root_stops() {
+    let (f, _) = git_patched();
+    let a = f.side_commit(
+        "ext-nest",
+        &[
+            ("Cargo.toml", "[workspace.package]\nedition = \"2021\"\n"),
+            ("crates/Cargo.toml", &ws_nested("2018")),
+            ("crates/ext/Cargo.toml", WS_MEMBER),
+            ("crates/ext/src/lib.rs", "pub fn nest() {}\n"),
+        ],
+    );
+    f.patch_to("ext-nest", &a, true);
+    f.commit("patch ext from a nested workspace");
+    let b = f.side_commit(
+        "ext-nest",
+        &[("crates/Cargo.toml", ""), ("Cargo.toml", &ws_root("2021"))],
+    );
+    f.patch_to("ext-nest", &b, true);
+    f.commit("the root of the copy becomes its workspace root");
+    assert_undecidable_with(
+        &f.check(&HEAD_RANGE),
+        "the edition of ext is inherited from Cargo.toml in",
+    );
+}
+
 // ── Path names as git writes them ────────────────────────────────────────────
 // The line lists are taken with core.quotePath off, so a name outside ASCII comes as it is.
 // A name with a double quote, a backslash, or a control character is still quoted; it stops

@@ -597,7 +597,13 @@ would leave that range unchecked.
 - A `[patch]` entry of the root `Cargo.toml` is judged by the change it makes in
   `Cargo.lock`: a new or moved git source needs a bump of each plugin that links the
   crate on every commit, and a move to crates.io once per release, as above. When the
-  lock rows of the patched package stay the same, no bump is needed. A quoted key in an
+  lock rows of the patched package stay the same, no bump is needed. A package whose
+  single git source moves to another repository at another commit is judged as new in
+  `Cargo.lock`; the same commit at another url is no move. An edition inherited from the
+  workspace is read from the nearest manifest above the crate that has a `[workspace]`
+  table; at a move of the same url, an edition that the new commit inherits from another
+  manifest stops the check unless both commits take it from the root manifest of the
+  repository. A quoted key in an
   entry (`{ "path" = ... }`) reads like the bare key. The `path` and `package` of an entry
   are read as its own fields, and a `package` that cannot be read is undecidable
   (`field_value` and `judge_patch_entries` in the script). A patched package in no lock, two

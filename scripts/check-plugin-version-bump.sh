@@ -871,26 +871,76 @@ mask_literals() {  # <records> <file> <line> <text>
         }' "$1"
 }
 
-# Reads the edition from the manifest of <dir> at <commit>; stops when it cannot. The
-# edition of [package], or with edition.workspace = true the one of [workspace.package] in
-# the same manifest; an edition in another table is not taken.
+# Reads a manifest on stdin for pin_edition. Prints "edition<TAB><value>" for the edition of
+# [package], or with edition.workspace = true the one of [workspace.package] in the same
+# manifest; else "inherit<TAB><root><TAB><key>" when [package] inherits it, where <root> is 1
+# when the manifest has a workspace table and <key> is 1 when [package] names its workspace
+# with a workspace key; else nothing. An edition in another table is not taken.
+# TOML_KEY_AWK goes in front when it runs (it is set further down).
+PIN_EDITION_AWK='
+    /^[[:space:]]*\[/ {
+        h = $0; sub(/^[[:space:]]*\[+/, "", h); sub(/\].*$/, "", h)
+        n = split_key(h, hp); in_pkg = (n == 1 && hp[1] == "package")
+        in_wp = (n == 2 && hp[1] == "workspace" && hp[2] == "package")
+        if (n >= 1 && hp[1] == "workspace") root = 1
+        next
+    }
+    in_pkg && /^edition[[:space:]]*=[[:space:]]*"[0-9]*"/ { if (pe == "") { pe = $0; sub(/^[^"]*"/, "", pe); sub(/".*/, "", pe) } next }
+    in_pkg && /^edition[[:space:]]*\.[[:space:]]*workspace[[:space:]]*=[[:space:]]*true/ { inherit = 1; next }
+    in_pkg && /^edition[[:space:]]*=[[:space:]]*\{[[:space:]]*workspace[[:space:]]*=[[:space:]]*true[[:space:]]*\}/ { inherit = 1; next }
+    in_pkg && /^workspace[[:space:]]*=/ { key = 1; next }
+    in_wp && /^edition[[:space:]]*=[[:space:]]*"[0-9]*"/ { if (we == "") { we = $0; sub(/^[^"]*"/, "", we); sub(/".*/, "", we) } next }
+    END {
+        if (pe != "") print "edition\t" pe
+        else if (inherit && we != "") print "edition\t" we
+        else if (inherit) print "inherit\t" (root ? 1 : 0) "\t" (key ? 1 : 0)
+    }'
+
+# Reads the edition of package <name> in <dir> at <commit> into PIN_EDITION; stops when it
+# cannot. The edition of [package], or with edition.workspace = true the one of
+# [workspace.package]: in the same manifest, or else in the nearest manifest above <dir>
+# that has a workspace table, which is where Cargo finds the root of the workspace.
+# PIN_EDITION_ROOT is that manifest, empty when the crate's own manifest gave the value. An
+# inheriting crate that is a workspace root itself, or that names its root with a workspace
+# key, stops: that root is not read.
 pin_edition() {  # <src> <commit> <dir> <name>
-    local e man
+    local e man d m rc r
+    PIN_EDITION=""; PIN_EDITION_ROOT=""
     man=$(repo_path "$3" Cargo.toml)
-    e=$(xgit -C "$1" show "$2:$man" | awk "$TOML_KEY_AWK"'
-        /^[[:space:]]*\[/ {
-            h = $0; sub(/^[[:space:]]*\[+/, "", h); sub(/\].*$/, "", h)
-            n = split_key(h, hp); in_pkg = (n == 1 && hp[1] == "package")
-            in_wp = (n == 2 && hp[1] == "workspace" && hp[2] == "package")
-            next
-        }
-        in_pkg && /^edition[[:space:]]*=[[:space:]]*"[0-9]*"/ { if (pe == "") { pe = $0; sub(/^[^"]*"/, "", pe); sub(/".*/, "", pe) } next }
-        in_pkg && /^edition[[:space:]]*\.[[:space:]]*workspace[[:space:]]*=[[:space:]]*true/ { inherit = 1; next }
-        in_pkg && /^edition[[:space:]]*=[[:space:]]*\{[[:space:]]*workspace[[:space:]]*=[[:space:]]*true[[:space:]]*\}/ { inherit = 1; next }
-        in_wp && /^edition[[:space:]]*=[[:space:]]*"[0-9]*"/ { if (we == "") { we = $0; sub(/^[^"]*"/, "", we); sub(/".*/, "", we) } next }
-        END { if (pe != "") print pe; else if (inherit && we != "") print we }')
-    [ -n "$e" ] || die "cannot read the edition of $4 ($man at ${2:0:8})"
-    PIN_EDITION="$e"
+    r=$(xgit -C "$1" show "$2:$man" | awk "$TOML_KEY_AWK$PIN_EDITION_AWK")
+    case "$r" in
+        $'edition\t'*) PIN_EDITION=${r#*$'\t'}; return 0 ;;
+        $'inherit\t0\t0') ;;
+        *) die "cannot read the edition of $4 ($man at ${2:0:8})" ;;
+    esac
+    d=$3
+    while [ "$d" != . ]; do
+        d=$(dirname "$d")
+        m=$(repo_path "$d" Cargo.toml)
+        rc=0; tree_entry "$1" "$2" "$m" || rc=$?
+        [ "$rc" -le 1 ] || die "cannot read the tree entry of $m at ${2:0:8} in $1."
+        [ "$rc" = 0 ] || continue
+        case "$TREE_MODE" in
+            100644|100755) ;;
+            *) die "cannot read the edition of $4 ($man at ${2:0:8}): $m above it is not a regular file." ;;
+        esac
+        xgit -C "$1" show "$2:$m" > "$WORK/edition-root.toml" \
+            || die "cannot read $m of $1 at ${2:0:8}."
+        r=$(awk "$TOML_KEY_AWK"'
+            /^[[:space:]]*\[/ {
+                h = $0; sub(/^[[:space:]]*\[+/, "", h); sub(/\].*$/, "", h)
+                n = split_key(h, hp); in_wp = (n == 2 && hp[1] == "workspace" && hp[2] == "package")
+                if (n >= 1 && hp[1] == "workspace") root = 1
+                next
+            }
+            in_wp && /^edition[[:space:]]*=[[:space:]]*"[0-9]*"/ { if (we == "") { we = $0; sub(/^[^"]*"/, "", we); sub(/".*/, "", we) } next }
+            END { if (root) print "root\t" we }' "$WORK/edition-root.toml")
+        case "$r" in
+            $'root\t') die "cannot read the edition of $4 ($man at ${2:0:8}): the workspace root $m has none." ;;
+            $'root\t'*) e=${r#*$'\t'}; PIN_EDITION=$e; PIN_EDITION_ROOT=$m; return 0 ;;
+        esac
+    done
+    die "cannot read the edition of $4 ($man at ${2:0:8}): no workspace root above it."
 }
 
 # Stops as undecidable when the [package] build of the manifest of <dir> at <commit> names
@@ -2173,7 +2223,7 @@ PIN_SUMMARY=""
 
 judge_pin_moves() {
     local before_lock="$BEFORE_REV:Cargo.lock" after_lock key url old new names name
-    local dirs_old dirs_new d_old d_new rc reason vb va label plugins p
+    local dirs_old dirs_new d_old d_new rc reason vb va label plugins p e_new
     exists_at "$before_lock" || die "cannot read Cargo.lock at $BEFORE_REV."
     exists_at "$(after_ref Cargo.lock)" \
         || die "cannot read Cargo.lock at ${AFTER_PREFIX:-the index}."
@@ -2181,17 +2231,32 @@ judge_pin_moves() {
     lock_rows "$before_lock" > "$WORK/lock.before" || die "cannot read Cargo.lock at $BEFORE_REV."
     lock_rows "$after_lock" > "$WORK/lock.after" || die "cannot read Cargo.lock at ${AFTER_PREFIX:-the index}."
     # url, old sha ("-" when new), new sha, name: git packages whose commit changed or appeared.
+    # A name with one git source on each side that moved to another repository at another
+    # commit is new: no git directory holds both histories. The same commit at another url is
+    # no move, and a name with several git sources on a side pairs by name as before.
+    cp "$WORK/lock.after" "$WORK/lock.after.count" || die "cannot write the work directory."
     awk -F '\t' '
         function split_src(s,   u, h) {
             sub(/^git\+/, "", s); h = s; sub(/^.*#/, "", h); u = s; sub(/[?#].*$/, "", u)
             URL = u; SHA = h
         }
-        NR == FNR { if ($3 ~ /^git\+/) { split_src($3); old[$1] = SHA } next }
+        FILENAME == ARGV[1] {
+            if ($3 ~ /^git\+/) {
+                if (!(($1, $3) in sb)) { sb[$1, $3] = 1; nb[$1]++ }
+                split_src($3); old[$1] = SHA; ourl[$1] = URL
+            }
+            next
+        }
+        FILENAME == ARGV[2] {
+            if ($3 ~ /^git\+/ && !(($1, $3) in sa)) { sa[$1, $3] = 1; na[$1]++ }
+            next
+        }
         $3 ~ /^git\+/ {
             split_src($3)
             o = ($1 in old) ? old[$1] : "-"
+            if (o != "-" && o != SHA && nb[$1] == 1 && na[$1] == 1 && ourl[$1] != URL) o = "-"
             if (o != SHA) print URL "\t" o "\t" SHA "\t" $1 "\t" $2
-        }' "$WORK/lock.before" "$WORK/lock.after" | sort > "$WORK/pin.moves"
+        }' "$WORK/lock.before" "$WORK/lock.after.count" "$WORK/lock.after" | sort > "$WORK/pin.moves"
     [ -s "$WORK/pin.moves" ] || return 0
 
     while IFS= read -r key; do
@@ -2235,10 +2300,22 @@ EOF2
             if [ "$old" = "-" ]; then
                 reason="new in Cargo.lock"
             else
+                # The comparison below reads the crate directory and the root Cargo.toml only.
+                [ -z "$PIN_EDITION_ROOT" ] || [ "$PIN_EDITION_ROOT" = Cargo.toml ] \
+                    || die "the edition of $name is inherited from $PIN_EDITION_ROOT in $url at ${new:0:8}, which this check does not compare; judge the plugin versions by hand."
                 rc=0; package_dir_in "$dirs_old" "$name" || rc=$?
                 [ "$rc" -ne 3 ] || die "cannot read the package name of $(repo_path "$PKG_DIR" Cargo.toml) in $url at ${old:0:8}, which may be $name; judge the plugin versions by hand."
                 d_old="$PKG_DIR"
                 [ "$d_old" != "<quoted>" ] || die "cannot read the directory of $name in $url at ${old:0:8}: $QUOTED_NOTE."
+                if [ "$rc" -eq 0 ] && [ "$d_old" = "$d_new" ] && [ -n "$PIN_EDITION_ROOT" ]; then
+                    # The root Cargo.toml is compared only when both commits take the edition
+                    # from it: one taken from another workspace root would not be compared.
+                    e_new=$PIN_EDITION
+                    pin_edition "$PIN_SRC" "$old" "$d_old" "$name"
+                    [ "$PIN_EDITION_ROOT" = Cargo.toml ] \
+                        || die "the edition of $name is inherited from Cargo.toml in $url at ${new:0:8} but from ${PIN_EDITION_ROOT:-its own manifest} at ${old:0:8}, which this check does not compare; judge the plugin versions by hand."
+                    PIN_EDITION=$e_new
+                fi
                 if [ "$rc" -ne 0 ] || [ "$d_old" != "$d_new" ]; then
                     reason="moved to $d_new"
                 elif pin_package_changed "$PIN_SRC" "$old" "$new" "$d_new" "$name" "$PIN_EDITION"; then
