@@ -1532,11 +1532,16 @@ const TASTY_B_FN: &str = "pub fn b() -> u32 {\n    2\n}\n";
 /// Each `(label, files)`: tasty-b with `files` and other/x.txt, then a pin move that changes
 /// only other/x.txt, stops the check with `want`.
 fn outside_cases(cases: &[(&str, Vec<(&str, String)>)], want: &str) {
+    outside_cases_of("other/x.txt", cases, want);
+}
+
+/// outside_cases with `other` in place of other/x.txt.
+fn outside_cases_of(other: &str, cases: &[(&str, Vec<(&str, String)>)], want: &str) {
     let mut failures = Vec::new();
     for (label, files) in cases {
-        let mut all: Vec<(&str, &str)> = vec![("other/x.txt", "one\n")];
+        let mut all: Vec<(&str, &str)> = vec![(other, "one\n")];
         all.extend(files.iter().map(|(p, b)| (*p, b.as_str())));
-        let f = PinFixture::tasty_moved_twice(&all, &[("other/x.txt", "two\n")]);
+        let f = PinFixture::tasty_moved_twice(&all, &[(other, "two\n")]);
         let (code, text) = f.check(&HEAD_RANGE);
         if code != 2 || !text.contains(want) {
             failures.push(format!(
@@ -1721,8 +1726,63 @@ fn a_path_called_through_an_alias_or_a_macro_still_stops_the_check() {
                     "crates/tasty-b/src/a/b/c\\\"x/keep",
                 ),
             ),
+            (
+                "a raw string whose own whole text leaves the crate after a quoted part",
+                with_file(
+                    tasty_b_lib(
+                        "use std::include_str as load;\n\
+                         pub const DATA: &str = /* include_str! */ load!(r#\"../a\"b/../../../other/x.txt\"#);",
+                    ),
+                    "crates/tasty-b/a\"b/keep",
+                ),
+            ),
+            (
+                "an alias after a string that stays in the crate",
+                with_file(
+                    tasty_b_lib(
+                        "use std::include_str as load;\n\
+                         pub const DATA: (&str, &str) = /* include_str! */ (\"../keep\", load!(\"../../../other/x.txt\"));",
+                    ),
+                    "crates/tasty-b/keep",
+                ),
+            ),
         ],
         "tasty-b reads other/x.txt outside its crate",
+    );
+}
+
+/// A string whose path has ../ only between two quotes inside it, neither at its opening
+/// nor at its closing quote, is still read whole as the path (path_candidate).
+#[test]
+fn a_path_between_two_quotes_inside_a_string_still_stops_the_check() {
+    outside_cases_of(
+        "other/x\"b",
+        &[(
+            "a raw string",
+            with_file(
+                tasty_b_lib(
+                    "use std::include_str as load;\n\
+                     pub const DATA: &str = /* include_str! */ load!(r#\"a\"/../../../../other/x\"b\"#);",
+                ),
+                "crates/tasty-b/src/a\"/keep",
+            ),
+        )],
+        "tasty-b reads other/x\"b outside its crate",
+    );
+    // The text search reads the escapes of a string as they are written.
+    outside_cases_of(
+        "other/x\\\"b",
+        &[(
+            "a string",
+            with_file(
+                tasty_b_lib(
+                    "use std::include_str as load;\n\
+                     pub const DATA: &str = /* include_str! */ load!(\"a\\\"/../../../../other/x\\\"b\");",
+                ),
+                "crates/tasty-b/src/a\\\"/keep",
+            ),
+        )],
+        "tasty-b reads other/x\\\"b outside its crate",
     );
 }
 

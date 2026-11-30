@@ -858,25 +858,35 @@ outside_resolved() {  # <dir> <name> <file> <lit> <resolved>
 }
 
 # The quoted texts with ../ in <text>, line <line> of <file>, as the text search reads them,
-# one per line in the order they start. In a file whose tokens were read to the end (a read
-# record in <records>) each must open at the quote of a string token there (a qs record), so
-# a quote inside a raw string or another string is no path, or close at the closing quote of
-# one: the whole string token is the text then, as the string itself may be the path. Every
-# such text of the line is given, so a string that only may be the path does not hide a later
-# one that is. <anywhere> 1 (a line with a directive key) and a file that was not read give
-# the first one only, as text.
+# one per line in the order they start, each once. In a file whose tokens were read to the
+# end (a read record in <records>) they come from the string tokens there (qs records): the
+# text from the opening quote of a token to the next quote, as a quote inside a raw string or
+# another string is no path, and the whole token from its opening to its closing quote when
+# that has ../ anywhere, also between two quotes inside it, as the string itself may be the
+# path. Every such text of the line is given, so a string that only may be the path does not
+# hide a later one that is. <anywhere> 1 (a line with a directive key) and a file that was
+# not read give the first quoted text with ../ only, as text.
 path_candidate() {  # <records> <file> <line> <text> <anywhere>
     F="$2" N="$3" X="$4" A="$5" LC_ALL=C awk -F '\t' '
         $1 == "read" && $3 == ENVIRON["F"] { r = 1 }
-        $1 == "qs" && $3 == ENVIRON["F"] && $5 == ENVIRON["N"] { Q[$6 + 0] = 1; if ($7 + 0) Z[$7 + 0] = $6 + 0 }
+        $1 == "qs" && $3 == ENVIRON["F"] && $5 == ENVIRON["N"] { Q[$6 + 0] = $7 + 0 }
         END {
-            x = ENVIRON["X"]; off = 0; any = (ENVIRON["A"] == "1" || !r)
-            while (match(x, /"[^"]*\.\.\/[^"]*"/)) {
-                if (any) { print substr(x, RSTART, RLENGTH); exit }
-                s = off + RSTART; e = s + RLENGTH - 1
-                if (s in Q) { if (!(s in seen)) print substr(x, RSTART, RLENGTH); seen[s] = 1 }
-                else if ((e in Z) && !(Z[e] in seen)) { print substr(ENVIRON["X"], Z[e], e - Z[e] + 1); seen[Z[e]] = 1 }
-                off += RSTART; x = substr(x, RSTART + 1)
+            x = ENVIRON["X"]
+            if (ENVIRON["A"] == "1" || !r) {
+                if (match(x, /"[^"]*\.\.\/[^"]*"/)) print substr(x, RSTART, RLENGTH)
+                exit
+            }
+            n = length(x)
+            for (s = 1; s <= n; s++) {
+                if (!(s in Q)) continue
+                if (match(substr(x, s + 1), /"/)) {
+                    t = substr(x, s, RSTART + 1)
+                    if (index(t, "../") && !(t in seen)) { print t; seen[t] = 1 }
+                }
+                if (Q[s] > s) {
+                    t = substr(x, s, Q[s] - s + 1)
+                    if (index(t, "../") && !(t in seen)) { print t; seen[t] = 1 }
+                }
             }
         }' "$1"
 }
