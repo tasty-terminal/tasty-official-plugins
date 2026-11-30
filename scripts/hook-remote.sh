@@ -36,6 +36,10 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 [ -n "$RESULT" ] || usage "give --result <file>"
+# The result is a regular file or a path that does not exist yet: never a directory, which
+# mv would fill instead, a link or anything else.
+result_path_ok() { [ ! -L "$RESULT" ] && { [ ! -e "$RESULT" ] || [ -f "$RESULT" ]; }; }
+result_path_ok || { printf 'hook-remote: the result path is not a regular file: %s\n' "$RESULT" >&2; exit 98; }
 [ -n "$CHECKER_COMMIT" ] || usage "give --checker <commit>"
 [ "$#" -eq 7 ] || usage "expected a hook name and six values, got $#"
 HOOK=$1; NONCE=$2; TARGET=$3; TREE=$4
@@ -208,7 +212,7 @@ fi
 [ -n "$LINES" ] || usage "no check was requested"
 
 # --- result ---
-if ! {
+if ! result_path_ok || ! {
     printf 'HOOK_RESULT v1 %s\n' "$NONCE"
     printf 'REQ hook=%s target=%s tree=%s checker=%s base=%s before=%s after=%s release=%s\n' \
         "$HOOK" "$head" "$index_tree" "$CHECKER_COMMIT" "$BASE" "$BEFORE" "$AFTER" "$release"

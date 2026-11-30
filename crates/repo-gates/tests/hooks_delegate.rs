@@ -648,6 +648,42 @@ fn hook_remote_rejects_wrong_arguments() {
     }
 }
 
+/// The result goes only to a regular file or a new path: a directory or a link there is
+/// refused before any check, and the run reports no CHECK line.
+#[test]
+fn hook_remote_writes_the_result_only_to_a_regular_file() {
+    let t = Target::new();
+    fs::create_dir(t.result()).expect("result dir");
+    let r = t.run_remote(&t.pre_commit_args());
+    assert_eq!(r.code, 98, "{r:?}");
+    assert!(!r.output.contains("CHECK"), "{r:?}");
+    assert_eq!(t.checks_ran(), "", "checks ran: {r:?}");
+    assert_eq!(
+        fs::read_dir(t.result()).expect("result dir").count(),
+        0,
+        "{r:?}"
+    );
+    fs::remove_dir(t.result()).expect("remove result dir");
+
+    let file = t.tmp.path().join("elsewhere");
+    fs::write(&file, "old\n").expect("file");
+    std::os::unix::fs::symlink(&file, t.result()).expect("link");
+    let r = t.run_remote(&t.pre_commit_args());
+    assert_eq!(r.code, 98, "{r:?}");
+    assert_eq!(t.checks_ran(), "", "checks ran: {r:?}");
+    assert_eq!(read_or_empty(&file), "old\n");
+    fs::remove_file(t.result()).expect("remove link");
+
+    // An existing regular file is replaced.
+    fs::write(t.result(), "old\n").expect("old result");
+    let r = t.run_remote(&t.pre_commit_args());
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(
+        read_or_empty(&t.result()).starts_with(&format!("HOOK_RESULT v1 {NONCE}\n")),
+        "{r:?}"
+    );
+}
+
 // ---------------------------------------------------------------------------------------
 // hook_delegate_result (H19) and the failure order.
 
