@@ -879,8 +879,8 @@ path_candidate() {  # <records> <file> <line> <text> <anywhere>
             n = length(x)
             for (s = 1; s <= n; s++) {
                 if (!(s in Q)) continue
-                if (match(substr(x, s + 1), /"/)) {
-                    t = substr(x, s, RSTART + 1)
+                if (i = index(substr(x, s + 1), "\"")) {
+                    t = substr(x, s, i + 1)
                     if (index(t, "../") && !(t in seen)) { print t; seen[t] = 1 }
                 }
                 if (Q[s] > s) {
