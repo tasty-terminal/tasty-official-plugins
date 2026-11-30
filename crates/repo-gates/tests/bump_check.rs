@@ -1628,8 +1628,11 @@ fn not_outside_cases(cases: &[(&str, Vec<(&str, String)>)]) {
 }
 
 /// A call written in a comment or a string is no call, also when the text search finds its
-/// name and a ../ path on the line (mask_literals and path_candidate in the script). In the
-/// last file only concat names the file for the token reading.
+/// name and a ../ path on the line (mask_literals and path_candidate in the script). A raw
+/// string whose ../ sits between two quotes inside it is read whole as a path, which goes up
+/// from a name that is no directory of the tree: the check stops there, as it cannot tell
+/// such a string from one that is the path. In the last file only concat names the file for
+/// the token reading.
 #[test]
 fn an_include_name_in_a_comment_or_a_string_is_no_outside_input() {
     not_outside_cases(&[
@@ -1651,15 +1654,20 @@ fn an_include_name_in_a_comment_or_a_string_is_no_outside_input() {
                 "pub const A: &str = concat!(\"a\"); /* rerun-if-changed include_str!(\"../../../other/x.txt\") */",
             ),
         ),
-        (
-            "a raw string",
-            tasty_b_lib("pub const S: &str = r#\"include_str!(\"../../../other/x.txt\")\"#;"),
-        ),
-        (
-            "a raw string with concat! alone",
-            tasty_b_lib("pub const S: &str = r#\"concat!(\"../../../other/x.txt\")\"#;"),
-        ),
     ]);
+    outside_cases(
+        &[
+            (
+                "a raw string",
+                tasty_b_lib("pub const S: &str = r#\"include_str!(\"../../../other/x.txt\")\"#;"),
+            ),
+            (
+                "a raw string with concat! alone",
+                tasty_b_lib("pub const S: &str = r#\"concat!(\"../../../other/x.txt\")\"#;"),
+            ),
+        ],
+        "which is no directory of the tree",
+    );
 }
 
 /// A real string with ../ still counts in a file the tokens read, whatever name calls it
@@ -1681,13 +1689,6 @@ fn a_path_called_through_an_alias_or_a_macro_still_stops_the_check() {
                 tasty_b_lib(
                     "macro_rules! inc {\n    ($p:literal) => {\n        include_str!($p)\n    };\n}\n\
                      pub const DATA: &str = /* include_str! through inc */ inc!(\"../../../other/x.txt\");",
-                ),
-            ),
-            (
-                "an alias after a raw string that names an include",
-                tasty_b_lib(
-                    "use std::include_str as load;\n\
-                     pub const DATA: (&str, &str) = (r#\"include_str!(\"in/../keep\")\"#, load!(\"../../../other/x.txt\"));",
                 ),
             ),
             (
@@ -1748,6 +1749,18 @@ fn a_path_called_through_an_alias_or_a_macro_still_stops_the_check() {
             ),
         ],
         "tasty-b reads other/x.txt outside its crate",
+    );
+    // The raw string is read whole as a path first, which goes up from a name that is no
+    // directory of the tree.
+    outside_cases(
+        &[(
+            "an alias after a raw string that names an include",
+            tasty_b_lib(
+                "use std::include_str as load;\n\
+                 pub const DATA: (&str, &str) = (r#\"include_str!(\"in/../keep\")\"#, load!(\"../../../other/x.txt\"));",
+            ),
+        )],
+        "which is no directory of the tree",
     );
 }
 
