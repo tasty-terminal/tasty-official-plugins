@@ -539,6 +539,15 @@ fn hook_remote_refuses_a_file_converted_by_attributes_outside_the_target() {
 
     let r = run(t.remote(&t.pre_commit_args()).env("XDG_CONFIG_HOME", &xdg));
     t.assert_refused(&r, 97);
+    // The outside attributes are not read at all: the file is refused for its content, not by
+    // the check of the attributes, which would only see them if the isolation were gone.
+    assert!(!r.output.contains("beyond text and eol"), "{r:?}");
+    assert!(
+        r.output.contains("the files differ from the index")
+            || r.output
+                .contains("a file is not its blob after the allowed conversion"),
+        "{r:?}"
+    );
 }
 
 /// The target's own attributes may only set text and eol.
