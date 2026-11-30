@@ -186,9 +186,13 @@ version_check() {
     : > "$JUDGE_LOG" || judge_fail "cannot reset the judge record"
     bash "$CHECKER/scripts/check-plugin-version-bump.sh" "$@" || rc=$?
     answers=$(cat "$JUDGE_LOG") || judge_fail "cannot read the judge record"
-    if printf '%s\n' "$answers" | grep -qvxE '0|3|'; then
-        judge_fail "the version check found the judge stale or broken ($(printf '%s' "$answers" | tr '\n' ' '))"
-    fi
+    local answer
+    while IFS= read -r answer; do
+        case $answer in
+            0 | 3 | '') ;;
+            *) judge_fail "the version check found the judge stale or broken ($(printf '%s' "$answers" | tr '\n' ' '))" ;;
+        esac
+    done <<< "$answers"
     if [ -z "$answers" ] && [ "$rc" -le 1 ]; then
         judge_fail "the version check ran without the judge"
     fi
