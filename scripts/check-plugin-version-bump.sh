@@ -1216,7 +1216,7 @@ package_build_of() {
 # after the judge and rustfmt without blank lines, the manifest without its version line
 # (manifest_version_line). Any other file is compared by pin_entry.
 pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
-    local f="$1/$3" out fmt vline man root
+    local f="$1/$3" out fmt vline man root triple
     man=$(repo_path "$4" Cargo.toml)
     if [ ! -f "$f" ]; then
         # A missing Rust file and a copy emptied as test-only count as the same, as in
@@ -1238,7 +1238,8 @@ pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
             # The version declared in [package] is left out, at the root of a repository
             # too, where [workspace.package] can come first with a version of its own.
             if [ "$4" = . ]; then root=1; else root=0; fi
-            vline=$(manifest_version_line "$root" < "$f")
+            case "$out" in *"'''"*|*'"""'*) triple=1 ;; *) triple=0 ;; esac
+            vline=$(manifest_version_line "$root" "$triple" < "$f")
             [ -n "$vline" ] && out=$(printf '%s' "$out" | sed "${vline}d")
             printf '%s' "$out" | cksum
             ;;
@@ -1253,15 +1254,16 @@ pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
 # A package that inherits its version (version.workspace = true) gives the first such key
 # of [workspace.package] in the same manifest instead: with <root> 1, the manifest at the
 # root of its repository, which pin_root_inherited_changed judges, and in any other manifest
-# only when it has no multi-line string, as such a manifest was compared whole before.
+# only when <triple> is 0, that is when its text has no ''' and no """ anywhere (comments
+# and one-line strings too), as such a manifest was compared whole before.
 # Text inside a multi-line string is no record, and a dependency table is another section. Nothing without one, or when the
 # manifest has a record that cannot be read: the manifest is then compared whole.
-manifest_version_line() {  # <root>
-    TOML_LINENO=1 TOML_MULTI=1 toml_lines_body | ROOT="$1" awk -F '\t' "$TOML_KEY_AWK"'
+manifest_version_line() {  # <root> <triple>
+    TOML_LINENO=1 TOML_MULTI=1 toml_lines_body | ROOT="$1" TRIPLE="$2" awk -F '\t' "$TOML_KEY_AWK"'
         $2 == "<unreadable>" { bad = 1; next }
         {
             line = substr($0, length($1) + length($2) + 3)
-            if (substr(line, 1, 8) == "<multi> ") { multi = 1; next }
+            if (substr(line, 1, 8) == "<multi> ") next
             ns = ($2 == "") ? 0 : split_key($2, sp)
             pkg = (ns == 1 && sp[1] == "package")
             wsp = (ns == 2 && sp[1] == "workspace" && sp[2] == "package")
@@ -1281,7 +1283,7 @@ manifest_version_line() {  # <root>
         END {
             if (bad) exit
             if (found != "") print found
-            else if (inherits && wfound != "" && (ENVIRON["ROOT"] == "1" || !multi)) print wfound
+            else if (inherits && wfound != "" && (ENVIRON["ROOT"] == "1" || ENVIRON["TRIPLE"] != "1")) print wfound
         }'
 }
 

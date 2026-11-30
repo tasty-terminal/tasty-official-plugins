@@ -3950,8 +3950,27 @@ fn an_inherited_version_of_a_nested_workspace_is_compared() {
     );
 }
 
-/// The same manifest without a multi-line string leaves the inherited version line out, as
-/// the first version line was before: a move that changes only it passes.
+/// Three quotes anywhere in the text of such a manifest, in a comment or in a string on one
+/// line too, keep it compared whole, as before.
+#[test]
+fn an_inherited_version_of_a_nested_workspace_with_three_quotes_is_compared() {
+    for (what, extra) in [
+        ("a comment", "# \"\"\"\n"),
+        ("a literal string on one line", "description = '''x'''\n"),
+    ] {
+        let (code, text) = nested_workspace_version_move(&format!("{NESTED_WORKSPACE}{extra}"));
+        assert_eq!(code, 1, "{what}: {text}");
+        assert!(
+            reasons_of(&text, "beta")
+                .iter()
+                .any(|r| r.contains("changed: crates/tasty-b/Cargo.toml")),
+            "{what}: {text}"
+        );
+    }
+}
+
+/// The same manifest without three quotes in its text leaves the inherited version line out,
+/// as the first version line was before: a move that changes only it passes.
 #[test]
 fn an_inherited_version_of_a_nested_workspace_without_a_multi_line_string_is_left_out() {
     let (code, text) = nested_workspace_version_move(NESTED_WORKSPACE);
