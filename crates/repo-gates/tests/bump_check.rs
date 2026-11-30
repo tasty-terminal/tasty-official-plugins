@@ -1623,10 +1623,8 @@ fn not_outside_cases(cases: &[(&str, Vec<(&str, String)>)]) {
 }
 
 /// A call written in a comment or a string is no call, also when the text search finds its
-/// name and a ../ path on the line: comments are blanked out of the line, and a quote inside
-/// a string opens no candidate. A line with the key of a directive takes its first quoted
-/// text as a candidate wherever it opens, so a path there is no input only because its
-/// comment is blanked. In the last file only concat names the file for the token reading.
+/// name and a ../ path on the line (mask_literals and path_candidate in the script). In the
+/// last file only concat names the file for the token reading.
 #[test]
 fn an_include_name_in_a_comment_or_a_string_is_no_outside_input() {
     not_outside_cases(&[
@@ -1659,10 +1657,9 @@ fn an_include_name_in_a_comment_or_a_string_is_no_outside_input() {
     ]);
 }
 
-/// A real string with ../ still counts in a file the tokens read, whatever name calls it: an
-/// include called through an alias or a macro that wraps it names no include on the line,
-/// only a comment does, or a string before the real one. A string whose text opens with a
-/// quote is the path as a whole.
+/// A real string with ../ still counts in a file the tokens read, whatever name calls it
+/// (path_candidate in the script): here only a comment or another string on the line names
+/// an include.
 #[test]
 fn a_path_called_through_an_alias_or_a_macro_still_stops_the_check() {
     outside_cases(

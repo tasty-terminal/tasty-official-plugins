@@ -642,12 +642,10 @@ repo_path() {  # <dir> <rel>
 
 # Stops as undecidable when package <name> in <dir> reads a file outside its directory that
 # tasty-extra-inputs.txt does not list. Lines that name include_str!, include_bytes!, concat!
-# or rerun-if-changed and ../ are read as text, test files and comment lines skipped: the
-# first string with ../ as a path and as directives (outside_text_string), and each string
-# with the key of a directive as directives (outside_text_directives). Which quoted text of
-# a line counts is path_candidate; before that mask_literals blanks out of the line what the
-# Rust tokens (crate_rust_records) give, the string literals of the include calls and the
-# directive strings among it; the literals are
+# or rerun-if-changed and ../ are read as text, test files and comment lines skipped:
+# mask_literals blanks out of a line what the Rust tokens (crate_rust_records) read there,
+# path_candidate picks its quoted text, and outside_text_string and outside_text_directives
+# check it. The string literals of the include calls and the directive strings are
 # resolved here instead, decoded and within their own quotes, so a quote of another string
 # or a comment on the line does not swallow them, also when the call spans lines, is
 # escaped, or sits in an included file (doc attributes too, as for the lines). The arguments of a call that are no literal are
