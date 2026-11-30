@@ -1252,18 +1252,18 @@ pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
 # as TOML records (toml_lines_body with TOML_MULTI=1 and TOML_LINENO=1): the first key
 # version of the section package whose value is a basic or literal string on one line, not a
 # multi-line one.
-# With <root> 1, the manifest at the root of its repository, a package that inherits its
-# version (version.workspace = true) gives the first such key of [workspace.package] in the
-# same manifest instead: pin_root_inherited_changed judges that one. Any other manifest
-# never leaves out a version of its [workspace.package]. Text inside a multi-line string is
-# no record, and a dependency table is another section. Nothing without one, or when the
+# A package that inherits its version (version.workspace = true) gives the first such key
+# of [workspace.package] in the same manifest instead: with <root> 1, the manifest at the
+# root of its repository, which pin_root_inherited_changed judges, and in any other manifest
+# only when it has no multi-line string, as such a manifest was compared whole before.
+# Text inside a multi-line string is no record, and a dependency table is another section. Nothing without one, or when the
 # manifest has a record that cannot be read: the manifest is then compared whole.
 manifest_version_line() {  # <root>
     TOML_LINENO=1 TOML_MULTI=1 toml_lines_body | ROOT="$1" awk -F '\t' "$TOML_KEY_AWK"'
         $2 == "<unreadable>" { bad = 1; next }
         {
             line = substr($0, length($1) + length($2) + 3)
-            if (substr(line, 1, 8) == "<multi> ") next
+            if (substr(line, 1, 8) == "<multi> ") { multi = 1; next }
             ns = ($2 == "") ? 0 : split_key($2, sp)
             pkg = (ns == 1 && sp[1] == "package")
             wsp = (ns == 2 && sp[1] == "workspace" && sp[2] == "package")
@@ -1283,7 +1283,7 @@ manifest_version_line() {  # <root>
         END {
             if (bad) exit
             if (found != "") print found
-            else if (ENVIRON["ROOT"] == "1" && inherits && wfound != "") print wfound
+            else if (inherits && wfound != "" && (ENVIRON["ROOT"] == "1" || !multi)) print wfound
         }'
 }
 

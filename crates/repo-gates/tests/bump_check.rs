@@ -3889,14 +3889,9 @@ fn the_version_of_a_dependency_table_is_not_left_out() {
     );
 }
 
-/// A crate in a directory that is the root of a workspace of its own and inherits its version
-/// from there still compares that version: only the root manifest of the repository has its
-/// inherited sources judged, so the line is no inherited source here.
-#[test]
-fn an_inherited_version_of_a_nested_workspace_is_compared() {
-    let manifest = "[workspace]\n\n[workspace.package]\nversion = \"0.1.0\"\n\n\
-                    [package]\nname = \"tasty-b\"\nversion.workspace = true\nedition = \"2021\"\n\
-                    description = \"\"\"\nfirst\n\"\"\"\n";
+/// tasty-b in a directory that is the root of a workspace of its own, with `manifest`, then a
+/// pin move that changes only the version of its [workspace.package] from 0.1.0 to 0.1.1.
+fn nested_workspace_version_move(manifest: &str) -> (i32, String) {
     let f = PinFixture::tasty_moved_twice(
         &[
             (
@@ -3910,7 +3905,21 @@ fn an_inherited_version_of_a_nested_workspace_is_compared() {
             &manifest.replacen("version = \"0.1.0\"", "version = \"0.1.1\"", 1),
         )],
     );
-    let (code, text) = f.check(&HEAD_RANGE);
+    f.check(&HEAD_RANGE)
+}
+
+const NESTED_WORKSPACE: &str = "[workspace]\n\n[workspace.package]\nversion = \"0.1.0\"\n\n\
+                                [package]\nname = \"tasty-b\"\nversion.workspace = true\n\
+                                edition = \"2021\"\n";
+
+/// A crate that inherits its version from a workspace of its own, away from the root of the
+/// repository, has no inherited sources judged: its manifest with a multi-line string is
+/// compared whole, as before, so that version counts as a change.
+#[test]
+fn an_inherited_version_of_a_nested_workspace_is_compared() {
+    let (code, text) = nested_workspace_version_move(&format!(
+        "{NESTED_WORKSPACE}description = \"\"\"\nfirst\n\"\"\"\n"
+    ));
     assert_eq!(code, 1, "{text}");
     assert!(
         reasons_of(&text, "beta")
@@ -3918,6 +3927,14 @@ fn an_inherited_version_of_a_nested_workspace_is_compared() {
             .any(|r| r.contains("changed: crates/tasty-b/Cargo.toml")),
         "{text}"
     );
+}
+
+/// The same manifest without a multi-line string leaves the inherited version line out, as
+/// the first version line was before: a move that changes only it passes.
+#[test]
+fn an_inherited_version_of_a_nested_workspace_without_a_multi_line_string_is_left_out() {
+    let (code, text) = nested_workspace_version_move(NESTED_WORKSPACE);
+    assert_eq!(code, 0, "{text}");
 }
 
 /// A version written as a literal string is the version line too, next to a multi-line
