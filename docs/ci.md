@@ -11,8 +11,8 @@ workflow.
 
 | File | Trigger | What it does |
 |---|---|---|
-| `.github/workflows/ci.yml` | push to `develop`, `release`, or `main`, pull request to one of them, manual | `check` job: fmt, clippy, test on Linux, then the WebKitGTK tests. `test` job: clippy, unit tests, and the `plugin-guards` source checks on Windows x64 and macOS arm64, and on macOS also the `repo-gates` integration tests. `lint` job: shellcheck on every shell script and actionlint on every workflow. `audit` job: runs `cargo audit` on `Cargo.lock`. `licenses` job: checks the dependency licenses against `deny.toml` with cargo-deny. `build` job: builds the plugin crates for five platforms. On Windows it also checks that the binaries link the C runtime statically |
-| `.github/workflows/release.yml` | push of a `v*` tag; manual (`workflow_dispatch`) | On a tag, publishes the plugins as a pre-release on a GitHub Release of this repository, never as Latest (see [Releases](#releases)). A manual run builds the same release files as workflow artifacts and creates no Release |
+| `.github/workflows/ci.yml` | push to `develop`, `release`, or `main`, pull request to one of them, manual | `check` job: fmt, clippy, test on Linux, then the WebKitGTK tests. `test` job: clippy, unit tests, and the `plugin-guards` source checks on Windows x64 and macOS arm64, and on macOS also the `repo-gates` integration tests. `lint` job: shellcheck on every shell script and actionlint on every workflow. `audit` job: runs `cargo audit` on `Cargo.lock`. `licenses` job: checks the dependency licenses against `deny.toml` with cargo-deny. `build` job: builds the plugin crates for Windows x64, macOS arm64, and Linux x64. On Windows it also checks that the binaries link the C runtime statically. Windows ARM64 and Linux ARM64 are built and checked only by `release.yml` |
+| `.github/workflows/release.yml` | push of a `v*` tag; manual (`workflow_dispatch`) | On a tag, publishes the plugins as a pre-release on a GitHub Release of this repository, never as Latest (see [Releases](#releases)). A manual run builds the same release files as workflow artifacts and creates no Release. It is the only workflow that builds all five platforms, and the only one that builds Windows ARM64 and Linux ARM64 |
 | `.github/workflows/promote.yml` | manual (`workflow_dispatch`) from `main` | Marks a published pre-release as Latest after a published Tasty release bundles it (see [Promotion](#promotion)) |
 | `.github/workflows/plugin-version-check.yml` | push to `develop`, `release`, or `main`, pull request to one of them, for changes outside Markdown and `docs/` (the notice files `THIRD_PARTY_LICENSES.md` and `LICENSES/` count); manual | Checks that each plugin whose build output changed raised its version (see [Plugin version check](#plugin-version-check)), then runs the `repo-gates` tests |
 
@@ -31,57 +31,48 @@ The same jobs run on `develop`, `release`, and `main`. A commit fast-forwarded f
 
 ## Platforms and runners
 
-Every job runs on a self-hosted runner registered for this repository. The labels follow
-tasty's runners, and the runners live on the same machines as tasty's, in
+Every job runs on a self-hosted runner registered for this repository, except the
+`package linux-arm64` job of `release.yml`, which runs on the GitHub-hosted runner
+`ubuntu-24.04-arm`. The labels of the self-hosted runners follow tasty's runners, and the runners live on the same machines as tasty's, in
 separate runner folders. Checkouts and the runner tool cache are per runner folder, so
 they are not shared with tasty.
 
-| Platform label | Target | Runner labels |
-|---|---|---|
-| `windows-x64` | `x86_64-pc-windows-msvc` | `[self-hosted, Windows, X64]` |
-| `windows-arm64` | `aarch64-pc-windows-msvc` | `[win-arm64]`, an x64 Windows host that cross-builds, as in tasty |
-| `macos-arm64` | `aarch64-apple-darwin` | `[self-hosted, macOS, ARM64]` |
-| `linux-x64` | `x86_64-unknown-linux-gnu` | `[self-hosted, Linux, X64]` |
-| `linux-arm64` | `aarch64-unknown-linux-gnu` | `[self-hosted, Linux, ARM64]` |
+| Platform label | Target | Runner labels | Built by |
+|---|---|---|---|
+| `windows-x64` | `x86_64-pc-windows-msvc` | `[self-hosted, Windows, X64]` | `ci.yml` and `release.yml` |
+| `windows-arm64` | `aarch64-pc-windows-msvc` | `[win-arm64]`, an x64 Windows host that cross-builds, as in tasty | `release.yml` only |
+| `macos-arm64` | `aarch64-apple-darwin` | `[self-hosted, macOS, ARM64]` | `ci.yml` and `release.yml` |
+| `linux-x64` | `x86_64-unknown-linux-gnu` | `[self-hosted, Linux, X64]` | `ci.yml` and `release.yml` |
+| `linux-arm64` | `aarch64-unknown-linux-gnu` | `[ubuntu-24.04-arm]`, a GitHub-hosted runner | `release.yml` only |
+
+The push and pull request workflows run no Windows ARM64 or Linux ARM64 job and no step
+for an `aarch64` Windows or Linux target: checks for these two platforms run only in
+`release.yml`. The macOS arm64 jobs stay in `ci.yml`.
 
 The `test` job runs on the Windows x64 and macOS runners. The Linux jobs that build
-nothing for a platform ask for `[self-hosted, Linux]`, which both Linux runners carry, so
-the x64 or the ARM64 runner takes each one, whichever is free:
+nothing for a platform ask for `[self-hosted, Linux, X64]`, so only the x64 Linux runner
+takes them, also when an ARM64 Linux runner is registered:
 
-| Workflow | Jobs on `[self-hosted, Linux]` |
+| Workflow | Jobs on `[self-hosted, Linux, X64]` |
 |---|---|
 | `ci.yml` | `check`, `lint`, `audit`, `licenses` |
 | `plugin-version-check.yml` | `check` |
 | `release.yml` | `create-release`, `release-meta`, `publish` |
 | `promote.yml` | `promote` |
 
-Only the `build` and `package` matrix entries are tied to a platform's runner. A job on
-the shared label gives the same result on either runner:
+Only the `build` and `package` matrix entries are tied to a platform's runner. The
+`check` job covers the Linux code paths of both Linux targets: the plugin code branches
+on the operating system, not the CPU (no crate tests `target_arch`). `target/` is in the
+runner's own checkout and is removed by `actions/checkout` on every run.
 
-- `check`: the plugin code branches on the operating system, not the CPU (no crate
-  tests `target_arch`), so both runners run the same Linux code paths. `target/` is in
-  the runner's own checkout and is removed by `actions/checkout` on every run.
-- `lint` and `licenses`: `scripts/install-lint-tools.sh` and
-  `scripts/install-cargo-deny.sh` pin the x86_64 and the aarch64 release with its own
-  SHA-256 sum, and the tool cache folder names the architecture or triple. `deny.toml`
-  sets no `targets`, so cargo-deny reads every platform's dependencies on either host.
-- `audit`: `cargo audit` reads only `Cargo.lock`. `cargo-audit` is built from source into
-  the runner's own tool cache.
-- Plugin version check: `cargo tree --target all` and `cargo metadata --no-deps` do not
-  depend on the host, and the judge (`strip-cfg-test`, built from source into the
-  runner's own tool cache) compares source text.
-- `release-meta`: `cargo metadata` without `--filter-platform`, the manifests, and the
-  tasty checkout at the pinned rev; nothing depends on the host. `create-release` and
-  `publish` run only `git`, `gh`, and `sha256sum`.
-
-Each runner folder has its own tool cache and checkout, so nothing built for one
-architecture is read by the other runner. The runners share no cache action (see
-[Actions and cache](#actions-and-cache)); each machine's Cargo home keeps only downloaded
-sources and the git checkouts of dependencies.
+Each runner folder has its own tool cache and checkout. The runners share no cache
+action (see [Actions and cache](#actions-and-cache)); each machine's Cargo home keeps only
+downloaded sources and the git checkouts of dependencies.
 
 These are the same five platforms that tasty releases. Linux ARM64 is included because
 tasty ships a Linux ARM64 package, and the full-package lock file needs a plugin hash
-for every platform.
+for every platform. `release.yml` packages all five; `ci.yml` builds and tests three of
+them.
 
 The `build` and `package` jobs pass `--target` explicitly, even on a native runner.
 
@@ -93,10 +84,18 @@ would only order runs of this repository, which the runner queue already does.
 
 ### What the runners need
 
-Jobs do not change machine-wide state: they install no system packages, no toolchains
-or targets, and nothing into `~/.cargo/bin`. The jobs check for the toolchain, the
-build target, and the Linux WebKitGTK files, and fail with a message that points here
-when one is missing.
+Jobs on the self-hosted runners do not change machine-wide state: they install no system
+packages, no toolchains or targets, and nothing into `~/.cargo/bin`. The jobs check for
+the toolchain, the build target, and the Linux WebKitGTK files, and fail with a message
+that points here when one is missing.
+
+The `package linux-arm64` job runs on a GitHub-hosted runner, a new machine for each job.
+It does not use the image's `~/.cargo/bin`. It checks the image tools it needs, then
+installs the toolchain of `rust-toolchain.toml` under `$RUNNER_TEMP` with a
+`rustup-init` pinned by version and SHA-256, and prints the versions of the new
+`rustup` and `rustc` by their install path. The steps "Check build tools
+(GitHub-hosted)" and "Install Rust (GitHub-hosted)" of `release.yml` hold the pins and
+the checks.
 
 Both workflows set `RUSTUP_AUTO_INSTALL=0`. rustup 1.28.1 and later install a missing
 toolchain named in `rust-toolchain.toml` by default, which would change the runner's
@@ -108,21 +107,22 @@ Each runner needs:
 
 | Runner | Needs |
 |---|---|
-| All | Git, and rustup with the toolchain in `rust-toolchain.toml` (Rust 1.96.0 with `rustfmt` and `clippy`). For `release.yml`, GNU tar or bsdtar, `gzip`, `od`, `awk`, and `sha256sum` or `shasum` (`scripts/package-plugin.sh`; Git for Windows provides them on Windows, but MinGit lacks `od`). On Linux the jobs add `$HOME/.cargo/bin` to `PATH`, as tasty does |
+| All self-hosted | Git, and rustup with the toolchain in `rust-toolchain.toml` (Rust 1.96.0 with `rustfmt` and `clippy`). For `release.yml`, GNU tar or bsdtar, `gzip`, `od`, `awk`, and `sha256sum` or `shasum` (`scripts/package-plugin.sh`; Git for Windows provides them on Windows, but MinGit lacks `od`). On Linux the jobs add `$HOME/.cargo/bin` to `PATH`, as tasty does |
 | Windows (both) | Git for Windows, whose bash runs `scripts/check.sh` (bash need not be on `PATH`: the jobs find `bin\bash.exe` from the location of `git` and put that folder first on `PATH`, ahead of the WSL bash in System32), PowerShell 7 (`pwsh`), and Visual Studio Build Tools with the MSVC x64 tools, `vswhere.exe`, and `dumpbin.exe` |
-| `[win-arm64]` | In addition, the MSVC ARM64 build tools (C dependencies are compiled for ARM64) and the `aarch64-pc-windows-msvc` Rust target installed for the toolchain above |
-| `[self-hosted, Linux, X64]` and `[self-hosted, Linux, ARM64]` | Both Linux runners take the jobs on `[self-hosted, Linux]`, so both need everything here. For `plugin-version-check.yml`, `rustfmt` from the toolchain and access to GitHub to install `strip-cfg-test` and to fetch tasty commits that the Cargo git cache does not have. `pkg-config` and the WebKitGTK 4.1 development files (`libwebkit2gtk-4.1-dev` on Debian and Ubuntu, which brings the GTK 3, JavaScriptCore, and libsoup 3 headers) for the `check` job, `xvfb-run` (`xvfb`) for the WebKitGTK tests, and a C compiler. The `audit` job installs `cargo-audit` into the runner tool cache. The `lint` job needs no installed tools: it downloads shellcheck and actionlint into the runner tool cache, which needs access to GitHub, `curl`, and `tar` with `xz`. The `release-meta` job of `release.yml` needs `jq` or Python 3 (`scripts/release-meta.sh`). The `create-release` and `publish` jobs need the GitHub CLI (`gh`) and `sha256sum`. The `promote` job of `promote.yml` needs `gh`, `sha256sum`, `awk`, and `sed`. `gh` must accept `--prerelease` on `release create` and `release edit`, and `--latest` on `release edit` |
+| `[win-arm64]` | Used only by `package windows-arm64` of `release.yml`. In addition, the MSVC ARM64 build tools (C dependencies are compiled for ARM64) and the `aarch64-pc-windows-msvc` Rust target installed for the toolchain above |
+| `[self-hosted, Linux, X64]` | Takes every Linux job except `package linux-arm64`, so it needs everything here. For `plugin-version-check.yml`, `rustfmt` from the toolchain and access to GitHub to install `strip-cfg-test` and to fetch tasty commits that the Cargo git cache does not have. `pkg-config` and the WebKitGTK 4.1 development files (`libwebkit2gtk-4.1-dev` on Debian and Ubuntu, which brings the GTK 3, JavaScriptCore, and libsoup 3 headers) for the `check` job, `xvfb-run` (`xvfb`) for the WebKitGTK tests, and a C compiler. The `audit` job installs `cargo-audit` into the runner tool cache. The `lint` job needs no installed tools: it downloads shellcheck and actionlint into the runner tool cache, which needs access to GitHub, `curl`, and `tar` with `xz`. The `release-meta` job of `release.yml` needs `jq` or Python 3 (`scripts/release-meta.sh`). The `create-release` and `publish` jobs need the GitHub CLI (`gh`) and `sha256sum`. The `promote` job of `promote.yml` needs `gh`, `sha256sum`, `awk`, and `sed`. `gh` must accept `--prerelease` on `release create` and `release edit`, and `--latest` on `release edit` |
 | `[self-hosted, macOS, ARM64]` | The Xcode command line tools, and access to GitHub to install `strip-cfg-test` into the runner tool cache for the `repo-gates` tests |
+| `ubuntu-24.04-arm` (GitHub-hosted) | Used only by `package linux-arm64` of `release.yml`. From the image: `curl`, `sha256sum`, a C compiler (`cc`), GNU tar or bsdtar, `gzip`, `od`, and `awk`. The job checks for them and installs none. It installs Rust itself (see above) and needs no system packages, because it builds no dev-dependencies |
 
 ## Tests by platform
 
 | Platform | Job | What runs |
 |---|---|---|
-| `linux-x64` or `linux-arm64` | `check` on `[self-hosted, Linux]` | `scripts/check.sh test`: every test of every workspace crate that is not `#[ignore]` (the eight `#[ignore]` tests of `tasty-plugin-codex` and the two WebKitGTK tests do not run here) |
-| `linux-x64` or `linux-arm64` | `check`, step "test (linux, webview layout)" | The two `#[ignore]` WebKitGTK tests of `tasty-plugin-markdown` under `xvfb-run`, with the same commands as tasty's `crossplatform-check.yml`. As in tasty, a failure is reported but does not fail the job yet |
+| `linux-x64` | `check` on `[self-hosted, Linux, X64]` | `scripts/check.sh test`: every test of every workspace crate that is not `#[ignore]` (the eight `#[ignore]` tests of `tasty-plugin-codex` and the two WebKitGTK tests do not run here) |
+| `linux-x64` | `check`, step "test (linux, webview layout)" | The two `#[ignore]` WebKitGTK tests of `tasty-plugin-markdown` under `xvfb-run`, with the same commands as tasty's `crossplatform-check.yml`. As in tasty, a failure is reported but does not fail the job yet |
 | `windows-x64` | `test` on `[self-hosted, Windows, X64]` | `scripts/check.sh lint`, then `scripts/check.sh test --lib --bins --no-fail-fast`, then `cargo test --locked -p plugin-guards` |
 | `macos-arm64` | `test` on `[self-hosted, macOS, ARM64]` | `scripts/check.sh lint`, then `scripts/check.sh test --lib --bins --no-fail-fast`, then `cargo test --locked -p plugin-guards`, then `cargo test --locked -p repo-gates` with `strip-cfg-test` from `scripts/install-judge.sh` |
-| `windows-arm64` | `build` | Build only. The plugin code branches on the operating system, not the CPU, so the Windows x64 test run covers the same code paths |
+| `windows-arm64`, `linux-arm64` | `package` of `release.yml` only | No tests, and no build in `ci.yml`. The plugin code branches on the operating system, not the CPU, so the Windows x64 and Linux x64 test runs cover the same code paths |
 
 The `--lib --bins` scope is the one tasty uses for its Windows and macOS unit tests.
 
@@ -135,14 +135,14 @@ run it with the system `/bin/bash` instead, the bash 3.2 that macOS ships (see
 fetch --locked`, because the fixtures resolve with `cargo --offline`, and installs
 `strip-cfg-test` as `plugin-version-check.yml` does. They do not run on Windows.
 
-Clippy (`scripts/check.sh lint`) runs natively on Linux (`check` job, on whichever Linux
-runner takes it), `windows-x64`, and `macos-arm64` (`test` job). It does not run for
-`windows-arm64`. The Linux run covers the Linux code paths for both Linux targets.
+Clippy (`scripts/check.sh lint`) runs natively on Linux x64 (`check` job), `windows-x64`,
+and `macos-arm64` (`test` job). It does not run for `windows-arm64` or `linux-arm64`. The
+Linux x64 run covers the Linux code paths of both Linux targets.
 
 The `check` job checks that the WebKitGTK 4.1 development files are installed on the
 runner. The `tasty-plugin-markdown` Linux dev-dependencies (`webkit2gtk`, `gtk`,
-`javascriptcore-rs`) link against them. The `build` job needs no extra packages,
-because it builds no dev-dependencies.
+`javascriptcore-rs`) link against them. The `build` job and the `package` job of
+`release.yml` need no extra packages, because they build no dev-dependencies.
 
 ## Actions and cache
 
@@ -608,18 +608,26 @@ would leave that range unchecked.
 
 `.cargo/config.toml` adds `-C target-feature=+crt-static` for both Windows MSVC targets,
 so the plugins run without the VC++ Redistributable. Changing the file bumps every plugin
-(see [Plugin version check](#plugin-version-check)). On Windows, the CI build job
-collects the executables from cargo's `compiler-artifact` messages and runs
-`dumpbin /dependents` on each one. The job fails if any executable imports
-`vcruntime*.dll`, `msvcp*.dll`, or `api-ms-win-crt-*.dll`.
+(see [Plugin version check](#plugin-version-check)). Two jobs run `dumpbin /dependents`
+on the plugin executables and fail if one imports `vcruntime*.dll`, `msvcp*.dll`, or
+`api-ms-win-crt-*.dll`:
+
+- The `build windows-x64` job of `ci.yml` collects the executables from cargo's
+  `compiler-artifact` messages.
+- The two Windows `package` jobs of `release.yml`, the only check of `windows-arm64`,
+  read the `dist` executables they staged. Each plugin folder must hold one executable,
+  the count must equal the plugin count, and dumpbin must succeed on every file. The
+  step "Inspect DLL imports with dumpbin (Windows)" of `release.yml` holds the checks.
 
 | Platform | Result |
 |---|---|
 | `windows-x64` | No VC++ runtime DLL imports in the 9 plugin executables (CI run 42402231647) |
 | `windows-arm64` | No VC++ runtime DLL imports in the 9 plugin executables (CI run 42402231647) |
 
-To check by hand, open the "Inspect DLL imports with dumpbin (Windows)" step in the CI
-log. It lists the DLLs each plugin imports and ends with
+The table is the record of that run, when the `build` job of `ci.yml` still built
+`windows-arm64`. To check by hand, open the "Inspect DLL imports with dumpbin (Windows)"
+step in the log of `build windows-x64` of a CI run or of a Windows `package` job of a
+release run. It lists the DLLs each plugin imports and ends with
 `static CRT: <n> executables import no VC++ runtime DLLs`.
 
 ## Packaging
@@ -778,10 +786,10 @@ A release has two stages:
 
 | Job | Runner | Permissions | What it does |
 |---|---|---|---|
-| `create-release` | `[self-hosted, Linux]` | `contents: write` | Tag runs only. Fails unless the tag commit is an ancestor of `origin/main` and the tag equals `v` + `VERSION` in the form `scripts/release-check.sh tag` accepts. Fails if a published Release with the tag exists. Reuses a draft Release only if the `Commit:` line of its marker block names the same commit, and fails otherwise. Without a Release, creates a draft pre-release whose notes end with the marker block (see [Release notes](#release-notes)) |
-| `release-meta` | `[self-hosted, Linux]` | `contents: read` | Writes `release-meta.toml` with `scripts/release-meta.sh` and uploads it as the artifact `release-meta` |
-| `package` | the five platform runners | `contents: read` | Builds and packages the eight plugins and uploads the artifact `plugins-<platform>` |
-| `publish` | `[self-hosted, Linux]` | `contents: write` | Tag runs only. Downloads the artifacts. For each platform, reads `SHA256SUMS-<platform>.txt` with `scripts/release-check.sh sums`, the line check that check 7 of promotion also uses, checks that the list names exactly the archives of the artifact, whose file names `scripts/release-check.sh archives` reads, runs `sha256sum -c`, and checks that there are 8 archives. Checks `plugins-<platform>.tsv` against that list with `scripts/release-check.sh rows`, the row check that check 7 also uses. Then checks that `release-meta.toml` has the `tag` and `commit` lines of this run and 8 `[[plugin]]` tables, and that there are 51 files. Uploads only these checked files to the draft. Settles and checks the marker block against `release-meta.toml`, then publishes the Release as a pre-release with the checked notes. Last, checks that the Release is a published pre-release and not Latest |
+| `create-release` | `[self-hosted, Linux, X64]` | `contents: write` | Tag runs only. Fails unless the tag commit is an ancestor of `origin/main` and the tag equals `v` + `VERSION` in the form `scripts/release-check.sh tag` accepts. Fails if a published Release with the tag exists. Reuses a draft Release only if the `Commit:` line of its marker block names the same commit, and fails otherwise. Without a Release, creates a draft pre-release whose notes end with the marker block (see [Release notes](#release-notes)) |
+| `release-meta` | `[self-hosted, Linux, X64]` | `contents: read` | Writes `release-meta.toml` with `scripts/release-meta.sh` and uploads it as the artifact `release-meta` |
+| `package` | the five platform runners of [Platforms and runners](#platforms-and-runners): four self-hosted, and `ubuntu-24.04-arm` for `linux-arm64` | `contents: read` | Builds and packages the eight plugins and uploads the artifact `plugins-<platform>`. On `linux-arm64` it first installs Rust (see [What the runners need](#what-the-runners-need)). On the two Windows platforms it checks the static C runtime of the staged executables (see [Static C runtime on Windows](#static-c-runtime-on-windows)) |
+| `publish` | `[self-hosted, Linux, X64]` | `contents: write` | Tag runs only. Downloads the artifacts. For each platform, reads `SHA256SUMS-<platform>.txt` with `scripts/release-check.sh sums`, the line check that check 7 of promotion also uses, checks that the list names exactly the archives of the artifact, whose file names `scripts/release-check.sh archives` reads, runs `sha256sum -c`, and checks that there are 8 archives. Checks `plugins-<platform>.tsv` against that list with `scripts/release-check.sh rows`, the row check that check 7 also uses. Then checks that `release-meta.toml` has the `tag` and `commit` lines of this run and 8 `[[plugin]]` tables, and that there are 51 files. Uploads only these checked files to the draft. Settles and checks the marker block against `release-meta.toml`, then publishes the Release as a pre-release with the checked notes. Last, checks that the Release is a published pre-release and not Latest |
 
 On a tag run, `release-meta` and `package` start only after `create-release` succeeds.
 `publish` checks out the tag commit only for `scripts/release-check.sh`.

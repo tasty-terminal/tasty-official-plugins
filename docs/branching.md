@@ -36,9 +36,15 @@ target it, and a manual workflow run without `--ref` runs on it.
 2. Move `release` to a commit chosen from `develop`. If `release` is an ancestor of that
    commit, use `git merge --ff-only <commit>`. Otherwise (a release fix is not yet on
    `develop`) merge it with a merge commit.
-3. Verify the candidate on `release`. Commit release fixes on `release`.
+3. Verify the candidate on `release`. Commit release fixes on `release`. Then check the
+   [release run of the candidate](#release-run-of-the-candidate) with `--ref release`:
+   it is the only run that builds Windows ARM64 and Linux ARM64 before the tag. After
+   that run, only the version commit of step 4 may go on `release`. A release fix, or the
+   back-merge of a `main` hotfix in step 1 of [Releasing to main](#releasing-to-main),
+   makes a new candidate, which needs a new run.
 4. When verification is done, make the version commit on `release`: it bumps `VERSION`,
-   and its body is the release note.
+   and its body is the release note. Check it before tagging, as the
+   [release run of the candidate](#release-run-of-the-candidate) describes.
 5. Back-merge the fixes and the version commit from `release` into `develop`. If
    `develop` is ahead, this is a merge commit.
 
@@ -74,8 +80,12 @@ in the upload step of `publish`); check the Release by hand as
 1. Branch from `main`, fix, and land the fix on `main`.
 2. Before the version commit, on `main`: set the minimum Tasty of the manifests and bump
    the plugins as step 1 of [Promoting to release](#promoting-to-release) describes.
+   Then push this candidate to a hotfix branch on the remote and check the
+   [release run of the candidate](#release-run-of-the-candidate) with `--ref` set to
+   that branch. Only the version commit of step 3 may follow it on `main`.
 3. On `main`, make the version commit: it bumps the patch number in `VERSION`, and its
-   body is the release note.
+   body is the release note. Check it before tagging, as the
+   [release run of the candidate](#release-run-of-the-candidate) describes.
 4. Tag the version commit (`git tag -a vX.Y.Z -m vX.Y.Z`) and push `main` with the tag
    only: `git push --atomic origin main vX.Y.Z`. `release` is not part of this push.
    The tag push publishes a pre-release, as for a release.
@@ -86,6 +96,46 @@ in the upload step of `publish`); check the Release by hand as
 
 Do not back-merge with cherry-pick. A cherry-picked commit has a different hash, so the
 next `release` to `main` promotion cannot fast-forward.
+
+## Release run of the candidate
+
+The push and pull request workflows do not build Windows ARM64 or Linux ARM64
+([Platforms and runners](ci.md#platforms-and-runners)). A manual run of `release.yml`
+on the candidate builds them before the tag. It runs `release-meta` and the five
+`package` jobs and skips `create-release` and `publish`, so it checks the packaging and
+the metadata and creates no Release. Every step below uses one run, found by its ID; a
+wait or a check on every run of the commit can count another run.
+
+1. Push the candidate to the remote branch, note the commit (`S`) and the time, and
+   request the run once: `gh workflow run release.yml --ref <branch>`. Do not send the
+   request again if it fails; look for the run first.
+2. Take the run ID from
+   `gh run list --workflow release.yml --event workflow_dispatch --branch <branch> --json databaseId,headBranch,headSha,event,createdAt`:
+   the one run with that branch, `headSha` equal to `S`, and `createdAt` after the
+   request.
+3. Wait on that ID only: `gh run watch <ID> --exit-status`. Then
+   `gh run view <ID> --json headSha,status,conclusion,jobs` must show `S`, `completed`,
+   and `success`, with `release-meta` and the five `package` jobs successful. In the jobs
+   of `gh api repos/{owner}/{repo}/actions/runs/<ID>/jobs`, `package linux-arm64` must
+   have the label `ubuntu-24.04-arm`, and the step "Inspect DLL imports with dumpbin
+   (Windows)" must have succeeded in both Windows `package` jobs. A run of a workflow
+   that lacks these jobs and steps does not count.
+4. Check the files of that run as `publish` would. Download its six artifacts into an
+   empty temporary folder with `gh run download <ID> --dir <folder>`. Run the run block
+   of the step "Verify the release files" of the candidate's `release.yml` with
+   `bash --noprofile --norc -eo pipefail`, the shell of the `publish` job. Set
+   `ARTIFACTS` to that folder, `DIST` and `RUNNER_TEMP` to empty temporary folders,
+   `PLATFORMS` and `PLUGIN_COUNT` to the values in the top `env` of `release.yml`,
+   `TAG=unreleased`, and `COMMIT` to `S`. A manual run writes that tag and the checked
+   out commit into `release-meta.toml`. The block only reads, and the check passes when
+   it ends with `verified <n> release files`. Remove the folders afterwards.
+5. Record the run ID and `S`.
+6. Before tagging, check the version commit: its parent is `S`, it changes only
+   `VERSION`, and `scripts/release-check.sh tag vX.Y.Z "$(tr -d '\r\n' < VERSION)"`
+   passes on it, the check that `create-release` runs. Any other change after `S` needs
+   a new run on the new candidate.
+
+Whether the tag commit is on `main` is checked only by `create-release` on the tag push.
 
 ## Merge commits
 
