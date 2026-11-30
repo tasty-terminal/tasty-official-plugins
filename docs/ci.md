@@ -359,8 +359,8 @@ there yet, and runs `scripts/check.sh audit`. To update the tool, change that va
 
 `cargo audit` reads `Cargo.lock` directly, so it also checks the crates.io dependencies
 that only the plugin crates use. It matches advisories only against crates.io packages.
-The `tiny_http` and `epaint` copies and the tasty crates come from git and are not
-matched.
+The tasty crates and the `tiny_http` copy come from the tasty git repository and `epaint`
+from the egui fork, so they are not matched.
 
 Only a vulnerability fails the job. Unsound, unmaintained, and yanked results appear as
 warnings in the job log.
@@ -1149,7 +1149,7 @@ bundle = true
 | `host_api_version`, `manifest_version` | `HOST_API_VERSION` and `MANIFEST_VERSION` in tasty's `crates/tasty-plugin-manifest/src/types.rs` at `tasty_rev` |
 | `protocol_version` | The version of the `tasty-plugin-protocol` package at `tasty_rev` |
 | `epaint_version` | The `epaint` version in `Cargo.lock` |
-| `epaint_patch_tree` | The git tree id of tasty's `vendor/epaint` at `tasty_rev` |
+| `epaint_patch_tree` | The copy tree id that tasty's `epaint` contract row (`ACTIVE` in `crates/tasty-doc-guards/src/epaint_fork.rs` at `tasty_rev`, read from the commit) ties to the locked `epaint` commit |
 | `[[plugin]]` | `id`, `version`, and `bundle` from each plugin's `tasty-plugin.toml`. `bundle` is `true` unless the manifest says otherwise |
 
 The tasty values are read from Cargo's git checkout of the tasty crates, after the script

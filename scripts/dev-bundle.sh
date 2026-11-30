@@ -13,9 +13,9 @@
 # --profile  debug (the default; cargo's dev profile, output in target/debug), release,
 #            or dist.
 # --tasty    A local tasty checkout, for example ../tasty. Every package that Cargo.lock
-#            takes from the tasty git repository, including the tiny_http and epaint
-#            copies, is built from that checkout instead, with cargo --config patch
-#            options. The build runs in a copy of this repository under
+#            takes from the tasty git repository, including the tiny_http copy, is
+#            built from that checkout instead, with cargo --config patch options.
+#            epaint comes from the egui fork and is not one of them. The build runs in a copy of this repository under
 #            target/dev-bundle/, so Cargo.lock here does not change. Without --tasty the
 #            build runs here with --locked.
 # --target   A target triple to build for.

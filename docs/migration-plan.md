@@ -9,7 +9,7 @@
 - 옮긴 크레이트 9개: `tasty-plugin-agent-common`(lib), `-agent-stream`, `-claude`, `-clipboard-viewer`, `-codex`, `-git-viewer`, `-html`, `-image`, `-markdown`. 이 레포 `crates/` 아래에 있고, 플러그인 문서는 `docs/plugins/<플러그인>/`에 함께 옮겼다.
 - git 이력 없이 기준 커밋에서 단순 복사했고(D-3), 옮긴 모든 크레이트의 버전을 마이너 하나 올렸다(F-3). 매니페스트가 있는 플러그인은 크레이트 `Cargo.toml`과 `tasty-plugin.toml`의 `version`을 함께 올렸다.
 - tasty에 남은 것: `tasty-plugin-mesh-demo`(SDK 예제, D-1), 계약과 SDK(`tasty-plugin-protocol`, `tasty-plugin-manifest`, `tasty-plugin-sdk`, 실험용 `tasty-plugin-sdk-wasm`), 플러그인이 쓰는 비플러그인 크레이트(`tasty-utils`, `tasty-i18n`, `tasty-ui-widgets`, `tasty-egui-theme`, `tasty-git-core` 등).
-- 이 레포는 tasty에 남은 크레이트와 `tiny_http`·`epaint` 패치 사본을 루트 `Cargo.toml`의 같은 `rev = "<기준 커밋>"`으로 받는다. 처음 계획한 tasty 태그 대신 커밋 하나에 맞췄다.
+- 이 레포는 tasty에 남은 크레이트와 `tiny_http` 패치 사본을 루트 `Cargo.toml`의 같은 `rev = "<기준 커밋>"`으로 받는다. 처음 계획한 tasty 태그 대신 커밋 하나에 맞췄다. `epaint`는 그 커밋의 tasty `Cargo.lock`이 잠근 egui 포크 커밋에서 받는다.
 - 이 레포 전용 크레이트를 더했다: `plugin-pin-check`(pin·lock 검사), `repo-gates`(버전 게이트 통합 시험), `plugin-guards`(tasty가 플러그인 크레이트에 돌리던 소스 가드). 모두 `publish = false`다.
 
 ## 진행 순서
@@ -30,7 +30,8 @@ A안으로 정했다. 이 레포의 산출물은 서명하지 않고 `.sig`도 �
 
 - 플러그인 버전 게이트: tasty의 스크립트와 워크플로를 그대로 복사하지 않고 이 레포에 맞게 구현했다(`scripts/check-plugin-version-bump.sh`, `scripts/plugin-bump-fixup.sh`, `.github/workflows/plugin-version-check.yml`, `.githooks/`). tasty의 게이트는 `mesh-demo` 때문에 tasty에 남는다(F-2).
 - lint: 이 레포의 `[workspace.lints]`를 그대로 두었다. 옮긴 크레이트가 이 lint로 clippy를 통과한다. tasty의 lint·`clippy.toml`과 복잡도 게이트는 옮기지 않았다.
-- `tiny_http`·`epaint`: 계속 tasty git의 패치 사본을 받는다. 걷는 조건은 tasty의 `docs/dev-guide/dep-issues.md`에 있다.
+- `tiny_http`: 계속 tasty git의 패치 사본을 받는다. 걷는 조건은 tasty의 `docs/dev-guide/dep-issues.md`에 있다.
+- `epaint`: tasty가 사본을 걷고 egui 포크(`https://github.com/tasty-terminal/egui-fix`)의 커밋에서 받게 되어, 이 레포도 tasty `Cargo.lock`이 잠근 포크 커밋에서 받는다.
 - `ATTEMPT_MARKER_PREFIX` 대조 시험: 대조할 상수가 tasty protocol로 올라가서 이 레포에서 할 일이 없었다.
 - `docs/plugins/claude/index.md`를 읽는 시험: 문서를 함께 옮겼다.
 - 플러그인 `Cargo.toml`의 `repository`: 이 레포 주소로 바꿨다.

@@ -45,9 +45,11 @@ The tasty crates that stay in tasty come from this one commit: the plugin SDK, p
 and manifest (`tasty-plugin-sdk`, `tasty-plugin-protocol`, `tasty-plugin-manifest`), the
 shared libraries the plugins link, such as `tasty-i18n`, `tasty-egui-theme`, and
 `tasty-git-core`, the dev-dependencies `tasty-test-support`, `tasty-themes`, and
-`tasty-doc-guards`, and the `tiny_http` and `epaint` copies. The pin is set in the root
-`Cargo.toml`: every entry under `[workspace.dependencies]` and `[patch.crates-io]` that
-points at `https://github.com/tasty-terminal/tasty` uses the same `rev`, a commit and not a tag.
+`tasty-doc-guards`, and the `tiny_http` copy. The pin is set in the root `Cargo.toml`:
+every entry under `[workspace.dependencies]` and `[patch.crates-io]` that points at
+`https://github.com/tasty-terminal/tasty` uses the same `rev`, a commit and not a tag.
+`epaint` comes from the commit of the egui fork that the tasty `Cargo.lock` locks at the
+pin.
 
 To move the pin:
 
@@ -59,22 +61,25 @@ To move the pin:
    because the egui-mesh wire passes their types as raw bytes. A pin test checks this.
 3. Update the sha in this README and run `scripts/check.sh`.
 4. Bump the patch version of each plugin whose dependency closure holds a tasty crate
-   that changed between the two commits, or a crates.io package whose `Cargo.lock` entry
-   the move changed. The version check reports them
+   that changed between the two commits, a crates.io package whose `Cargo.lock` entry
+   the move changed, or a git package whose source the move changed, such as `epaint`
+   when tasty locks another fork commit. The version check reports them
    (`bash scripts/check-plugin-version-bump.sh --staged`).
 
-If Cargo reports `patch location ... does not contain packages matching epaint`, tasty
-has removed its copy. Its `docs/dev-guide/dep-issues.md` gives the condition for that.
-Remove the `epaint` patch and its pin test here too, along with the notes about the
-patched copy in this README and in `docs/migration-plan.md`. The atlas statement under
-"Advisory decisions" depends on the patch, so decide again what holds without it.
+If tasty takes `epaint` from another source at the new commit, such as another commit of
+the egui fork, change the `epaint` rev in `[patch.crates-io]` and the
+`[patch."https://github.com/tasty-terminal/egui-fix"]` table to match the tasty
+`Cargo.lock`, and check that the pin tests pass. The atlas statement under "Advisory
+decisions" depends on the patched `epaint`, so if tasty stops patching it, decide again
+what holds without it.
 
 The `pin` tests (`crates/plugin-pin-check/tests/pin.rs`) fail if the tasty entries use
 different revs, if a package in `Cargo.lock` comes from the tasty repository at another
 rev, if a plugin crate is not a local workspace crate, or if the plugin list in
 `scripts/check.sh` differs from the `tasty-plugin-*` workspace members. They also fail if
 a plugin manifest version differs from its crate version, if `epaint` does not come from
-the patched copy at the pin or `Cargo.lock` records an unused patch, if a crate of the
+the fork commit that the tasty `Cargo.lock` locks at the pin, does not match the `epaint`
+row of tasty at the pin, or `Cargo.lock` records an unused patch, if a crate of the
 egui family locks other versions than the tasty `Cargo.lock` at the pin, if `egui` or
 `epaint` is not locked, if a plugin's `PLUGIN_ID` constant differs from the id in its
 manifest or is missing, if a package without a source comes from a folder that is not a
@@ -147,10 +152,12 @@ The build matches tasty's own plugin build:
 - `tiny_http` is patched to the copy tasty vendors, which `tasty-plugin-agent-stream` uses
   for its SSE server. Cargo applies `[patch]` only from the root workspace, so tasty's
   patch does not reach this repository, which sets the same one.
-- `epaint` is patched to the copy tasty vendors (`vendor/epaint`, see its `PATCHES.md`).
-  A glyph too big for the font atlas is left blank instead of panicking, and the atlas
-  image stops growing at its width. A pin test fails if `Cargo.lock` takes `epaint` from
-  anywhere else or records an unused patch.
+- `epaint` is patched to the commit of the egui fork
+  (`https://github.com/tasty-terminal/egui-fix`) that the tasty `Cargo.lock` locks at the
+  pin. A glyph too big for the font atlas is left blank instead of panicking, and the
+  atlas image stops growing at its width. The fork's `emath`, `ecolor`, and
+  `epaint_default_fonts` are patched back to crates.io, as tasty does. A pin test fails if
+  `Cargo.lock` takes `epaint` from anywhere else or records an unused patch.
 - The crates.io packages in `Cargo.lock` started at the versions of the tasty lock file
   when the sources moved. This repository keeps its own lock since then (see
   [Cargo.lock](#cargolock)).
@@ -235,11 +242,12 @@ The lock has these limits:
 
 Without `--tasty`, the plugins are built against the tasty commit that `Cargo.lock` pins,
 with `--locked`. With `--tasty`, every package that `Cargo.lock` takes from the tasty git
-repository, including the `tiny_http` and `epaint` copies, is built from that local
-checkout instead, so changes to the plugin SDK or protocol there reach the plugins. The
-build then runs in a copy of this repository under `target/dev-bundle/` with
-`cargo --config 'patch...'` options, so `Cargo.lock` here does not change, and it fails
-unless every one of those packages is built from that checkout.
+repository, including the `tiny_http` copy, is built from that local checkout instead, so
+changes to the plugin SDK or protocol there reach the plugins. `epaint` comes from the
+egui fork, not from the tasty repository, so `--tasty` does not change it. The build then
+runs in a copy of this repository under `target/dev-bundle/` with `cargo --config
+'patch...'` options, so `Cargo.lock` here does not change, and it fails unless every one
+of those packages is built from that checkout.
 
 Nothing is signed and no `.sig` file is written. A tasty debug build does not check plugin
 signatures. A tasty release or dist build loads these plugins only after tasty signs their
@@ -261,8 +269,9 @@ manifests with the key it was built with, for example with
 
 The `audit` CI job runs `cargo audit` on `Cargo.lock`. It reads the lock file directly, so
 it also checks the crates.io dependencies that only the plugin crates use. It matches
-advisories only against crates.io packages, so the tasty crates and the `tiny_http` and
-`epaint` copies, which come from the tasty repository, are not matched.
+advisories only against crates.io packages, so the tasty crates and the `tiny_http` copy,
+which come from the tasty repository, and `epaint`, which comes from the egui fork, are
+not matched.
 
 A vulnerability fails the job. Vulnerabilities are not ignored. This repository keeps
 its own `Cargo.lock`, so a crates.io crate, including one only the plugins use, is
@@ -295,9 +304,10 @@ the advisory names no fixed version.
   pack font go through `tasty_i18n::font` validation first.
 - Damaged files that pass validation (damaged glyf, no cmap, truncated) did not panic in
   tasty's measurements.
-- A font with glyphs bigger than the font atlas passes validation, but the patched copy
-  of `epaint` leaves those glyphs blank instead of panicking. tasty measured width, height,
-  the replacement glyph paths, and large text sizes with normal fonts.
+- A font with glyphs bigger than the font atlas passes validation, but the patched
+  `epaint` of the egui fork leaves those glyphs blank instead of panicking. tasty
+  measured width, height, the replacement glyph paths, and large text sizes with normal
+  fonts.
 - These measurements were made in tasty. Plugin processes were not run on these inputs.
 - Files outside the measured inputs carry no guarantee. Because the crate is unmaintained,
   a parser defect will not be fixed.
