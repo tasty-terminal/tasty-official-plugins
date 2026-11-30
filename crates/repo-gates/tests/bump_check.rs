@@ -1704,6 +1704,22 @@ fn a_path_called_through_an_alias_or_a_macro_still_stops_the_check() {
     );
 }
 
+/// A string whose quoted text closes at an escaped quote before its own end still counts
+/// from its opening quote: the path it reads, other/x.txt" here, is outside the crate.
+#[test]
+fn a_path_string_with_an_escaped_quote_still_stops_the_check() {
+    outside_cases(
+        &[(
+            "an alias",
+            tasty_b_lib(
+                "use std::include_str as load;\n\
+                 pub const DATA: &str = /* include_str! */ load!(\"../../../other/x.txt\\\"\");",
+            ),
+        )],
+        "tasty-b reads other/x.txt",
+    );
+}
+
 /// A file whose tokens are not read to its end, here for a comment left open, is searched
 /// as text as before: its comments are not blanked out, so the path in one still stops the
 /// check.
