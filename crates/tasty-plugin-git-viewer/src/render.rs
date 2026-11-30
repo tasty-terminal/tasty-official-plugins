@@ -39,10 +39,15 @@ const CH_ROW_H: f32 = 26.0;
 const CM_ROW_H: f32 = 28.0;
 /// 상태 pill 고정 폭(jsx `GBadge width: 18`).
 const STATUS_BADGE_W: f32 = 18.0;
-/// 오류 띠 좌우 여백 기준값(jsx `padding: … var(--tasty-size-14)`). UI 배율을 곱해 쓴다.
-const ERROR_PAD_X: f32 = 14.0;
-/// 오류 띠 글자 크기 기준값(jsx `fontSize: 12`). UI 배율을 곱해 쓴다.
-const ERROR_TEXT_SIZE: f32 = 12.0;
+/// 헤더·context strip·오류 띠 좌우 여백 기준값(jsx `var(--tasty-size-14)`). [`zoomed`]로 UI 배율을 곱해 쓴다.
+const EDGE_PAD_X: f32 = 14.0;
+/// 오류 띠 글자·안내 보조 문구 크기 기준값(jsx `fontSize: 12`). [`zoomed`]로 UI 배율을 곱해 쓴다.
+const NOTE_TEXT_SIZE: f32 = 12.0;
+
+/// 화면 전용 기준값에 UI 배율을 곱해 Theme 접근자와 같은 식으로 반올림한다.
+fn zoomed(theme: &Theme, base: f32) -> f32 {
+    (base * theme.ui_zoom).round()
+}
 
 fn mono(size: f32) -> FontId {
     FontId::monospace(size)
@@ -79,6 +84,8 @@ pub(crate) fn draw(ctx: &egui::Context, theme: &Theme, state: &mut ViewerState, 
 pub(crate) fn draw_busy(ctx: &egui::Context, theme: &Theme, tr: &Translator) {
     let frame = egui::Frame::new().fill(theme.bg_panel().to_egui());
     egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+        // `draw`와 같이 기본 간격을 없애고 두 줄 사이는 키트 간격만 둔다.
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         let h = ui.available_height().max(1.0);
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), h),
@@ -91,10 +98,10 @@ pub(crate) fn draw_busy(ctx: &egui::Context, theme: &Theme, tr: &Translator) {
                             .strong()
                             .color(theme.text_secondary().to_egui()),
                     );
-                    ui.add_space(theme.spacing_xs.value());
+                    ui.add_space(theme.spacing_sm.value());
                     ui.label(
                         egui::RichText::new(tr.t("git_viewer.already_open_hint"))
-                            .size(theme.font_size_caption.value())
+                            .size(zoomed(theme, NOTE_TEXT_SIZE))
                             .color(theme.text_muted().to_egui()),
                     );
                 });
@@ -105,7 +112,7 @@ pub(crate) fn draw_busy(ctx: &egui::Context, theme: &Theme, tr: &Translator) {
 
 fn header(ui: &mut egui::Ui, theme: &Theme, state: &mut ViewerState, tr: &Translator) {
     let full_w = ui.available_width();
-    let pad_x = theme.spacing_md.value();
+    let pad_x = zoomed(theme, EDGE_PAD_X);
     let pad_y = theme.spacing_md.value();
     let btn_h = ControlSize::Sm.height(theme);
     let h = pad_y * 2.0 + btn_h;
@@ -155,7 +162,7 @@ fn context_strip(ui: &mut egui::Ui, theme: &Theme, state: &ViewerState, tr: &Tra
         .unwrap_or_else(|| tr.t("git_viewer.detached").to_string());
     let oid = active.and_then(|w| w.oid.clone());
 
-    let pad_x = theme.spacing_md.value();
+    let pad_x = zoomed(theme, EDGE_PAD_X);
     let content = rect.shrink2(vec2(pad_x, 0.0));
     let mut cui = ui.new_child(
         UiBuilder::new()
@@ -203,9 +210,8 @@ fn context_strip(ui: &mut egui::Ui, theme: &Theme, state: &ViewerState, tr: &Tra
 
 fn error_line(ui: &mut egui::Ui, theme: &Theme, err: &str) {
     let full_w = ui.available_width();
-    let zoom = theme.ui_zoom;
-    let pad_x = (ERROR_PAD_X * zoom).round();
-    let text_size = (ERROR_TEXT_SIZE * zoom).round();
+    let pad_x = zoomed(theme, EDGE_PAD_X);
+    let text_size = zoomed(theme, NOTE_TEXT_SIZE);
     let icon = theme.icon_glyph_size_sm.value();
     let gap = theme.spacing_sm.value();
     // 높이는 오류 문자열과 무관하게 한 줄 상자로 고정한다.
@@ -393,7 +399,7 @@ fn nonrepo(ui: &mut egui::Ui, theme: &Theme, tr: &Translator) {
                 ui.add_space(theme.spacing_sm.value());
                 ui.label(
                     egui::RichText::new(tr.t("git_viewer.no_repo"))
-                        .size(theme.font_size_caption.value())
+                        .size(zoomed(theme, NOTE_TEXT_SIZE))
                         .color(theme.text_muted().to_egui()),
                 );
             });
@@ -1195,6 +1201,383 @@ mod tests {
                 "{msg}: accent_danger"
             );
         }
+    }
+
+    /// 헤더·context strip·안내 시험의 배율별 독립 기대값(계획의 배율 표). 여백·보조 글자·간격은
+    /// [`ZOOMS`]를 같이 쓰고, 여기에는 헤더 높이와 옛 값 전제만 둔다.
+    struct Edge {
+        z: f32,
+        /// 헤더 높이(세로 여백 × 2 + Sm 컨트롤 높이).
+        header_h: f32,
+        /// 옛 좌우 여백(`spacing_md`).
+        old_pad: f32,
+        /// 옛 보조 문구 크기(`font_size_caption`).
+        old_note: f32,
+        /// 옛 already-open 간격에 더하던 `spacing_xs`.
+        old_xs: f32,
+    }
+
+    const EDGES: [Edge; 3] = [
+        Edge {
+            z: 0.85,
+            header_h: 40.0,
+            old_pad: 10.0,
+            old_note: 9.0,
+            old_xs: 3.0,
+        },
+        Edge {
+            z: 1.0,
+            header_h: 48.0,
+            old_pad: 12.0,
+            old_note: 11.0,
+            old_xs: 4.0,
+        },
+        Edge {
+            z: 1.2,
+            header_h: 57.0,
+            old_pad: 14.0,
+            old_note: 13.0,
+            old_xs: 5.0,
+        },
+    ];
+
+    /// 팝업 시험 화면 폭과 context strip 높이(jsx `height: 30`).
+    const SCREEN_W: f32 = 960.0;
+    const STRIP_H: f32 = 30.0;
+
+    /// 옛 값과 Theme 접근자가 맞고, 옛 값이 새 기대와 다르다(전제).
+    fn assert_edge_premise(msg: &str, theme: &Theme, zz: &Zoom, e: &Edge) {
+        assert_eq!(e.z, zz.z, "{msg}: 배율 표 짝");
+        assert_eq!(theme.spacing_md.value(), e.old_pad, "{msg}: spacing_md");
+        assert_eq!(
+            theme.spacing_md.value() * 2.0 + ControlSize::Sm.height(theme),
+            e.header_h,
+            "{msg}: 헤더 높이"
+        );
+        assert_eq!(
+            theme.font_size_caption.value(),
+            e.old_note,
+            "{msg}: font_size_caption"
+        );
+        assert_eq!(theme.spacing_xs.value(), e.old_xs, "{msg}: spacing_xs");
+        let base = egui::style::Spacing::default().item_spacing.y;
+        assert_ne!(e.old_pad, zz.pad, "{msg}: 옛 여백과 새 여백");
+        assert_ne!(e.old_note, zz.text, "{msg}: 옛 보조 크기와 새 크기");
+        assert_ne!(base + e.old_xs, zz.gap, "{msg}: 옛 간격과 새 간격");
+    }
+
+    /// 팝업 한 프레임의 입력: 화면 `width × 640`, ppp 1, 시간 0.
+    fn screen_input(width: f32) -> egui::RawInput {
+        let mut input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 640.0))),
+            time: Some(0.0),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .entry(input.viewport_id)
+            .or_default()
+            .native_pixels_per_point = Some(1.0);
+        input
+    }
+
+    /// 실제 진입점 [`draw`]를 한 프레임 돈다.
+    fn popup_frame(
+        ctx: &egui::Context,
+        theme: &Theme,
+        state: &mut ViewerState,
+        tr: &Translator,
+        width: f32,
+    ) -> egui::FullOutput {
+        ctx.run(screen_input(width), |ctx| draw(ctx, theme, state, tr))
+    }
+
+    /// [`draw_busy`]를 한 프레임 돈다.
+    fn busy_frame(
+        ctx: &egui::Context,
+        theme: &Theme,
+        tr: &Translator,
+        width: f32,
+    ) -> egui::FullOutput {
+        ctx.run(screen_input(width), |ctx| draw_busy(ctx, theme, tr))
+    }
+
+    /// worktree 하나와 오류가 있는 저장소 상태.
+    fn repo_state() -> ViewerState {
+        ViewerState {
+            repo_path: Some(std::path::PathBuf::from("/repo/demo")),
+            worktrees: vec![WorktreeEntry {
+                name: "main".to_string(),
+                path: std::path::PathBuf::from("/repo/demo"),
+                branch: Some("develop".to_string()),
+                oid: Some("0123abc".to_string()),
+                is_main: true,
+                is_current: true,
+                locked: false,
+                lock_reason: None,
+                is_valid: true,
+            }],
+            error: Some("bad index".to_string()),
+            ..Default::default()
+        }
+    }
+
+    /// 관측 수집기. 항목마다 기대와 다른 관측을 한 줄씩 쌓고, 시험 끝에서 한 번에 실패시킨다.
+    struct Observed {
+        failures: Vec<String>,
+    }
+
+    impl Observed {
+        fn new() -> Self {
+            Self {
+                failures: Vec::new(),
+            }
+        }
+
+        /// 조회 결과. 찾기 실패는 그 항목만 적고 `None`을 돌려준다.
+        fn found<T>(&mut self, msg: &str, item: &str, r: Result<T, String>) -> Option<T> {
+            match r {
+                Ok(v) => Some(v),
+                Err(e) => {
+                    self.failures.push(format!("{msg} {item}: 찾기 실패: {e}"));
+                    None
+                }
+            }
+        }
+
+        /// `got`이 `want`에서 `tol`보다 멀면 적는다.
+        fn near(&mut self, msg: &str, item: &str, want: f32, got: f32, tol: f32) {
+            if (got - want).abs() > tol || got.is_nan() {
+                self.failures
+                    .push(format!("{msg} {item}: 기대 {want} 실제 {got}"));
+            }
+        }
+
+        fn check(&mut self, msg: &str, item: &str, r: Result<(), String>) {
+            if let Err(e) = r {
+                self.failures.push(format!("{msg} {item}: {e}"));
+            }
+        }
+
+        fn finish(self) {
+            assert!(
+                self.failures.is_empty(),
+                "관측 실패 {}건\n{}",
+                self.failures.len(),
+                self.failures.join("\n")
+            );
+        }
+    }
+
+    /// 헤더 제목·Refresh 오른쪽·context strip 이름·경로가 키트 좌우 여백을 쓰고, 오류 띠의 실제 원점과
+    /// 같은 열에서 시작한다. 같은 열은 글자 원점과 아이콘 viewBox 시작의 논리 좌표다.
+    #[test]
+    fn header_and_context_strip_use_the_kit_side_padding() {
+        let tr = translator("en");
+        let heading = tr.t("git_viewer.heading").to_string();
+        let mut obs = Observed::new();
+        for (zz, edge) in ZOOMS.iter().zip(&EDGES) {
+            for (name, theme, ink) in themes_at(zz.z) {
+                let msg = format!("{name} 배율 {}", zz.z);
+                assert_theme_premise(&msg, &theme, zz, ink);
+                assert_edge_premise(&msg, &theme, zz, edge);
+                let ctx = paint_probe::probe_context();
+                let mut state = repo_state();
+                let out = popup_frame(&ctx, &theme, &mut state, &tr, SCREEN_W);
+                let painted = paint_probe::collect(&ctx, &out);
+                let header = Rect::from_min_max(Pos2::ZERO, egui::pos2(SCREEN_W, edge.header_h));
+                let strip = Rect::from_min_max(
+                    egui::pos2(0.0, edge.header_h),
+                    egui::pos2(SCREEN_W, edge.header_h + STRIP_H),
+                );
+
+                // (가) 헤더 제목 원점.
+                let title = painted.text_in(&msg, &heading, header);
+                let title_x = obs.found(&msg, "(가) 제목", title).map(|t| t.pos.x);
+                if let Some(x) = title_x {
+                    obs.near(&msg, "(가) 제목 원점 x", zz.pad, x, 0.0);
+                }
+
+                // (나) 헤더 안 Refresh 상자 오른쪽.
+                let refresh =
+                    painted.rect_with_fill_in(&msg, theme.button_secondary_bg().to_egui(), header);
+                if let Some(r) = obs.found(&msg, "(나) Refresh 상자", refresh) {
+                    obs.near(
+                        &msg,
+                        "(나) Refresh 오른쪽",
+                        SCREEN_W - zz.pad,
+                        r.right(),
+                        0.0,
+                    );
+                }
+
+                // (다) context strip 이름 원점.
+                let name_x =
+                    match obs.found(&msg, "(다) 이름", painted.text_in(&msg, "main", strip)) {
+                        Some(t) => {
+                            obs.near(&msg, "(다) 이름 원점 x", zz.pad, t.pos.x, 0.0);
+                            if t.font_id != FontId::monospace(12.0) {
+                                obs.failures.push(format!(
+                                    "{msg} (다) 이름 글꼴: 기대 {:?} 실제 {:?}",
+                                    FontId::monospace(12.0),
+                                    t.font_id
+                                ));
+                            }
+                            Some(t.pos.x)
+                        }
+                        None => None,
+                    };
+
+                // (라) 경로 클립과 레이아웃 오른쪽. 0.4 곱과 앵커 뺄셈의 f32 오차로 1e-3 허용.
+                let path = painted.text_in(&msg, "/repo/demo", strip);
+                if let Some(t) = obs.found(&msg, "(라) 경로", path) {
+                    let inner = SCREEN_W - 2.0 * zz.pad;
+                    let want = Rect::from_min_max(
+                        egui::pos2(zz.pad + 0.4 * inner, edge.header_h),
+                        egui::pos2(SCREEN_W - zz.pad, edge.header_h + STRIP_H),
+                    );
+                    let c = t.clip;
+                    let off = (c.min.x - want.min.x)
+                        .abs()
+                        .max((c.min.y - want.min.y).abs())
+                        .max((c.max.x - want.max.x).abs())
+                        .max((c.max.y - want.max.y).abs());
+                    if off > 1e-3 || off.is_nan() {
+                        obs.failures.push(format!(
+                            "{msg} (라) 경로 clip: 기대 ({}, {})-({}, {}) 실제 ({}, {})-({}, {})",
+                            want.min.x,
+                            want.min.y,
+                            want.max.x,
+                            want.max.y,
+                            c.min.x,
+                            c.min.y,
+                            c.max.x,
+                            c.max.y
+                        ));
+                    }
+                    obs.near(
+                        &msg,
+                        "(라) 경로 레이아웃 오른쪽",
+                        SCREEN_W - zz.pad,
+                        t.pos.x + t.galley.size().x,
+                        1e-3,
+                    );
+                }
+
+                // (마) 세 줄 정렬: 오류 띠의 실제 글자 원점에서 아이콘과 간격을 뺀 띠 원점, 제목·이름 원점이
+                // 각각 키트 여백이다.
+                if let Some(x) = title_x {
+                    obs.near(&msg, "(마) 제목 원점 x", zz.pad, x, 0.0);
+                }
+                if let Some(x) = name_x {
+                    obs.near(&msg, "(마) 이름 원점 x", zz.pad, x, 0.0);
+                }
+                let err = painted.find_text(&msg, "bad index");
+                if let Some(t) = obs.found(&msg, "(마) 오류 띠 글자", err) {
+                    obs.near(
+                        &msg,
+                        "(마) 오류 띠 원점 x",
+                        zz.pad,
+                        t.pos.x - zz.icon - zz.gap,
+                        0.0,
+                    );
+                }
+            }
+        }
+        obs.finish();
+    }
+
+    /// 안내 제목과 보조 문구 한 쌍의 관측. 보조 문구는 UI 글꼴 `text`, 잉크 `text_muted`이고,
+    /// 제목 아래와의 간격은 `gap`이다. 한쪽을 못 찾아도 나머지는 잰다.
+    #[allow(clippy::too_many_arguments)]
+    fn observe_notice(
+        obs: &mut Observed,
+        msg: &str,
+        what: &str,
+        painted: &paint_probe::Painted,
+        title: &str,
+        hint: &str,
+        zz: &Zoom,
+        muted: Color32,
+    ) {
+        let title = obs.found(msg, &format!("{what} 제목"), painted.find_text(msg, title));
+        let hint = obs.found(
+            msg,
+            &format!("{what} 보조 문구"),
+            painted.find_text(msg, hint),
+        );
+        if let Some(h) = hint {
+            let want = FontId::proportional(zz.text);
+            if h.font_id != want {
+                obs.failures.push(format!(
+                    "{msg} {what} 글꼴: 기대 {want:?} 실제 {:?}",
+                    h.font_id
+                ));
+            }
+            obs.check(
+                msg,
+                &format!("{what} 잉크"),
+                paint_probe::check_glyph_ink(msg, h, muted),
+            );
+        }
+        if let (Some(t), Some(h)) = (title, hint) {
+            obs.near(
+                msg,
+                &format!("{what} 간격"),
+                zz.gap,
+                h.pos.y - (t.pos.y + t.galley.size().y),
+                0.0,
+            );
+        }
+    }
+
+    /// 비-repo·already-open 보조 문구는 키트 UI 글꼴 12 계열이고, 제목과의 간격은 키트 `space-sm`이다.
+    #[test]
+    fn notices_use_the_kit_note_size_and_gap() {
+        let tr = translator("en");
+        let no_repo_title = tr.t("git_viewer.no_repo_title").to_string();
+        let no_repo = tr.t("git_viewer.no_repo").to_string();
+        let busy_title = tr.t("git_viewer.already_open").to_string();
+        let busy_hint = tr.t("git_viewer.already_open_hint").to_string();
+        let mut obs = Observed::new();
+        for (zz, edge) in ZOOMS.iter().zip(&EDGES) {
+            for (name, theme, ink) in themes_at(zz.z) {
+                let msg = format!("{name} 배율 {}", zz.z);
+                assert_theme_premise(&msg, &theme, zz, ink);
+                assert_edge_premise(&msg, &theme, zz, edge);
+                let muted = theme.text_muted().to_egui();
+
+                let ctx = paint_probe::probe_context();
+                let mut state = ViewerState::default();
+                let out = popup_frame(&ctx, &theme, &mut state, &tr, SCREEN_W);
+                let painted = paint_probe::collect(&ctx, &out);
+                observe_notice(
+                    &mut obs,
+                    &msg,
+                    "비-repo",
+                    &painted,
+                    &no_repo_title,
+                    &no_repo,
+                    zz,
+                    muted,
+                );
+
+                let ctx = paint_probe::probe_context();
+                let out = busy_frame(&ctx, &theme, &tr, SCREEN_W);
+                let painted = paint_probe::collect(&ctx, &out);
+                observe_notice(
+                    &mut obs,
+                    &msg,
+                    "already-open",
+                    &painted,
+                    &busy_title,
+                    &busy_hint,
+                    zz,
+                    muted,
+                );
+            }
+        }
+        obs.finish();
     }
 
     /// 오류 띠 한 프레임의 출력. 띠 다음에 할당한 탐침 rect의 top(본문 시작 y), 패널 클립,

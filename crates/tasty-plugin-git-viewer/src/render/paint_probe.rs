@@ -258,6 +258,60 @@ impl Painted {
         hits[0]
     }
 
+    /// [`Self::text`]의 비패닉판. 정확히 하나가 아니면 찾은 개수를 담은 `Err`다.
+    pub(super) fn find_text(&self, name: &str, s: &str) -> Result<&PaintedText, String> {
+        let hits: Vec<&PaintedText> = self.texts.iter().filter(|t| t.text == s).collect();
+        match hits.as_slice() {
+            [t] => Ok(t),
+            _ => Err(format!("{name}: '{s}' 글자 도형 {}개", hits.len())),
+        }
+    }
+
+    /// 글자가 `s`이고 rect 중심이 `region` 안인 글자 도형. 정확히 하나가 아니면 찾은 개수를 담은 `Err`다.
+    pub(super) fn text_in(
+        &self,
+        name: &str,
+        s: &str,
+        region: Rect,
+    ) -> Result<&PaintedText, String> {
+        let hits: Vec<&PaintedText> = self
+            .texts
+            .iter()
+            .filter(|t| t.text == s && region.contains(t.rect.center()))
+            .collect();
+        match hits.as_slice() {
+            [t] => Ok(t),
+            _ => Err(format!(
+                "{name}: 영역 {} 안 '{s}' 글자 도형 {}개",
+                clip_str(region),
+                hits.len()
+            )),
+        }
+    }
+
+    /// 채움이 `fill`이고 `region` 안에 드는 `Shape::Rect` ∩ 클립. 정확히 하나가 아니면 찾은 것을 담은 `Err`다.
+    pub(super) fn rect_with_fill_in(
+        &self,
+        name: &str,
+        fill: Color32,
+        region: Rect,
+    ) -> Result<Rect, String> {
+        let hits: Vec<Rect> = self
+            .rects
+            .iter()
+            .filter(|(r, c)| *c == fill && region.contains_rect(*r))
+            .map(|(r, _)| *r)
+            .collect();
+        match hits.as_slice() {
+            [r] => Ok(*r),
+            _ => Err(format!(
+                "{name}: 영역 {} 안 채움 {fill:?}인 사각형 {}개 {hits:?}",
+                clip_str(region),
+                hits.len()
+            )),
+        }
+    }
+
     /// 채움이 `fill`인 `Shape::Rect` ∩ 클립. 정확히 하나여야 한다.
     pub(super) fn rect_with_fill(&self, name: &str, fill: Color32) -> Rect {
         let hits: Vec<Rect> = self
@@ -532,13 +586,28 @@ pub(super) fn text_visible(
 /// egui가 글리프 가장자리에 투명 정점을 더 내도 판별은 그대로다. 이 단언이 egui 갱신 뒤 깨지면
 /// 실패 메시지의 정점 색 목록으로 잉크가 바뀐 것인지, 가장자리 정점 색이 새로 생긴 것인지 먼저 가른다.
 pub(super) fn assert_glyph_ink(ctx_msg: &str, text: &PaintedText, token: Color32) {
+    if let Err(e) = check_glyph_ink(ctx_msg, text, token) {
+        panic!("{e}");
+    }
+}
+
+/// [`assert_glyph_ink`]와 같은 잉크 조건을 검사하고, 어긋나면 같은 메시지를 `Err`로 돌려준다.
+pub(super) fn check_glyph_ink(
+    ctx_msg: &str,
+    text: &PaintedText,
+    token: Color32,
+) -> Result<(), String> {
     let colors = &text.glyph_colors;
-    assert!(
-        colors.contains(&token)
-            && colors
-                .iter()
-                .all(|c| *c == token || *c == Color32::TRANSPARENT),
-        "{ctx_msg}: '{}' 유효 글리프 색 {colors:?}, 잉크 {token:?}",
-        text.text
-    );
+    if colors.contains(&token)
+        && colors
+            .iter()
+            .all(|c| *c == token || *c == Color32::TRANSPARENT)
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "{ctx_msg}: '{}' 유효 글리프 색 {colors:?}, 잉크 {token:?}",
+            text.text
+        ))
+    }
 }
