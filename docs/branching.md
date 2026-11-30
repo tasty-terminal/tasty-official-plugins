@@ -164,6 +164,53 @@ commits. A clone without the hooks can push a merge commit outside this table, s
 `scripts/check.sh` warns when `core.hooksPath` is not set (see the
 [README](../README.md#local-commands)).
 
+## Delegated hook checks
+
+The delegation guards against accidental bypasses: a check that did not run, a check of
+another tree, file state or baseline, a failed check that passed, and a failed delegation
+read as a pass. A success faked on purpose is out of scope; CI runs the same checks again.
+
+The hooks run cargo, rustfmt and the judge on the machine that commits. A clone can hand
+these checks to another machine instead: the local setting `tasty.hookDelegate` of the
+clone names a delegate command (an absolute path to an executable outside any tracked
+file). Without the setting the hooks run every check where they are, as above.
+
+- Only the local scope counts. A value in another scope (global, worktree, command line)
+  is named and ignored. An empty, relative, missing or non-executable value, a path that
+  resolves to a file a work tree of the clone does not ignore, or more than one local
+  value stops the hook. The checks never fall back to the local machine.
+- `pre-commit` asks once per commit for `cargo fmt --all --check` (when Rust files are
+  staged) and the P.1 version check (as above, against a base commit), for a commit of
+  the staged tree; a partial commit sends its own tree. The merge commit check (M.1) and
+  the lane deferral stay local. `pre-push` asks once per existing ref for the B.9 range
+  check between the peeled commits. Both send the committed HEAD of the work tree as the
+  checker, so changes to the check scripts apply from the next commit on, and the release
+  baseline (`origin/main`, else `main`) as a commit.
+- The delegate runs `scripts/hook-remote.sh` of the checker commit in a fresh checkout of
+  the target commit and returns a result file:
+
+  ```
+  <delegate> --request <nonce> --target <commit> --checker <commit> [--need <commit>]...
+             --release <commit|-> --result <file> [--judge] [--crates] -- scripts/hook-remote.sh <arg>...
+  ```
+
+  The request repository shares objects only. Its work tree converts files only by the
+  target's own `text` and `eol` attributes, the checker copy is the checker commit's
+  `scripts/` byte for byte, and with `--judge` the judge comes from
+  `scripts/install-judge.sh --for` the target. `scripts/hook-remote.sh` checks all of this
+  before any check runs and documents its exit codes; `scripts/lib/hook-delegate.sh`
+  documents how the hooks read the setting and the result.
+- A hook passes only when the delegate exits 0, the result answers exactly this request
+  (nonce, target, tree, checker, base, before, after, release) and every requested check
+  exited 0. A refused check shows the same message as a local run; anything else fails as
+  a delegation failure or an unusable result. The logs and results stay under
+  `git rev-parse --git-path hook-logs`.
+- `scripts/dev-setup.sh` skips `cargo fetch --locked` when a usable delegate is set.
+
+CI does not use the delegate. It checks formatting and plugin versions of what is pushed
+to the branches its workflows watch; staged commits, pushes to other branches and merge
+commits are only checked by the hooks.
+
 ## What differs from tasty
 
 - Releases are tagged with the repository's own semver, `v` + `VERSION`, starting at

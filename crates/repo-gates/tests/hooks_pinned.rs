@@ -91,6 +91,8 @@ fn branching_doc_names_the_hooks_and_the_setup() {
         "bash scripts/dev-setup.sh",
         "tasty.pluginBump deferred",
         "scripts/plugin-bump-fixup.sh",
+        "tasty.hookDelegate",
+        "scripts/hook-remote.sh",
     ] {
         assert!(
             doc.contains(needle),
