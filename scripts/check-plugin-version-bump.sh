@@ -858,16 +858,19 @@ outside_resolved() {  # <dir> <name> <file> <lit> <resolved>
 # The first quoted text with ../ in <text>, line <line> of <file>, as the text search reads
 # it. In a file whose tokens were read to the end (a read record in <records>) it must open
 # at the quote of a string token there (a qs record), so a quote inside a raw string or
-# another string is no path; <anywhere> 1 (a line with a directive key) and a file that was
-# not read take the first one, as text.
+# another string is no path, or close at the closing quote of one: the whole string token is
+# the text then, as the string itself is the path. <anywhere> 1 (a line with a directive
+# key) and a file that was not read take the first one, as text.
 path_candidate() {  # <records> <file> <line> <text> <anywhere>
     F="$2" N="$3" X="$4" A="$5" LC_ALL=C awk -F '\t' '
         $1 == "read" && $3 == ENVIRON["F"] { r = 1 }
-        $1 == "qs" && $3 == ENVIRON["F"] && $5 == ENVIRON["N"] { Q[$6 + 0] = 1 }
+        $1 == "qs" && $3 == ENVIRON["F"] && $5 == ENVIRON["N"] { Q[$6 + 0] = 1; if ($7 + 0) Z[$7 + 0] = $6 + 0 }
         END {
             x = ENVIRON["X"]; off = 0; any = (ENVIRON["A"] == "1" || !r)
             while (match(x, /"[^"]*\.\.\/[^"]*"/)) {
                 if (any || ((off + RSTART) in Q)) { print substr(x, RSTART, RLENGTH); exit }
+                e = off + RSTART + RLENGTH - 1
+                if (e in Z) { print substr(ENVIRON["X"], Z[e], e - Z[e] + 1); exit }
                 off += RSTART; x = substr(x, RSTART + 1)
             }
         }' "$1"
@@ -1383,7 +1386,8 @@ open_tree_file() {  # <src> <commit> <path> <out>
 # its prefix and quotes, in bytes. A module declared with #[path] gives a pathmod record
 # (pathmod_out), one without it a plainmod record (plainmod_out). Each line or block comment
 # gives "cmt comment <file> <doc> <line> <start> <end>", each string whose text holds ../
-# "qs <kind> <file> <doc> <line> <column of its opening quote>", and a file read to its end,
+# "qs <kind> <file> <doc> <line> <column of its opening quote> <column of its closing quote,
+# 0 on another line>", and a file read to its end,
 # with no string or comment left open, the last record "read file <file> 0 0".
 # Line, block (nested) and doc comments, strings, byte and C strings, raw strings (closed
 # by a quote and as many hashes as opened them), character and byte literals, lifetimes and
@@ -1450,7 +1454,7 @@ function plain(sl, sc, kind,    c, e, h) {
     SV = ""; SB = ""; SD = ""; QL = ln; QC = cl; adv()
     while (ln <= N) {
         c = cur()
-        if (c == "\"") { adv(); return lit(kind, sl, sc) }
+        if (c == "\"") { QEL = ln; QE = cl; adv(); return lit(kind, sl, sc) }
         if (c == "\\") {
             adv(); e = cur()
             # A line continuation, also before a CR LF line end (rustc reads CR LF as LF).
@@ -1496,7 +1500,7 @@ function raw(sl, sc, h, kind,    c, j) {
         if (c == "\"") {
             j = 0
             while (j < h && peek(j + 1) == "#") j++
-            if (j == h) { advn(h + 1); return lit(kind, sl, sc) }
+            if (j == h) { QEL = ln; QE = cl; advn(h + 1); return lit(kind, sl, sc) }
         }
         SD = SD ((c == "\n") ? "\n" : (c == "\r" && peek(1) == "\n") ? "" : (c == "\r") ? "?" : c)
         if (c == "\n" || c == "\t" || c == "\r") { SB = "a line break or a tab in the path"; c = "?" }
@@ -1506,7 +1510,7 @@ function raw(sl, sc, h, kind,    c, j) {
 }
 function lit(kind, sl, sc) {
     SK = kind; SEL = ln; SEC = cl - 1
-    if (index(SD, "../")) out("qs", kind, INDOC, QL, QC)
+    if (index(SD, "../")) out("qs", kind, INDOC, QL, QC "\t" ((QEL == QL) ? QE : 0))
     tok("s", "", sl, sc); return 1
 }
 function quote(sl, sc,    p, k) {
