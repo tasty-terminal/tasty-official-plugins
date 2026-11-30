@@ -1129,3 +1129,690 @@ fn install_judge_takes_the_pin_of_the_checkout_named_with_for() {
     let r = install_judge(&["--for", "/no/such/dir"], &cache, &calls);
     assert_eq!(r.code, 1, "{r:?}");
 }
+
+// ---------------------------------------------------------------------------------------
+// pre-commit with a delegate (H1 to H12, H16, H17, H20, H22, H25).
+
+/// A stand-in delegate that follows the contract with a throwaway local repository: it
+/// records its arguments and git variables, borrows the objects of the calling clone,
+/// checks out the target, copies scripts/ of the checker byte for byte and runs its
+/// hook-remote.sh with the remote stand-ins. FAKE_MODE spoils the result, FAKE_EXIT
+/// replaces the exit code.
+const FAKE_DELEGATE: &str = r#"#!/usr/bin/env bash
+set -u
+{ printf 'call'; printf ' %s' "$@"; printf '\n'; env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/env \1/p' | sort; } >> "$FAKE_RECORD"
+target=""; checker=""; needs=""; release=""; result=""; judge=0; crates=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --request) shift 2 ;;
+        --target) target=$2; shift 2 ;;
+        --checker) checker=$2; shift 2 ;;
+        --need) needs="$needs $2"; shift 2 ;;
+        --release) release=$2; shift 2 ;;
+        --result) result=$2; shift 2 ;;
+        --judge) judge=1; shift ;;
+        --crates) crates=1; shift ;;
+        --) shift; break ;;
+        *) echo "fake delegate: unknown argument $1" >&2; exit 2 ;;
+    esac
+done
+[ "${1:-}" = scripts/hook-remote.sh ] || { echo "fake delegate: not hook-remote.sh: $*" >&2; exit 2; }
+shift
+common=$(cd "$(git rev-parse --git-common-dir)" && pwd -P) || exit 90
+d=$(mktemp -d "${TMPDIR:-/tmp}/fake-delegate.XXXXXX") || exit 90
+trap 'rm -rf "${d:?}"' EXIT
+git init -q "$d/repo" || exit 90
+echo "$common/objects" > "$d/repo/.git/objects/info/alternates"
+for s in $target $checker $needs; do git -C "$d/repo" cat-file -e "$s^{commit}" || exit 96; done
+if [ "$release" != - ]; then
+    git -C "$d/repo" cat-file -e "$release^{commit}" || exit 96
+fi
+git -C "$d/repo" checkout -q --detach "$target" || exit 97
+[ "$release" = - ] || git -C "$d/repo" update-ref refs/remotes/origin/main "$release" || exit 97
+git -C "$d/repo" ls-tree -r -z "$checker" -- scripts/ | while IFS= read -r -d '' ent; do
+    meta=${ent%%$'\t'*}; p=${ent#*$'\t'}; mode=${meta%% *}; oid=${meta##* }
+    mkdir -p "$(dirname "$d/checker/$p")" && git -C "$d/repo" cat-file blob "$oid" > "$d/checker/$p" || exit 1
+    [ "$mode" != 100755 ] || chmod +x "$d/checker/$p" || exit 1
+done || exit 97
+if [ "$judge" = 1 ]; then echo prep judge >> "$FAKE_RECORD"; export TASTY_STRIP_CFG_TEST_BIN="$FAKE_JUDGE"; fi
+if [ "$crates" = 1 ]; then echo prep crates >> "$FAKE_RECORD"; fi
+export CARGO_CALLS="$FAKE_REMOTE_CARGO" GATE_CALLS="$FAKE_REMOTE_GATE"
+export STUB_FMT_RC="${FAKE_REMOTE_FMT_RC:-0}" STUB_GATE_RC="${FAKE_REMOTE_GATE_RC:-0}"
+rc=0
+(cd "$d/repo" && bash "$d/checker/scripts/hook-remote.sh" --result "$d/result" --checker "$checker" "$@") || rc=$?
+spoil() { sed "$1" "$d/result" > "$d/spoiled" && mv "$d/spoiled" "$d/result"; }
+case "${FAKE_MODE:-}" in
+    noresult) rm -f "$d/result" ;;
+    othertree) spoil 's/ tree=[0-9a-f]* / tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904 /' ;;
+    othertarget)
+        tree=$(git -C "$d/repo" rev-parse 'HEAD^{tree}')
+        other=$(GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@x.invalid GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@x.invalid \
+            git -C "$d/repo" commit-tree "$tree" -m other) || exit 90
+        spoil "s/ target=[0-9a-f]* / target=$other /" ;;
+esac
+if [ -f "$d/result" ]; then cp "$d/result" "$result" || { [ "$rc" != 0 ] || rc=88; }; fi
+exit "${FAKE_EXIT:-$rc}"
+"#;
+
+/// Drops the identity the outer git had, records that a hook ran and which git variables
+/// it then has, and runs the real hook of this checkout.
+fn hook_wrapper(name: &str) -> String {
+    format!(
+        "#!/usr/bin/env bash\nunset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL EMAIL\n{{ echo \"hook {name}\"; env | sed -n 's/^\\(GIT_[A-Z_]*\\)=.*/hookenv \\1/p' | sort; }} >> \"$HOOK_RECORD\"\nexec bash '{}' \"$@\"\n",
+        repo_file(&format!(".githooks/{name}"))
+    )
+}
+
+/// A clone whose hooks are this checkout's, run through [`hook_wrapper`], with the fake
+/// delegate and stand-ins outside it. `arm` sets core.hooksPath and the delegate.
+struct HookRepo {
+    tmp: tempfile::TempDir,
+    stubs: Stubs,
+}
+
+impl HookRepo {
+    fn new() -> Self {
+        Self::init(true)
+    }
+
+    /// A clone with the committed checker files, a develop branch at that commit, and the
+    /// branch work checked out.
+    fn init(commit: bool) -> Self {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&repo).expect("repo");
+        git(&repo, &["init", "-q", "-b", "work"]);
+        write_checker_files(&repo);
+        copy_from_repo(&repo, "scripts/lib/plugin-bump-mode.sh");
+        if commit {
+            git(&repo, &["add", "-A"]);
+            git(&repo, &["commit", "-q", "-m", "base"]);
+            git(&repo, &["branch", "develop"]);
+        }
+        for name in ["pre-commit", "pre-push"] {
+            write_executable(&tmp.path().join("hooks").join(name), hook_wrapper(name))
+                .expect("hook wrapper");
+        }
+        write_executable(&tmp.path().join("outside/delegate"), FAKE_DELEGATE)
+            .expect("fake delegate");
+        HookRepo {
+            tmp,
+            stubs: Stubs::new(),
+        }
+    }
+
+    fn repo(&self) -> PathBuf {
+        self.tmp.path().join("repo")
+    }
+
+    fn delegate(&self) -> String {
+        self.tmp
+            .path()
+            .join("outside/delegate")
+            .display()
+            .to_string()
+    }
+
+    fn hooks_only(&self) {
+        let hooks = self.tmp.path().join("hooks").display().to_string();
+        git(
+            &self.repo(),
+            &["config", "--local", "core.hooksPath", &hooks],
+        );
+    }
+
+    fn arm(&self) {
+        self.hooks_only();
+        git(
+            &self.repo(),
+            &["config", "--local", "tasty.hookDelegate", &self.delegate()],
+        );
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.tmp.path().join(name)
+    }
+
+    /// The outer git: an identity of its own, which the hook does not see, no user config,
+    /// and user.useConfigOnly so that git never guesses one.
+    fn outer(&self, dir: &Path, args: &[&str]) -> Command {
+        let mut cmd = git_env::command("git");
+        cmd.arg("-c")
+            .arg("user.useConfigOnly=true")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "outer")
+            .env("GIT_AUTHOR_EMAIL", "outer@example.invalid")
+            .env("GIT_COMMITTER_NAME", "outer")
+            .env("GIT_COMMITTER_EMAIL", "outer@example.invalid")
+            .env_remove("EMAIL")
+            .env("HOOK_RECORD", self.file("hook.record"))
+            .env("FAKE_RECORD", self.file("delegate.record"))
+            .env("FAKE_JUDGE", self.stubs.judge())
+            .env("FAKE_REMOTE_CARGO", self.file("remote.cargo"))
+            .env("FAKE_REMOTE_GATE", self.file("remote.gate"));
+        self.stubs.apply(&mut cmd);
+        // The local stand-ins: no judge here.
+        cmd.env_remove("TASTY_STRIP_CFG_TEST_BIN");
+        cmd
+    }
+
+    fn commit_in(&self, dir: &Path, extra: &[&str], env: &[(&str, &str)]) -> Run {
+        let mut args = vec!["commit", "-q", "-m", "change"];
+        args.extend_from_slice(extra);
+        let mut cmd = self.outer(dir, &args);
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        run(&mut cmd)
+    }
+
+    fn commit(&self, env: &[(&str, &str)]) -> Run {
+        self.commit_in(&self.repo(), &[], env)
+    }
+
+    /// Stages a Rust change, so that both A.2 and P.1 apply.
+    fn stage_rust(&self) {
+        self.stage_rust_in(&self.repo());
+    }
+
+    fn stage_rust_in(&self, dir: &Path) {
+        let p = dir.join("src/lib.rs");
+        let mut body = fs::read_to_string(&p).unwrap_or_default();
+        body.push_str("pub fn h() {}\n");
+        fs::write(&p, body).expect("write");
+        git(dir, &["add", "src/lib.rs"]);
+    }
+
+    fn record(&self) -> String {
+        read_or_empty(&self.file("delegate.record"))
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.record()
+            .lines()
+            .filter(|l| l.starts_with("call "))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn local_calls(&self) -> String {
+        format!(
+            "{}{}",
+            read_or_empty(&self.stubs.cargo_calls()),
+            read_or_empty(&self.stubs.gate_calls())
+        )
+    }
+
+    fn remote_calls(&self) -> String {
+        format!(
+            "{}{}",
+            read_or_empty(&self.file("remote.cargo")),
+            read_or_empty(&self.file("remote.gate"))
+        )
+    }
+
+    fn rev(&self, rev: &str) -> String {
+        git(&self.repo(), &["rev-parse", rev])
+    }
+
+    /// The value after `flag` in the one delegate call.
+    fn arg_of(&self, flag: &str) -> String {
+        let calls = self.calls();
+        assert_eq!(calls.len(), 1, "delegate calls: {calls:?}");
+        let words: Vec<&str> = calls[0].split(' ').collect();
+        let i = words
+            .iter()
+            .position(|w| *w == flag)
+            .unwrap_or_else(|| panic!("no {flag} in {}", calls[0]));
+        words[i + 1].to_string()
+    }
+
+    /// The words after `--` in the one delegate call.
+    fn remote_args(&self) -> Vec<String> {
+        let calls = self.calls();
+        assert_eq!(calls.len(), 1, "delegate calls: {calls:?}");
+        calls[0]
+            .split(" -- ")
+            .nth(1)
+            .expect("remote command")
+            .split(' ')
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+/// H1: without the setting the checks run here, as before.
+#[test]
+fn pre_commit_without_a_delegate_runs_the_checks_here() {
+    let h = HookRepo::new();
+    h.hooks_only();
+    h.stage_rust();
+    let base = h.rev("develop");
+    let r = h.commit(&[]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(
+        h.local_calls(),
+        format!("cargo fmt --all --check\ngate --staged --base {base}\n")
+    );
+    assert_eq!(h.record(), "", "the delegate ran");
+}
+
+/// H2: the delegate checks the commit's own tree with the committed HEAD as checker, and the
+/// hook's synthetic commit has its own identity: the outer git's is not passed to the hook.
+#[test]
+fn pre_commit_hands_both_checks_to_the_delegate_once() {
+    let h = HookRepo::new();
+    h.arm();
+    h.stage_rust();
+    let head = h.rev("HEAD");
+    let base = h.rev("develop");
+    let r = h.commit(&[]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(h.calls().len(), 1, "{}", h.record());
+    let target = h.arg_of("--target");
+    assert_eq!(h.rev(&format!("{target}^{{tree}}")), h.rev("HEAD^{tree}"));
+    assert_eq!(h.rev(&format!("{target}^")), head);
+    assert_eq!(h.arg_of("--checker"), head);
+    assert_eq!(h.arg_of("--need"), base);
+    assert_eq!(h.arg_of("--release"), "-");
+    assert!(
+        h.calls()[0].contains(" --judge --crates -- "),
+        "{}",
+        h.record()
+    );
+    assert_eq!(
+        h.remote_args()[1..],
+        [
+            "pre-commit".to_string(),
+            h.remote_args()[2].clone(),
+            target.clone(),
+            h.rev("HEAD^{tree}"),
+            "1".to_string(),
+            base.clone(),
+            "-".to_string()
+        ][..]
+    );
+    assert_eq!(h.local_calls(), "", "checks ran here");
+    assert_eq!(
+        h.remote_calls(),
+        format!("cargo fmt --all --check\ngate --staged --base {base}\n")
+    );
+    // The synthetic commit carries the hook's identity; the real commit the outer one.
+    assert_eq!(
+        git(&h.repo(), &["log", "-1", "--format=%an <%ae>|%cn", &target]),
+        "pre-commit check <pre-commit-check@hook.invalid>|pre-commit check"
+    );
+    assert_eq!(git(&h.repo(), &["log", "-1", "--format=%an"]), "outer");
+    let hook_env = read_or_empty(&h.file("hook.record"));
+    assert!(!hook_env.contains("GIT_AUTHOR_NAME"), "{hook_env}");
+    // The local evidence stays under hook-logs, named by the request.
+    let nonce = &h.remote_args()[2];
+    let logs = h.repo().join(".git/hook-logs");
+    assert!(logs.join(format!("{nonce}.log")).is_file());
+    assert!(
+        read_or_empty(&logs.join(format!("{nonce}.result")))
+            .starts_with(&format!("HOOK_RESULT v1 {nonce}\n"))
+    );
+}
+
+/// H3 and H4: a check that refuses stops the commit with the message of that check.
+#[test]
+fn pre_commit_reports_a_refused_delegated_check_with_its_own_message() {
+    let h = HookRepo::new();
+    h.arm();
+    h.stage_rust();
+    let r = h.commit(&[("FAKE_REMOTE_FMT_RC", "1")]);
+    assert_eq!(r.code, 1, "{r:?}");
+    assert!(
+        r.output
+            .contains("[A.2 cargo fmt] The code is not formatted"),
+        "{r:?}"
+    );
+
+    let r = h.commit(&[("FAKE_REMOTE_GATE_RC", "1")]);
+    assert_eq!(r.code, 1, "{r:?}");
+    assert!(
+        r.output
+            .contains("[P.1] Plugin content changed but its version did not"),
+        "{r:?}"
+    );
+
+    let r = h.commit(&[("FAKE_REMOTE_GATE_RC", "2")]);
+    assert_eq!(r.code, 1, "{r:?}");
+    assert!(
+        r.output
+            .contains("[P.1] The version check could not decide (exit code 2)"),
+        "{r:?}"
+    );
+    assert_eq!(h.local_calls(), "");
+}
+
+/// H5, H6, H7 and H22: a missing or foreign result and a failed delegate stop the commit.
+#[test]
+fn pre_commit_refuses_a_result_it_cannot_trust_and_a_failed_delegate() {
+    for (env, words) in [
+        (("FAKE_MODE", "noresult"), "there is no result file"),
+        (("FAKE_MODE", "othertree"), "the request line differs"),
+        (("FAKE_MODE", "othertarget"), "the request line differs"),
+        (("FAKE_EXIT", "91"), "The delegate failed (exit code 91)"),
+    ] {
+        let h = HookRepo::new();
+        h.arm();
+        h.stage_rust();
+        let head = h.rev("HEAD");
+        let r = h.commit(&[env]);
+        assert_eq!(r.code, 1, "{env:?}: {r:?}");
+        assert!(r.output.contains(words), "{env:?}: {r:?}");
+        assert_eq!(h.rev("HEAD"), head, "{env:?}");
+        assert_eq!(h.local_calls(), "", "{env:?}");
+    }
+}
+
+/// H8: a setting that cannot be used stops the commit and never runs the checks here.
+#[test]
+fn pre_commit_stops_on_an_unusable_setting() {
+    let outside_plain = |h: &HookRepo| {
+        write(h.tmp.path(), "outside/plain", "x\n");
+        h.tmp.path().join("outside/plain").display().to_string()
+    };
+    type Value = Box<dyn Fn(&HookRepo) -> Vec<String>>;
+    let cases: Vec<(&str, Value)> = vec![
+        ("empty", Box::new(|_| vec![String::new()])),
+        ("relative", Box::new(|_| vec!["outside/delegate".into()])),
+        (
+            "missing",
+            Box::new(|h| vec![h.tmp.path().join("nothing").display().to_string()]),
+        ),
+        ("not executable", Box::new(move |h| vec![outside_plain(h)])),
+        (
+            "a link to a tracked file",
+            Box::new(|h| {
+                let link = h.tmp.path().join("outside/link");
+                std::os::unix::fs::symlink(h.repo().join("scripts/hook-remote.sh"), &link)
+                    .expect("link");
+                vec![link.display().to_string()]
+            }),
+        ),
+        ("two values", Box::new(|h| vec![h.delegate(), h.delegate()])),
+    ];
+    for (what, values) in cases {
+        let h = HookRepo::new();
+        h.hooks_only();
+        for v in values(&h) {
+            git(
+                &h.repo(),
+                &["config", "--local", "--add", "tasty.hookDelegate", &v],
+            );
+        }
+        h.stage_rust();
+        let r = h.commit(&[]);
+        assert_eq!(r.code, 1, "{what}: {r:?}");
+        assert!(
+            r.output.contains("tasty.hookDelegate cannot be used"),
+            "{what}: {r:?}"
+        );
+        assert_eq!(h.local_calls(), "", "{what}");
+        assert_eq!(h.calls().len(), 0, "{what}");
+    }
+}
+
+/// H9: only the local value selects the delegate. Others are named and ignored.
+#[test]
+fn pre_commit_follows_only_the_local_setting() {
+    // (a) global only: the checks run here.
+    let h = HookRepo::new();
+    h.hooks_only();
+    let global = h.file("global.gitconfig");
+    fs::write(
+        &global,
+        format!("[tasty]\n\thookDelegate = {}\n", h.delegate()),
+    )
+    .expect("global");
+    h.stage_rust();
+    let r = h.commit(&[("GIT_CONFIG_GLOBAL", &global.display().to_string())]);
+    assert_eq!(r.code, 0, "(a) {r:?}");
+    assert!(r.output.contains("in the global scope"), "(a) {r:?}");
+    assert!(h.local_calls().contains("cargo fmt --all --check"), "(a)");
+    assert_eq!(h.calls().len(), 0, "(a)");
+
+    // (b) local plus a command-scope value.
+    let h = HookRepo::new();
+    h.arm();
+    h.stage_rust();
+    let mut cmd = h.outer(
+        &h.repo(),
+        &[
+            "-c",
+            "tasty.hookDelegate=/elsewhere/delegate",
+            "commit",
+            "-q",
+            "-m",
+            "change",
+        ],
+    );
+    let r = run(&mut cmd);
+    assert_eq!(r.code, 0, "(b) {r:?}");
+    assert!(r.output.contains("in the command scope"), "(b) {r:?}");
+    assert_eq!(h.calls().len(), 1, "(b)");
+    assert_eq!(h.local_calls(), "", "(b)");
+
+    // (c) local plus a worktree-scope value, (d) only a worktree-scope value.
+    let h = HookRepo::new();
+    h.hooks_only();
+    git(&h.repo(), &["config", "extensions.worktreeConfig", "true"]);
+    git(
+        &h.repo(),
+        &[
+            "config",
+            "--worktree",
+            "tasty.hookDelegate",
+            "/elsewhere/delegate",
+        ],
+    );
+    h.stage_rust();
+    let r = h.commit(&[]);
+    assert_eq!(r.code, 0, "(d) {r:?}");
+    assert!(r.output.contains("in the worktree scope"), "(d) {r:?}");
+    assert!(h.local_calls().contains("cargo fmt --all --check"), "(d)");
+    assert_eq!(h.calls().len(), 0, "(d)");
+    git(
+        &h.repo(),
+        &["config", "--local", "tasty.hookDelegate", &h.delegate()],
+    );
+    fs::remove_file(h.stubs.cargo_calls()).expect("reset");
+    fs::remove_file(h.stubs.gate_calls()).expect("reset");
+    h.stage_rust();
+    let r = h.commit(&[]);
+    assert_eq!(r.code, 0, "(c) {r:?}");
+    assert!(r.output.contains("in the worktree scope"), "(c) {r:?}");
+    assert_eq!(h.calls().len(), 1, "(c)");
+    assert_eq!(h.local_calls(), "", "(c)");
+}
+
+/// H10 and H11: a partial commit sends the tree of git's own index for it, and the delegate
+/// gets none of the repository variables that git gave the hook.
+#[test]
+fn pre_commit_sends_the_tree_of_a_partial_commit() {
+    let h = HookRepo::new();
+    h.arm();
+    write(&h.repo(), "other.txt", "staged but not committed\n");
+    git(&h.repo(), &["add", "other.txt"]);
+    let p = h.repo().join("src/lib.rs");
+    let mut body = fs::read_to_string(&p).expect("read");
+    body.push_str("pub fn partial() {}\n");
+    fs::write(&p, body).expect("write");
+    let r = h.commit_in(&h.repo(), &["src/lib.rs"], &[]);
+    assert_eq!(r.code, 0, "{r:?}");
+    let target = h.arg_of("--target");
+    let committed = h.rev("HEAD^{tree}");
+    assert_eq!(h.rev(&format!("{target}^{{tree}}")), committed);
+    // The main index still holds other.txt, so its tree differs from the commit's.
+    assert_ne!(git(&h.repo(), &["write-tree"]), committed);
+
+    let hook_env = read_or_empty(&h.file("hook.record"));
+    assert!(hook_env.contains("hookenv GIT_INDEX_FILE"), "{hook_env}");
+    let record = h.record();
+    for name in ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"] {
+        assert!(
+            !record.contains(&format!("env {name}\n")),
+            "{name}: {record}"
+        );
+    }
+}
+
+/// H12: a deferred lane worktree delegates fmt only, without the judge or crates.
+#[test]
+fn pre_commit_in_a_deferred_worktree_delegates_fmt_only() {
+    let h = HookRepo::new();
+    h.arm();
+    git(&h.repo(), &["config", "extensions.worktreeConfig", "true"]);
+    let wt = h.file("wt");
+    git(
+        &h.repo(),
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "lane",
+            &wt.display().to_string(),
+        ],
+    );
+    git(
+        &wt,
+        &["config", "--worktree", "tasty.pluginBump", "deferred"],
+    );
+    h.stage_rust_in(&wt);
+    let r = h.commit_in(&wt, &[], &[]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(r.output.contains("tasty.pluginBump=deferred"), "{r:?}");
+    let call = &h.calls()[0];
+    assert!(
+        !call.contains("--judge") && !call.contains("--crates"),
+        "{call}"
+    );
+    assert!(!call.contains("--need"), "{call}");
+    let args = h.remote_args();
+    assert_eq!(
+        args[5..],
+        ["1".to_string(), "-".to_string(), "-".to_string()][..]
+    );
+    assert_eq!(h.remote_calls(), "cargo fmt --all --check\n");
+}
+
+/// H16: the first commit delegates fmt only and checks with its own commit.
+#[test]
+fn pre_commit_on_the_first_commit_delegates_fmt_only() {
+    let h = HookRepo::init(false);
+    h.arm();
+    git(&h.repo(), &["add", "-A"]);
+    let r = h.commit(&[]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(r.output.contains("First commit"), "{r:?}");
+    let target = h.arg_of("--target");
+    assert_eq!(h.arg_of("--checker"), target);
+    assert_eq!(h.rev(&format!("{target}^{{tree}}")), h.rev("HEAD^{tree}"));
+    assert_eq!(h.remote_args()[6], "-");
+    assert_eq!(h.remote_calls(), "cargo fmt --all --check\n");
+}
+
+/// H17: without develop the base is the HEAD commit, never the name HEAD.
+#[test]
+fn pre_commit_sends_a_commit_as_the_base_without_develop() {
+    let h = HookRepo::new();
+    git(&h.repo(), &["branch", "-D", "develop"]);
+    h.arm();
+    h.stage_rust();
+    let head = h.rev("HEAD");
+    let r = h.commit(&[]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(r.output.contains("Comparing with HEAD"), "{r:?}");
+    assert_eq!(h.remote_args()[6], head);
+    assert_eq!(h.arg_of("--need"), head);
+}
+
+/// H20: the checker is the committed HEAD. Edits to the check scripts, staged or not, do
+/// not change what checks the commit.
+#[test]
+fn pre_commit_checks_with_the_committed_checker() {
+    for staged in [true, false] {
+        let h = HookRepo::new();
+        h.arm();
+        let pass = "#!/usr/bin/env bash\nexit 0\n";
+        write_executable(&h.repo().join("scripts/hook-remote.sh"), pass).expect("write");
+        write_executable(&h.repo().join("scripts/check-plugin-version-bump.sh"), pass)
+            .expect("write");
+        if staged {
+            git(&h.repo(), &["add", "scripts"]);
+        }
+        h.stage_rust();
+        let r = h.commit(&[("FAKE_REMOTE_GATE_RC", "1")]);
+        assert_eq!(r.code, 1, "staged={staged}: {r:?}");
+        assert!(
+            r.output
+                .contains("[P.1] Plugin content changed but its version did not"),
+            "staged={staged}: {r:?}"
+        );
+    }
+}
+
+/// H25: the release baseline is the one of this clone, bound to the request.
+#[test]
+fn pre_commit_binds_the_release_baseline() {
+    for which in ["origin/main", "main", "none"] {
+        let h = HookRepo::new();
+        let base = h.rev("HEAD");
+        match which {
+            "origin/main" => git(
+                &h.repo(),
+                &["update-ref", "refs/remotes/origin/main", &base],
+            ),
+            "main" => git(&h.repo(), &["branch", "main", &base]),
+            _ => String::new(),
+        };
+        h.arm();
+        h.stage_rust();
+        let r = h.commit(&[]);
+        assert_eq!(r.code, 0, "{which}: {r:?}");
+        let want = if which == "none" {
+            "-".to_string()
+        } else {
+            base
+        };
+        assert_eq!(h.arg_of("--release"), want, "{which}");
+        assert_eq!(h.remote_args()[7], want, "{which}");
+    }
+}
+
+/// A staged list that git cannot give is not an empty list: with a delegate the commit
+/// stops before anything runs. Without one the hook keeps its old behavior.
+#[test]
+fn pre_commit_stops_when_the_staged_list_fails() {
+    let env_file = tempfile::NamedTempFile::new().expect("env file");
+    fs::write(
+        env_file.path(),
+        "git() { case \" $* \" in *\" diff --cached --name-only \"*) return 128 ;; esac; command git \"$@\"; }\n",
+    )
+    .expect("write");
+    let bash_env = env_file.path().display().to_string();
+
+    let h = HookRepo::new();
+    h.arm();
+    h.stage_rust();
+    let head = h.rev("HEAD");
+    let r = h.commit(&[("BASH_ENV", &bash_env)]);
+    assert_eq!(r.code, 1, "{r:?}");
+    assert!(r.output.contains("cannot list the staged files"), "{r:?}");
+    assert_eq!(h.rev("HEAD"), head);
+    assert_eq!(h.calls().len(), 0);
+    assert_eq!(h.local_calls(), "");
+
+    // Control without a delegate: the failed list reads as empty and nothing is checked.
+    let h = HookRepo::new();
+    h.hooks_only();
+    h.stage_rust();
+    let r = h.commit(&[("BASH_ENV", &bash_env)]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(h.local_calls(), "");
+}

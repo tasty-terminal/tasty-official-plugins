@@ -2,20 +2,58 @@
 # Checks merge commits, formatting and plugin versions before a commit.
 # Install: bash scripts/dev-setup.sh. The checks: docs/branching.md.
 # Ported from tasty .githooks/pre-commit (M.1, A.2 and P.1 only).
+# With the local setting tasty.hookDelegate, A.2 and P.1 run through the delegate command it
+# names, once for the staged tree (scripts/lib/hook-delegate.sh). M.1 always runs here.
 # The check functions run through the CHECKS array, which shellcheck does not follow.
 # shellcheck disable=SC2329
 
 set -e
 
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT"
-
-STAGED_ALL=$(git diff --cached --name-only --diff-filter=ACMR || true)
-STAGED_RS=$(printf '%s\n' "$STAGED_ALL" | grep -E '\.rs$' || true)
 
 red()    { printf '\033[31m%s\033[0m\n' "$*" >&2; }
 yellow() { printf '\033[33m%s\033[0m\n' "$*" >&2; }
 green()  { printf '\033[32m%s\033[0m\n' "$*"; }
+
+# ─
+# The delegate, if this clone names one. A setting that cannot be used stops the commit; the
+# checks do not fall back to this machine.
+DELEGATE=""
+if [ -f "$HOOK_DIR/../scripts/lib/hook-delegate.sh" ]; then
+    # shellcheck source=scripts/lib/hook-delegate.sh
+    . "$HOOK_DIR/../scripts/lib/hook-delegate.sh"
+    _hd_rc=0
+    DELEGATE=$(hook_delegate_path) || _hd_rc=$?
+    case "$_hd_rc" in
+        0) ;;
+        1) DELEGATE="" ;;
+        *) red "✘ [hook] tasty.hookDelegate cannot be used (see above). Fix the local setting; the checks do not run here instead."
+           exit 1 ;;
+    esac
+else
+    _hd_rc=0
+    git config --local --get-all tasty.hookDelegate >/dev/null || _hd_rc=$?
+    case "$_hd_rc" in
+        1) ;;
+        0) red "✘ [hook] tasty.hookDelegate is set, but this tree has no scripts/lib/hook-delegate.sh to use it."
+           exit 1 ;;
+        *) red "✘ [hook] cannot read tasty.hookDelegate (git config exit code $_hd_rc)."
+           exit 1 ;;
+    esac
+fi
+# What the delegate is asked for: fmt (0 or 1) and the P.1 base commit (- for none).
+REMOTE_FMT=0
+REMOTE_BASE=-
+
+STAGED_RC=0
+STAGED_ALL=$(git diff --cached --name-only --diff-filter=ACMR) || STAGED_RC=$?
+if [ -n "$DELEGATE" ] && [ "$STAGED_RC" -ne 0 ]; then
+    red "✘ [hook] cannot list the staged files (git exit code $STAGED_RC), so the checks to delegate are unknown."
+    exit 1
+fi
+STAGED_RS=$(printf '%s\n' "$STAGED_ALL" | grep -E '\.rs$' || true)
 
 # ─
 # M.1  merge commits
@@ -49,6 +87,7 @@ fail() { red "  ✘ $*"; FAIL=1; }
 # A.2  cargo fmt --check
 check_cargo_fmt() {
     if [ -z "$STAGED_RS" ]; then return; fi
+    if [ -n "$DELEGATE" ]; then REMOTE_FMT=1; return; fi
     if ! cargo fmt --all --check 2>/dev/null; then
         fail "[A.2 cargo fmt] The code is not formatted. Run \`cargo fmt --all\` and git add again."
     fi
@@ -57,8 +96,12 @@ check_cargo_fmt() {
 # ─
 # P.1  plugin versions follow plugin changes
 check_plugin_version_bump() {
-    local staged_any base rc ref
-    staged_any=$(git diff --cached --name-only --diff-filter=ACMRD || true)
+    local staged_any base rc ref staged_rc=0 head_ref
+    staged_any=$(git diff --cached --name-only --diff-filter=ACMRD) || staged_rc=$?
+    if [ -n "$DELEGATE" ] && [ "$staged_rc" -ne 0 ]; then
+        fail "[P.1] Cannot list the staged files (git exit code $staged_rc), so the version check cannot be chosen."
+        return
+    fi
     if [ -z "$staged_any" ]; then return; fi
 
     # A lane work tree can leave the bump to the merge step. A tree without the mode file checks as usual.
@@ -78,6 +121,23 @@ check_plugin_version_bump() {
         base=$(git merge-base "$ref" HEAD 2>/dev/null || true)
         [ -z "$base" ] || break
     done
+    if [ -n "$DELEGATE" ]; then
+        # The delegate gets a commit, never the name HEAD. Only an unborn HEAD has none.
+        head_ref=$(git symbolic-ref --quiet HEAD 2>/dev/null) || head_ref=""
+        if [ -n "$head_ref" ] && ! git rev-parse --verify --quiet "$head_ref^{commit}" >/dev/null; then
+            yellow "▸ [P.1] First commit: there is no commit to compare with. Skipping the plugin version check."
+            return
+        fi
+        if [ -z "$base" ]; then
+            yellow "▸ [P.1] No merge base with develop or origin/develop. Comparing with HEAD."
+            base=$(git rev-parse --verify --quiet 'HEAD^{commit}') || {
+                fail "[P.1] Cannot read the HEAD commit to compare with."
+                return
+            }
+        fi
+        REMOTE_BASE=$base
+        return
+    fi
     if [ -z "$base" ]; then
         yellow "▸ [P.1] No merge base with develop or origin/develop. Comparing with HEAD."
         base=HEAD
@@ -121,11 +181,61 @@ if [ "$defined" -ne "${#CHECKS[@]}" ]; then
     exit 1
 fi
 
+# Runs the delegated checks once for the tree this commit records, made from the index git
+# gave the hook (a partial commit has its own). The checker is the committed HEAD.
+delegate_checks() {
+    local tree head="" target checker release ref sha rc parent=()
+    tree=$(git write-tree) || { fail "[hook] Cannot write the staged tree for the delegate."; return; }
+    if head=$(git rev-parse --verify --quiet 'HEAD^{commit}'); then parent=(-p "$head"); else head=""; fi
+    # A fixed identity for this process only: the commit is never kept.
+    target=$(GIT_AUTHOR_NAME='pre-commit check' GIT_AUTHOR_EMAIL='pre-commit-check@hook.invalid' \
+        GIT_COMMITTER_NAME='pre-commit check' GIT_COMMITTER_EMAIL='pre-commit-check@hook.invalid' \
+        git commit-tree --no-gpg-sign "$tree" ${parent[@]+"${parent[@]}"} -m 'pre-commit check') || {
+        fail "[hook] Cannot make the commit of the staged tree for the delegate."
+        return
+    }
+    checker=${head:-$target}
+    # The release baseline, in the order the version check reads it.
+    release=-
+    for ref in origin/main main; do
+        if sha=$(git rev-parse --verify --quiet "$ref^{commit}"); then release=$sha; break; fi
+    done
+    # shellcheck disable=SC2034  # read by hook_delegate_run and hook_delegate_result
+    HD_HOOK=pre-commit HD_TARGET=$target HD_TREE=$tree HD_CHECKER=$checker HD_RELEASE=$release \
+        HD_FMT=$REMOTE_FMT HD_BASE=$REMOTE_BASE HD_BEFORE=- HD_AFTER=-
+    hook_delegate_run "$DELEGATE"
+    rc=0
+    hook_delegate_result || rc=$?
+    case "$rc" in
+        0) ;;
+        1) fail "[hook] The delegate failed (exit code $HD_RC), so the checks did not pass."; return ;;
+        *) fail "[hook] The delegate result does not answer this commit, so the checks did not pass."; return ;;
+    esac
+    if { [ "$REMOTE_FMT" = 1 ] && [ "$HD_RC_A2" != 0 ]; } || { [ "$REMOTE_BASE" != - ] && [ "$HD_RC_P1" != 0 ]; }; then
+        hook_delegate_show_log
+    fi
+    if [ "$REMOTE_FMT" = 1 ] && [ "$HD_RC_A2" != 0 ]; then
+        fail "[A.2 cargo fmt] The code is not formatted. Run \`cargo fmt --all\` and git add again."
+    fi
+    if [ "$REMOTE_BASE" != - ]; then
+        case "$HD_RC_P1" in
+            0) ;;
+            1) red "▸ [P.1] Plugin content changed but its version did not. Raise the versions listed above."
+               FAIL=1 ;;
+            *) red "▸ [P.1] The version check could not decide (exit code $HD_RC_P1). Fix the cause shown above."
+               FAIL=1 ;;
+        esac
+    fi
+}
+
 RAN=0
 for _check in "${CHECKS[@]}"; do
     "$_check"
     RAN=$((RAN + 1))
 done
+if [ -n "$DELEGATE" ] && { [ "$REMOTE_FMT" = 1 ] || [ "$REMOTE_BASE" != - ]; }; then
+    delegate_checks
+fi
 
 if [ "$FAIL" -ne 0 ]; then
     echo >&2
