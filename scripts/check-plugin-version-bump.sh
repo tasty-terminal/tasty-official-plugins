@@ -877,6 +877,8 @@ mask_literals() {  # <records> <file> <line> <text>
 # when the manifest has a workspace table and <key> is 1 when [package] names its workspace
 # with a workspace key; else nothing. An edition in another table is not taken.
 # TOML_KEY_AWK goes in front when it runs (it is set further down).
+# This is an awk program, so its $ fields must not expand in the shell.
+# shellcheck disable=SC2016
 PIN_EDITION_AWK='
     /^[[:space:]]*\[/ {
         h = $0; sub(/^[[:space:]]*\[+/, "", h); sub(/\].*$/, "", h)
