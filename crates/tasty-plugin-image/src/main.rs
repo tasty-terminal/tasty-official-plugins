@@ -1302,6 +1302,160 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
         }
 
+        /// 표면 포커스를 가진 프레임 하나를 SDK 프레임 경로로 그리고 보낸 mesh 를 돌려준다. 출력이 직전과
+        /// 같으면 `None` 이다. 호스트는 pane 표면에 키 누름만 보내므로 이 프레임으로는 뗌을 보내지 않는다.
+        fn focused_frame(rig: &mut Rig, events: Vec<RawInputEventWire>) -> Option<Vec<u8>> {
+            let params = SurfaceSetContextParams {
+                surface_id: 1,
+                width_px: rig.width_px,
+                height_px: rig.height_px,
+                pixels_per_point: rig.ppp,
+                raw_input: RawInputWire {
+                    events,
+                    focused: true,
+                    ..Default::default()
+                },
+                theme: None,
+                need_full_textures: false,
+            };
+            let Rig {
+                mesh,
+                theme,
+                tr,
+                doc,
+                ..
+            } = rig;
+            mesh.run_frame(&params, |ctx| paint_pass(ctx, theme, tr, doc, no_read))
+        }
+
+        fn key_press(key: &str) -> Vec<RawInputEventWire> {
+            vec![RawInputEventWire::Key {
+                key: key.into(),
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }]
+        }
+
+        /// 직전 프레임의 Fit 응답이 포커스를 가지는지(표면 포커스와 위젯 포커스 모두).
+        fn fit_has_focus(rig: &Rig, fit: egui::Id) -> bool {
+            rig.ctx().read_response(fit).is_some_and(|r| r.has_focus())
+        }
+
+        /// 화면에 보이는 Fit 의 눌림 덮개(button-overlay-active 색 정점이 Fit rect 안에 있는지).
+        /// 보내지 않은 프레임(`None`)은 직전 화면이 남으므로 직전 판정과 직전 rect 를 이어 쓴다.
+        struct FitLook {
+            overlay: egui::Color32,
+            rect: egui::Rect,
+            shown: bool,
+        }
+
+        impl FitLook {
+            fn new(theme: &Theme) -> Self {
+                Self {
+                    overlay: theme.button_overlay_active().to_egui_premultiplied(),
+                    rect: egui::Rect::NOTHING,
+                    shown: false,
+                }
+            }
+
+            /// `events` 로 표면 포커스 프레임 하나를 그리고 그 뒤 화면의 덮개를 돌려준다. 보낸 프레임의
+            /// Fit rect 는 그 프레임에서 다시 읽는다(비율 문구 폭이 바뀌면 Fit 이 밀린다).
+            fn frame(
+                &mut self,
+                rig: &mut Rig,
+                fit: egui::Id,
+                events: Vec<RawInputEventWire>,
+            ) -> bool {
+                if let Some(bytes) = focused_frame(rig, events) {
+                    self.rect = rig
+                        .ctx()
+                        .read_response(fit)
+                        .expect("Fit 을 그린 프레임이어야 한다")
+                        .rect;
+                    let decoded = tasty_plugin_protocol::mesh_wire::decode_paint(&bytes)
+                        .expect("보낸 mesh 를 풀 수 있어야 한다");
+                    self.shown = decoded.primitives.iter().any(|p| match &p.primitive {
+                        egui::epaint::Primitive::Mesh(m) => m
+                            .vertices
+                            .iter()
+                            .any(|v| v.color == self.overlay && self.rect.contains(v.pos)),
+                        egui::epaint::Primitive::Callback(_) => false,
+                    });
+                }
+                self.shown
+            }
+        }
+
+        /// 포커스를 가진 Fit 을 `key` 누름만으로 누른다. 눌림 덮개는 누른 프레임에만 있고 사건 없는 다음
+        /// 프레임에 풀린다. 위젯 포커스는 그대로이고, 누름은 Fit 결과(맞춤 배율)를 낸다.
+        fn assert_fit_press_look_ends_without_a_release(key: &str) {
+            let (dir, doc) = loaded_doc(&format!("fit-press-{key}"));
+            let mut rig = Rig::new(doc);
+            focused_frame(&mut rig, Vec::new());
+            focused_frame(&mut rig, Vec::new());
+            // 100% 와 자릿수가 같은 비율이라 Fit 뒤 문구 폭이 같다. 포인터는 보내지 않는다.
+            rig.doc.zoom = 2.0;
+            let fit = render::probe::read(rig.ctx()).zoom_id("fit");
+            rig.ctx().memory_mut(|m| m.request_focus(fit));
+            let mut look = FitLook::new(&rig.theme);
+
+            let before = look.frame(&mut rig, fit, Vec::new());
+            assert!(
+                fit_has_focus(&rig, fit),
+                "{key}: 누르기 전 Fit 이 포커스를 가진다"
+            );
+            assert!(!before, "{key}: 누르기 전에는 눌림 덮개가 없다");
+            assert_eq!(render::probe::read(rig.ctx()).zoom_pct, "200%", "{key}");
+
+            let pressed = look.frame(&mut rig, fit, key_press(key));
+            assert!(
+                fit_has_focus(&rig, fit),
+                "{key}: 누른 프레임에 Fit 이 포커스를 가진다"
+            );
+            assert!(pressed, "{key}: 누른 프레임에 눌림 덮개가 있다");
+            assert_eq!(
+                (rig.doc.zoom, rig.doc.pan_offset),
+                (1.0, egui::Vec2::ZERO),
+                "{key}: 누른 프레임에 Fit 이 맞춤 배율로 돌린다"
+            );
+
+            let first = look.frame(&mut rig, fit, Vec::new());
+            assert!(
+                fit_has_focus(&rig, fit),
+                "{key}: 첫 빈 프레임에도 Fit 이 포커스를 가진다"
+            );
+            assert!(!first, "{key}: 뗌 없이도 첫 빈 프레임에 눌림 덮개가 풀린다");
+            assert_eq!(
+                render::probe::read(rig.ctx()).zoom_pct,
+                "100%",
+                "{key}: 다음 프레임은 맞춤 비율 문구를 그린다"
+            );
+
+            let second = look.frame(&mut rig, fit, Vec::new());
+            assert!(!second, "{key}: 둘째 빈 프레임에도 눌림 덮개가 없다");
+            assert_eq!(
+                (rig.doc.zoom, rig.doc.pan_offset),
+                (1.0, egui::Vec2::ZERO),
+                "{key}: 빈 프레임은 Fit 결과 외에 바꾸지 않는다"
+            );
+
+            // 뗌이 없어 egui 가 반복으로 표시하는 누름도 그 프레임의 누름이다.
+            let again = look.frame(&mut rig, fit, key_press(key));
+            assert!(again, "{key}: 다시 누른 프레임에 눌림 덮개가 다시 있다");
+            let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+        }
+
+        #[test]
+        fn a_fit_space_press_look_ends_on_the_next_frame_without_a_release() {
+            assert_fit_press_look_ends_without_a_release("Space");
+        }
+
+        #[test]
+        fn a_fit_enter_press_look_ends_on_the_next_frame_without_a_release() {
+            assert_fit_press_look_ends_without_a_release("Enter");
+        }
+
         /// 툴바 배치 시험. 렌더가 `render::probe`에 남긴 역할별 Id 로 직전 프레임 위젯 rect 를 읽는다.
         /// 경계 폭은 이 환경의 글꼴로 넓은 폭 프레임에서 잰 rect 로 구한다.
         mod toolbar {
