@@ -1140,8 +1140,8 @@ fn install_judge_takes_the_pin_of_the_checkout_named_with_for() {
 /// A stand-in delegate that follows the contract with a throwaway local repository: it
 /// records its arguments and git variables, borrows the objects of the calling clone,
 /// checks out the target, copies scripts/ of the checker byte for byte and runs its
-/// hook-remote.sh with the remote stand-ins. FAKE_MODE spoils the result, FAKE_EXIT
-/// replaces the exit code.
+/// hook-remote.sh with the remote stand-ins. FAKE_MODE spoils the result or stages a change
+/// in the clone, FAKE_EXIT replaces the exit code.
 const FAKE_DELEGATE: &str = r#"#!/usr/bin/env bash
 set -u
 { printf 'call'; printf ' %s' "$@"; printf '\n'; env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/env \1/p' | sort; } >> "$FAKE_RECORD"
@@ -1193,6 +1193,9 @@ case "${FAKE_MODE:-}" in
         other=$(GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@x.invalid GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@x.invalid \
             git -C "$d/repo" commit-tree "$tree" -m other) || exit 90
         spoil "s/ target=[0-9a-f]* / target=$other /" ;;
+    restage)
+        # Another terminal stages a change while the delegate checks (the hook's cwd is the clone).
+        printf 'pub fn late() {}\n' >> src/lib.rs && git add src/lib.rs && echo restaged >> "$FAKE_RECORD" ;;
 esac
 if [ -f "$d/result" ]; then cp "$d/result" "$result" || { [ "$rc" != 0 ] || rc=88; }; fi
 exit "${FAKE_EXIT:-$rc}"
@@ -1511,6 +1514,26 @@ fn pre_commit_refuses_a_result_it_cannot_trust_and_a_failed_delegate() {
         assert_eq!(h.rev("HEAD"), head, "{env:?}");
         assert_eq!(h.local_calls(), "", "{env:?}");
     }
+}
+
+/// A change staged while the delegate checks is not in the checked tree, so the commit stops
+/// and records nothing.
+#[test]
+fn pre_commit_refuses_a_change_staged_while_the_delegate_checks() {
+    let h = HookRepo::new();
+    h.arm();
+    h.stage_rust();
+    let head = h.rev("HEAD");
+    let r = h.commit(&[("FAKE_MODE", "restage")]);
+    assert!(h.record().contains("restaged"), "{}", h.record());
+    assert_eq!(r.code, 1, "{r:?}");
+    assert!(
+        r.output
+            .contains("The staged files changed while the delegate checked them"),
+        "{r:?}"
+    );
+    assert_eq!(h.rev("HEAD"), head);
+    assert_eq!(h.local_calls(), "");
 }
 
 /// H8: a setting that cannot be used stops the commit and never runs the checks here.

@@ -184,7 +184,7 @@ fi
 # Runs the delegated checks once for the tree this commit records, made from the index git
 # gave the hook (a partial commit has its own). The checker is the committed HEAD.
 delegate_checks() {
-    local tree head="" target checker release ref sha rc parent=()
+    local tree now head="" target checker release ref sha rc parent=()
     tree=$(git write-tree) || { fail "[hook] Cannot write the staged tree for the delegate."; return; }
     if head=$(git rev-parse --verify --quiet 'HEAD^{commit}'); then parent=(-p "$head"); else head=""; fi
     # A fixed identity for this process only: the commit is never kept.
@@ -211,6 +211,13 @@ delegate_checks() {
         1) fail "[hook] The delegate failed (exit code $HD_RC), so the checks did not pass."; return ;;
         *) fail "[hook] The delegate result does not answer this commit, so the checks did not pass."; return ;;
     esac
+    # git commits the index as it is when this hook ends. Files staged elsewhere while the
+    # delegate ran were not checked.
+    now=$(git write-tree) || { fail "[hook] Cannot read the staged tree again after the delegate."; return; }
+    if [ "$now" != "$tree" ]; then
+        fail "[hook] The staged files changed while the delegate checked them, so the checks did not pass. Commit again."
+        return
+    fi
     if { [ "$REMOTE_FMT" = 1 ] && [ "$HD_RC_A2" != 0 ]; } || { [ "$REMOTE_BASE" != - ] && [ "$HD_RC_P1" != 0 ]; }; then
         hook_delegate_show_log
     fi
