@@ -1646,6 +1646,32 @@ fn an_include_name_in_a_comment_or_a_string_is_no_outside_input() {
     ]);
 }
 
+/// A real string with ../ still counts in a file the tokens read, whatever name calls it: an
+/// include called through an alias or a macro that wraps it names no include on the line,
+/// only a comment does.
+#[test]
+fn a_path_called_through_an_alias_or_a_macro_still_stops_the_check() {
+    outside_cases(
+        &[
+            (
+                "an alias",
+                tasty_b_lib(
+                    "use std::include_str as load;\n\
+                     pub const DATA: &str = /* include_str! */ load!(\"../../../other/x.txt\");",
+                ),
+            ),
+            (
+                "a macro that wraps it",
+                tasty_b_lib(
+                    "macro_rules! inc {\n    ($p:literal) => {\n        include_str!($p)\n    };\n}\n\
+                     pub const DATA: &str = /* include_str! through inc */ inc!(\"../../../other/x.txt\");",
+                ),
+            ),
+        ],
+        "tasty-b reads other/x.txt outside its crate",
+    );
+}
+
 /// A file that the tokens do not read, such as a build script named generator.inc, is
 /// still searched as text, line by line.
 #[test]

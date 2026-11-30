@@ -645,9 +645,10 @@ repo_path() {  # <dir> <rel>
 # or rerun-if-changed and ../ are read as text, test files and comment lines skipped: the
 # first string with ../ as a path and as directives (outside_text_string), and each string
 # with the key of a directive as directives (outside_text_directives). In a file whose
-# tokens crate_rust_records read to the end, a line without rerun-if-changed counts only
-# when its tokens name one of those calls, so a name in a comment or a string is no
-# candidate; a file it did not read is searched as text. Before that, the comments, the
+# tokens crate_rust_records read to the end, the first string of a line without
+# rerun-if-changed counts only where a string token opens, so a quote inside a raw string
+# is no candidate, whatever name calls it; a file it did not read is searched as text.
+# Before that, the comments, the
 # string literals of the include calls and the directive strings that the Rust tokens give
 # (crate_rust_records) are blanked out of the line; the literals are
 # resolved here instead, decoded and within their own quotes, so a quote of another string
@@ -661,7 +662,7 @@ repo_path() {  # <dir> <rel>
 # as its directory. A text search that git cannot do stops the check.
 pin_check_outside_inputs() {  # <src> <commit> <dir> <name>
     local src="$1" c="$2" dir="$3" name="$4" hits line rest file content lno masked cand tab
-    local t kind f l a p partial text value rc=0 named nl
+    local t kind f l a p partial text value rc=0 anywhere
     tab=$(printf '\t')
     # A search that git cannot do is no search without matches (grep returns 1 for those).
     hits="$WORK/outside-hits"
@@ -670,13 +671,6 @@ pin_check_outside_inputs() {  # <src> <commit> <dir> <name>
         ":(exclude)$dir/benches" ":(exclude)$dir/examples" > "$hits" || rc=$?
     [ "$rc" -le 1 ] || die "cannot search the sources of $name at ${c:0:8} in $src."
     crate_rust_records "$src" "$c" "$dir"
-    # The files whose tokens were read to the end ("<file><TAB><TAB>") and the lines of their
-    # names ("<file><TAB><line><TAB>"), one per line.
-    nl='
-'
-    named=$(awk -F '\t' '$1 == "read" { print $3 "\t\t" } $1 == "name" { print $3 "\t" $5 "\t" }' "$CRATE_RECORDS") \
-        || die "cannot list the names of the Rust tokens of $name at ${c:0:8}."
-    [ -z "$named" ] || named="$nl$named$nl"
     while IFS= read -r line; do
         [ -n "$line" ] || continue
         rest=${line#"$c":}
@@ -686,25 +680,15 @@ pin_check_outside_inputs() {  # <src> <commit> <dir> <name>
         content=${content#*:}
         case "$content" in *[![:space:]]*) ;; *) continue ;; esac
         if grep -qE '^[[:space:]]*//' <<<"$content"; then continue; fi
-        # In a file whose tokens were all read, a line is a candidate only when it holds
-        # the key of a directive or the tokens name an include call or concat! on it: the
-        # names in a comment or a string are no call. A file the tokens did not read is
-        # searched as text.
-        if [ -n "$named" ]; then
-            case "$named" in
-                *"$nl$file$tab$tab$nl"*)
-                    case "$content" in
-                        *rerun-if-changed*) ;;
-                        *) case "$named" in *"$nl$file$tab$lno$tab$nl"*) ;; *) continue ;; esac ;;
-                    esac ;;
-            esac
-        fi
         # A quoted file name cannot be split from the line or resolved.
         case "$rest" in '"'*) die "$name has a file $file that may read outside its crate, but $QUOTED_NOTE." ;; esac
         # A line that cannot be blanked would read as empty and drop its candidates.
         masked=$(mask_literals "$CRATE_RECORDS" "$file" "$lno" "$content") \
             || die "cannot blank the literals of $file line $lno at ${c:0:8}."
-        cand=$(printf '%s\n' "$masked" | grep -oE '"[^"]*\.\./[^"]*"' | sed -n '1p')
+        anywhere=0
+        case "$content" in *rerun-if-changed*) anywhere=1 ;; esac
+        cand=$(path_candidate "$CRATE_RECORDS" "$file" "$lno" "$masked" "$anywhere") \
+            || die "cannot look for the paths of $file line $lno at ${c:0:8}."
         [ -z "$cand" ] || outside_text_string "$src" "$c" "$dir" "$name" "$file" "$cand"
         while IFS= read -r cand; do
             [ -n "$cand" ] && outside_text_directives "$src" "$c" "$dir" "$name" "$file" "$cand"
@@ -872,6 +856,24 @@ outside_resolved() {  # <dir> <name> <file> <lit> <resolved>
     case "$5" in "$1"/*) return 0 ;; esac
     extra_input_listed "$2" "$5" \
         || die "$2 reads $5 outside its crate ($3); add it to scripts/lib/tasty-extra-inputs.txt"
+}
+
+# The first quoted text with ../ in <text>, line <line> of <file>, as the text search reads
+# it. In a file whose tokens were read to the end (a read record in <records>) it must open
+# at the quote of a string token there (a qs record), so a quote inside a raw string or
+# another string is no path; <anywhere> 1 (a line with a directive key) and a file that was
+# not read take the first one, as text.
+path_candidate() {  # <records> <file> <line> <text> <anywhere>
+    F="$2" N="$3" X="$4" A="$5" LC_ALL=C awk -F '\t' '
+        $1 == "read" && $3 == ENVIRON["F"] { r = 1 }
+        $1 == "qs" && $3 == ENVIRON["F"] && $5 == ENVIRON["N"] { Q[$6 + 0] = 1 }
+        END {
+            x = ENVIRON["X"]; off = 0; any = (ENVIRON["A"] == "1" || !r)
+            while (match(x, /"[^"]*\.\.\/[^"]*"/)) {
+                if (any || ((off + RSTART) in Q)) { print substr(x, RSTART, RLENGTH); exit }
+                off += RSTART; x = substr(x, RSTART + 1)
+            }
+        }' "$1"
 }
 
 # <text>, line <line> of <file>, with the bytes of the string literals that the lit and str
@@ -1379,10 +1381,9 @@ open_tree_file() {  # <src> <commit> <path> <out>
 # #![doc = ...], to the bracket that closes it), and the columns those of the literal with
 # its prefix and quotes, in bytes. A module declared with #[path] gives a pathmod record
 # (pathmod_out), one without it a plainmod record (plainmod_out). Each line or block comment
-# gives "cmt comment <file> <doc> <line> <start> <end>", each identifier include,
-# include_str, include_bytes or concat "name <identifier> <file> <doc> <line>", and a file
-# read to its end, with no string or comment left open, the last record "read file <file>
-# 0 0".
+# gives "cmt comment <file> <doc> <line> <start> <end>", each string whose text holds ../
+# "qs <kind> <file> <doc> <line> <column of its opening quote>", and a file read to its end,
+# with no string or comment left open, the last record "read file <file> 0 0".
 # Line, block (nested) and doc comments, strings, byte and C strings, raw strings (closed
 # by a quote and as many hashes as opened them), character and byte literals, lifetimes and
 # raw identifiers are tokens, so a call written inside them is not read. Rust whitespace
@@ -1445,7 +1446,7 @@ function addc(n) {
     SV = SV sprintf("%c", n); SD = SD sprintf("%c", n)
 }
 function plain(sl, sc, kind,    c, e, h) {
-    SV = ""; SB = ""; SD = ""; adv()
+    SV = ""; SB = ""; SD = ""; QL = ln; QC = cl; adv()
     while (ln <= N) {
         c = cur()
         if (c == "\"") { adv(); return lit(kind, sl, sc) }
@@ -1488,7 +1489,7 @@ function plain(sl, sc, kind,    c, e, h) {
     return 0
 }
 function raw(sl, sc, h, kind,    c, j) {
-    SV = ""; SB = ""; SD = ""; advn(h + 1)
+    SV = ""; SB = ""; SD = ""; QL = ln; QC = cl + h; advn(h + 1)
     while (ln <= N) {
         c = cur()
         if (c == "\"") {
@@ -1502,7 +1503,11 @@ function raw(sl, sc, h, kind,    c, j) {
     }
     return 0
 }
-function lit(kind, sl, sc) { SK = kind; SEL = ln; SEC = cl - 1; tok("s", "", sl, sc); return 1 }
+function lit(kind, sl, sc) {
+    SK = kind; SEL = ln; SEC = cl - 1
+    if (index(SD, "../")) out("qs", kind, INDOC, QL, QC)
+    tok("s", "", sl, sc); return 1
+}
 function quote(sl, sc,    p, k) {
     p = peek(1)
     if (p == "\\") {
@@ -1635,7 +1640,6 @@ function modtok(t, x, sl, sc,    open, shut) {
 }
 function tok(t, x, sl, sc,    open, nd, nr, i, dt, k, e, r) {
     modtok(t, x, sl, sc)
-    if (t == "i" && (x == "include" || x == "include_str" || x == "include_bytes" || x == "concat")) out("name", x, INDOC, sl, "")
     # A string that names rerun-if-changed= is a build directive for the outside input check,
     # read within its own quotes; so is one that names rerun-if-changed with blanks before
     # the =, whether Cargo trims the key or not. Cargo splits the output of a build script at
