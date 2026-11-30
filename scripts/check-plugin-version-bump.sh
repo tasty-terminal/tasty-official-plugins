@@ -644,8 +644,8 @@ repo_path() {  # <dir> <rel>
 # tasty-extra-inputs.txt does not list. Lines that name include_str!, include_bytes!, concat!
 # or rerun-if-changed and ../ are read as text, test files and comment lines skipped:
 # mask_literals blanks out of a line what the Rust tokens (crate_rust_records) read there,
-# path_candidate picks its quoted text, and outside_text_string and outside_text_directives
-# check it. The string literals of the include calls and the directive strings are
+# path_candidate picks its quoted texts, and outside_text_string and outside_text_directives
+# check them. The string literals of the include calls and the directive strings are
 # resolved here instead, decoded and within their own quotes, so a quote of another string
 # or a comment on the line does not swallow them, also when the call spans lines, is
 # escaped, or sits in an included file (doc attributes too, as for the lines). The arguments of a call that are no literal are
@@ -656,7 +656,7 @@ repo_path() {  # <dir> <rel>
 # could climb out is kept. A crate at the root of its repository has the whole repository
 # as its directory. A text search that git cannot do stops the check.
 pin_check_outside_inputs() {  # <src> <commit> <dir> <name>
-    local src="$1" c="$2" dir="$3" name="$4" hits line rest file content lno masked cand tab
+    local src="$1" c="$2" dir="$3" name="$4" hits line rest file content lno masked cand cands tab
     local t kind f l a p partial text value rc=0 anywhere
     tab=$(printf '\t')
     # A search that git cannot do is no search without matches (grep returns 1 for those).
@@ -682,9 +682,13 @@ pin_check_outside_inputs() {  # <src> <commit> <dir> <name>
             || die "cannot blank the literals of $file line $lno at ${c:0:8}."
         anywhere=0
         case "$content" in *rerun-if-changed*) anywhere=1 ;; esac
-        cand=$(path_candidate "$CRATE_RECORDS" "$file" "$lno" "$masked" "$anywhere") \
+        cands=$(path_candidate "$CRATE_RECORDS" "$file" "$lno" "$masked" "$anywhere") \
             || die "cannot look for the paths of $file line $lno at ${c:0:8}."
-        [ -z "$cand" ] || outside_text_string "$src" "$c" "$dir" "$name" "$file" "$cand"
+        while IFS= read -r cand; do
+            [ -z "$cand" ] || outside_text_string "$src" "$c" "$dir" "$name" "$file" "$cand"
+        done <<EOF5
+$cands
+EOF5
         while IFS= read -r cand; do
             [ -n "$cand" ] && outside_text_directives "$src" "$c" "$dir" "$name" "$file" "$cand"
         done <<EOF3
@@ -853,12 +857,14 @@ outside_resolved() {  # <dir> <name> <file> <lit> <resolved>
         || die "$2 reads $5 outside its crate ($3); add it to scripts/lib/tasty-extra-inputs.txt"
 }
 
-# The first quoted text with ../ in <text>, line <line> of <file>, as the text search reads
-# it. In a file whose tokens were read to the end (a read record in <records>) it must open
-# at the quote of a string token there (a qs record), so a quote inside a raw string or
-# another string is no path, or close at the closing quote of one: the whole string token is
-# the text then, as the string itself is the path. <anywhere> 1 (a line with a directive
-# key) and a file that was not read take the first one, as text.
+# The quoted texts with ../ in <text>, line <line> of <file>, as the text search reads them,
+# one per line in the order they start. In a file whose tokens were read to the end (a read
+# record in <records>) each must open at the quote of a string token there (a qs record), so
+# a quote inside a raw string or another string is no path, or close at the closing quote of
+# one: the whole string token is the text then, as the string itself may be the path. Every
+# such text of the line is given, so a string that only may be the path does not hide a later
+# one that is. <anywhere> 1 (a line with a directive key) and a file that was not read give
+# the first one only, as text.
 path_candidate() {  # <records> <file> <line> <text> <anywhere>
     F="$2" N="$3" X="$4" A="$5" LC_ALL=C awk -F '\t' '
         $1 == "read" && $3 == ENVIRON["F"] { r = 1 }
@@ -866,9 +872,10 @@ path_candidate() {  # <records> <file> <line> <text> <anywhere>
         END {
             x = ENVIRON["X"]; off = 0; any = (ENVIRON["A"] == "1" || !r)
             while (match(x, /"[^"]*\.\.\/[^"]*"/)) {
-                if (any || ((off + RSTART) in Q)) { print substr(x, RSTART, RLENGTH); exit }
-                e = off + RSTART + RLENGTH - 1
-                if (e in Z) { print substr(ENVIRON["X"], Z[e], e - Z[e] + 1); exit }
+                if (any) { print substr(x, RSTART, RLENGTH); exit }
+                s = off + RSTART; e = s + RLENGTH - 1
+                if (s in Q) { if (!(s in seen)) print substr(x, RSTART, RLENGTH); seen[s] = 1 }
+                else if ((e in Z) && !(Z[e] in seen)) { print substr(ENVIRON["X"], Z[e], e - Z[e] + 1); seen[Z[e]] = 1 }
                 off += RSTART; x = substr(x, RSTART + 1)
             }
         }' "$1"

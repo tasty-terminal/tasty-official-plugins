@@ -1699,9 +1699,40 @@ fn a_path_called_through_an_alias_or_a_macro_still_stops_the_check() {
                      pub const DATA: &str = /* include_str! */ load!(r#\"\"dir/../../../../other/x.txt\"#);",
                 ),
             ),
+            (
+                "an alias after a raw string whose quoted part stays in the crate",
+                with_file(
+                    tasty_b_lib(
+                        "use std::include_str as load;\n\
+                         pub const DATA: (&str, &str) = /* include_str! */ \
+                         (r#\"a/b/c\"x/../../../../other/x.txt\"#, load!(\"../../../other/x.txt\"));",
+                    ),
+                    "crates/tasty-b/src/a/b/c\"x/keep",
+                ),
+            ),
+            (
+                "an alias after a string whose quoted part stays in the crate",
+                with_file(
+                    tasty_b_lib(
+                        "use std::include_str as load;\n\
+                         pub const DATA: (&str, &str) = /* include_str! */ \
+                         (\"a/b/c\\\"x/../../../../other/x.txt\", load!(\"../../../other/x.txt\"));",
+                    ),
+                    "crates/tasty-b/src/a/b/c\\\"x/keep",
+                ),
+            ),
         ],
         "tasty-b reads other/x.txt outside its crate",
     );
+}
+
+/// <files> with a file at <path> too.
+fn with_file(
+    mut files: Vec<(&'static str, String)>,
+    path: &'static str,
+) -> Vec<(&'static str, String)> {
+    files.push((path, "keep\n".to_string()));
+    files
 }
 
 /// A string whose quoted text closes at an escaped quote before its own end still counts
