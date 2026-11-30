@@ -644,13 +644,10 @@ repo_path() {  # <dir> <rel>
 # tasty-extra-inputs.txt does not list. Lines that name include_str!, include_bytes!, concat!
 # or rerun-if-changed and ../ are read as text, test files and comment lines skipped: the
 # first string with ../ as a path and as directives (outside_text_string), and each string
-# with the key of a directive as directives (outside_text_directives). In a file whose
-# tokens crate_rust_records read to the end, the first string of a line without
-# rerun-if-changed counts only where a string token opens, so a quote inside a raw string
-# is no candidate, whatever name calls it; a file it did not read is searched as text.
-# Before that, the comments, the
-# string literals of the include calls and the directive strings that the Rust tokens give
-# (crate_rust_records) are blanked out of the line; the literals are
+# with the key of a directive as directives (outside_text_directives). Which quoted text of
+# a line counts is path_candidate; before that mask_literals blanks out of the line what the
+# Rust tokens (crate_rust_records) give, the string literals of the include calls and the
+# directive strings among it; the literals are
 # resolved here instead, decoded and within their own quotes, so a quote of another string
 # or a comment on the line does not swallow them, also when the call spans lines, is
 # escaped, or sits in an included file (doc attributes too, as for the lines). The arguments of a call that are no literal are
