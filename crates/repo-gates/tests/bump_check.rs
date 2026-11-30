@@ -3636,7 +3636,7 @@ fn an_include_through_a_linked_fragment_reads_the_link_target() {
 }
 
 /// A line that only looks like the version line, inside a multi-line string, is content:
-/// with a multi-line string the manifest is compared whole.
+/// only the version line of the package section is left out.
 #[test]
 fn a_version_line_inside_a_multi_line_string_is_content() {
     for quote in ["'''", "\"\"\""] {
@@ -3660,6 +3660,112 @@ fn a_version_line_inside_a_multi_line_string_is_content() {
             "{quote}:\n{text}"
         );
     }
+}
+
+/// The package version is found as a TOML record, so a manifest with a multi-line string
+/// still leaves its version line out: a move that changes only the version passes, and one
+/// that also changes the string is a change. The same for a crate in a directory.
+#[test]
+fn the_version_line_of_a_manifest_with_a_multi_line_string_is_left_out() {
+    let mut failures = Vec::new();
+    for quote in ["'''", "\"\"\""] {
+        let manifest = format!(
+            "[package]\nname = \"ext\"\nversion = \"1.0.0\"\nedition = \"2021\"\n\
+             description = {quote}\nfirst\n{quote}\n"
+        );
+        let nested = format!(
+            "[package]\nname = \"tasty-b\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             description = {quote}\nfirst\n{quote}\n"
+        );
+        for also_text in [false, true] {
+            let edit = |m: &str, from: &str, to: &str| {
+                let m = m.replacen(from, to, 1);
+                if also_text {
+                    m.replacen("first", "second", 1)
+                } else {
+                    m
+                }
+            };
+            let want = if also_text { 1 } else { 0 };
+            let f = PinFixture::new();
+            f.root_crate_source(&manifest, &[]);
+            f.ext_write(
+                "Cargo.toml",
+                &edit(&manifest, "version = \"1.0.0\"", "version = \"1.0.1\""),
+            );
+            f.move_ext_pin();
+            let (code, text) = f.check(&HEAD_RANGE);
+            if code != want {
+                failures.push(format!(
+                    "root {quote}, text changed {also_text}: want exit {want}, got exit {code}:\n{text}"
+                ));
+            }
+            let f = PinFixture::tasty_moved_twice(
+                &[("crates/tasty-b/Cargo.toml", &nested)],
+                &[(
+                    "crates/tasty-b/Cargo.toml",
+                    &edit(&nested, "version = \"0.1.0\"", "version = \"0.1.1\""),
+                )],
+            );
+            let (code, text) = f.check(&HEAD_RANGE);
+            if code != want {
+                failures.push(format!(
+                    "tasty-b {quote}, text changed {also_text}: want exit {want}, got exit {code}:\n{text}"
+                ));
+            }
+        }
+    }
+    assert_cases(failures);
+}
+
+/// A root crate that inherits its version leaves out the version line of
+/// [workspace.package], whose change is judged as an inherited source, also with a
+/// multi-line string in the manifest.
+#[test]
+fn an_inherited_version_leaves_out_the_version_line_of_the_workspace_package() {
+    let manifest = "[workspace]\n\n[workspace.package]\nversion = \"1.0.0\"\n\n\
+                    [package]\nname = \"ext\"\nversion.workspace = true\nedition = \"2021\"\n\
+                    description = \"\"\"\nfirst\n\"\"\"\n";
+    let f = PinFixture::new();
+    f.root_crate_source(manifest, &[]);
+    f.ext_write(
+        "Cargo.toml",
+        &manifest.replacen("version = \"1.0.0\"", "version = \"1.0.1\"", 1),
+    );
+    f.move_ext_pin();
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        reasons_of(&text, "beta")
+            .iter()
+            .any(|r| r
+                .contains("the inherited [workspace.dependencies] or [workspace.package] changed")),
+        "{text}"
+    );
+    assert!(!text.contains("changed: Cargo.toml"), "{text}");
+}
+
+/// The version of a dependency table is no package version, also when that table comes
+/// before [package]: its change is a change of the manifest.
+#[test]
+fn the_version_of_a_dependency_table_is_not_left_out() {
+    let manifest = "[dependencies.tasty-a]\npath = \"../tasty-a\"\nversion = \"0.1.0\"\n\n\
+                    [package]\nname = \"tasty-b\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+    let f = PinFixture::tasty_moved_twice(
+        &[("crates/tasty-b/Cargo.toml", manifest)],
+        &[(
+            "crates/tasty-b/Cargo.toml",
+            &manifest.replacen("version = \"0.1.0\"", "version = \"0.1\"", 1),
+        )],
+    );
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        reasons_of(&text, "beta")
+            .iter()
+            .any(|r| r.contains("changed: crates/tasty-b/Cargo.toml")),
+        "{text}"
+    );
 }
 
 // The inherited sources of a tasty root manifest are read as TOML keys.

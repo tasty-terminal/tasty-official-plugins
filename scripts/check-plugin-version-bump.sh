@@ -1207,27 +1207,51 @@ pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
             ;;
         "$man")
             out=$(cat "$f")
-            vline=""
-            # At the root of a repository [workspace.package] can come before [package]:
-            # the version declared in [package] is the one left out. Without one, the
-            # first version line, as for every other manifest.
-            if [ "$4" = . ]; then
-                vline=$(printf '%s' "$out" | awk -v re="$VERSION_LINE_RE" "$TOML_KEY_AWK"'
-                    /^[[:space:]]*\[/ {
-                        h = $0; sub(/^[[:space:]]*\[+/, "", h); sub(/\].*$/, "", h)
-                        in_pkg = (split_key(h, hp) == 1 && hp[1] == "package"); next
-                    }
-                    in_pkg && $0 ~ re { print NR; exit }')
-            fi
-            [ -n "$vline" ] || vline=$(printf '%s' "$out" | version_line_no)
-            # Lines are not parsed as TOML: inside a multi-line string a version line may be
-            # text, so such a manifest is compared whole.
-            case "$out" in *"'''"*|*'"""'*) vline="" ;; esac
+            # The version declared in [package] is left out, at the root of a repository
+            # too, where [workspace.package] can come first with a version of its own.
+            vline=$(manifest_version_line < "$f")
             [ -n "$vline" ] && out=$(printf '%s' "$out" | sed "${vline}d")
             printf '%s' "$out" | cksum
             ;;
         *) return 1 ;;
     esac
+}
+
+# The number of the line that declares the package version of the manifest on stdin, read
+# as TOML records (toml_lines_body with TOML_MULTI=1 and TOML_LINENO=1): the first key
+# version of the section package whose value starts as a basic string, not a multi-line one.
+# When the package inherits its version (version.workspace = true), the first such key of
+# [workspace.package] in the same manifest, the version it inherits; a change of that one is
+# judged as an inherited source. Text inside a multi-line string is no record, and a
+# dependency table is another section. Nothing without one, or when the manifest has a
+# record that cannot be read: the manifest is then compared whole.
+manifest_version_line() {
+    TOML_LINENO=1 TOML_MULTI=1 toml_lines_body | awk -F '\t' "$TOML_KEY_AWK"'
+        $2 == "<unreadable>" { bad = 1; next }
+        {
+            line = substr($0, length($1) + length($2) + 3)
+            if (substr(line, 1, 8) == "<multi> ") next
+            ns = ($2 == "") ? 0 : split_key($2, sp)
+            pkg = (ns == 1 && sp[1] == "package")
+            wsp = (ns == 2 && sp[1] == "workspace" && sp[2] == "package")
+            if (!pkg && !wsp) next
+            e = eq_at(line)
+            if (!e) next
+            nk = split_key(substr(line, 1, e - 1), kp)
+            if (kp[1] != "version") next
+            v = trim(substr(line, e + 1))
+            if (nk == 1 && substr(v, 1, 1) == "\"") {
+                if (pkg && found == "") found = $1
+                if (wsp && wfound == "") wfound = $1
+            } else if (pkg && ((nk == 2 && kp[2] == "workspace" && v == "true") || (nk == 1 && field_value(v, "workspace") == "true"))) {
+                inherits = 1
+            }
+        }
+        END {
+            if (bad) exit
+            if (found != "") print found
+            else if (inherits && wfound != "") print wfound
+        }'
 }
 
 # Sets PIN_ENTRY to what Cargo checks out at <path> of <src> at <commit>: the mode, type and
@@ -2439,7 +2463,8 @@ toml_lines() {
 # toml_lines of the TOML on stdin. With TOML_MULTI=1 a multi-line string is read to its
 # closing delimiter: its lines are text (joined with the byte \036), its record comes out as
 # "section<TAB><multi> line", and the other unreadable records as
-# "<unreadable><TAB>section<TAB>reason", so that a caller can tell where they are.
+# "<unreadable><TAB>section<TAB>reason", so that a caller can tell where they are. With
+# TOML_LINENO=1 every record starts with the number of its first line and a tab.
 toml_lines_body() {
     awk '
         # The key of a key/value line: the text before the first = outside strings.
@@ -2504,15 +2529,15 @@ toml_lines_body() {
             return out
         }
         function unreadable(why) {
-            if (ML) print "<unreadable>\t" sec "\t" why; else print "<unreadable>\t" why
+            if (ML) print LN "<unreadable>\t" sec "\t" why; else print LN "<unreadable>\t" why
         }
         function emit(text) {
-            print sec "\t" ((ML && pm) ? "<multi> " : "") text
+            print (NL ? start "\t" : "") sec "\t" ((ML && pm) ? "<multi> " : "") text
             pm = 0
         }
-        BEGIN { ML = (ENVIRON["TOML_MULTI"] == "1") }
+        BEGIN { ML = (ENVIRON["TOML_MULTI"] == "1"); NL = (ENVIRON["TOML_LINENO"] == "1") }
         {
-            multi = 0; wasin = (mq != "")
+            multi = 0; wasin = (mq != ""); LN = NL ? NR "\t" : ""
             if (ML) line = scan_multi($0); else line = scan($0)
             if (multi && !ML) unreadable("line " NR ", a multi-line string: " $0)
             if (multi) pm = 1
@@ -2527,6 +2552,7 @@ toml_lines_body() {
             sub(/^[[:space:]]+/, "", line)
             if (mq == "") sub(/[[:space:]]+$/, "", line)
             if (line == "") next
+            if (pending == "") start = NR
             if (pending != "") {
                 pending = pending " " line
                 if (mq == "" && depth <= 0) { emit(pending); pending = ""; depth = 0 }
