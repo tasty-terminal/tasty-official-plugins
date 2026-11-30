@@ -1672,6 +1672,22 @@ fn a_path_called_through_an_alias_or_a_macro_still_stops_the_check() {
     );
 }
 
+/// A file whose tokens are not read to its end, here for a comment left open, is searched
+/// as text as before: its comments are not blanked out, so the path in one still stops the
+/// check.
+#[test]
+fn a_file_read_only_in_part_keeps_its_comments_for_the_text_search() {
+    let mut files = tasty_b_lib("");
+    files.push((
+        "crates/tasty-b/src/unreferenced.rs",
+        "/* concat!(\"../../../other/x.txt\") */\n/*\n".to_string(),
+    ));
+    outside_cases(
+        &[("a comment left open", files)],
+        "tasty-b reads other/x.txt outside its crate",
+    );
+}
+
 /// A file that the tokens do not read, such as a build script named generator.inc, is
 /// still searched as text, line by line.
 #[test]

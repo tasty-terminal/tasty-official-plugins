@@ -878,17 +878,21 @@ path_candidate() {  # <records> <file> <line> <text> <anywhere>
 
 # <text>, line <line> of <file>, with the bytes of the string literals that the lit and str
 # records in <records> give for that line, and of the comments that the cmt records give,
-# turned into blanks.
+# turned into blanks. Comments are blanked only in a file whose tokens were read to the end
+# (a read record): in any other the text search reads the line as before.
 mask_literals() {  # <records> <file> <line> <text>
     F="$2" N="$3" X="$4" LC_ALL=C awk -F '\t' '
+        $1 == "read" && $3 == ENVIRON["F"] { r = 1 }
         ($1 == "lit" || $1 == "str" || $1 == "cmt") && $3 == ENVIRON["F"] {
             n = ENVIRON["N"] + 0; split($6, a, ":"); split($7, b, ":")
             if (a[1] + 0 > n || b[1] + 0 < n) next
             k++; S[k] = (a[1] + 0 < n) ? 1 : a[2] + 0; E[k] = (b[1] + 0 > n) ? -1 : b[2] + 0
+            C[k] = ($1 == "cmt")
         }
         END {
             x = ENVIRON["X"]
             for (i = 1; i <= k; i++) {
+                if (C[i] && !r) continue
                 e = E[i]; if (e < 0 || e > length(x)) e = length(x)
                 if (S[i] > e) continue
                 x = substr(x, 1, S[i] - 1) sprintf("%" (e - S[i] + 1) "s", "") substr(x, e + 1)
