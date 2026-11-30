@@ -1668,6 +1668,13 @@ fn a_path_called_through_an_alias_or_a_macro_still_stops_the_check() {
                 ),
             ),
             (
+                "a raw string",
+                tasty_b_lib(
+                    "use std::include_str as load;\n\
+                     pub const DATA: &str = /* include_str! */ load!(r#\"../../../other/x.txt\"#);",
+                ),
+            ),
+            (
                 "a raw string that opens with a quote",
                 tasty_b_lib(
                     "use std::include_str as load;\n\
