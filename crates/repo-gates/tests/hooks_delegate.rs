@@ -2079,3 +2079,56 @@ fn pre_push_binds_the_release_baseline() {
         assert_eq!(h.remote_args()[7], want, "{which}");
     }
 }
+
+// ---------------------------------------------------------------------------------------
+// scripts/dev-setup.sh (H15).
+
+/// Runs this checkout's dev-setup.sh in a fresh clone with a cargo that records its calls.
+fn dev_setup(setting: Option<&dyn Fn(&Path) -> String>) -> (Run, String) {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(repo.join(".githooks")).expect("hooks dir");
+    write_executable(&repo.join(".githooks/pre-commit"), "#!/usr/bin/env bash\n").expect("hook");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    if let Some(value) = setting {
+        let v = value(tmp.path());
+        git(&repo, &["config", "--local", "tasty.hookDelegate", &v]);
+    }
+    let stubs = Stubs::new();
+    let mut cmd = git_env::command("bash");
+    cmd.arg(repo_file("scripts/dev-setup.sh"))
+        .current_dir(&repo);
+    stubs.apply(&mut cmd);
+    let r = run(&mut cmd);
+    let calls = read_or_empty(&stubs.cargo_calls());
+    (r, calls)
+}
+
+#[test]
+fn dev_setup_skips_the_crate_fetch_only_with_a_usable_delegate() {
+    let (r, calls) = dev_setup(None);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(calls, "cargo fetch --locked\n");
+
+    let usable = |d: &Path| {
+        let p = d.join("outside/delegate");
+        write_executable(&p, "#!/bin/sh\n").expect("delegate");
+        p.display().to_string()
+    };
+    let (r, calls) = dev_setup(Some(&usable));
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_eq!(calls, "", "{r:?}");
+    assert!(r.output.contains("skipping cargo fetch --locked"), "{r:?}");
+
+    let unusable = |d: &Path| {
+        write(d, "outside/plain", "not executable\n");
+        d.join("outside/plain").display().to_string()
+    };
+    let (r, calls) = dev_setup(Some(&unusable));
+    assert_ne!(r.code, 0, "{r:?}");
+    assert_eq!(calls, "", "{r:?}");
+    assert!(
+        r.output.contains("tasty.hookDelegate cannot be used"),
+        "{r:?}"
+    );
+}

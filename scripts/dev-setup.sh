@@ -43,15 +43,38 @@ fi
 echo "Hooks of this tree: $HOOKS_DIR. Every worktree of this clone ($WORKTREES now) uses"
 echo "  .githooks of its own tree unless it sets core.hooksPath with git config --worktree."
 
-# The version check reads the dependency closure of every target offline, and a build
-# fetches only the host's crates, so fetch them all once here.
-echo "Fetching the crates of every target for the version check: cargo fetch --locked"
-FETCH_RC=0
-cargo fetch --locked || FETCH_RC=$?
-if [ "$FETCH_RC" -ne 0 ]; then
-    echo "✘ cargo fetch --locked failed (exit code $FETCH_RC). The hooks are set; run cargo fetch --locked again before committing plugin or dependency changes." >&2
-    exit "$FETCH_RC"
+# With a hook delegate (the local setting tasty.hookDelegate), the version check runs where
+# the delegate sends it, so this machine needs no crates. A setting that cannot be used is an
+# error here as it is in the hooks.
+DELEGATE_LIB="$(cd "$(dirname "$0")" && pwd)/lib/hook-delegate.sh"
+DELEGATE_RC=1
+if [ -f "$DELEGATE_LIB" ]; then
+    # shellcheck source=scripts/lib/hook-delegate.sh
+    . "$DELEGATE_LIB"
+    DELEGATE_RC=0
+    DELEGATE=$(hook_delegate_path) || DELEGATE_RC=$?
 fi
+case "$DELEGATE_RC" in
+    0)
+        echo "The hook checks go to the delegate in tasty.hookDelegate ($DELEGATE); skipping cargo fetch --locked."
+        echo "  Without the setting the version check needs the crates of every target: cargo fetch --locked"
+        ;;
+    1)
+        # The version check reads the dependency closure of every target offline, and a build
+        # fetches only the host's crates, so fetch them all once here.
+        echo "Fetching the crates of every target for the version check: cargo fetch --locked"
+        FETCH_RC=0
+        cargo fetch --locked || FETCH_RC=$?
+        if [ "$FETCH_RC" -ne 0 ]; then
+            echo "✘ cargo fetch --locked failed (exit code $FETCH_RC). The hooks are set; run cargo fetch --locked again before committing plugin or dependency changes." >&2
+            exit "$FETCH_RC"
+        fi
+        ;;
+    *)
+        echo "✘ tasty.hookDelegate cannot be used (see above). The hooks are set but stop until the local setting is fixed." >&2
+        exit 1
+        ;;
+esac
 
 echo "The hooks now run on git commit, git merge and git push. See docs/branching.md."
 echo "The version check needs the judge for test-only changes: bash scripts/install-judge.sh"
