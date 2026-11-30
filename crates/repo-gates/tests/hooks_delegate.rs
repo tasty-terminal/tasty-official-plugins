@@ -990,6 +990,31 @@ fn unusable_local_values_are_errors() {
     assert!(r.output.contains("2 local values"), "{r:?}");
 }
 
+/// A worktree path with a newline is read whole: a tracked file there is refused, an
+/// ignored one is accepted.
+#[test]
+fn a_worktree_path_with_a_newline_is_checked_whole() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for (rel, code) in [("tracked.sh", 2), ("local/delegate", 0)] {
+        let c = Clone::new();
+        let wt = c.tmp.path().join("wt\nnext");
+        let wt_arg = wt.to_str().expect("utf-8 path");
+        git(&c.repo(), &["worktree", "add", "-q", "--detach", wt_arg]);
+        if rel != "tracked.sh" {
+            write(&wt, rel, "#!/bin/sh\nexit 0\n");
+        }
+        let file = wt.join(rel);
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).expect("chmod");
+        c.set("--local", &file.display().to_string());
+        let r = c.path();
+        assert_eq!(r.code, code, "{rel}: {r:?}");
+        if code == 2 {
+            assert!(r.output.contains("which is not an ignored file"), "{r:?}");
+        }
+    }
+}
+
 /// An ignored file inside a work tree of the clone may be the delegate.
 #[test]
 fn an_ignored_file_in_the_clone_may_be_the_delegate() {

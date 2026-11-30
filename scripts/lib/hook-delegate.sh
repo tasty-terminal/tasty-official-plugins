@@ -22,7 +22,7 @@ hook_delegate_realpath() {
 # for a setting that cannot be used (the hook fails; it does not fall back to local checks).
 # Only the local scope counts. Values in other scopes are named and ignored.
 hook_delegate_path() {
-    local tmp rc=0 scope value chosen="" count=0 real wt wreal rel list
+    local tmp rc=0 scope value chosen="" count=0 real wt wreal rel
     # Without any value the hook runs as it did before the setting existed: no temporary file.
     git config --get-all tasty.hookDelegate >/dev/null 2>&1 || rc=$?
     [ "$rc" -ne 1 ] || return 1
@@ -65,14 +65,30 @@ hook_delegate_path() {
         return 2
     fi
     # A delegate inside a work tree of this clone must be an ignored file, never one that a
-    # commit could carry.
-    list=$(git worktree list --porcelain) || {
+    # commit could carry. The list is NUL separated, so that any path git allows is read whole.
+    tmp=$(mktemp "${TMPDIR:-/tmp}/hook-delegate.XXXXXX") || {
+        echo "[hook] cannot make a temporary file to list the worktrees" >&2
+        return 2
+    }
+    git worktree list --porcelain -z > "$tmp" || {
+        rm -f "$tmp"
         echo "[hook] cannot list the worktrees to check tasty.hookDelegate" >&2
         return 2
     }
-    while IFS= read -r wt; do
+    while IFS= read -r -d '' wt; do
         case "$wt" in "worktree "*) wt=${wt#worktree } ;; *) continue ;; esac
-        wreal=$(cd -P "$wt" 2>/dev/null && pwd -P) || continue
+        # The x keeps a newline at the end of the path, which $(...) would drop.
+        if ! wreal=$(cd -P "$wt" 2>/dev/null && pwd -P && printf x); then
+            # A worktree whose directory is gone holds no file. One that exists but cannot be
+            # read cannot be checked.
+            if [ -e "$wt" ] || [ -L "$wt" ]; then
+                rm -f "$tmp"
+                echo "[hook] cannot enter the worktree $wt to check tasty.hookDelegate" >&2
+                return 2
+            fi
+            continue
+        fi
+        wreal=${wreal%x}; wreal=${wreal%$'\n'}
         case "$real" in "$wreal"/*) ;; *) continue ;; esac
         rel=${real#"$wreal"/}
         rc=0
@@ -82,12 +98,12 @@ hook_delegate_path() {
             git -C "$wreal" check-ignore -q -- "$rel"
         ) || rc=$?
         if [ "$rc" -ne 0 ]; then
+            rm -f "$tmp"
             echo "[hook] tasty.hookDelegate resolves to $rel in the worktree $wreal, which is not an ignored file" >&2
             return 2
         fi
-    done <<EOF
-$list
-EOF
+    done < "$tmp"
+    rm -f "$tmp"
     printf '%s\n' "$chosen"
 }
 
