@@ -918,6 +918,20 @@ fn no_setting_means_no_delegate() {
     assert_eq!(r.code, 1, "{r:?}");
 }
 
+/// Without any value nothing more is read: a temporary directory that does not exist does
+/// not matter, as before the setting existed. With a value it does.
+#[test]
+fn no_setting_needs_no_temporary_file() {
+    let c = Clone::new();
+    let missing = c.tmp.path().join("no-such-tmp").display().to_string();
+    let r = c.path_in(&c.repo(), &[("TMPDIR", &missing)]);
+    assert_eq!(r.code, 1, "{r:?}");
+    c.set("--local", &c.delegate());
+    let r = c.path_in(&c.repo(), &[("TMPDIR", &missing)]);
+    assert_eq!(r.code, 2, "{r:?}");
+    assert!(r.output.contains("cannot make a temporary file"), "{r:?}");
+}
+
 #[test]
 fn a_local_executable_outside_the_clone_is_the_delegate() {
     let c = Clone::new();
@@ -1438,6 +1452,19 @@ fn pre_commit_without_a_delegate_runs_the_checks_here() {
         h.local_calls(),
         format!("cargo fmt --all --check\ngate --staged --base {base}\n")
     );
+    assert_eq!(h.record(), "", "the delegate ran");
+}
+
+/// H1, the temporary directory: without the setting a commit does not need one.
+#[test]
+fn pre_commit_without_a_delegate_needs_no_temporary_file() {
+    let h = HookRepo::new();
+    h.hooks_only();
+    let head = h.rev("HEAD");
+    let missing = h.file("no-such-tmp").display().to_string();
+    let r = h.commit_in(&h.repo(), &["--allow-empty"], &[("TMPDIR", &missing)]);
+    assert_eq!(r.code, 0, "{r:?}");
+    assert_ne!(h.rev("HEAD"), head);
     assert_eq!(h.record(), "", "the delegate ran");
 }
 

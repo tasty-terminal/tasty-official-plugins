@@ -23,6 +23,10 @@ hook_delegate_realpath() {
 # Only the local scope counts. Values in other scopes are named and ignored.
 hook_delegate_path() {
     local tmp rc=0 scope value chosen="" count=0 real wt wreal rel list
+    # Without any value the hook runs as it did before the setting existed: no temporary file.
+    git config --get-all tasty.hookDelegate >/dev/null 2>&1 || rc=$?
+    [ "$rc" -ne 1 ] || return 1
+    rc=0
     tmp=$(mktemp "${TMPDIR:-/tmp}/hook-delegate.XXXXXX") || {
         echo "[hook] cannot make a temporary file to read tasty.hookDelegate" >&2
         return 2
