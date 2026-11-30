@@ -1013,9 +1013,27 @@ mod tests {
         }
     }
 
+    /// 배포하는 언어 파일. 컴파일할 때 박아 두므로 시험이 도는 동안 소스 폴더를 다시 읽지 않는다.
+    const LANG_FILES: [(&str, &str); 4] = [
+        ("en", include_str!("../lang/en.toml")),
+        ("ko", include_str!("../lang/ko.toml")),
+        ("ja", include_str!("../lang/ja.toml")),
+        ("zh-Hans", include_str!("../lang/zh-Hans.toml")),
+    ];
+
+    /// 시험마다 자기 임시 폴더에 언어 파일을 펼쳐 읽는다. `Translator::load`는 읽지 못한 파일을
+    /// 조용히 건너뛰어 키를 그대로 돌려주므로, 실행 중 소스의 `lang/`이 잠시 안 보이면 번역 시험이
+    /// 키 누락처럼 실패했다. 펼치기 실패는 그 자리에서 드러낸다.
     fn translator(locale: &str) -> Translator {
-        let lang_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("lang");
-        Translator::load(&lang_dir, locale)
+        assert!(
+            LANG_FILES.iter().any(|(code, _)| *code == locale),
+            "{locale}: 시험용 언어 파일 목록에 없음"
+        );
+        let dir = tempfile::tempdir().expect("언어 파일 임시 폴더");
+        for (code, text) in LANG_FILES {
+            std::fs::write(dir.path().join(format!("{code}.toml")), text).expect("언어 파일 쓰기");
+        }
+        Translator::load(dir.path(), locale)
     }
 
     /// 빈 값은 번역 문구로 대체하고 값이 있으면 그대로 표시한다.
