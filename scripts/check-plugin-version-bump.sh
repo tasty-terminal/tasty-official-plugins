@@ -1210,9 +1210,9 @@ package_build_of() {
 
 # The shipped content of one Rust file or of the crate manifest of an extracted tree: Rust
 # after the judge and rustfmt without blank lines, the manifest without its version line
-# (whole when it has a multi-line string). Any other file is compared by pin_entry.
+# (manifest_version_line). Any other file is compared by pin_entry.
 pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
-    local f="$1/$3" out fmt vline man
+    local f="$1/$3" out fmt vline man root
     man=$(repo_path "$4" Cargo.toml)
     if [ ! -f "$f" ]; then
         # A missing Rust file and a copy emptied as test-only count as the same, as in
@@ -1233,7 +1233,8 @@ pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
             out=$(cat "$f")
             # The version declared in [package] is left out, at the root of a repository
             # too, where [workspace.package] can come first with a version of its own.
-            vline=$(manifest_version_line < "$f")
+            if [ "$4" = . ]; then root=1; else root=0; fi
+            vline=$(manifest_version_line "$root" < "$f")
             [ -n "$vline" ] && out=$(printf '%s' "$out" | sed "${vline}d")
             printf '%s' "$out" | cksum
             ;;
@@ -1244,13 +1245,14 @@ pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
 # The number of the line that declares the package version of the manifest on stdin, read
 # as TOML records (toml_lines_body with TOML_MULTI=1 and TOML_LINENO=1): the first key
 # version of the section package whose value starts as a basic string, not a multi-line one.
-# When the package inherits its version (version.workspace = true), the first such key of
-# [workspace.package] in the same manifest, the version it inherits; a change of that one is
-# judged as an inherited source. Text inside a multi-line string is no record, and a
-# dependency table is another section. Nothing without one, or when the manifest has a
-# record that cannot be read: the manifest is then compared whole.
-manifest_version_line() {
-    TOML_LINENO=1 TOML_MULTI=1 toml_lines_body | awk -F '\t' "$TOML_KEY_AWK"'
+# With <root> 1, the manifest at the root of its repository, a package that inherits its
+# version (version.workspace = true) gives the first such key of [workspace.package] in the
+# same manifest instead: pin_root_inherited_changed judges that one. Any other manifest
+# never leaves out a version of its [workspace.package]. Text inside a multi-line string is
+# no record, and a dependency table is another section. Nothing without one, or when the
+# manifest has a record that cannot be read: the manifest is then compared whole.
+manifest_version_line() {  # <root>
+    TOML_LINENO=1 TOML_MULTI=1 toml_lines_body | ROOT="$1" awk -F '\t' "$TOML_KEY_AWK"'
         $2 == "<unreadable>" { bad = 1; next }
         {
             line = substr($0, length($1) + length($2) + 3)
@@ -1274,7 +1276,7 @@ manifest_version_line() {
         END {
             if (bad) exit
             if (found != "") print found
-            else if (inherits && wfound != "") print wfound
+            else if (ENVIRON["ROOT"] == "1" && inherits && wfound != "") print wfound
         }'
 }
 

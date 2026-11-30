@@ -3820,6 +3820,37 @@ fn the_version_of_a_dependency_table_is_not_left_out() {
     );
 }
 
+/// A crate in a directory that is the root of a workspace of its own and inherits its version
+/// from there still compares that version: only the root manifest of the repository has its
+/// inherited sources judged, so the line is no inherited source here.
+#[test]
+fn an_inherited_version_of_a_nested_workspace_is_compared() {
+    let manifest = "[workspace]\n\n[workspace.package]\nversion = \"0.1.0\"\n\n\
+                    [package]\nname = \"tasty-b\"\nversion.workspace = true\nedition = \"2021\"\n\
+                    description = \"\"\"\nfirst\n\"\"\"\n";
+    let f = PinFixture::tasty_moved_twice(
+        &[
+            (
+                "Cargo.toml",
+                "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"crates/tasty-b\"]\nresolver = \"2\"\n",
+            ),
+            ("crates/tasty-b/Cargo.toml", manifest),
+        ],
+        &[(
+            "crates/tasty-b/Cargo.toml",
+            &manifest.replacen("version = \"0.1.0\"", "version = \"0.1.1\"", 1),
+        )],
+    );
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        reasons_of(&text, "beta")
+            .iter()
+            .any(|r| r.contains("changed: crates/tasty-b/Cargo.toml")),
+        "{text}"
+    );
+}
+
 // The inherited sources of a tasty root manifest are read as TOML keys.
 
 impl PinFixture {
