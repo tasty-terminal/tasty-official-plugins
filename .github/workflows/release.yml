@@ -328,8 +328,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\dumpbin.exe' | Select-Object -First 1
+          # Read the whole output first: a pipe that stops early leaves LASTEXITCODE unset.
+          $candidates = @(& $vswhere -latest -products * -find 'VC\Tools\MSVC\**\dumpbin.exe')
           if ($LASTEXITCODE -ne 0) { throw "vswhere.exe failed with exit code $LASTEXITCODE" }
+          $dumpbin = $candidates | Select-Object -First 1
           if (-not $dumpbin) { throw 'dumpbin.exe not found' }
           $want = [int]$env:PLUGIN_COUNT
           $stage = Join-Path $env:PKG_OUT (Join-Path $env:PLATFORM 'stage')
