@@ -1244,7 +1244,8 @@ pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
 
 # The number of the line that declares the package version of the manifest on stdin, read
 # as TOML records (toml_lines_body with TOML_MULTI=1 and TOML_LINENO=1): the first key
-# version of the section package whose value starts as a basic string, not a multi-line one.
+# version of the section package whose value is a basic or literal string on one line, not a
+# multi-line one.
 # With <root> 1, the manifest at the root of its repository, a package that inherits its
 # version (version.workspace = true) gives the first such key of [workspace.package] in the
 # same manifest instead: pin_root_inherited_changed judges that one. Any other manifest
@@ -1266,7 +1267,7 @@ manifest_version_line() {  # <root>
             nk = split_key(substr(line, 1, e - 1), kp)
             if (kp[1] != "version") next
             v = trim(substr(line, e + 1))
-            if (nk == 1 && substr(v, 1, 1) == "\"") {
+            if (nk == 1 && (substr(v, 1, 1) == "\"" || substr(v, 1, 1) == "\047")) {
                 if (pkg && found == "") found = $1
                 if (wsp && wfound == "") wfound = $1
             } else if (pkg && ((nk == 2 && kp[2] == "workspace" && v == "true") || (nk == 1 && field_value(v, "workspace") == "true"))) {

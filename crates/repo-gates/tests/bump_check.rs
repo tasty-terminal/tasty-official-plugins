@@ -3851,6 +3851,23 @@ fn an_inherited_version_of_a_nested_workspace_is_compared() {
     );
 }
 
+/// A version written as a literal string is the version line too, next to a multi-line
+/// string: a move that changes only that version passes.
+#[test]
+fn a_version_written_as_a_literal_string_is_left_out() {
+    let manifest = "[package]\nname = \"ext\"\nversion = '1.0.0'\nedition = \"2021\"\n\
+                    description = \"\"\"\nfirst\n\"\"\"\n";
+    let f = PinFixture::new();
+    f.root_crate_source(manifest, &[]);
+    f.ext_write(
+        "Cargo.toml",
+        &manifest.replacen("version = '1.0.0'", "version = '1.0.1'", 1),
+    );
+    f.move_ext_pin();
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 0, "{text}");
+}
+
 // The inherited sources of a tasty root manifest are read as TOML keys.
 
 impl PinFixture {
