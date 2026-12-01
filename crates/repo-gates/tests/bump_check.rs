@@ -11813,13 +11813,14 @@ fn ext_link_moved(a: &str, b: &str, attributes: &str) -> PinFixture {
     f
 }
 
-/// T-B5: a Rust link moved between two targets that git archive makes equal.
+/// T-B5: a Rust link moved between two targets that git archive makes equal: both pin
+/// commits are called "change ext", which git archive writes into a.inc.
 #[test]
 fn a_rust_link_is_compared_by_what_git_stores_in_its_target() {
     both_ways(|judged| {
         let f = ext_link_moved(
             "pub const G: &str = \"$Format:%s$\";\n",
-            "pub const G: &str = \"ext seed\";\n",
+            "pub const G: &str = \"change ext\";\n",
             "src/a.inc export-subst\n",
         );
         ext_outcome(&checked(&f, judged), Some("src/gen.rs"))
@@ -12218,6 +12219,9 @@ fn plugin_both_modes(
     [("staged", staged), ("range", range)]
 }
 
+/// Makes the gate command for a repository.
+type Gate = fn(&Path) -> Command;
+
 fn judged_gate(d: &Path) -> Command {
     let mut cmd = gate_command(&script(), d);
     cmd.env("TASTY_STRIP_CFG_TEST_BIN", installed_judge());
@@ -12253,8 +12257,7 @@ const MAIN_FORMAT: &str =
 fn an_export_subst_plugin_file_is_judged_as_git_stores_it() {
     let attributes = ("src/.gitattributes", "main.rs export-subst\n");
     let mut failures = Vec::new();
-    let gates: [(&str, fn(&Path) -> Command); 2] =
-        [("judged", judged_gate), ("without the judge", plain_gate)];
+    let gates: [(&str, Gate); 2] = [("judged", judged_gate), ("without the judge", plain_gate)];
     for (label, cmd) in gates {
         let to_subject = MAIN_FORMAT.replace("$Format:%s$", "base");
         let r = plugin_both_modes(
