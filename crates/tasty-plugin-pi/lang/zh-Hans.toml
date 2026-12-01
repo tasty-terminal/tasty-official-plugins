@@ -2,7 +2,13 @@
 desc = "pi 编码代理 IPC 命名空间"
 
 [pi.cli]
-desc = "pi 编码代理集成（children、parent、state、kill）"
+desc = "pi 编码代理集成（launch、spawn、children、parent、state、kill）"
+
+[pi.cli.sub.launch]
+description = "在新工作区中启动 pi"
+
+[pi.cli.sub.spawn]
+description = "在父 Surface 下的工作区中创建子 pi 实例。立即返回，并附带子实例的会话 ID"
 
 [pi.cli.sub.children]
 description = "列出父 Surface 的子实例"
@@ -15,6 +21,36 @@ description = "查询单个 Surface 的状态：idle、needs_input、active、st
 
 [pi.cli.sub.kill]
 description = "按子实例索引关闭子 Surface"
+
+[pi.cli.arg.launch_args.workspace]
+help = "要创建的工作区名称（默认为 \"pi\"）"
+
+[pi.cli.arg.launch_args.directory]
+help = "新终端的工作目录"
+
+[pi.cli.arg.launch_args.task]
+help = "传给 pi 的第一条消息"
+
+[pi.cli.arg.spawn_args.surface]
+help = "父 Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
+
+[pi.cli.arg.spawn_args.workspace]
+help = "目标工作区（ID 或名称）"
+
+[pi.cli.arg.spawn_args.pane]
+help = "目标窗格 ID（默认为工作区中的第一个窗格）"
+
+[pi.cli.arg.spawn_args.cwd]
+help = "子 pi 进程的工作目录"
+
+[pi.cli.arg.spawn_args.prompt]
+help = "传给子 pi 的第一条消息"
+
+[pi.cli.arg.spawn_args.role]
+help = "附加到子实例的角色标签"
+
+[pi.cli.arg.spawn_args.nickname]
+help = "在标签页上显示的昵称"
 
 [pi.cli.arg.children_args.format]
 help = "格式：table | json。默认值：table（父 ID 表）"
@@ -38,4 +74,27 @@ help = "要关闭的子实例索引"
 missing = "缺少必需参数 '{key}'"
 missing_target_surface = "缺少必需参数 'surface'（或 'surface_id'）"
 not_a_number = "'{key}' 的值无效：{raw}。使用 32 位无符号整数。为避免选中其他目标，超出范围的值会被拒绝。"
+not_a_string = "'{key}' 的值无效：{raw}。使用字符串。"
 surface_conflict = "'surface' 和 'surface_id' 选择了不同目标（surface={surface}, surface_id={surface_id}）。指定一个字段，或为两个字段使用相同的值。"
+
+[pi.prompt]
+nul = "'{key}' 包含 NUL 字符，无法作为命令行参数传递。"
+file_reference = "'{key}' 以 '@' 开头，pi 会把它当作文件引用而不是消息文本。请用其他字符开头。"
+offline = "'{key}' 恰好是 '--offline'，pi 也会把它当作离线启动选项。请在消息中加入其他内容。"
+temp_dir_not_utf8 = "临时文件夹路径不是有效的 UTF-8，无法把提示文件传给 shell：{path}"
+write_failed = "无法写入提示文件 {path}：{error}"
+
+[pi.start]
+generation_failed = "无法生成随机代值：{error}"
+send_undetermined = "无法确定启动行是否已送达 Surface {surface}：{error}。pi 可能已在运行。重试前请先检查该 Surface。"
+
+[pi.launch]
+workspace_create_missing_id = "workspace.create 响应中没有 'id'：{resp}"
+
+[pi.spawn]
+missing_child_surface_id = "terminal.spawn 响应中没有 'child_surface_id'：{resp}"
+
+[pi.spawn_warning]
+total = "此父实例下当前已 Spawn 的子实例共有 {total} 个（警告阈值：{threshold}）。建议检查是否有未清理的子实例。"
+idle = " 索引 [{indices}] 处的空闲子实例已完成工作。建议考虑复用它们，而非 Spawn 新实例。"
+stale = " 最近一次前台进程查询发现索引 [{indices}] 处的子实例正在运行 Shell，但它们从未报告完成。复用前请先检查其当前状态。"

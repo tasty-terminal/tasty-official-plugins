@@ -1,9 +1,12 @@
 #![forbid(unsafe_code)]
 
-//! pi 코딩 에이전트를 Tasty에 연결하는 플러그인이다. 지금은 자식 목록·부모·상태 조회와
-//! 자식 닫기를 호스트의 terminal.* IPC에 맡긴다.
+//! pi 코딩 에이전트를 Tasty에 연결하는 플러그인이다. 새 터미널에 pi를 띄우고(launch·spawn),
+//! 자식 목록·부모·상태 조회와 자식 닫기는 호스트의 terminal.* IPC에 맡긴다.
 
 mod handlers;
+mod ids;
+mod line;
+mod start;
 
 use serde_json::Value;
 use tasty_plugin_agent_common::host_call::HostCall;
@@ -29,6 +32,8 @@ fn dispatch<H: HostCall>(
     tr: &Translator,
 ) -> Result<Value, IpcMethodError> {
     match method {
+        "pi.launch" => start::handle_launch(host, params, tr, &start::OsFresh),
+        "pi.spawn" => start::handle_spawn(host, params, tr, &start::OsFresh),
         "pi.children" => handlers::handle_children(host, params, tr),
         "pi.parent_of" => handlers::handle_parent_of(host, params, tr),
         "pi.state" => handlers::handle_state(host, params, tr),
@@ -75,3 +80,5 @@ fn main() -> anyhow::Result<()> {
 mod handlers_tests;
 #[cfg(test)]
 mod manifest_tests;
+#[cfg(test)]
+mod start_tests;

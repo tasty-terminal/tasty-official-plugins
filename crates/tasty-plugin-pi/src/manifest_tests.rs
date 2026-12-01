@@ -135,8 +135,21 @@ fn the_top_level_command_is_pi_in_the_agents_group() {
     assert_eq!(str_field(cli, "help_group"), Some("agents"));
 }
 
-/// 매니페스트의 하위 명령 전부: 이름 → (IPC 메서드, 인자 그룹, 출력 형식).
-fn subcommands(manifest: &toml::Table) -> BTreeMap<String, (String, String, Option<String>)> {
+/// 하위 명령 하나의 선언. 실행 방식 필드는 있는지와 값을 함께 본다.
+#[derive(Debug, PartialEq, Eq)]
+struct SubDecl {
+    ipc_method: String,
+    args: String,
+    output: Option<String>,
+    internal: bool,
+    /// `polling` 표가 있으면 Some(그 표의 문자열 표현).
+    polling: Option<String>,
+    auto_wait: Option<String>,
+    stdin_json: bool,
+}
+
+/// 매니페스트의 하위 명령 전부: 이름 → 선언.
+fn subcommands(manifest: &toml::Table) -> BTreeMap<String, SubDecl> {
     let subs = the_cli(manifest)
         .get("subcommands")
         .and_then(toml::Value::as_array)
@@ -145,11 +158,16 @@ fn subcommands(manifest: &toml::Table) -> BTreeMap<String, (String, String, Opti
     for sub in subs {
         let sub = sub.as_table().expect("subcommand table");
         let name = str_field(sub, "name").expect("name").to_owned();
-        let entry = (
-            str_field(sub, "ipc_method").expect("ipc_method").to_owned(),
-            str_field(sub, "args").expect("args").to_owned(),
-            str_field(sub, "output").map(str::to_owned),
-        );
+        let flag = |key: &str| sub.get(key).and_then(toml::Value::as_bool).unwrap_or(false);
+        let entry = SubDecl {
+            ipc_method: str_field(sub, "ipc_method").expect("ipc_method").to_owned(),
+            args: str_field(sub, "args").expect("args").to_owned(),
+            output: str_field(sub, "output").map(str::to_owned),
+            internal: flag("internal"),
+            polling: sub.get("polling").map(toml::Value::to_string),
+            auto_wait: sub.get("auto_wait").map(toml::Value::to_string),
+            stdin_json: flag("stdin_json"),
+        };
         assert!(
             out.insert(name.clone(), entry).is_none(),
             "duplicate subcommand {name}"
@@ -158,18 +176,19 @@ fn subcommands(manifest: &toml::Table) -> BTreeMap<String, (String, String, Opti
     out
 }
 
+/// 선언해야 하는 하위 명령 전체. 별칭이나 빠진 명령이 있으면 시험이 실패한다.
+const DECLARED: [&str; 6] = ["children", "kill", "launch", "parent", "spawn", "state"];
+
 #[test]
 fn each_declared_command_reaches_its_fixed_host_method() {
     let declared = subcommands(&manifest());
     let names: Vec<&str> = declared.keys().map(String::as_str).collect();
-    let mut want: Vec<&str> = COMMANDS.iter().map(|c| c.0).collect();
-    want.sort_unstable();
     assert_eq!(
-        names, want,
-        "the declared subcommands are exactly the fixed four"
+        names, DECLARED,
+        "the declared subcommands are exactly these"
     );
     for (name, method, host_method) in COMMANDS {
-        let (ipc_method, _, _) = &declared[name];
+        let ipc_method = &declared[name].ipc_method;
         assert_eq!(ipc_method, method, "{name}: ipc_method");
         // 선언이 가리키는 메서드를 분기에 넣어, 실제로 고정 대응의 호스트 메서드에 닿는지 본다.
         let reply = json!({ "from": host_method });
@@ -186,56 +205,97 @@ fn each_declared_command_reaches_its_fixed_host_method() {
         assert_eq!(calls.len(), 1, "{name}: {calls:?}");
         assert_eq!(calls[0].0, host_method, "{name}: host method");
     }
+    // 새 터미널을 여는 명령은 첫 호스트 호출로 구별한다.
+    for (name, params, first) in [
+        ("launch", json!({}), "workspace.create"),
+        (
+            "spawn",
+            json!({ "surface": 7, "workspace": "w" }),
+            "terminal.spawn",
+        ),
+    ] {
+        let host = Recorder::ok(json!({ "id": 1, "surface_id": 2, "child_surface_id": 3 }));
+        dispatch(
+            &declared[name].ipc_method,
+            &params,
+            &host,
+            &Translator::default(),
+        )
+        .unwrap_or_else(|e| panic!("{name}: {}", e.message));
+        assert_eq!(host.calls()[0].0, first, "{name}: first host method");
+    }
 }
 
-/// 플래그 하나의 (타입, 플래그, 필수).
-type FlagDecl = (String, String, bool);
+/// 인자 하나: (위치 인자인지, 타입, 플래그, 필수, path_kind, default).
+type ArgDecl = (bool, String, String, bool, Option<String>, Option<String>);
 
-/// 인자 그룹 하나의 플래그: 이름 → 선언. 위치 인자는 없어야 한다.
-fn flags(manifest: &toml::Table, group: &str) -> BTreeMap<String, FlagDecl> {
+/// 인자 그룹 하나의 인자 전부: 이름 → 선언. 위치 인자와 플래그를 함께 모은다.
+fn group_args(manifest: &toml::Table, group: &str) -> BTreeMap<String, ArgDecl> {
     let table = the_cli(manifest)
         .get("arg_groups")
         .and_then(|g| g.get(group))
         .and_then(toml::Value::as_table)
         .unwrap_or_else(|| panic!("arg group {group}"));
-    assert!(
-        table.get("positional").is_none(),
-        "{group} declares no positional argument"
-    );
     let mut out = BTreeMap::new();
-    for flag in table
-        .get("flags")
-        .and_then(toml::Value::as_array)
-        .unwrap_or_else(|| panic!("{group}.flags"))
-    {
-        let flag = flag.as_table().expect("flag table");
-        let name = str_field(flag, "name").expect("name").to_owned();
-        let entry = (
-            str_field(flag, "type").expect("type").to_owned(),
-            str_field(flag, "flag").expect("flag").to_owned(),
-            flag.get("required")
-                .and_then(toml::Value::as_bool)
-                .unwrap_or(false),
-        );
-        assert!(
-            out.insert(name.clone(), entry).is_none(),
-            "{group}: duplicate flag {name}"
-        );
+    for (positional, key) in [(true, "positional"), (false, "flags")] {
+        let Some(list) = table.get(key) else {
+            continue;
+        };
+        for arg in list
+            .as_array()
+            .unwrap_or_else(|| panic!("{group}.{key} is a list"))
+        {
+            let arg = arg.as_table().expect("argument table");
+            let name = str_field(arg, "name").expect("name").to_owned();
+            let entry = (
+                positional,
+                str_field(arg, "type").expect("type").to_owned(),
+                str_field(arg, "flag").unwrap_or_default().to_owned(),
+                arg.get("required")
+                    .and_then(toml::Value::as_bool)
+                    .unwrap_or(false),
+                str_field(arg, "path_kind").map(str::to_owned),
+                arg.get("default").map(toml::Value::to_string),
+            );
+            assert!(
+                out.insert(name.clone(), entry).is_none(),
+                "{group}: duplicate argument {name}"
+            );
+        }
     }
     out
 }
 
-fn flag(kind: &str, flag: &str, required: bool) -> FlagDecl {
-    (kind.to_owned(), flag.to_owned(), required)
+fn flag(kind: &str, flag: &str, required: bool) -> ArgDecl {
+    (
+        false,
+        kind.to_owned(),
+        flag.to_owned(),
+        required,
+        None,
+        None,
+    )
 }
 
-/// 하위 명령 하나에 기대하는 IPC 메서드, 인자 그룹, 출력 형식과 플래그.
+fn dir_flag(flag: &str) -> ArgDecl {
+    (
+        false,
+        "string".to_owned(),
+        flag.to_owned(),
+        false,
+        Some("directory".to_owned()),
+        None,
+    )
+}
+
+/// 하위 명령 하나에 기대하는 IPC 메서드, 인자 그룹, 출력 형식, 내부 여부와 인자.
 struct Expected {
     name: &'static str,
     ipc_method: &'static str,
     args: &'static str,
     output: Option<&'static str>,
-    flags: Vec<(String, FlagDecl)>,
+    internal: bool,
+    arguments: Vec<(&'static str, ArgDecl)>,
 }
 
 #[test]
@@ -243,66 +303,110 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
     let manifest = manifest();
     let declared = subcommands(&manifest);
     // 대상 surface는 모두 선택이다. 필수로 바꾸면 인자 파싱이 먼저 실패해 호출자의
-    // TASTY_SURFACE_ID 자동 채움이나 호스트의 단일 부모 선택에 닿지 못한다.
-    let surface = || ("surface".to_owned(), flag("u32", "--surface", false));
+    // TASTY_SURFACE_ID 자동 채움이나 호스트의 단일 부모 선택에 닿지 못한다. 기본값도 두지 않는다.
+    // CLI는 선언 기본값을 자동 채움보다 먼저 넣으므로, 자동 채움이 꺼진 호출자의 생략이 그 값이 된다.
+    let surface = || ("surface", flag("u32", "--surface", false));
     let want = [
+        Expected {
+            name: "launch",
+            ipc_method: "pi.launch",
+            args: "launch_args",
+            output: None,
+            internal: false,
+            arguments: vec![
+                ("workspace", flag("string", "--workspace", false)),
+                ("directory", dir_flag("--directory")),
+                ("task", flag("string", "--task", false)),
+            ],
+        },
+        Expected {
+            name: "spawn",
+            ipc_method: "pi.spawn",
+            args: "spawn_args",
+            output: None,
+            internal: false,
+            arguments: vec![
+                surface(),
+                ("workspace", flag("string", "--workspace", true)),
+                ("pane", flag("u32", "--pane", false)),
+                ("cwd", dir_flag("--cwd")),
+                ("prompt", flag("string", "--prompt", false)),
+                ("role", flag("string", "--role", false)),
+                ("nickname", flag("string", "--nickname", false)),
+            ],
+        },
         Expected {
             name: "children",
             ipc_method: "pi.children",
             args: "children_args",
             output: Some("child_table"),
-            flags: vec![
-                surface(),
-                ("format".to_owned(), flag("string", "--format", false)),
-            ],
+            internal: false,
+            arguments: vec![surface(), ("format", flag("string", "--format", false))],
         },
         Expected {
             name: "parent",
             ipc_method: "pi.parent_of",
             args: "parent_args",
             output: None,
-            flags: vec![surface()],
+            internal: false,
+            arguments: vec![surface()],
         },
         Expected {
             name: "state",
             ipc_method: "pi.state",
             args: "state_args",
             output: None,
-            flags: vec![surface()],
+            internal: false,
+            arguments: vec![surface()],
         },
         Expected {
             name: "kill",
             ipc_method: "pi.kill",
             args: "kill_args",
             output: None,
-            flags: vec![
-                surface(),
-                ("child".to_owned(), flag("u32", "--child", true)),
-            ],
+            internal: false,
+            arguments: vec![surface(), ("child", flag("u32", "--child", true))],
         },
     ];
+    let mut covered: Vec<&str> = want.iter().map(|w| w.name).collect();
+    covered.sort_unstable();
+    assert_eq!(
+        covered, DECLARED,
+        "every declared command has an expectation"
+    );
     for Expected {
         name,
         ipc_method,
         args,
         output,
-        flags: want_flags,
+        internal,
+        arguments,
     } in want
     {
-        let (got_method, group, got_output) = &declared[name];
-        // 그룹 이름도 직접 본다. 플래그 모양이 같은 두 그룹을 맞바꾸면 플래그 비교로는 못 잡고,
-        // 호스트 CLI는 이 이름으로 도움말을 고른다.
+        // 그룹 이름도 직접 본다. 인자 모양이 같은 두 그룹을 맞바꾸면 인자 비교로는 못 잡고,
+        // 호스트 CLI는 이 이름으로 도움말을 고른다. polling이 있으면 CLI가 같은 메서드를 끝 상태까지
+        // 다시 부르고, stdin_json이 있으면 표준입력이 호출자 값을 먼저 넣으므로 모두 없어야 한다.
         assert_eq!(
-            (name, got_method.as_str(), group.as_str()),
-            (name, ipc_method, args),
-            "{name}: (name, ipc_method, args)"
+            declared[name],
+            SubDecl {
+                ipc_method: ipc_method.to_owned(),
+                args: args.to_owned(),
+                output: output.map(str::to_owned),
+                internal,
+                polling: None,
+                auto_wait: None,
+                stdin_json: false,
+            },
+            "{name}"
         );
-        assert_eq!(got_output.as_deref(), output, "{name}: output");
-        let want_flags: BTreeMap<_, _> = want_flags.into_iter().collect();
+        let want_args: BTreeMap<String, ArgDecl> = arguments
+            .into_iter()
+            .map(|(n, a)| (n.to_owned(), a))
+            .collect();
         assert_eq!(
-            flags(&manifest, group),
-            want_flags,
-            "{name}: flags of {group}"
+            group_args(&manifest, args),
+            want_args,
+            "{name}: arguments of {args}"
         );
     }
 }

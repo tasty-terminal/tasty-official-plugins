@@ -1,5 +1,5 @@
-//! pi.* 요청을 호스트의 terminal.* IPC로 넘긴다. 호스트 응답은 가공하지 않고 그대로 돌려준다.
-//! 모든 host.call은 응답을 동기로 기다린다.
+//! pi.* 요청 중 자식 조회·닫기를 호스트의 terminal.* IPC로 넘긴다. 호스트 응답은 가공하지 않고 그대로
+//! 돌려준다. 모든 host.call은 응답을 동기로 기다린다.
 
 use serde_json::{Map, Value, json};
 use tasty_plugin_agent_common::host_call::HostCall;
@@ -9,7 +9,7 @@ use tasty_plugin_agent_common::params::{
 use tasty_plugin_sdk::{IpcMethodError, i18n::Translator};
 
 /// 번역 문구의 여러 자리표시자를 채운다.
-fn t_args(tr: &Translator, key: &str, pairs: &[(&str, &str)]) -> String {
+pub(crate) fn t_args(tr: &Translator, key: &str, pairs: &[(&str, &str)]) -> String {
     let mut out = tr.t(key).to_string();
     for (token, value) in pairs {
         out = out.replace(token, value);
@@ -18,7 +18,11 @@ fn t_args(tr: &Translator, key: &str, pairs: &[(&str, &str)]) -> String {
 }
 
 /// 호스트 오류의 코드와 표시 문자열을 IPC 오류로 옮긴다.
-fn host_call<H: HostCall>(host: &H, method: &str, params: Value) -> Result<Value, IpcMethodError> {
+pub(crate) fn host_call<H: HostCall>(
+    host: &H,
+    method: &str,
+    params: Value,
+) -> Result<Value, IpcMethodError> {
     host.call(method, params).map_err(IpcMethodError::from)
 }
 
@@ -58,7 +62,10 @@ fn optional_target_surface(params: &Value, tr: &Translator) -> Result<Option<u32
     })
 }
 
-fn require_target_surface(params: &Value, tr: &Translator) -> Result<u32, IpcMethodError> {
+pub(crate) fn require_target_surface(
+    params: &Value,
+    tr: &Translator,
+) -> Result<u32, IpcMethodError> {
     optional_target_surface(params, tr)?
         .ok_or_else(|| IpcMethodError::invalid_params(tr.t("pi.params.missing_target_surface")))
 }

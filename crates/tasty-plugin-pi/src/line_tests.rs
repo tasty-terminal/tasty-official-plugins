@@ -1,0 +1,463 @@
+//! 실행 줄의 정확한 문자열과, POSIX 셸이 그 줄을 실행했을 때 pi가 받는 인자·환경을 본다.
+
+use super::*;
+
+const GEN: &str = "0123456789abcdef";
+const SID: &str = "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
+
+fn spawn_env() -> [(&'static str, &'static str); 3] {
+    [
+        ("TASTY_SURFACE_ID", "9"),
+        ("TASTY_AGENT_ID", "pi_s9"),
+        ("TASTY_PI_GEN", GEN),
+    ]
+}
+
+#[test]
+fn the_spawn_line_without_a_prompt_is_fixed_for_each_token_case() {
+    assert_eq!(
+        render(Token::Set("tok-1"), &spawn_env(), SID, None),
+        "( set +a; exec env TASTY_SESSION_TOKEN=tok-1 TASTY_SURFACE_ID=9 TASTY_AGENT_ID=pi_s9 \
+         TASTY_PI_GEN=0123456789abcdef pi --session-id 6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b )\r"
+    );
+    assert_eq!(
+        render(Token::Clear, &spawn_env(), SID, None),
+        "( set +a; exec env -u TASTY_SESSION_TOKEN TASTY_SURFACE_ID=9 TASTY_AGENT_ID=pi_s9 \
+         TASTY_PI_GEN=0123456789abcdef pi --session-id 6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b )\r"
+    );
+}
+
+#[test]
+fn the_spawn_line_with_a_prompt_reads_the_file_before_exec() {
+    assert_eq!(
+        render(
+            Token::Set("tok-1"),
+            &spawn_env(),
+            SID,
+            Some("/tmp/tasty-pi-prompt-1-9.txt")
+        ),
+        "( set +a; unset __tasty_pi_prompt; \
+         __tasty_pi_prompt=\"$(cat -- /tmp/tasty-pi-prompt-1-9.txt && printf .)\" && \
+         exec env TASTY_SESSION_TOKEN=tok-1 TASTY_SURFACE_ID=9 TASTY_AGENT_ID=pi_s9 \
+         TASTY_PI_GEN=0123456789abcdef pi --session-id 6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b \
+         -- \"${__tasty_pi_prompt%.}\" )\r"
+    );
+}
+
+#[test]
+fn the_launch_line_leaves_the_token_alone() {
+    let env = [("TASTY_PI_GEN", GEN)];
+    assert_eq!(
+        render(Token::Inherit, &env, SID, None),
+        "( set +a; exec env TASTY_PI_GEN=0123456789abcdef \
+         pi --session-id 6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b )\r"
+    );
+    assert_eq!(
+        render(Token::Inherit, &env, SID, Some("/tmp/p.txt")),
+        "( set +a; unset __tasty_pi_prompt; \
+         __tasty_pi_prompt=\"$(cat -- /tmp/p.txt && printf .)\" && \
+         exec env TASTY_PI_GEN=0123456789abcdef \
+         pi --session-id 6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b -- \"${__tasty_pi_prompt%.}\" )\r"
+    );
+}
+
+#[test]
+fn every_line_ends_in_exactly_one_carriage_return() {
+    for prompt in [None, Some("/tmp/p\r.txt")] {
+        for token in [Token::Inherit, Token::Set("k"), Token::Clear] {
+            let line = render(token, &spawn_env(), SID, prompt);
+            assert!(line.ends_with(" )\r"), "{line:?}");
+            let body = &line[..line.len() - 1];
+            // 경로 안의 CR은 인용 안에 있으므로 줄 끝 CR과 섞이지 않는다.
+            assert!(!body.ends_with('\r'), "{line:?}");
+        }
+    }
+}
+
+#[test]
+fn values_are_single_quoted_only_when_the_shell_would_read_them_differently() {
+    let cases = [
+        (
+            "/tmp/tasty-pi-prompt-1-9.txt",
+            "/tmp/tasty-pi-prompt-1-9.txt",
+        ),
+        ("/tmp/a b/p.txt", "'/tmp/a b/p.txt'"),
+        ("/tmp/it's/p.txt", r"'/tmp/it'\''s/p.txt'"),
+        ("/tmp/$HOME/p.txt", "'/tmp/$HOME/p.txt'"),
+        ("/tmp/`id`/p.txt", "'/tmp/`id`/p.txt'"),
+        ("/tmp/\"q\"/p.txt", "'/tmp/\"q\"/p.txt'"),
+        ("/tmp/hi!/p.txt", r"'/tmp/hi'\!'/p.txt'"),
+        ("/tmp/\u{d55c}/p.txt", "'/tmp/\u{d55c}/p.txt'"),
+        ("/tmp/a\nb/p.txt", "'/tmp/a\nb/p.txt'"),
+        ("", "''"),
+    ];
+    for (raw, want) in cases {
+        assert_eq!(quote(raw), want, "{raw:?}");
+    }
+}
+
+/// 실제 셸에 줄을 넘겨 PATH 앞의 가짜 `pi`가 받은 인자·환경을 기록한다.
+#[cfg(unix)]
+mod shell {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+
+    use super::*;
+
+    /// 가짜 pi가 기록하는 환경 변수.
+    const WATCHED: [&str; 5] = [
+        "TASTY_SESSION_TOKEN",
+        "TASTY_SURFACE_ID",
+        "TASTY_AGENT_ID",
+        "TASTY_PI_GEN",
+        PROMPT_VAR,
+    ];
+
+    /// 가짜 pi 한 번의 실행 기록.
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) struct Seen {
+        pub(super) args: Vec<Vec<u8>>,
+        /// (이름, 값). 없는 변수는 들어가지 않는다.
+        pub(super) env: Vec<(String, Vec<u8>)>,
+    }
+
+    /// 셸 하나로 한 번 실행한 결과.
+    #[derive(Debug)]
+    pub(super) struct Run {
+        /// 가짜 pi가 실행되지 않았으면 None.
+        pub(super) pi: Option<Seen>,
+        /// 줄을 실행한 뒤 바깥 셸에서 읽은 프롬프트 변수와 토큰(없으면 None).
+        pub(super) outer_prompt_var: Option<Vec<u8>>,
+        pub(super) outer_token: Option<Vec<u8>>,
+    }
+
+    fn script(path: &Path, body: &str) {
+        std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn read(path: PathBuf) -> Option<Vec<u8>> {
+        std::fs::read(path).ok()
+    }
+
+    /// 시험할 셸. `sh`는 항상, `bash`는 있을 때만 쓴다.
+    pub(super) fn shells() -> Vec<&'static str> {
+        ["sh", "bash"]
+            .into_iter()
+            .filter(|sh| {
+                Command::new(sh)
+                    .args(["-c", "exit 0"])
+                    .stdin(Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+            })
+            .collect()
+    }
+
+    /// `prelude`를 실행한 셸에서 줄을 실행한다. 줄 끝의 CR은 대화형 셸의 제출 키이므로 하나만 떼고
+    /// 넘긴다. 실행은 한 번에 하나씩 한다. 가짜 스크립트를 쓰는 동안 다른 시험이 띄운 자식이 그 쓰기
+    /// fd 사본을 쥐면 스크립트 실행이 "Text file busy"로 거절되기 때문이다.
+    pub(super) fn run(shell: &str, prelude: &str, line: &str) -> Run {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _serial = LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let body = line.strip_suffix('\r').expect("one trailing CR");
+        assert!(!body.ends_with('\r'), "a second CR: {line:?}");
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        let out = dir.path().join("out");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::create_dir(&out).unwrap();
+        let mut record = String::from(
+            "i=0\nfor a in \"$@\"; do printf '%s' \"$a\" > \"$OUT/arg.$i\"; i=$((i+1)); done\n",
+        );
+        for name in WATCHED {
+            record.push_str(&format!(
+                "if [ -n \"${{{name}+x}}\" ]; then printf '%s' \"${name}\" > \"$OUT/env.{name}\"; fi\n"
+            ));
+        }
+        record.push_str("printf '%s' \"$i\" > \"$OUT/argc\"\n");
+        script(
+            &bin.join("pi"),
+            &format!("OUT={}\n{record}", quote(out.to_str().unwrap())),
+        );
+        let after = format!(
+            "if [ -n \"${{{PROMPT_VAR}+x}}\" ]; then printf '%s' \"${PROMPT_VAR}\" > {o}/outer.var; fi\n\
+             if [ -n \"${{TASTY_SESSION_TOKEN+x}}\" ]; then printf '%s' \"$TASTY_SESSION_TOKEN\" > {o}/outer.token; fi\n",
+            o = quote(out.to_str().unwrap()),
+        );
+        let mut path = std::ffi::OsString::from(&bin);
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
+        let mut cmd = Command::new(shell);
+        cmd.arg("-c")
+            .arg(format!("{prelude}\n{body}\n{after}"))
+            .env("PATH", path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        for name in WATCHED {
+            cmd.env_remove(name);
+        }
+        let status = cmd.status().unwrap();
+        assert!(
+            status.code().is_some(),
+            "{shell} ended by a signal: {status:?}"
+        );
+        let pi = read(out.join("argc")).map(|argc| {
+            let argc: usize = String::from_utf8(argc).unwrap().parse().unwrap();
+            Seen {
+                args: (0..argc)
+                    .map(|i| read(out.join(format!("arg.{i}"))).unwrap())
+                    .collect(),
+                env: WATCHED
+                    .iter()
+                    .filter_map(|name| {
+                        read(out.join(format!("env.{name}"))).map(|v| ((*name).to_owned(), v))
+                    })
+                    .collect(),
+            }
+        });
+        Run {
+            pi,
+            outer_prompt_var: read(out.join("outer.var")),
+            outer_token: read(out.join("outer.token")),
+        }
+    }
+
+    /// 프롬프트 파일을 제품과 같은 함수로 쓰고 그 경로를 돌려준다.
+    pub(super) fn prompt_file(dir: &Path, text: &str) -> String {
+        let path = tasty_plugin_agent_common::prompt_file::path_for(dir, "tasty-pi-prompt-", 9);
+        tasty_plugin_agent_common::prompt_file::write(&path, text).unwrap();
+        path.to_str().unwrap().to_owned()
+    }
+
+    pub(super) fn args(rest: &[&[u8]]) -> Vec<Vec<u8>> {
+        let mut out = vec![b"--session-id".to_vec(), SID.as_bytes().to_vec()];
+        out.extend(rest.iter().map(|a| a.to_vec()));
+        out
+    }
+
+    pub(super) fn env(pairs: &[(&str, &[u8])]) -> Vec<(String, Vec<u8>)> {
+        // WATCHED 순서로 맞춘다.
+        WATCHED
+            .iter()
+            .filter_map(|name| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(n, v)| ((*n).to_owned(), v.to_vec()))
+            })
+            .collect()
+    }
+}
+
+#[cfg(unix)]
+mod shell_round_trip {
+    use super::shell::{args, env, prompt_file, run, shells};
+    use super::*;
+
+    fn spawn_env_bytes(token: Option<&[u8]>) -> Vec<(String, Vec<u8>)> {
+        let mut pairs: Vec<(&str, &[u8])> = vec![
+            ("TASTY_SURFACE_ID", b"9"),
+            ("TASTY_AGENT_ID", b"pi_s9"),
+            ("TASTY_PI_GEN", GEN.as_bytes()),
+        ];
+        if let Some(t) = token {
+            pairs.push(("TASTY_SESSION_TOKEN", t));
+        }
+        env(&pairs)
+    }
+
+    /// 경계 프롬프트가 바이트 그대로 `--` 뒤 첫 인자로 간다. 끝 줄바꿈과 본래 끝의 `.`도 보존된다.
+    #[test]
+    fn a_prompt_arrives_byte_for_byte_after_the_separator() {
+        let long = "x".repeat(100 * 1024);
+        let prompts = [
+            "hello",
+            "\u{d55c}\u{ae00} and 'quotes' and \"double\" and $HOME and `id`",
+            "-x",
+            "--help",
+            "--offline\n",
+            "first\nsecond",
+            "ends with two\n\n",
+            "\n",
+            "ends with a dot.",
+            "ends with dot and newline.\n",
+            long.as_str(),
+        ];
+        for shell in shells() {
+            for prompt in prompts {
+                let dir = tempfile::tempdir().unwrap();
+                let path = prompt_file(dir.path(), prompt);
+                for (token, want_token) in [
+                    (Token::Set("tok-1"), Some(b"tok-1".as_slice())),
+                    (Token::Clear, None),
+                ] {
+                    let line = render(token, &spawn_env(), SID, Some(&path));
+                    let got = run(shell, "", &line).pi.expect("pi ran");
+                    assert_eq!(
+                        got.args,
+                        args(&[b"--", prompt.as_bytes()]),
+                        "{shell} {:?}",
+                        prompt.chars().take(40).collect::<String>()
+                    );
+                    assert_eq!(got.env, spawn_env_bytes(want_token), "{shell}");
+                }
+                let launch = render(Token::Inherit, &[("TASTY_PI_GEN", GEN)], SID, Some(&path));
+                let got = run(shell, "", &launch).pi.expect("pi ran");
+                assert_eq!(got.args, args(&[b"--", prompt.as_bytes()]), "{shell}");
+                assert_eq!(got.env, env(&[("TASTY_PI_GEN", GEN.as_bytes())]), "{shell}");
+            }
+        }
+    }
+
+    /// 프롬프트 파일 경로가 셸 특수 문자를 담아도 같은 파일을 읽는다.
+    #[test]
+    fn an_awkward_prompt_path_still_reads_the_same_file() {
+        for shell in shells() {
+            for name in [
+                "a b",
+                "it's",
+                "$HOME",
+                "`id`",
+                "\"q\"",
+                "hi!",
+                "\u{d55c}\u{ae00}",
+                "a\nb",
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let dir = root.path().join(name);
+                std::fs::create_dir(&dir).unwrap();
+                let path = prompt_file(&dir, "body");
+                let line = render(Token::Clear, &spawn_env(), SID, Some(&path));
+                let got = run(shell, "", &line).pi.expect("pi ran");
+                assert_eq!(got.args, args(&[b"--", b"body"]), "{shell} {name:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_prompt_pi_gets_only_the_session_id() {
+        for shell in shells() {
+            let line = render(Token::Clear, &spawn_env(), SID, None);
+            let got = run(shell, "", &line).pi.expect("pi ran");
+            assert_eq!(got.args, args(&[]), "{shell}");
+            assert_eq!(got.env, spawn_env_bytes(None), "{shell}");
+        }
+    }
+
+    /// 파일이 없으면 빈 인자로 pi를 띄우지 않는다.
+    #[test]
+    fn pi_does_not_run_when_the_prompt_file_cannot_be_read() {
+        for shell in shells() {
+            let dir = tempfile::tempdir().unwrap();
+            let missing = dir.path().join("missing.txt");
+            let line = render(
+                Token::Clear,
+                &spawn_env(),
+                SID,
+                Some(missing.to_str().unwrap()),
+            );
+            assert!(run(shell, "", &line).pi.is_none(), "{shell}");
+        }
+    }
+
+    /// 바깥 셸이 같은 이름의 변수를 export하고 `set -a`여도 프롬프트는 pi 환경에 새지 않고 바깥 값은 남는다.
+    #[test]
+    fn the_prompt_variable_stays_inside_the_subshell() {
+        for shell in shells() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = prompt_file(dir.path(), "--offline\n");
+            let prelude = format!("{PROMPT_VAR}=outer; export {PROMPT_VAR}; set -a");
+            for token in [Token::Set("tok-1"), Token::Clear, Token::Inherit] {
+                let line = render(token, &spawn_env(), SID, Some(&path));
+                let run = run(shell, &prelude, &line);
+                let pi = run.pi.expect("pi ran");
+                assert_eq!(pi.args, args(&[b"--", b"--offline\n"]), "{shell}");
+                assert!(
+                    pi.env.iter().all(|(name, _)| name != PROMPT_VAR),
+                    "{shell}: {:?}",
+                    pi.env
+                );
+                assert_eq!(
+                    run.outer_prompt_var.as_deref(),
+                    Some(b"outer".as_slice()),
+                    "{shell}"
+                );
+            }
+        }
+    }
+
+    /// 셸 설정이 export한 이전 토큰은 발급 실패 때 지워지고 성공 때 새 값으로 바뀐다. `readonly`여도 같다.
+    /// launch는 바깥 토큰을 그대로 둔다.
+    #[test]
+    fn an_old_shell_token_never_reaches_a_spawned_child() {
+        let preludes = [
+            "TASTY_SESSION_TOKEN=old; export TASTY_SESSION_TOKEN",
+            "TASTY_SESSION_TOKEN=old; export TASTY_SESSION_TOKEN; readonly TASTY_SESSION_TOKEN; set -a",
+        ];
+        for shell in shells() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = prompt_file(dir.path(), "--offline\n");
+            for prelude in preludes {
+                for prompt in [None, Some(path.as_str())] {
+                    let want_args: Vec<Vec<u8>> = match prompt {
+                        Some(_) => args(&[b"--", b"--offline\n"]),
+                        None => args(&[]),
+                    };
+                    let failed = run(
+                        shell,
+                        prelude,
+                        &render(Token::Clear, &spawn_env(), SID, prompt),
+                    );
+                    let pi = failed.pi.expect("pi ran");
+                    assert_eq!(pi.env, spawn_env_bytes(None), "{shell} {prelude}");
+                    assert_eq!(pi.args, want_args, "{shell} {prelude}");
+                    assert_eq!(
+                        failed.outer_token.as_deref(),
+                        Some(b"old".as_slice()),
+                        "{shell}"
+                    );
+
+                    let issued = run(
+                        shell,
+                        prelude,
+                        &render(Token::Set("new"), &spawn_env(), SID, prompt),
+                    );
+                    let pi = issued.pi.expect("pi ran");
+                    assert_eq!(pi.env, spawn_env_bytes(Some(b"new")), "{shell} {prelude}");
+                    assert_eq!(pi.args, want_args, "{shell} {prelude}");
+
+                    let launched = run(
+                        shell,
+                        prelude,
+                        &render(Token::Inherit, &[("TASTY_PI_GEN", GEN)], SID, prompt),
+                    );
+                    let pi = launched.pi.expect("pi ran");
+                    assert_eq!(
+                        pi.env,
+                        env(&[
+                            ("TASTY_SESSION_TOKEN", b"old"),
+                            ("TASTY_PI_GEN", GEN.as_bytes())
+                        ]),
+                        "{shell} {prelude}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// 토큰 값에 셸 특수 문자가 있어도 그대로 간다.
+    #[test]
+    fn an_awkward_token_value_arrives_unchanged() {
+        for shell in shells() {
+            let token = "a b'c$d`e\"f!";
+            let line = render(Token::Set(token), &spawn_env(), SID, None);
+            let pi = run(shell, "", &line).pi.expect("pi ran");
+            assert_eq!(pi.env, spawn_env_bytes(Some(token.as_bytes())), "{shell}");
+        }
+    }
+}

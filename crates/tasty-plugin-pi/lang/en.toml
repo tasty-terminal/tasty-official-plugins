@@ -2,7 +2,13 @@
 desc = "pi coding agent IPC namespace"
 
 [pi.cli]
-desc = "pi coding agent integration (children, parent, state, kill)"
+desc = "pi coding agent integration (launch, spawn, children, parent, state, kill)"
+
+[pi.cli.sub.launch]
+description = "Launch pi in a new workspace"
+
+[pi.cli.sub.spawn]
+description = "Spawn a child pi instance into a workspace under a parent surface. Returns immediately with the child's session ID"
 
 [pi.cli.sub.children]
 description = "List the children of a parent surface"
@@ -15,6 +21,36 @@ description = "Query the status of one surface: idle, needs_input, active, stale
 
 [pi.cli.sub.kill]
 description = "Close a child surface by child index"
+
+[pi.cli.arg.launch_args.workspace]
+help = "Workspace name to create (defaults to \"pi\")"
+
+[pi.cli.arg.launch_args.directory]
+help = "Working directory of the new terminal"
+
+[pi.cli.arg.launch_args.task]
+help = "First message passed to pi"
+
+[pi.cli.arg.spawn_args.surface]
+help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID)"
+
+[pi.cli.arg.spawn_args.workspace]
+help = "Target workspace (ID or name)"
+
+[pi.cli.arg.spawn_args.pane]
+help = "Target pane ID (defaults to the first pane in the workspace)"
+
+[pi.cli.arg.spawn_args.cwd]
+help = "Working directory for the child pi process"
+
+[pi.cli.arg.spawn_args.prompt]
+help = "First message passed to the child pi"
+
+[pi.cli.arg.spawn_args.role]
+help = "Role label attached to the child"
+
+[pi.cli.arg.spawn_args.nickname]
+help = "Display nickname shown on the tab"
 
 [pi.cli.arg.children_args.format]
 help = "Format: table | json. Default: table (parent ID table)"
@@ -38,4 +74,27 @@ help = "Child index to close"
 missing = "Missing required '{key}' parameter"
 missing_target_surface = "Missing required 'surface' (or 'surface_id') parameter"
 not_a_number = "Invalid '{key}' value: {raw}. Use an unsigned integer that fits in 32 bits. Larger values are rejected to avoid selecting a different target."
+not_a_string = "Invalid '{key}' value: {raw}. Use a string."
 surface_conflict = "'surface' and 'surface_id' select different targets (surface={surface}, surface_id={surface_id}). Specify one field, or use the same value in both."
+
+[pi.prompt]
+nul = "'{key}' contains a NUL character, which a command-line argument cannot carry."
+file_reference = "'{key}' starts with '@', which pi reads as a file reference instead of message text. Start the message with another character."
+offline = "'{key}' is exactly '--offline', which pi also reads as its offline start option. Add other text to the message."
+temp_dir_not_utf8 = "The temporary folder path is not valid UTF-8, so the prompt file cannot be passed to the shell: {path}"
+write_failed = "Could not write the prompt file {path}: {error}"
+
+[pi.start]
+generation_failed = "Could not create a random generation value: {error}"
+send_undetermined = "It is not known whether the start line reached surface {surface}: {error}. pi may already be running there. Check that surface before trying again."
+
+[pi.launch]
+workspace_create_missing_id = "workspace.create response has no 'id': {resp}"
+
+[pi.spawn]
+missing_child_surface_id = "terminal.spawn response has no 'child_surface_id': {resp}"
+
+[pi.spawn_warning]
+total = "{total} child instances are currently spawned under this parent (warning threshold: {threshold}). Consider checking for leaked children."
+idle = " Idle children at index [{indices}] have already finished their work. Consider reusing them instead of spawning a new one."
+stale = " The latest foreground lookup found a shell for children at index [{indices}], but they never reported completion. Check their current state before reusing them."

@@ -2,7 +2,13 @@
 desc = "pi 코딩 에이전트 IPC 네임스페이스"
 
 [pi.cli]
-desc = "pi 코딩 에이전트 연동(children, parent, state, kill)"
+desc = "pi 코딩 에이전트 연동(launch, spawn, children, parent, state, kill)"
+
+[pi.cli.sub.launch]
+description = "새 워크스페이스에서 pi 실행"
+
+[pi.cli.sub.spawn]
+description = "부모 서피스 아래 워크스페이스에 자식 pi 인스턴스를 만듭니다. 자식의 세션 ID를 담아 바로 반환합니다"
 
 [pi.cli.sub.children]
 description = "부모 서피스의 자식 나열"
@@ -15,6 +21,36 @@ description = "서피스 하나의 상태 조회: idle, needs_input, active, sta
 
 [pi.cli.sub.kill]
 description = "자식 인덱스로 자식 서피스 닫기"
+
+[pi.cli.arg.launch_args.workspace]
+help = "만들 워크스페이스 이름(기본값: \"pi\")"
+
+[pi.cli.arg.launch_args.directory]
+help = "새 터미널의 작업 디렉터리"
+
+[pi.cli.arg.launch_args.task]
+help = "pi에 넘길 처음 메시지"
+
+[pi.cli.arg.spawn_args.surface]
+help = "부모 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID)"
+
+[pi.cli.arg.spawn_args.workspace]
+help = "대상 워크스페이스(ID 또는 이름)"
+
+[pi.cli.arg.spawn_args.pane]
+help = "대상 페인 ID(기본값: 워크스페이스의 첫 페인)"
+
+[pi.cli.arg.spawn_args.cwd]
+help = "자식 pi 프로세스의 작업 디렉터리"
+
+[pi.cli.arg.spawn_args.prompt]
+help = "자식 pi에 넘길 처음 메시지"
+
+[pi.cli.arg.spawn_args.role]
+help = "자식에 붙일 역할 라벨"
+
+[pi.cli.arg.spawn_args.nickname]
+help = "탭에 표시할 별명"
 
 [pi.cli.arg.children_args.format]
 help = "형식: table | json. 기본값: table (부모 ID 표)"
@@ -38,4 +74,27 @@ help = "닫을 자식 인덱스"
 missing = "필수 파라미터 '{key}'가 없습니다"
 missing_target_surface = "대상 파라미터 'surface' 또는 'surface_id'가 필요합니다"
 not_a_number = "'{key}' 값 {raw}이 올바르지 않습니다. u32 범위의 정수를 입력하세요. 다른 대상을 선택하지 않도록 범위를 넘는 값은 자르지 않고 거부합니다."
+not_a_string = "'{key}' 값 {raw}이 올바르지 않습니다. 문자열을 입력하세요."
 surface_conflict = "'surface'와 'surface_id'가 서로 다른 대상을 가리킵니다(surface={surface}, surface_id={surface_id}). 하나만 지정하거나 두 값이 같도록 입력하세요."
+
+[pi.prompt]
+nul = "'{key}'에 NUL 문자가 있습니다. 명령줄 인자로 전달할 수 없습니다."
+file_reference = "'{key}'가 '@'로 시작합니다. pi는 이 값을 메시지가 아니라 파일 참조로 읽습니다. 다른 문자로 시작하세요."
+offline = "'{key}'가 정확히 '--offline'입니다. pi는 이 값을 오프라인 시작 옵션으로도 읽습니다. 메시지에 다른 내용을 더하세요."
+temp_dir_not_utf8 = "임시 폴더 경로가 올바른 UTF-8이 아니어서 프롬프트 파일을 셸에 넘길 수 없습니다: {path}"
+write_failed = "프롬프트 파일 {path}을 쓰지 못했습니다: {error}"
+
+[pi.start]
+generation_failed = "무작위 세대 값을 만들지 못했습니다: {error}"
+send_undetermined = "서피스 {surface}에 시작 줄이 전달됐는지 알 수 없습니다: {error}. pi가 이미 실행 중일 수 있습니다. 다시 시도하기 전에 그 서피스를 확인하세요."
+
+[pi.launch]
+workspace_create_missing_id = "workspace.create 응답에 'id'가 없습니다: {resp}"
+
+[pi.spawn]
+missing_child_surface_id = "terminal.spawn 응답에 'child_surface_id'가 없습니다: {resp}"
+
+[pi.spawn_warning]
+total = "이 부모 아래에 자식 인스턴스가 {total}개 있습니다(경고 기준: {threshold}). 쓰지 않는 자식이 남아 있는지 확인하세요."
+idle = " 인덱스 [{indices}]의 idle 자식은 일을 마쳤습니다. 새로 만들지 않고 다시 사용할 수 있는지 검토하세요."
+stale = " 최근 전경 조회에서 인덱스 [{indices}]의 자식이 셸로 확인됐지만 완료 보고는 없습니다. 다시 사용하기 전에 현재 상태를 확인하세요."

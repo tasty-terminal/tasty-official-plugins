@@ -1,0 +1,848 @@
+//! launch·spawn이 호스트에 보내는 호출 목록 전체와 돌려주는 응답 전체를 기록형 호스트로 본다.
+//! 세대·세션 id·프롬프트 폴더는 고정값을 넣는다.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+use tasty_plugin_agent_common::host_call::HostCall;
+use tasty_plugin_sdk::{IpcMethodError, PluginError, i18n::Translator};
+
+use crate::line::quote;
+use crate::start::{Fresh, handle_launch, handle_spawn};
+
+const GEN: &str = "0123456789abcdef";
+const SID: &str = "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
+
+/// 호스트 호출 실패의 종류. SDK 오류는 복제할 수 없어 호출마다 새로 만든다.
+#[derive(Clone)]
+pub(crate) enum Fail {
+    /// 호스트가 거절했다(코드 포함).
+    Refused(&'static str, Option<i32>),
+    /// 응답 시간 초과.
+    Timeout,
+    /// 연결이 닫혔다.
+    Closed,
+}
+
+impl Fail {
+    fn error(&self, method: &str) -> PluginError {
+        match self {
+            Self::Refused(message, code) => PluginError::HostCall {
+                method: method.to_owned(),
+                message: (*message).to_owned(),
+                code: *code,
+            },
+            Self::Timeout => PluginError::HostCallTimeout {
+                method: method.to_owned(),
+                timeout: std::time::Duration::from_secs(5),
+            },
+            Self::Closed => PluginError::HostClosed,
+        }
+    }
+}
+
+/// 메서드마다 정한 응답을 돌려주고 받은 호출을 순서대로 기록하는 호스트. 정하지 않은 메서드는
+/// `{}`로 답한다. 한 메서드에 응답을 여러 개 정하면 차례로 쓰고 마지막 것을 계속 쓴다.
+#[derive(Default)]
+pub(crate) struct ScriptHost {
+    calls: RefCell<Vec<(String, Value)>>,
+    replies: RefCell<BTreeMap<String, VecDeque<Result<Value, Fail>>>>,
+}
+
+impl ScriptHost {
+    pub(crate) fn reply(self, method: &str, value: Value) -> Self {
+        self.push(method, Ok(value))
+    }
+
+    pub(crate) fn fail(self, method: &str, fail: Fail) -> Self {
+        self.push(method, Err(fail))
+    }
+
+    fn push(self, method: &str, reply: Result<Value, Fail>) -> Self {
+        self.replies
+            .borrow_mut()
+            .entry(method.to_owned())
+            .or_default()
+            .push_back(reply);
+        self
+    }
+
+    pub(crate) fn calls(&self) -> Vec<(String, Value)> {
+        self.calls.borrow().clone()
+    }
+}
+
+impl HostCall for ScriptHost {
+    fn call(&self, method: &str, params: Value) -> Result<Value, PluginError> {
+        self.calls.borrow_mut().push((method.to_owned(), params));
+        let mut replies = self.replies.borrow_mut();
+        let reply = match replies.get_mut(method) {
+            Some(queue) if queue.len() > 1 => queue.pop_front().expect("non-empty"),
+            Some(queue) => queue.front().cloned().expect("non-empty"),
+            None => Ok(json!({})),
+        };
+        reply.map_err(|f| f.error(method))
+    }
+}
+
+/// 고정 생성기. `generation`이 None이면 OS 난수 실패를 흉내 낸다.
+struct Fixed {
+    generation: Option<&'static str>,
+    dir: PathBuf,
+}
+
+impl Fixed {
+    fn in_dir(dir: &Path) -> Self {
+        Self {
+            generation: Some(GEN),
+            dir: dir.to_owned(),
+        }
+    }
+}
+
+impl Fresh for Fixed {
+    fn generation(&self) -> std::io::Result<String> {
+        self.generation
+            .map(str::to_owned)
+            .ok_or_else(|| std::io::Error::other("no entropy"))
+    }
+
+    fn session_id(&self) -> String {
+        SID.to_owned()
+    }
+
+    fn prompt_dir(&self) -> PathBuf {
+        self.dir.clone()
+    }
+}
+
+/// 실제 영어 번역. 경고·오류 문구 전체를 비교한다.
+fn en() -> Translator {
+    Translator::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("lang"), "en")
+}
+
+fn call(method: &str, params: Value) -> (String, Value) {
+    (method.to_owned(), params)
+}
+
+/// 고정 폴더 안에서 이 시험 프로세스가 쓰는 프롬프트 파일 경로. 제품 함수와 따로 만든다.
+fn prompt_path(dir: &Path, surface: u32) -> String {
+    dir.join(format!(
+        "tasty-pi-prompt-{}-{surface}.txt",
+        std::process::id()
+    ))
+    .to_str()
+    .expect("utf-8 temp dir")
+    .to_owned()
+}
+
+fn launch_line(prompt: Option<&str>) -> String {
+    match prompt {
+        None => format!("( set +a; exec env TASTY_PI_GEN={GEN} pi --session-id {SID} )\r"),
+        Some(path) => format!(
+            "( set +a; unset __tasty_pi_prompt; __tasty_pi_prompt=\"$(cat -- {} && printf .)\" && \
+             exec env TASTY_PI_GEN={GEN} pi --session-id {SID} -- \"${{__tasty_pi_prompt%.}}\" )\r",
+            quote(path)
+        ),
+    }
+}
+
+/// spawn 줄. `token`이 None이면 발급 실패 형태다.
+fn spawn_line(token: Option<&str>, prompt: Option<&str>) -> String {
+    let token = match token {
+        Some(k) => format!("TASTY_SESSION_TOKEN={k}"),
+        None => "-u TASTY_SESSION_TOKEN".to_owned(),
+    };
+    let env = format!(
+        "exec env {token} TASTY_SURFACE_ID=9 TASTY_AGENT_ID=pi_s9 TASTY_PI_GEN={GEN} \
+         pi --session-id {SID}"
+    );
+    match prompt {
+        None => format!("( set +a; {env} )\r"),
+        Some(path) => format!(
+            "( set +a; unset __tasty_pi_prompt; __tasty_pi_prompt=\"$(cat -- {} && printf .)\" && \
+             {env} -- \"${{__tasty_pi_prompt%.}}\" )\r",
+            quote(path)
+        ),
+    }
+}
+
+fn permissions() -> Value {
+    json!([
+        "surface.read",
+        "surface.write",
+        "terminal.write",
+        "terminal.read",
+        "notification",
+        "telemetry",
+        "agent",
+        "ipc.invoke:pi",
+        "ipc.invoke:claude",
+        "ipc.invoke:codex",
+    ])
+}
+
+fn workspace_host() -> ScriptHost {
+    ScriptHost::default().reply("workspace.create", json!({ "id": 3, "surface_id": 5 }))
+}
+
+fn launch(host: &ScriptHost, params: Value, fresh: &Fixed) -> Result<Value, IpcMethodError> {
+    handle_launch(host, &params, &en(), fresh)
+}
+
+fn spawn(host: &ScriptHost, params: Value, fresh: &Fixed) -> Result<Value, IpcMethodError> {
+    handle_spawn(host, &params, &en(), fresh)
+}
+
+// ---- launch ----
+
+#[test]
+fn launch_without_a_task_creates_marks_and_sends_in_this_order() {
+    for params in [json!({}), json!({ "task": "" }), json!({ "task": null })] {
+        let dir = tempfile::tempdir().unwrap();
+        let host = workspace_host();
+        let got = launch(&host, params.clone(), &Fixed::in_dir(dir.path())).expect("launch");
+        assert_eq!(
+            got,
+            json!({ "workspace_id": 3, "workspace_name": "pi", "surface_id": 5, "session_id": SID }),
+            "{params}"
+        );
+        assert_eq!(
+            host.calls(),
+            vec![
+                call(
+                    "workspace.create",
+                    json!({ "type": "terminal", "name": "pi" })
+                ),
+                call(
+                    "surface.meta.set",
+                    json!({ "surface_id": 5, "key": "pi-gen", "value": GEN })
+                ),
+                call(
+                    "surface.send",
+                    json!({ "surface_id": 5, "text": launch_line(None) })
+                ),
+            ],
+            "{params}"
+        );
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            0,
+            "an empty task writes no prompt file"
+        );
+    }
+}
+
+#[test]
+fn launch_with_a_task_writes_the_prompt_file_before_marking_the_surface() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = workspace_host();
+    let got = launch(
+        &host,
+        json!({ "workspace": "w", "directory": "/d", "task": "do it\n" }),
+        &Fixed::in_dir(dir.path()),
+    )
+    .expect("launch");
+    assert_eq!(
+        got,
+        json!({ "workspace_id": 3, "workspace_name": "w", "surface_id": 5, "session_id": SID })
+    );
+    let path = prompt_path(dir.path(), 5);
+    assert_eq!(
+        host.calls(),
+        vec![
+            call(
+                "workspace.create",
+                json!({ "type": "terminal", "name": "w", "cwd": "/d" })
+            ),
+            call(
+                "surface.meta.set",
+                json!({ "surface_id": 5, "key": "pi-gen", "value": GEN })
+            ),
+            call(
+                "surface.send",
+                json!({ "surface_id": 5, "text": launch_line(Some(&path)) })
+            ),
+        ]
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"do it\n");
+}
+
+#[test]
+fn launch_without_a_surface_only_creates_the_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = ScriptHost::default().reply("workspace.create", json!({ "id": 3 }));
+    let got = launch(&host, json!({ "task": "t" }), &Fixed::in_dir(dir.path())).expect("launch");
+    assert_eq!(
+        got,
+        json!({ "workspace_id": 3, "workspace_name": "pi", "surface_id": null, "session_id": null })
+    );
+    assert_eq!(
+        host.calls(),
+        vec![call(
+            "workspace.create",
+            json!({ "type": "terminal", "name": "pi" })
+        )]
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_failed_workspace_create_stops_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = ScriptHost::default().fail("workspace.create", Fail::Refused("boom", Some(-32004)));
+    let err = launch(&host, json!({}), &Fixed::in_dir(dir.path())).expect_err("refused");
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        (-32004, "host call 'workspace.create' failed: boom")
+    );
+    assert_eq!(host.calls().len(), 1);
+
+    let host = ScriptHost::default().reply("workspace.create", json!({ "surface_id": 5 }));
+    let err = launch(&host, json!({}), &Fixed::in_dir(dir.path())).expect_err("no id");
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        (
+            -32000,
+            "workspace.create response has no 'id': {\"surface_id\":5}"
+        )
+    );
+    assert_eq!(host.calls().len(), 1);
+}
+
+#[test]
+fn a_failed_prompt_write_or_mark_sends_nothing_from_launch() {
+    let root = tempfile::tempdir().unwrap();
+    let missing = root.path().join("missing");
+    let host = workspace_host();
+    let err =
+        launch(&host, json!({ "task": "t" }), &Fixed::in_dir(&missing)).expect_err("write fails");
+    assert_eq!(err.code, -32000);
+    let path = prompt_path(&missing, 5);
+    assert!(
+        err.message
+            .starts_with(&format!("Could not write the prompt file {path}: ")),
+        "{}",
+        err.message
+    );
+    assert_eq!(
+        host.calls(),
+        vec![call(
+            "workspace.create",
+            json!({ "type": "terminal", "name": "pi" })
+        )]
+    );
+
+    let host = workspace_host().fail("surface.meta.set", Fail::Refused("no meta", None));
+    let err = launch(&host, json!({}), &Fixed::in_dir(root.path())).expect_err("meta fails");
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        (-32000, "host call 'surface.meta.set' failed: no meta")
+    );
+    let methods: Vec<String> = host.calls().into_iter().map(|c| c.0).collect();
+    assert_eq!(methods, ["workspace.create", "surface.meta.set"]);
+}
+
+#[test]
+fn a_failed_send_is_an_error_from_launch_and_an_unknown_outcome_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = workspace_host().fail("surface.send", Fail::Refused("not sent", Some(-32602)));
+    let err = launch(&host, json!({}), &Fixed::in_dir(dir.path())).expect_err("refused");
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        (-32602, "host call 'surface.send' failed: not sent")
+    );
+    assert_eq!(host.calls().len(), 3);
+
+    for (fail, cause) in [
+        (Fail::Timeout, "host call 'surface.send' timed out after 5s"),
+        (Fail::Closed, "host closed connection"),
+    ] {
+        let host = workspace_host().fail("surface.send", fail);
+        let err = launch(&host, json!({}), &Fixed::in_dir(dir.path())).expect_err("unknown");
+        assert_eq!(
+            (err.code, err.message),
+            (
+                -32000,
+                format!(
+                    "It is not known whether the start line reached surface 5: {cause}. \
+                     pi may already be running there. Check that surface before trying again."
+                )
+            )
+        );
+        assert_eq!(host.calls().len(), 3, "no retry");
+    }
+}
+
+// ---- 생성 전 검증 ----
+
+/// 두 진입점의 프롬프트 인자: (처리기, 기본 인자, 프롬프트 키).
+fn entries() -> [(&'static str, Value, &'static str); 2] {
+    [
+        ("launch", json!({}), "task"),
+        ("spawn", json!({ "surface": 1, "workspace": "w" }), "prompt"),
+    ]
+}
+
+fn run_entry(
+    entry: &str,
+    host: &ScriptHost,
+    params: Value,
+    fresh: &Fixed,
+) -> Result<Value, IpcMethodError> {
+    match entry {
+        "launch" => launch(host, params, fresh),
+        _ => spawn(host, params, fresh),
+    }
+}
+
+fn spawn_host() -> ScriptHost {
+    ScriptHost::default().reply(
+        "terminal.spawn",
+        json!({ "child_surface_id": 9, "child_index": 2, "pane_id": 4, "workspace_id": 3 }),
+    )
+}
+
+fn entry_host(entry: &str) -> ScriptHost {
+    match entry {
+        "launch" => workspace_host(),
+        _ => spawn_host(),
+    }
+}
+
+#[test]
+fn a_prompt_pi_cannot_take_as_is_is_refused_before_any_host_call() {
+    let dir = tempfile::tempdir().unwrap();
+    for (entry, base, key) in entries() {
+        for (value, reason) in [
+            (json!("a\u{0}b"), "contains a NUL character"),
+            (json!("@notes.md"), "starts with '@'"),
+            (json!("--offline"), "is exactly '--offline'"),
+            (json!(7), "Use a string"),
+        ] {
+            let mut params = base.clone();
+            params[key] = value.clone();
+            let host = entry_host(entry);
+            let err =
+                run_entry(entry, &host, params, &Fixed::in_dir(dir.path())).expect_err("refused");
+            assert_eq!(err.code, -32602, "{entry} {value}: {}", err.message);
+            assert!(
+                err.message.contains(reason),
+                "{entry} {value}: {}",
+                err.message
+            );
+            assert!(host.calls().is_empty(), "{entry} {value}");
+        }
+        // 끝 줄바꿈이 붙은 값은 다른 문자열이므로 그대로 간다.
+        let mut params = base.clone();
+        params[key] = json!("--offline\n");
+        let host = entry_host(entry);
+        run_entry(entry, &host, params, &Fixed::in_dir(dir.path())).expect("allowed");
+        let path = prompt_path(dir.path(), if entry == "launch" { 5 } else { 9 });
+        assert_eq!(std::fs::read(&path).unwrap(), b"--offline\n", "{entry}");
+    }
+}
+
+#[test]
+fn a_failed_generation_stops_both_entries_before_any_host_call() {
+    let dir = tempfile::tempdir().unwrap();
+    for (entry, base, _) in entries() {
+        let host = entry_host(entry);
+        let fresh = Fixed {
+            generation: None,
+            dir: dir.path().to_owned(),
+        };
+        let err = run_entry(entry, &host, base, &fresh).expect_err("no generation");
+        assert_eq!(
+            (err.code, err.message.as_str()),
+            (
+                -32000,
+                "Could not create a random generation value: no entropy"
+            ),
+            "{entry}"
+        );
+        assert!(host.calls().is_empty(), "{entry}");
+    }
+}
+
+/// 폴더 경로가 UTF-8이 아니면 프롬프트가 있는 요청만 생성 전에 거절한다.
+#[cfg(unix)]
+#[test]
+fn a_temp_dir_that_is_not_utf8_refuses_only_requests_with_a_prompt() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/tasty-pi-\xff"));
+    for (entry, base, key) in entries() {
+        let mut params = base.clone();
+        params[key] = json!("hello");
+        let host = entry_host(entry);
+        let err = run_entry(entry, &host, params, &Fixed::in_dir(&dir)).expect_err("refused");
+        assert_eq!(err.code, -32000, "{entry}");
+        assert!(
+            err.message
+                .starts_with("The temporary folder path is not valid UTF-8"),
+            "{entry}: {}",
+            err.message
+        );
+        assert!(host.calls().is_empty(), "{entry}");
+
+        let host = entry_host(entry);
+        run_entry(entry, &host, base, &Fixed::in_dir(&dir)).expect("no prompt, no path");
+        assert!(!host.calls().is_empty(), "{entry}");
+    }
+}
+
+// ---- spawn ----
+
+fn spawn_calls(
+    token: Option<&str>,
+    prompt: Option<&str>,
+    spawn_params: Value,
+) -> Vec<(String, Value)> {
+    vec![
+        call("terminal.spawn", spawn_params),
+        call(
+            "surface.meta.set",
+            json!({ "surface_id": 9, "key": "pi-gen", "value": GEN }),
+        ),
+        call(
+            "session.issue",
+            json!({ "agent_id": "pi_s9", "permissions": permissions() }),
+        ),
+        call(
+            "surface.send",
+            json!({ "surface_id": 9, "text": spawn_line(token, prompt) }),
+        ),
+        call("terminal.children", json!({ "surface": 1 })),
+        call(
+            "settings.get_plugin_setting",
+            json!({ "storage_key": "spawn_child_warn_threshold" }),
+        ),
+    ]
+}
+
+#[test]
+fn spawn_creates_marks_issues_sends_and_counts_in_this_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let reply = json!({
+        "child_surface_id": 9,
+        "child_index": 2,
+        "pane_id": 4,
+        "workspace_id": 3,
+        "extra": { "nested": [1, 2] },
+    });
+    let host = ScriptHost::default()
+        .reply("terminal.spawn", reply.clone())
+        .reply("session.issue", json!({ "token": "tok-1" }))
+        .reply("terminal.children", json!({ "children": [] }))
+        .reply("settings.get_plugin_setting", json!({ "value": null }));
+    let got = spawn(
+        &host,
+        json!({
+            "surface": 1,
+            "workspace": "w",
+            "pane": 2,
+            "cwd": "/c",
+            "role": "r",
+            "nickname": "n",
+            "prompt": "hi\n",
+        }),
+        &Fixed::in_dir(dir.path()),
+    )
+    .expect("spawn");
+    let mut want = reply;
+    want["session_id"] = json!(SID);
+    assert_eq!(got, want);
+    let path = prompt_path(dir.path(), 9);
+    assert_eq!(
+        host.calls(),
+        spawn_calls(
+            Some("tok-1"),
+            Some(&path),
+            json!({ "parent": 1, "workspace": "w", "pane": 2, "cwd": "/c", "role": "r", "nickname": "n" }),
+        )
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"hi\n");
+}
+
+#[test]
+fn spawn_without_a_token_clears_the_inherited_one_and_still_succeeds() {
+    let dir = tempfile::tempdir().unwrap();
+    for issue in [
+        Err(Fail::Refused("denied", Some(-32001))),
+        Ok(json!({})),
+        Ok(json!({ "token": 5 })),
+    ] {
+        let host = spawn_host().reply("terminal.children", json!({ "children": [] }));
+        let host = match issue.clone() {
+            Ok(v) => host.reply("session.issue", v),
+            Err(f) => host.fail("session.issue", f),
+        };
+        let got = spawn(
+            &host,
+            json!({ "surface_id": 1, "workspace": "w" }),
+            &Fixed::in_dir(dir.path()),
+        )
+        .expect("spawn");
+        assert_eq!(
+            got,
+            json!({
+                "child_surface_id": 9,
+                "child_index": 2,
+                "pane_id": 4,
+                "workspace_id": 3,
+                "session_id": SID,
+            })
+        );
+        assert_eq!(
+            host.calls(),
+            spawn_calls(None, None, json!({ "parent": 1, "workspace": "w" }))
+        );
+    }
+}
+
+#[test]
+fn spawn_input_that_cannot_name_a_parent_and_workspace_is_refused_before_any_host_call() {
+    let dir = tempfile::tempdir().unwrap();
+    for params in [
+        json!({}),
+        json!({ "workspace": "w" }),
+        json!({ "surface": null, "workspace": "w" }),
+        json!({ "surface": 1 }),
+        json!({ "surface": 1, "workspace": null }),
+        json!({ "surface": 1, "workspace": 5 }),
+        json!({ "surface": 1, "surface_id": 2, "workspace": "w" }),
+        json!({ "surface": 4_294_967_296_u64, "workspace": "w" }),
+        json!({ "surface": -1, "workspace": "w" }),
+        json!({ "surface": "1", "workspace": "w" }),
+    ] {
+        let host = spawn_host();
+        let err = spawn(&host, params.clone(), &Fixed::in_dir(dir.path())).expect_err("refused");
+        assert_eq!(err.code, -32602, "{params}: {}", err.message);
+        assert!(host.calls().is_empty(), "{params}");
+    }
+}
+
+#[test]
+fn a_spawn_reply_without_a_child_surface_stops_there() {
+    let dir = tempfile::tempdir().unwrap();
+    for reply in [
+        json!({ "pane_id": 4 }),
+        json!({ "child_surface_id": 4_294_967_296_u64 }),
+    ] {
+        let host = ScriptHost::default().reply("terminal.spawn", reply.clone());
+        let err = spawn(
+            &host,
+            json!({ "surface": 1, "workspace": "w" }),
+            &Fixed::in_dir(dir.path()),
+        )
+        .expect_err("no child");
+        assert_eq!(
+            (err.code, err.message),
+            (
+                -32000,
+                format!("terminal.spawn response has no 'child_surface_id': {reply}")
+            )
+        );
+        assert_eq!(host.calls().len(), 1);
+    }
+}
+
+#[test]
+fn a_failed_mark_or_prompt_write_issues_no_session_and_sends_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let host = spawn_host().fail("surface.meta.set", Fail::Refused("no meta", None));
+    let err = spawn(
+        &host,
+        json!({ "surface": 1, "workspace": "w", "prompt": "p" }),
+        &Fixed::in_dir(root.path()),
+    )
+    .expect_err("meta fails");
+    assert_eq!(err.message, "host call 'surface.meta.set' failed: no meta");
+    let methods: Vec<String> = host.calls().into_iter().map(|c| c.0).collect();
+    assert_eq!(methods, ["terminal.spawn", "surface.meta.set"]);
+
+    let missing = root.path().join("missing");
+    let host = spawn_host();
+    let err = spawn(
+        &host,
+        json!({ "surface": 1, "workspace": "w", "prompt": "p" }),
+        &Fixed::in_dir(&missing),
+    )
+    .expect_err("write fails");
+    assert!(
+        err.message.starts_with(&format!(
+            "Could not write the prompt file {}: ",
+            prompt_path(&missing, 9)
+        )),
+        "{}",
+        err.message
+    );
+    let methods: Vec<String> = host.calls().into_iter().map(|c| c.0).collect();
+    assert_eq!(methods, ["terminal.spawn", "surface.meta.set"]);
+}
+
+#[test]
+fn a_failed_spawn_send_is_an_error_and_an_unknown_outcome_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let send_and_before = |host: &ScriptHost| {
+        let mut want = spawn_calls(None, None, json!({ "parent": 1, "workspace": "w" }));
+        want.truncate(4);
+        assert_eq!(host.calls(), want);
+    };
+    let host = spawn_host().fail("surface.send", Fail::Refused("not sent", Some(-32602)));
+    let err = spawn(
+        &host,
+        json!({ "surface": 1, "workspace": "w" }),
+        &Fixed::in_dir(dir.path()),
+    )
+    .expect_err("refused");
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        (-32602, "host call 'surface.send' failed: not sent")
+    );
+    send_and_before(&host);
+
+    let host = spawn_host().fail("surface.send", Fail::Timeout);
+    let err = spawn(
+        &host,
+        json!({ "surface": 1, "workspace": "w" }),
+        &Fixed::in_dir(dir.path()),
+    )
+    .expect_err("unknown");
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        (
+            -32000,
+            "It is not known whether the start line reached surface 9: host call 'surface.send' \
+             timed out after 5s. pi may already be running there. Check that surface before \
+             trying again."
+        )
+    );
+    send_and_before(&host);
+}
+
+/// 자식 수 경고. 설정을 읽지 못하거나 값이 없으면 기준 6을 쓴다. 목록을 읽지 못하면 설정도 읽지 않는다.
+#[test]
+fn the_spawn_warning_follows_the_child_count_and_their_states() {
+    let dir = tempfile::tempdir().unwrap();
+    let children = |n: usize| {
+        let states = [
+            json!({ "state": "idle" }),
+            json!({ "state": "idle" }),
+            json!({ "state": "stale", "confidence": "confirmed" }),
+            json!({ "state": "stale", "confidence": "heuristic" }),
+        ];
+        let list: Vec<Value> = (0..n)
+            .map(|i| {
+                let mut c = states
+                    .get(i)
+                    .cloned()
+                    .unwrap_or(json!({ "state": "active" }));
+                c["index"] = json!(i);
+                c
+            })
+            .collect();
+        json!({ "children": list })
+    };
+    let warning = "7 child instances are currently spawned under this parent (warning \
+                   threshold: 6). Consider checking for leaked children. Idle children at index \
+                   [0, 1] have already finished their work. Consider reusing them instead of \
+                   spawning a new one. The latest foreground lookup found a shell for children at \
+                   index [2], but they never reported completion. Check their current state before \
+                   reusing them.";
+    let cases: [(usize, Result<Value, Fail>, Option<&str>); 6] = [
+        (6, Ok(json!({ "value": 6.0 })), None),
+        (7, Ok(json!({ "value": 6.0 })), Some(warning)),
+        (7, Ok(json!({ "value": null })), Some(warning)),
+        (7, Err(Fail::Refused("no setting", None)), Some(warning)),
+        (7, Ok(json!({ "value": 10 })), None),
+        (6, Err(Fail::Timeout), None),
+    ];
+    for (n, setting, want) in cases {
+        let host = spawn_host().reply("terminal.children", children(n));
+        let host = match setting.clone() {
+            Ok(v) => host.reply("settings.get_plugin_setting", v),
+            Err(f) => host.fail("settings.get_plugin_setting", f),
+        };
+        let got = spawn(
+            &host,
+            json!({ "surface": 1, "workspace": "w" }),
+            &Fixed::in_dir(dir.path()),
+        )
+        .expect("spawn");
+        assert_eq!(got.get("warning").and_then(Value::as_str), want, "{n}");
+        assert_eq!(
+            host.calls(),
+            spawn_calls(None, None, json!({ "parent": 1, "workspace": "w" })),
+            "{n}"
+        );
+    }
+
+    // 목록 조회 실패: 설정을 읽지 않고 경고도 없다.
+    let host = spawn_host().fail("terminal.children", Fail::Refused("gone", None));
+    let got = spawn(
+        &host,
+        json!({ "surface": 1, "workspace": "w" }),
+        &Fixed::in_dir(dir.path()),
+    )
+    .expect("spawn");
+    assert_eq!(got.get("warning"), None);
+    let mut want = spawn_calls(None, None, json!({ "parent": 1, "workspace": "w" }));
+    want.truncate(5);
+    assert_eq!(host.calls(), want);
+}
+
+// ---- 제품 진입점 ----
+
+/// 줄에서 `name=` 다음 값을 꺼낸다.
+fn env_value<'a>(line: &'a str, name: &str) -> &'a str {
+    let start = line.find(&format!("{name}=")).expect(name) + name.len() + 1;
+    line[start..].split(' ').next().expect(name)
+}
+
+fn session_of(line: &str) -> &str {
+    let start = line.find("--session-id ").expect("session id") + "--session-id ".len();
+    line[start..].split(' ').next().expect("session id")
+}
+
+/// 실제 생성기를 쓰는 분기 진입점은 요청마다 새 세대와 세션 id를 만들고, 한 요청 안의 meta·줄·응답이
+/// 같은 값을 쓴다.
+#[test]
+fn each_request_through_dispatch_gets_its_own_generation_and_session_id() {
+    for (method, params) in [
+        ("pi.launch", json!({})),
+        ("pi.spawn", json!({ "surface": 1, "workspace": "w" })),
+    ] {
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            let host = match method {
+                "pi.launch" => workspace_host(),
+                _ => spawn_host(),
+            };
+            let got = crate::dispatch(method, &params, &host, &Translator::default())
+                .unwrap_or_else(|e| panic!("{method}: {}", e.message));
+            let calls = host.calls();
+            let meta = calls
+                .iter()
+                .find(|c| c.0 == "surface.meta.set")
+                .expect("meta");
+            let text = calls
+                .iter()
+                .find(|c| c.0 == "surface.send")
+                .and_then(|c| c.1["text"].as_str().map(str::to_owned))
+                .expect("send");
+            let generation = meta.1["value"].as_str().expect("value").to_owned();
+            assert_eq!(env_value(&text, "TASTY_PI_GEN"), generation, "{method}");
+            assert_eq!(
+                got["session_id"].as_str(),
+                Some(session_of(&text)),
+                "{method}"
+            );
+            seen.push((generation, session_of(&text).to_owned()));
+        }
+        assert_ne!(seen[0].0, seen[1].0, "{method}: generation");
+        assert_ne!(seen[0].1, seen[1].1, "{method}: session id");
+    }
+}
