@@ -1,2 +1,41 @@
 [pi.namespace]
 desc = "pi コーディングエージェントの IPC 名前空間"
+
+[pi.cli]
+desc = "pi コーディングエージェント連携（children、parent、state、kill）"
+
+[pi.cli.sub.children]
+description = "親サーフェスの子を一覧表示"
+
+[pi.cli.sub.parent]
+description = "子サーフェスの親サーフェスIDを返す"
+
+[pi.cli.sub.state]
+description = "サーフェス一つの状態を照会：idle、needs_input、active、exited"
+
+[pi.cli.sub.kill]
+description = "子インデックスで子サーフェスを閉じる"
+
+[pi.cli.arg.children_args.format]
+help = "形式: table | json。デフォルト: table（親 ID 表）"
+
+[pi.cli.arg.children_args.surface]
+help = "親サーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID、なければ親が一つだけのときその親）"
+
+[pi.cli.arg.parent_args.surface]
+help = "親を照会する子サーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
+
+[pi.cli.arg.state_args.surface]
+help = "照会するサーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
+
+[pi.cli.arg.kill_args.surface]
+help = "親サーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID、なければ親が一つだけのときその親）"
+
+[pi.cli.arg.kill_args.child]
+help = "閉じる子インデックス"
+
+[pi.params]
+missing = "必須パラメータ '{key}' がありません"
+missing_target_surface = "必須パラメータ 'surface'(または 'surface_id')がありません"
+not_a_number = "'{key}' の値 {raw} は無効です。符号なし32ビット整数を指定してください。別の対象を選ばないよう、大きすぎる値は切り捨てず拒否します。"
+surface_conflict = "'surface' と 'surface_id' が異なる対象を指定しています（surface={surface}, surface_id={surface_id}）。片方だけを指定するか、両方に同じ値を指定してください。"

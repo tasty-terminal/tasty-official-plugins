@@ -2,7 +2,7 @@
 manifest_version = 1
 id = "com.tasty.pi"
 name = "pi"
-version = "0.1.0"
+version = "0.1.1"
 description = "pi coding agent integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -15,3 +15,38 @@ command = "tasty-plugin-pi"
 [[contributes.ipc_namespace]]
 prefix = "pi"
 description_i18n_key = "pi.namespace.desc"
+
+# 자식 관리는 호스트의 terminal.* IPC에 맡기고 응답을 그대로 돌려준다.
+[[contributes.cli]]
+name = "pi"
+help_group = "agents"
+description = "pi coding agent integration (children, parent, state, kill)"
+description_i18n_key = "pi.cli.desc"
+subcommands = [
+    { name = "children", ipc_method = "pi.children",  args = "children_args", output = "child_table", description = "List the children of a parent surface", description_i18n_key = "pi.cli.sub.children.description" },
+    { name = "parent",   ipc_method = "pi.parent_of", args = "parent_args",   description = "Return the parent surface ID of a child surface", description_i18n_key = "pi.cli.sub.parent.description" },
+    { name = "state",    ipc_method = "pi.state",     args = "state_args",    description = "Query the status of one surface: idle, needs_input, active, or exited", description_i18n_key = "pi.cli.sub.state.description" },
+    { name = "kill",     ipc_method = "pi.kill",      args = "kill_args",     description = "Close a child surface by child index", description_i18n_key = "pi.cli.sub.kill.description" },
+]
+
+[contributes.cli.arg_groups.children_args]
+flags = [
+    { name = "format",  type = "string", flag = "--format",  required = false, help = "Format: table | json. Default: table (parent ID table)", help_i18n_key = "pi.cli.arg.children_args.format.help" },
+    { name = "surface", type = "u32",    flag = "--surface", required = false, help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID; without it, the only parent when exactly one exists)", help_i18n_key = "pi.cli.arg.children_args.surface.help" },
+]
+
+[contributes.cli.arg_groups.parent_args]
+flags = [
+    { name = "surface", type = "u32", flag = "--surface", required = false, help = "Child surface ID to look up the parent of (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "pi.cli.arg.parent_args.surface.help" },
+]
+
+[contributes.cli.arg_groups.state_args]
+flags = [
+    { name = "surface", type = "u32", flag = "--surface", required = false, help = "Surface ID to query (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "pi.cli.arg.state_args.surface.help" },
+]
+
+[contributes.cli.arg_groups.kill_args]
+flags = [
+    { name = "surface", type = "u32", flag = "--surface", required = false, help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID; without it, the only parent when exactly one exists)", help_i18n_key = "pi.cli.arg.kill_args.surface.help" },
+    { name = "child",   type = "u32", flag = "--child",   required = true,  help = "Child index to close", help_i18n_key = "pi.cli.arg.kill_args.child.help" },
+]

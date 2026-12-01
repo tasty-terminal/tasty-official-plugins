@@ -1,10 +1,14 @@
 //! 매니페스트와 실행 파일, 언어 파일이 같은 사실을 말하는지 본다.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use serde_json::json;
 use tasty_plugin_sdk::Plugin;
+use tasty_plugin_sdk::i18n::Translator;
 
-use crate::PiPlugin;
+use crate::handlers_tests::{COMMANDS, Recorder};
+use crate::{PiPlugin, dispatch};
 
 const MANIFEST: &str = include_str!("../tasty-plugin.toml");
 
@@ -49,7 +53,7 @@ fn lang_dir(manifest: &toml::Table) -> PathBuf {
 #[test]
 fn reported_id_and_version_match_the_manifest() {
     let manifest = manifest();
-    let plugin = PiPlugin;
+    let plugin = PiPlugin::default();
     assert_eq!(
         Some(plugin.id()),
         manifest.get("id").and_then(toml::Value::as_str),
@@ -109,12 +113,154 @@ fn every_builtin_language_translates_the_namespace_description() {
     }
 }
 
-#[test]
-fn no_command_is_declared_yet() {
-    let manifest = manifest();
-    let cli = contributes(&manifest)
+/// 최상위 `[[contributes.cli]]` 선언 하나.
+fn the_cli(manifest: &toml::Table) -> &toml::Table {
+    let cli = contributes(manifest)
         .get("cli")
         .and_then(toml::Value::as_array)
-        .map_or(0, Vec::len);
-    assert_eq!(cli, 0, "this version declares no [[contributes.cli]]");
+        .expect("[[contributes.cli]]");
+    assert_eq!(cli.len(), 1, "exactly one top-level command: {cli:?}");
+    cli[0].as_table().expect("cli table")
+}
+
+fn str_field<'a>(table: &'a toml::Table, key: &str) -> Option<&'a str> {
+    table.get(key).and_then(toml::Value::as_str)
+}
+
+#[test]
+fn the_top_level_command_is_pi_in_the_agents_group() {
+    let manifest = manifest();
+    let cli = the_cli(&manifest);
+    assert_eq!(str_field(cli, "name"), Some("pi"));
+    assert_eq!(str_field(cli, "help_group"), Some("agents"));
+}
+
+/// 매니페스트의 하위 명령 전부: 이름 → (IPC 메서드, 인자 그룹, 출력 형식).
+fn subcommands(manifest: &toml::Table) -> BTreeMap<String, (String, String, Option<String>)> {
+    let subs = the_cli(manifest)
+        .get("subcommands")
+        .and_then(toml::Value::as_array)
+        .expect("subcommands");
+    let mut out = BTreeMap::new();
+    for sub in subs {
+        let sub = sub.as_table().expect("subcommand table");
+        let name = str_field(sub, "name").expect("name").to_owned();
+        let entry = (
+            str_field(sub, "ipc_method").expect("ipc_method").to_owned(),
+            str_field(sub, "args").expect("args").to_owned(),
+            str_field(sub, "output").map(str::to_owned),
+        );
+        assert!(
+            out.insert(name.clone(), entry).is_none(),
+            "duplicate subcommand {name}"
+        );
+    }
+    out
+}
+
+#[test]
+fn each_declared_command_reaches_its_fixed_host_method() {
+    let declared = subcommands(&manifest());
+    let names: Vec<&str> = declared.keys().map(String::as_str).collect();
+    let mut want: Vec<&str> = COMMANDS.iter().map(|c| c.0).collect();
+    want.sort_unstable();
+    assert_eq!(
+        names, want,
+        "the declared subcommands are exactly the fixed four"
+    );
+    for (name, method, host_method) in COMMANDS {
+        let (ipc_method, _, _) = &declared[name];
+        assert_eq!(ipc_method, method, "{name}: ipc_method");
+        // 선언이 가리키는 메서드를 분기에 넣어, 실제로 고정 대응의 호스트 메서드에 닿는지 본다.
+        let reply = json!({ "from": host_method });
+        let host = Recorder::ok(reply.clone());
+        let got = dispatch(
+            ipc_method,
+            &json!({ "surface": 7, "child": 2 }),
+            &host,
+            &Translator::default(),
+        )
+        .unwrap_or_else(|e| panic!("{name}: {}", e.message));
+        assert_eq!(got, reply, "{name}: reply");
+        let calls = host.calls();
+        assert_eq!(calls.len(), 1, "{name}: {calls:?}");
+        assert_eq!(calls[0].0, host_method, "{name}: host method");
+    }
+}
+
+/// 인자 그룹 하나의 플래그: 이름 → (타입, 플래그, 필수). 위치 인자는 없어야 한다.
+fn flags(manifest: &toml::Table, group: &str) -> BTreeMap<String, (String, String, bool)> {
+    let table = the_cli(manifest)
+        .get("arg_groups")
+        .and_then(|g| g.get(group))
+        .and_then(toml::Value::as_table)
+        .unwrap_or_else(|| panic!("arg group {group}"));
+    assert!(
+        table.get("positional").is_none(),
+        "{group} declares no positional argument"
+    );
+    let mut out = BTreeMap::new();
+    for flag in table
+        .get("flags")
+        .and_then(toml::Value::as_array)
+        .unwrap_or_else(|| panic!("{group}.flags"))
+    {
+        let flag = flag.as_table().expect("flag table");
+        let name = str_field(flag, "name").expect("name").to_owned();
+        let entry = (
+            str_field(flag, "type").expect("type").to_owned(),
+            str_field(flag, "flag").expect("flag").to_owned(),
+            flag.get("required")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false),
+        );
+        assert!(
+            out.insert(name.clone(), entry).is_none(),
+            "{group}: duplicate flag {name}"
+        );
+    }
+    out
+}
+
+fn flag(kind: &str, flag: &str, required: bool) -> (String, String, bool) {
+    (kind.to_owned(), flag.to_owned(), required)
+}
+
+#[test]
+fn the_arguments_and_output_of_each_command_are_fixed() {
+    let manifest = manifest();
+    let declared = subcommands(&manifest);
+    // 대상 surface는 모두 선택이다. 필수로 바꾸면 인자 파싱이 먼저 실패해 호출자의
+    // TASTY_SURFACE_ID 자동 채움이나 호스트의 단일 부모 선택에 닿지 못한다.
+    let surface = || ("surface".to_owned(), flag("u32", "--surface", false));
+    let want: [(&str, Option<&str>, Vec<(String, (String, String, bool))>); 4] = [
+        (
+            "children",
+            Some("child_table"),
+            vec![
+                surface(),
+                ("format".to_owned(), flag("string", "--format", false)),
+            ],
+        ),
+        ("parent", None, vec![surface()]),
+        ("state", None, vec![surface()]),
+        (
+            "kill",
+            None,
+            vec![
+                surface(),
+                ("child".to_owned(), flag("u32", "--child", true)),
+            ],
+        ),
+    ];
+    for (name, output, want_flags) in want {
+        let (_, group, got_output) = &declared[name];
+        assert_eq!(got_output.as_deref(), output, "{name}: output");
+        let want_flags: BTreeMap<_, _> = want_flags.into_iter().collect();
+        assert_eq!(
+            flags(&manifest, group),
+            want_flags,
+            "{name}: flags of {group}"
+        );
+    }
 }

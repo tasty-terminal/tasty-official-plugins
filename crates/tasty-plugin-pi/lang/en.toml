@@ -1,2 +1,41 @@
 [pi.namespace]
 desc = "pi coding agent IPC namespace"
+
+[pi.cli]
+desc = "pi coding agent integration (children, parent, state, kill)"
+
+[pi.cli.sub.children]
+description = "List the children of a parent surface"
+
+[pi.cli.sub.parent]
+description = "Return the parent surface ID of a child surface"
+
+[pi.cli.sub.state]
+description = "Query the status of one surface: idle, needs_input, active, or exited"
+
+[pi.cli.sub.kill]
+description = "Close a child surface by child index"
+
+[pi.cli.arg.children_args.format]
+help = "Format: table | json. Default: table (parent ID table)"
+
+[pi.cli.arg.children_args.surface]
+help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID; without it, the only parent when exactly one exists)"
+
+[pi.cli.arg.parent_args.surface]
+help = "Child surface ID to look up the parent of (defaults to caller's TASTY_SURFACE_ID)"
+
+[pi.cli.arg.state_args.surface]
+help = "Surface ID to query (defaults to caller's TASTY_SURFACE_ID)"
+
+[pi.cli.arg.kill_args.surface]
+help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID; without it, the only parent when exactly one exists)"
+
+[pi.cli.arg.kill_args.child]
+help = "Child index to close"
+
+[pi.params]
+missing = "Missing required '{key}' parameter"
+missing_target_surface = "Missing required 'surface' (or 'surface_id') parameter"
+not_a_number = "Invalid '{key}' value: {raw}. Use an unsigned integer that fits in 32 bits. Larger values are rejected to avoid selecting a different target."
+surface_conflict = "'surface' and 'surface_id' select different targets (surface={surface}, surface_id={surface_id}). Specify one field, or use the same value in both."

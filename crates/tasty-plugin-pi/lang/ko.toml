@@ -1,2 +1,41 @@
 [pi.namespace]
 desc = "pi 코딩 에이전트 IPC 네임스페이스"
+
+[pi.cli]
+desc = "pi 코딩 에이전트 연동(children, parent, state, kill)"
+
+[pi.cli.sub.children]
+description = "부모 서피스의 자식 나열"
+
+[pi.cli.sub.parent]
+description = "자식 서피스의 부모 서피스 ID 반환"
+
+[pi.cli.sub.state]
+description = "서피스 하나의 상태 조회: idle, needs_input, active, exited"
+
+[pi.cli.sub.kill]
+description = "자식 인덱스로 자식 서피스 닫기"
+
+[pi.cli.arg.children_args.format]
+help = "형식: table | json. 기본값: table (부모 ID 표)"
+
+[pi.cli.arg.children_args.surface]
+help = "부모 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID, 없으면 부모가 하나뿐일 때 그 부모)"
+
+[pi.cli.arg.parent_args.surface]
+help = "부모를 조회할 자식 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID)"
+
+[pi.cli.arg.state_args.surface]
+help = "조회할 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID)"
+
+[pi.cli.arg.kill_args.surface]
+help = "부모 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID, 없으면 부모가 하나뿐일 때 그 부모)"
+
+[pi.cli.arg.kill_args.child]
+help = "닫을 자식 인덱스"
+
+[pi.params]
+missing = "필수 파라미터 '{key}'가 없습니다"
+missing_target_surface = "대상 파라미터 'surface' 또는 'surface_id'가 필요합니다"
+not_a_number = "'{key}' 값 {raw}이 올바르지 않습니다. u32 범위의 정수를 입력하세요. 다른 대상을 선택하지 않도록 범위를 넘는 값은 자르지 않고 거부합니다."
+surface_conflict = "'surface'와 'surface_id'가 서로 다른 대상을 가리킵니다(surface={surface}, surface_id={surface_id}). 하나만 지정하거나 두 값이 같도록 입력하세요."

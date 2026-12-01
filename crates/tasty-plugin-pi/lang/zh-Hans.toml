@@ -1,2 +1,41 @@
 [pi.namespace]
 desc = "pi 编码代理 IPC 命名空间"
+
+[pi.cli]
+desc = "pi 编码代理集成（children、parent、state、kill）"
+
+[pi.cli.sub.children]
+description = "列出父 Surface 的子实例"
+
+[pi.cli.sub.parent]
+description = "返回子 Surface 的父 Surface ID"
+
+[pi.cli.sub.state]
+description = "查询单个 Surface 的状态：idle、needs_input、active 或 exited"
+
+[pi.cli.sub.kill]
+description = "按子实例索引关闭子 Surface"
+
+[pi.cli.arg.children_args.format]
+help = "格式：table | json。默认值：table（父 ID 表）"
+
+[pi.cli.arg.children_args.surface]
+help = "父 Surface ID（默认为调用方的 TASTY_SURFACE_ID；未设置时，若恰有一个父实例则使用该实例）"
+
+[pi.cli.arg.parent_args.surface]
+help = "要查询父实例的子 Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
+
+[pi.cli.arg.state_args.surface]
+help = "要查询的 Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
+
+[pi.cli.arg.kill_args.surface]
+help = "父 Surface ID（默认为调用方的 TASTY_SURFACE_ID；未设置时，若恰有一个父实例则使用该实例）"
+
+[pi.cli.arg.kill_args.child]
+help = "要关闭的子实例索引"
+
+[pi.params]
+missing = "缺少必需参数 '{key}'"
+missing_target_surface = "缺少必需参数 'surface'（或 'surface_id'）"
+not_a_number = "'{key}' 的值无效：{raw}。使用 32 位无符号整数。为避免选中其他目标，超出范围的值会被拒绝。"
+surface_conflict = "'surface' 和 'surface_id' 选择了不同目标（surface={surface}, surface_id={surface_id}）。指定一个字段，或为两个字段使用相同的值。"

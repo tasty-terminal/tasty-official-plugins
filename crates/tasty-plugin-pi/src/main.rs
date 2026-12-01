@@ -1,16 +1,41 @@
 #![forbid(unsafe_code)]
 
-//! pi 코딩 에이전트를 Tasty에 연결하는 플러그인이다. 지금은 IPC namespace `pi`만 선언하고,
-//! 사용자가 부를 수 있는 명령은 아직 없다.
+//! pi 코딩 에이전트를 Tasty에 연결하는 플러그인이다. 지금은 자식 목록·부모·상태 조회와
+//! 자식 닫기를 호스트의 terminal.* IPC에 맡긴다.
+
+mod handlers;
 
 use serde_json::Value;
-use tasty_plugin_sdk::{IpcMethodCtx, IpcMethodError, Plugin, SurfaceCreateCtx, SurfaceResult};
+use tasty_plugin_agent_common::host_call::HostCall;
+use tasty_plugin_sdk::{
+    IpcMethodCtx, IpcMethodError, Plugin, PluginEnv, SurfaceCreateCtx, SurfaceResult,
+    i18n::Translator,
+};
 
 const PLUGIN_ID: &str = "com.tasty.pi";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Default)]
-struct PiPlugin;
+struct PiPlugin {
+    /// 이 플러그인의 lang 폴더에서 읽은 번역 문구.
+    translator: Translator,
+}
+
+/// pi.* 메서드를 처리기로 나눈다. 선언하지 않은 메서드는 not_found다.
+fn dispatch<H: HostCall>(
+    method: &str,
+    params: &Value,
+    host: &H,
+    tr: &Translator,
+) -> Result<Value, IpcMethodError> {
+    match method {
+        "pi.children" => handlers::handle_children(host, params, tr),
+        "pi.parent_of" => handlers::handle_parent_of(host, params, tr),
+        "pi.state" => handlers::handle_state(host, params, tr),
+        "pi.kill" => handlers::handle_kill(host, params, tr),
+        other => Err(IpcMethodError::not_found(other)),
+    }
+}
 
 impl Plugin for PiPlugin {
     fn id(&self) -> &str {
@@ -27,7 +52,7 @@ impl Plugin for PiPlugin {
     }
 
     fn handle_ipc_method(&mut self, ctx: IpcMethodCtx) -> Result<Value, IpcMethodError> {
-        Err(IpcMethodError::not_found(&ctx.method))
+        dispatch(&ctx.method, &ctx.params, &ctx.host, &self.translator)
     }
 }
 
@@ -37,8 +62,16 @@ fn main() -> anyhow::Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
-    tasty_plugin_sdk::run(PiPlugin)
+    // 환경을 읽지 못하면 번역 키를 그대로 반환한다.
+    let translator = PluginEnv::load()
+        .ok()
+        .as_ref()
+        .map(Translator::from_plugin_env)
+        .unwrap_or_default();
+    tasty_plugin_sdk::run(PiPlugin { translator })
 }
 
+#[cfg(test)]
+mod handlers_tests;
 #[cfg(test)]
 mod manifest_tests;
