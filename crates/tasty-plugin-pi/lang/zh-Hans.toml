@@ -2,13 +2,16 @@
 desc = "pi 编码代理 IPC 命名空间"
 
 [pi.cli]
-desc = "pi 编码代理集成（launch、spawn、children、parent、state、kill）"
+desc = "pi 编码代理集成（launch、spawn、tell、children、parent、state、kill）"
 
 [pi.cli.sub.launch]
 description = "在新工作区中启动 pi"
 
 [pi.cli.sub.spawn]
-description = "在父 Surface 下的工作区中创建子 pi 实例。立即返回，并附带子实例的会话 ID"
+description = "在父 Surface 下的工作区中创建子 pi 实例。立即返回，并附带子实例的会话 ID；子实例结束其开始的回合时、每次等待输入时以及其终端 shell 退出时，父 Surface 各收到一行"
+
+[pi.cli.sub.tell]
+description = "向 pi 实例发送消息。立即返回；如有调用方 Surface，目标结束此消息开始的回合时、每次等待输入时以及其终端 shell 退出时，该 Surface 各收到一行。发给正在运行或等待输入的目标的 tell 可能再写一行回合结束"
 
 [pi.cli.sub.children]
 description = "列出父 Surface 的子实例"
@@ -51,6 +54,36 @@ help = "附加到子实例的角色标签"
 
 [pi.cli.arg.spawn_args.nickname]
 help = "在标签页上显示的昵称"
+
+[pi.cli.sub.notify-done]
+description = "内部用：为 spawn/tell 完成钩子决定并写入调用方通知日志的一行"
+
+[pi.cli.arg.tell_args.message]
+help = "要发送的消息文本。保留换行，消息会自动提交。"
+
+[pi.cli.arg.tell_args.surface]
+help = "接收消息的目标 pi Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
+
+[pi.cli.arg.tell_args.caller_surface]
+help = "接收完成通知的 Surface（默认为调用方的 TASTY_SURFACE_ID）"
+
+[pi.cli.arg.notify_done_args.caller_surface]
+help = "发出 spawn/tell 命令并接收通知的 Surface"
+
+[pi.cli.arg.notify_done_args.target_surface]
+help = "正在观察其 spawn/tell 的 Surface"
+
+[pi.cli.arg.notify_done_args.command]
+help = "注册钩子的命令：spawn 或 tell"
+
+[pi.cli.arg.notify_done_args.event]
+help = "运行的完成钩子：idle、idle-twice（回合结束通知两次）、input 或 exit"
+
+[pi.cli.arg.notify_done_args.done_from]
+help = "回合结束要计为完成必须达到的活动序号"
+
+[pi.cli.arg.notify_done_args.arm]
+help = "此钩子所属注册的 ID；同一调用方和目标的新注册会替换它"
 
 [pi.cli.arg.children_args.format]
 help = "格式：table | json。默认值：table（父 ID 表）"
@@ -98,3 +131,10 @@ missing_child_surface_id = "terminal.spawn 响应中没有 'child_surface_id'：
 total = "此父实例下当前已 Spawn 的子实例共有 {total} 个（警告阈值：{threshold}）。建议检查是否有未清理的子实例。"
 idle = " 索引 [{indices}] 处的空闲子实例已完成工作。建议考虑复用它们，而非 Spawn 新实例。"
 stale = " 最近一次前台进程查询发现索引 [{indices}] 处的子实例正在运行 Shell，但它们从未报告完成。复用前请先检查其当前状态。"
+
+[pi.notify]
+turn_ended = "Surface {target} 已结束回合（{kind}）"
+needs_input = "Surface {target} 正在等待输入（{kind}）"
+exited = "Surface {target} 已退出（{kind}）"
+bad_command = "'command' 的值无效：{raw}。使用 spawn 或 tell。"
+bad_tail = "必须提供 'event'、'done_from' 和 'arm'：event 为 idle、idle-twice、input 或 exit，两个数字为非负整数。"

@@ -2,13 +2,16 @@
 desc = "pi 코딩 에이전트 IPC 네임스페이스"
 
 [pi.cli]
-desc = "pi 코딩 에이전트 연동(launch, spawn, children, parent, state, kill)"
+desc = "pi 코딩 에이전트 연동(launch, spawn, tell, children, parent, state, kill)"
 
 [pi.cli.sub.launch]
 description = "새 워크스페이스에서 pi 실행"
 
 [pi.cli.sub.spawn]
-description = "부모 서피스 아래 워크스페이스에 자식 pi 인스턴스를 만듭니다. 자식의 세션 ID를 담아 바로 반환합니다"
+description = "부모 서피스 아래 워크스페이스에 자식 pi 인스턴스를 만듭니다. 자식의 세션 ID를 담아 바로 반환합니다. 부모 서피스는 자식이 시작한 턴을 마칠 때 한 줄, 입력을 기다릴 때마다 한 줄, 터미널 셸이 끝날 때 한 줄을 받습니다"
+
+[pi.cli.sub.tell]
+description = "pi 인스턴스에 메시지를 보냅니다. 바로 반환합니다. 호출자 서피스가 있으면 그 서피스는 대상이 이 메시지로 시작한 턴을 마칠 때 한 줄, 입력을 기다릴 때마다 한 줄, 터미널 셸이 끝날 때 한 줄을 받습니다. 실행 중이거나 입력을 기다리는 대상에 보낸 tell은 턴 종료 줄을 한 번 더 쓸 수 있습니다"
 
 [pi.cli.sub.children]
 description = "부모 서피스의 자식 나열"
@@ -51,6 +54,36 @@ help = "자식에 붙일 역할 라벨"
 
 [pi.cli.arg.spawn_args.nickname]
 help = "탭에 표시할 별명"
+
+[pi.cli.sub.notify-done]
+description = "내부용: spawn/tell 완료 훅에 대해 호출자 알림 로그에 쓸 한 줄을 정하고 씁니다"
+
+[pi.cli.arg.tell_args.message]
+help = "보낼 메시지. 줄바꿈은 유지되고 메시지는 자동으로 제출됩니다."
+
+[pi.cli.arg.tell_args.surface]
+help = "메시지를 보낼 대상 pi 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID)"
+
+[pi.cli.arg.tell_args.caller_surface]
+help = "완료 알림을 받을 서피스(기본값: 호출자의 TASTY_SURFACE_ID)"
+
+[pi.cli.arg.notify_done_args.caller_surface]
+help = "spawn/tell 명령을 보내 알림을 받을 서피스"
+
+[pi.cli.arg.notify_done_args.target_surface]
+help = "spawn/tell을 지켜보는 대상 서피스"
+
+[pi.cli.arg.notify_done_args.command]
+help = "훅을 건 명령: spawn 또는 tell"
+
+[pi.cli.arg.notify_done_args.event]
+help = "실행된 완료 훅: idle, idle-twice(턴 종료를 두 번 알림), input, exit"
+
+[pi.cli.arg.notify_done_args.done_from]
+help = "턴 종료가 완료로 세어지려면 닿아야 하는 활동 순번"
+
+[pi.cli.arg.notify_done_args.arm]
+help = "이 훅이 속한 등록의 ID. 같은 호출자와 대상의 새 등록이 이를 대신합니다"
 
 [pi.cli.arg.children_args.format]
 help = "형식: table | json. 기본값: table (부모 ID 표)"
@@ -98,3 +131,10 @@ missing_child_surface_id = "terminal.spawn 응답에 'child_surface_id'가 없�
 total = "이 부모 아래에 자식 인스턴스가 {total}개 있습니다(경고 기준: {threshold}). 쓰지 않는 자식이 남아 있는지 확인하세요."
 idle = " 인덱스 [{indices}]의 idle 자식은 일을 마쳤습니다. 새로 만들지 않고 다시 사용할 수 있는지 검토하세요."
 stale = " 최근 전경 조회에서 인덱스 [{indices}]의 자식이 셸로 확인됐지만 완료 보고는 없습니다. 다시 사용하기 전에 현재 상태를 확인하세요."
+
+[pi.notify]
+turn_ended = "서피스 {target}가 턴을 마쳤습니다({kind})"
+needs_input = "서피스 {target}가 입력을 기다립니다({kind})"
+exited = "서피스 {target}가 종료됐습니다({kind})"
+bad_command = "'command' 값 {raw}이 올바르지 않습니다. spawn 또는 tell을 쓰세요."
+bad_tail = "'event', 'done_from', 'arm'이 모두 필요합니다. event는 idle, idle-twice, input, exit 중 하나이고 두 숫자는 0 이상의 정수입니다."

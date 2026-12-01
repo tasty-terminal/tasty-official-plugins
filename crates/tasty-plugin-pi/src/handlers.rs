@@ -27,7 +27,11 @@ pub(crate) fn host_call<H: HostCall>(
 }
 
 /// 필수 u32 값을 읽는다. 범위를 넘는 값은 잘라서 다른 대상으로 읽지 않고 거절한다.
-fn require_u32(params: &Value, key: &str, tr: &Translator) -> Result<u32, IpcMethodError> {
+pub(crate) fn require_u32(
+    params: &Value,
+    key: &str,
+    tr: &Translator,
+) -> Result<u32, IpcMethodError> {
     u32_field(params, key).map_err(|e| match e {
         U32FieldError::Missing => {
             IpcMethodError::invalid_params(&tr.t_replace("pi.params.missing", "{key}", key))
@@ -38,6 +42,18 @@ fn require_u32(params: &Value, key: &str, tr: &Translator) -> Result<u32, IpcMet
             &[("{key}", key), ("{raw}", &raw)],
         )),
     })
+}
+
+/// 선택 u32 값을 읽는다. 없으면 None이고, 있는데 틀리면 거절한다.
+pub(crate) fn optional_u32(
+    params: &Value,
+    key: &str,
+    tr: &Translator,
+) -> Result<Option<u32>, IpcMethodError> {
+    match params.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => require_u32(params, key, tr).map(Some),
+    }
 }
 
 /// surface와 surface_id를 한 대상으로 읽는다. 둘이 다르거나 값이 틀리면 거절한다.

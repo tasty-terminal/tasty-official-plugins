@@ -1,9 +1,9 @@
 //! 매니페스트와 실행 파일, 언어 파일이 같은 사실을 말하는지 본다.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use serde_json::json;
+use serde_json::{Value, json};
 use tasty_plugin_sdk::Plugin;
 use tasty_plugin_sdk::i18n::Translator;
 
@@ -177,7 +177,16 @@ fn subcommands(manifest: &toml::Table) -> BTreeMap<String, SubDecl> {
 }
 
 /// 선언해야 하는 하위 명령 전체. 별칭이나 빠진 명령이 있으면 시험이 실패한다.
-const DECLARED: [&str; 6] = ["children", "kill", "launch", "parent", "spawn", "state"];
+const DECLARED: [&str; 8] = [
+    "children",
+    "kill",
+    "launch",
+    "notify-done",
+    "parent",
+    "spawn",
+    "state",
+    "tell",
+];
 
 #[test]
 fn each_declared_command_reaches_its_fixed_host_method() {
@@ -212,6 +221,23 @@ fn each_declared_command_reaches_its_fixed_host_method() {
             "spawn",
             json!({ "surface": 7, "workspace": "w" }),
             "terminal.spawn",
+        ),
+        (
+            "tell",
+            json!({ "surface": 7, "message": "m" }),
+            "terminal.tell",
+        ),
+        (
+            "notify-done",
+            json!({
+                "caller_surface": 1,
+                "target_surface": 7,
+                "command": "tell",
+                "event": "exit",
+                "done_from": 1,
+                "arm": 5,
+            }),
+            "hook.list",
         ),
     ] {
         let host = Recorder::ok(json!({ "id": 1, "surface_id": 2, "child_surface_id": 3 }));
@@ -264,6 +290,10 @@ fn group_args(manifest: &toml::Table, group: &str) -> BTreeMap<String, ArgDecl> 
         }
     }
     out
+}
+
+fn positional(kind: &str, required: bool) -> ArgDecl {
+    (true, kind.to_owned(), String::new(), required, None, None)
 }
 
 fn flag(kind: &str, flag: &str, required: bool) -> ArgDecl {
@@ -333,6 +363,34 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
                 ("prompt", flag("string", "--prompt", false)),
                 ("role", flag("string", "--role", false)),
                 ("nickname", flag("string", "--nickname", false)),
+            ],
+        },
+        Expected {
+            name: "tell",
+            ipc_method: "pi.tell",
+            args: "tell_args",
+            output: None,
+            internal: false,
+            arguments: vec![
+                ("message", positional("string", true)),
+                surface(),
+                ("caller_surface", flag("u32", "--caller-surface", false)),
+            ],
+        },
+        Expected {
+            name: "notify-done",
+            ipc_method: "pi.notify_done",
+            args: "notify_done_args",
+            output: None,
+            internal: true,
+            // 꼬리 셋은 필수다. 무장 id는 u32를 넘는다.
+            arguments: vec![
+                ("caller_surface", flag("u32", "--caller-surface", true)),
+                ("target_surface", flag("u32", "--target-surface", true)),
+                ("command", flag("string", "--command", true)),
+                ("event", flag("string", "--event", true)),
+                ("done_from", flag("i64", "--done-from", true)),
+                ("arm", flag("i64", "--arm", true)),
             ],
         },
         Expected {
@@ -408,5 +466,99 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
             want_args,
             "{name}: arguments of {args}"
         );
+    }
+}
+
+/// 매니페스트가 선언한 훅 이벤트 이름.
+fn declared_hook_events(manifest: &toml::Table) -> BTreeSet<String> {
+    contributes(manifest)
+        .get("hook_events")
+        .and_then(toml::Value::as_array)
+        .expect("[[contributes.hook_events]]")
+        .iter()
+        .map(|e| {
+            e.get("key")
+                .and_then(toml::Value::as_str)
+                .expect("hook_events.key")
+                .to_owned()
+        })
+        .collect()
+}
+
+/// 선언과 제품 상수를 각각 고정 집합에 대조한다. 서로만 비교하면 두 곳의 같은 오타가 통과한다.
+/// 종료 이벤트는 호스트 내장이라 선언하지 않는다.
+#[test]
+fn the_declared_hook_events_and_the_group_events_are_the_fixed_names() {
+    let fixed: BTreeSet<String> = ["pi-idle", "needs-input"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(declared_hook_events(&manifest()), fixed, "declared");
+    let events = crate::notify::HOOK_EVENTS;
+    let used: BTreeSet<String> = [events.idle, events.input]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(used, fixed, "used by the completion group");
+    assert_eq!(events.exit, "process-exit");
+}
+
+/// 그룹이 만드는 훅 명령을 단어로 나눠 선언만으로 읽고, 읽은 값을 요청으로 바꾸면 같은 꼬리가 된다.
+#[test]
+fn a_hook_command_parses_with_the_declared_flags_back_into_the_same_tail() {
+    use tasty_plugin_agent_common::completion_gate::{NoticeEvent, Tail};
+    let manifest = manifest();
+    let declared = subcommands(&manifest);
+    let args = group_args(&manifest, &declared["notify-done"].args);
+    let by_flag: BTreeMap<&str, (&str, &str)> = args
+        .iter()
+        .filter(|(_, a)| !a.0)
+        .map(|(name, a)| (a.2.as_str(), (name.as_str(), a.1.as_str())))
+        .collect();
+    let tails = [
+        (NoticeEvent::Idle, false),
+        (NoticeEvent::Idle, true),
+        (NoticeEvent::Input, false),
+        (NoticeEvent::Exit, false),
+    ];
+    for kind in ["spawn", "tell"] {
+        for (event, twice) in tails {
+            let tail = Tail {
+                event,
+                done_from: 8,
+                arm: 1_796_119_246_142_007,
+                twice,
+            };
+            let command = format!(
+                "{}{kind}{}",
+                crate::notify::group_prefix(3, 9),
+                tail.render()
+            );
+            let words: Vec<&str> = command.split_whitespace().collect();
+            assert_eq!(&words[..3], ["tasty", "pi", "notify-done"], "{command}");
+            assert_eq!(str_field(the_cli(&manifest), "name"), Some(words[1]));
+            assert!(declared.contains_key(words[2]), "{command}");
+            let mut params = serde_json::Map::new();
+            for pair in words[3..].chunks(2) {
+                let (name, kind) = by_flag
+                    .get(pair[0])
+                    .unwrap_or_else(|| panic!("undeclared flag {} in {command}", pair[0]));
+                let value = match *kind {
+                    "string" => json!(pair[1]),
+                    _ => json!(pair[1].parse::<i64>().expect("integer")),
+                };
+                params.insert((*name).to_owned(), value);
+            }
+            let params = Value::Object(params);
+            assert_eq!(Tail::of_params(&params), Some(tail), "{command}");
+            assert_eq!(params["command"], json!(kind));
+            assert_eq!(
+                (
+                    params["caller_surface"].clone(),
+                    params["target_surface"].clone()
+                ),
+                (json!(3), json!(9))
+            );
+        }
     }
 }

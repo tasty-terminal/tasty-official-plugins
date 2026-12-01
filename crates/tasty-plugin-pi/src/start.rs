@@ -16,6 +16,7 @@ use tasty_plugin_sdk::{IpcMethodError, PluginError, i18n::Translator};
 use crate::handlers::{host_call, require_target_surface, t_args};
 use crate::ids;
 use crate::line::{self, Token};
+use crate::notify;
 
 /// 프롬프트 파일 접두어. claude·codex 접두어와 서로 접두어 관계가 아니어서 정리가 남의 파일을 지우지 않는다.
 pub(crate) const PROMPT_FILE_PREFIX: &str = "tasty-pi-prompt-";
@@ -367,7 +368,18 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
         &plan.session_id,
         prompt_path.as_deref(),
     );
-    send_line(host, child, text, tr).map_err(SendFailure::into_error)?;
+    // 무장은 줄을 보내기 전에 한다. 줄이 간 순간부터 셸이 끝날 수 있고, 호스트는 훅을 걸기 전의 사건을 다시
+    // 내지 않는다. 호스트가 보내기를 거절했을 때만 이번 무장을 치운다. 결과를 모르면 이미 뜬 pi가 알릴 길을
+    // 남겨 둔다.
+    let (prefix, arm) = notify::arm_spawn(host, parent, child);
+    match send_line(host, child, text, tr) {
+        Ok(()) => {}
+        Err(SendFailure::Refused(e)) => {
+            notify::reclaim(host, child, &prefix, arm);
+            return Err(e);
+        }
+        Err(SendFailure::Undetermined(e)) => return Err(e),
+    }
 
     // 경고 기준을 넘어도 spawn은 성공으로 돌려준다.
     let mut out = resp;

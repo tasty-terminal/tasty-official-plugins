@@ -2,13 +2,16 @@
 desc = "pi コーディングエージェントの IPC 名前空間"
 
 [pi.cli]
-desc = "pi コーディングエージェント連携（launch、spawn、children、parent、state、kill）"
+desc = "pi コーディングエージェント連携（launch、spawn、tell、children、parent、state、kill）"
 
 [pi.cli.sub.launch]
 description = "新しいワークスペースで pi を起動"
 
 [pi.cli.sub.spawn]
-description = "親サーフェスの下のワークスペースに子 pi インスタンスを作成する。子のセッション ID を含めてすぐに返す"
+description = "親サーフェスの下のワークスペースに子 pi インスタンスを作成する。子のセッション ID を含めてすぐに返す。親サーフェスは、子が始めたターンを終えたときに一行、入力を待つたびに一行、ターミナルのシェルが終了したときに一行を受け取る"
+
+[pi.cli.sub.tell]
+description = "pi インスタンスにメッセージを送る。すぐに返す。呼び出し元サーフェスがあれば、そのサーフェスは対象がこのメッセージで始めたターンを終えたときに一行、入力を待つたびに一行、ターミナルのシェルが終了したときに一行を受け取る。実行中または入力待ちの対象に送った tell はターン終了の行をもう一度書くことがある"
 
 [pi.cli.sub.children]
 description = "親サーフェスの子を一覧表示"
@@ -51,6 +54,36 @@ help = "子に付けるロールラベル"
 
 [pi.cli.arg.spawn_args.nickname]
 help = "タブに表示するニックネーム"
+
+[pi.cli.sub.notify-done]
+description = "内部用：spawn/tell 完了フックについて呼び出し元の通知ログに書く一行を決めて書く"
+
+[pi.cli.arg.tell_args.message]
+help = "送信するメッセージ。改行は保持され、メッセージは自動で送信される。"
+
+[pi.cli.arg.tell_args.surface]
+help = "メッセージを送る対象 pi サーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
+
+[pi.cli.arg.tell_args.caller_surface]
+help = "完了通知を受け取るサーフェス（既定値：呼び出し元のTASTY_SURFACE_ID）"
+
+[pi.cli.arg.notify_done_args.caller_surface]
+help = "spawn/tell コマンドを出し、通知を受け取るサーフェス"
+
+[pi.cli.arg.notify_done_args.target_surface]
+help = "spawn/tell を見守る対象サーフェス"
+
+[pi.cli.arg.notify_done_args.command]
+help = "フックを登録したコマンド：spawn または tell"
+
+[pi.cli.arg.notify_done_args.event]
+help = "実行された完了フック：idle、idle-twice（ターン終了を二度通知）、input、exit"
+
+[pi.cli.arg.notify_done_args.done_from]
+help = "ターン終了が完了と数えられるために達する必要がある活動順番"
+
+[pi.cli.arg.notify_done_args.arm]
+help = "このフックが属する登録の ID。同じ呼び出し元と対象の新しい登録がこれを置き換える"
 
 [pi.cli.arg.children_args.format]
 help = "形式: table | json。デフォルト: table（親 ID 表）"
@@ -98,3 +131,10 @@ missing_child_surface_id = "terminal.spawn の応答に 'child_surface_id' が�
 total = "この親の下に現在 {total} 個の子インスタンスがある（警告しきい値: {threshold}）。リークした子がないか確認すること。"
 idle = " インデックス [{indices}] の idle な子はすでに作業を終えている。新しく作らず再利用できるか検討すること。"
 stale = " 直近のフォアグラウンドプロセスの照会では、インデックス [{indices}] の子はシェルとして記録されていますが、完了報告はありません。再利用する前に現在の状態を確認してください。"
+
+[pi.notify]
+turn_ended = "サーフェス {target} がターンを終えた（{kind}）"
+needs_input = "サーフェス {target} が入力を待っている（{kind}）"
+exited = "サーフェス {target} が終了した（{kind}）"
+bad_command = "'command' の値 {raw} は無効です。spawn または tell を指定してください。"
+bad_tail = "'event'、'done_from'、'arm' がすべて必要です。event は idle、idle-twice、input、exit のいずれかで、二つの数値は 0 以上の整数です。"

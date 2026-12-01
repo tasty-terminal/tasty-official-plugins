@@ -45,10 +45,17 @@ impl Fail {
 
 /// 메서드마다 정한 응답을 돌려주고 받은 호출을 순서대로 기록하는 호스트. 정하지 않은 메서드는
 /// `{}`로 답한다. 한 메서드에 응답을 여러 개 정하면 차례로 쓰고 마지막 것을 계속 쓴다.
+///
+/// `live_hooks`를 켜면 `hook.set`·`hook.unset`·`hook.list`를 실제 표처럼 처리한다(정한 응답이 있으면 그것이
+/// 먼저다). `drop_on_send`는 `surface.send`에 답하기 직전에 그 이벤트의 훅이 발화해 목록에서 빠진 것을
+/// 흉내 낸다. 모든 호출은 부모 로그 쓰기와 같은 순서 기록에도 남는다.
 #[derive(Default)]
 pub(crate) struct ScriptHost {
     calls: RefCell<Vec<(String, Value)>>,
     replies: RefCell<BTreeMap<String, VecDeque<Result<Value, Fail>>>>,
+    hooks: RefCell<Option<Vec<Value>>>,
+    next_hook_id: RefCell<u64>,
+    drop_on_send: RefCell<Option<&'static str>>,
 }
 
 impl ScriptHost {
@@ -72,16 +79,70 @@ impl ScriptHost {
     pub(crate) fn calls(&self) -> Vec<(String, Value)> {
         self.calls.borrow().clone()
     }
+
+    /// 훅 표를 켜고 처음 훅들을 넣는다. 새 훅 id는 100부터다.
+    pub(crate) fn live_hooks(self, initial: Vec<Value>) -> Self {
+        *self.hooks.borrow_mut() = Some(initial);
+        *self.next_hook_id.borrow_mut() = 100;
+        self
+    }
+
+    pub(crate) fn drop_on_send(self, event: &'static str) -> Self {
+        *self.drop_on_send.borrow_mut() = Some(event);
+        self
+    }
+
+    /// 지금 훅 표.
+    pub(crate) fn hooks(&self) -> Vec<Value> {
+        self.hooks.borrow().clone().unwrap_or_default()
+    }
+
+    fn live(&self, method: &str, params: &Value) -> Option<Value> {
+        let mut hooks = self.hooks.borrow_mut();
+        let hooks = hooks.as_mut()?;
+        match method {
+            "hook.set" => {
+                let mut id = self.next_hook_id.borrow_mut();
+                let mut hook = params.clone();
+                hook["id"] = json!(*id);
+                hooks.push(hook);
+                *id += 1;
+                Some(json!({ "id": *id - 1 }))
+            }
+            "hook.unset" => {
+                hooks.retain(|h| h["id"] != params["hook_id"]);
+                Some(json!({}))
+            }
+            "hook.list" => Some(Value::Array(
+                hooks
+                    .iter()
+                    .filter(|h| h["surface_id"] == params["surface_id"])
+                    .cloned()
+                    .collect(),
+            )),
+            "surface.send" => {
+                if let Some(event) = *self.drop_on_send.borrow() {
+                    hooks.retain(|h| h["event"] != event);
+                }
+                None
+            }
+            _ => None,
+        }
+    }
 }
 
 impl HostCall for ScriptHost {
     fn call(&self, method: &str, params: Value) -> Result<Value, PluginError> {
-        self.calls.borrow_mut().push((method.to_owned(), params));
+        crate::notice::test_log::host_call(method, &params);
+        self.calls
+            .borrow_mut()
+            .push((method.to_owned(), params.clone()));
+        let live = self.live(method, &params);
         let mut replies = self.replies.borrow_mut();
         let reply = match replies.get_mut(method) {
             Some(queue) if queue.len() > 1 => queue.pop_front().expect("non-empty"),
             Some(queue) => queue.front().cloned().expect("non-empty"),
-            None => Ok(json!({})),
+            None => Ok(live.unwrap_or_else(|| json!({}))),
         };
         reply.map_err(|f| f.error(method))
     }
@@ -495,10 +556,38 @@ fn a_temp_dir_that_is_not_utf8_refuses_only_requests_with_a_prompt() {
 
 // ---- spawn ----
 
+/// spawn이 이번 무장에 쓴 `--arm` 값. 첫 `hook.set` 명령에서 읽는다.
+pub(crate) fn arm_of(calls: &[(String, Value)]) -> u64 {
+    let command = calls
+        .iter()
+        .find(|c| c.0 == "hook.set")
+        .and_then(|c| c.1["command"].as_str())
+        .expect("a hook.set call");
+    command
+        .rsplit_once(" --arm ")
+        .and_then(|(_, n)| n.parse().ok())
+        .expect("--arm value")
+}
+
+/// 부모 1, 자식 9의 spawn 완료 훅 하나.
+pub(crate) fn spawn_hook(event: &str, tail_event: &str, arm: u64) -> Value {
+    json!({
+        "surface_id": 9,
+        "event": event,
+        "command": format!(
+            "tasty pi notify-done --caller-surface 1 --target-surface 9 --command spawn \
+             --event {tail_event} --done-from 1 --arm {arm}"
+        ),
+        "once": true,
+    })
+}
+
+/// 새 자식 spawn의 호출 목록 전체(11회). 무장은 줄을 보내기 전이다.
 fn spawn_calls(
     token: Option<&str>,
     prompt: Option<&str>,
     spawn_params: Value,
+    arm: u64,
 ) -> Vec<(String, Value)> {
     vec![
         call("terminal.spawn", spawn_params),
@@ -510,6 +599,14 @@ fn spawn_calls(
             "session.issue",
             json!({ "agent_id": "pi_s9", "permissions": permissions() }),
         ),
+        call(
+            "surface.meta.get",
+            json!({ "surface_id": 9, "key": "pi-activity-seq" }),
+        ),
+        call("hook.list", json!({ "surface_id": 9 })),
+        call("hook.set", spawn_hook("pi-idle", "idle", arm)),
+        call("hook.set", spawn_hook("needs-input", "input", arm)),
+        call("hook.set", spawn_hook("process-exit", "exit", arm)),
         call(
             "surface.send",
             json!({ "surface_id": 9, "text": spawn_line(token, prompt) }),
@@ -561,6 +658,7 @@ fn spawn_creates_marks_issues_sends_and_counts_in_this_order() {
             Some("tok-1"),
             Some(&path),
             json!({ "parent": 1, "workspace": "w", "pane": 2, "cwd": "/c", "role": "r", "nickname": "n" }),
+            arm_of(&host.calls()),
         )
     );
     assert_eq!(std::fs::read(&path).unwrap(), b"hi\n");
@@ -597,7 +695,12 @@ fn spawn_without_a_token_clears_the_inherited_one_and_still_succeeds() {
         );
         assert_eq!(
             host.calls(),
-            spawn_calls(None, None, json!({ "parent": 1, "workspace": "w" }))
+            spawn_calls(
+                None,
+                None,
+                json!({ "parent": 1, "workspace": "w" }),
+                arm_of(&host.calls())
+            )
         );
     }
 }
@@ -686,10 +789,20 @@ fn a_failed_mark_or_prompt_write_issues_no_session_and_sends_nothing() {
 #[test]
 fn a_failed_spawn_send_is_an_error_and_an_unknown_outcome_says_so() {
     let dir = tempfile::tempdir().unwrap();
-    let send_and_before = |host: &ScriptHost| {
-        let mut want = spawn_calls(None, None, json!({ "parent": 1, "workspace": "w" }));
-        want.truncate(4);
-        assert_eq!(host.calls(), want);
+    // 거절이면 보낸 뒤 이번 무장의 훅을 찾는 조회가 하나 더 있다(이 호스트에는 훅이 없다).
+    let send_and_before = |host: &ScriptHost, refused: bool| {
+        let calls = host.calls();
+        let mut want = spawn_calls(
+            None,
+            None,
+            json!({ "parent": 1, "workspace": "w" }),
+            arm_of(&calls),
+        );
+        want.truncate(9);
+        if refused {
+            want.push(call("hook.list", json!({ "surface_id": 9 })));
+        }
+        assert_eq!(calls, want);
     };
     let host = spawn_host().fail("surface.send", Fail::Refused("not sent", Some(-32602)));
     let err = spawn(
@@ -702,7 +815,7 @@ fn a_failed_spawn_send_is_an_error_and_an_unknown_outcome_says_so() {
         (err.code, err.message.as_str()),
         (-32602, "host call 'surface.send' failed: not sent")
     );
-    send_and_before(&host);
+    send_and_before(&host, true);
 
     let host = spawn_host().fail("surface.send", Fail::Timeout);
     let err = spawn(
@@ -720,7 +833,7 @@ fn a_failed_spawn_send_is_an_error_and_an_unknown_outcome_says_so() {
              trying again."
         )
     );
-    send_and_before(&host);
+    send_and_before(&host, false);
 }
 
 /// 자식 수 경고. 설정을 읽지 못하거나 값이 없으면 기준 6을 쓴다. 목록을 읽지 못하면 설정도 읽지 않는다.
@@ -775,7 +888,12 @@ fn the_spawn_warning_follows_the_child_count_and_their_states() {
         assert_eq!(got.get("warning").and_then(Value::as_str), want, "{n}");
         assert_eq!(
             host.calls(),
-            spawn_calls(None, None, json!({ "parent": 1, "workspace": "w" })),
+            spawn_calls(
+                None,
+                None,
+                json!({ "parent": 1, "workspace": "w" }),
+                arm_of(&host.calls())
+            ),
             "{n}"
         );
     }
@@ -789,9 +907,111 @@ fn the_spawn_warning_follows_the_child_count_and_their_states() {
     )
     .expect("spawn");
     assert_eq!(got.get("warning"), None);
-    let mut want = spawn_calls(None, None, json!({ "parent": 1, "workspace": "w" }));
-    want.truncate(5);
+    let mut want = spawn_calls(
+        None,
+        None,
+        json!({ "parent": 1, "workspace": "w" }),
+        arm_of(&host.calls()),
+    );
+    want.truncate(10);
     assert_eq!(host.calls(), want);
+}
+
+/// 다른 부모가 같은 자식에 걸어 둔 훅. 회수가 건드리면 안 된다.
+fn other_parent_hook() -> Value {
+    json!({
+        "surface_id": 9,
+        "event": "pi-idle",
+        "command": "tasty pi notify-done --caller-surface 2 --target-surface 9 --command tell \
+                    --event idle --done-from 1 --arm 77",
+        "once": true,
+        "id": 50,
+    })
+}
+
+/// 호스트가 보내기를 거절하면 이번 무장의 남은 훅만 지운다. 보내기 전에 종료 훅이 이미 발화했으면 남은 둘만
+/// 지운다.
+#[test]
+fn a_refused_spawn_send_reclaims_only_the_hooks_left_in_this_arm() {
+    let dir = tempfile::tempdir().unwrap();
+    for (fired, left) in [
+        (None, vec![100, 101, 102]),
+        (Some("process-exit"), vec![100, 101]),
+    ] {
+        let host = spawn_host()
+            .live_hooks(vec![other_parent_hook()])
+            .fail("surface.send", Fail::Refused("not sent", Some(-32602)));
+        let host = match fired {
+            Some(event) => host.drop_on_send(event),
+            None => host,
+        };
+        let err = spawn(
+            &host,
+            json!({ "surface": 1, "workspace": "w" }),
+            &Fixed::in_dir(dir.path()),
+        )
+        .expect_err("refused");
+        assert_eq!(
+            (err.code, err.message.as_str()),
+            (-32602, "host call 'surface.send' failed: not sent")
+        );
+        let calls = host.calls();
+        let mut want = spawn_calls(
+            None,
+            None,
+            json!({ "parent": 1, "workspace": "w" }),
+            arm_of(&calls),
+        );
+        want.truncate(9);
+        want.push(call("hook.list", json!({ "surface_id": 9 })));
+        for id in &left {
+            want.push(call("hook.unset", json!({ "hook_id": id })));
+        }
+        assert_eq!(calls, want, "{fired:?}");
+        assert_eq!(host.hooks(), vec![other_parent_hook()], "{fired:?}");
+    }
+}
+
+/// 보내기 결과를 모르면 무장을 남긴다. 이미 뜬 pi가 끝을 알릴 수 있어야 한다. 다시 보내지도 않는다.
+#[test]
+fn an_unknown_spawn_send_outcome_keeps_the_arm() {
+    let dir = tempfile::tempdir().unwrap();
+    for fail in [Fail::Timeout, Fail::Closed] {
+        let host = spawn_host()
+            .live_hooks(vec![other_parent_hook()])
+            .fail("surface.send", fail);
+        let err = spawn(
+            &host,
+            json!({ "surface": 1, "workspace": "w" }),
+            &Fixed::in_dir(dir.path()),
+        )
+        .expect_err("unknown");
+        assert!(
+            err.message
+                .starts_with("It is not known whether the start line reached surface 9: "),
+            "{}",
+            err.message
+        );
+        let calls = host.calls();
+        let arm = arm_of(&calls);
+        let mut want = spawn_calls(None, None, json!({ "parent": 1, "workspace": "w" }), arm);
+        want.truncate(9);
+        assert_eq!(calls, want);
+        let mut kept = vec![other_parent_hook()];
+        for (id, (event, tail)) in [
+            ("pi-idle", "idle"),
+            ("needs-input", "input"),
+            ("process-exit", "exit"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut hook = spawn_hook(event, tail, arm);
+            hook["id"] = json!(100 + id);
+            kept.push(hook);
+        }
+        assert_eq!(host.hooks(), kept);
+    }
 }
 
 // ---- 제품 진입점 ----

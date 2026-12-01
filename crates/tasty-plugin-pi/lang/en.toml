@@ -2,13 +2,16 @@
 desc = "pi coding agent IPC namespace"
 
 [pi.cli]
-desc = "pi coding agent integration (launch, spawn, children, parent, state, kill)"
+desc = "pi coding agent integration (launch, spawn, tell, children, parent, state, kill)"
 
 [pi.cli.sub.launch]
 description = "Launch pi in a new workspace"
 
 [pi.cli.sub.spawn]
-description = "Spawn a child pi instance into a workspace under a parent surface. Returns immediately with the child's session ID"
+description = "Spawn a child pi instance into a workspace under a parent surface. Returns immediately with the child's session ID; the parent surface gets one line when the child finishes the turn it started, one line each time it waits for input, and one line when its terminal shell exits"
+
+[pi.cli.sub.tell]
+description = "Send a message to a pi instance. Returns immediately; with a caller surface, that surface gets one line when the target finishes the turn this message started, one line each time it waits for input, and one line when its terminal shell exits. A tell to a target that is running or waiting for input may write a second finished-turn line"
 
 [pi.cli.sub.children]
 description = "List the children of a parent surface"
@@ -51,6 +54,36 @@ help = "Role label attached to the child"
 
 [pi.cli.arg.spawn_args.nickname]
 help = "Display nickname shown on the tab"
+
+[pi.cli.sub.notify-done]
+description = "Internal: decide and write one line of the caller's notification log for a spawn/tell completion hook"
+
+[pi.cli.arg.tell_args.message]
+help = "Message text to send. Newlines are preserved; the message is submitted automatically."
+
+[pi.cli.arg.tell_args.surface]
+help = "Target pi surface ID to send the message to (defaults to caller's TASTY_SURFACE_ID)"
+
+[pi.cli.arg.tell_args.caller_surface]
+help = "Surface that should receive the completion notification (defaults to caller's TASTY_SURFACE_ID)"
+
+[pi.cli.arg.notify_done_args.caller_surface]
+help = "Surface that issued the spawn/tell command and should receive the notification"
+
+[pi.cli.arg.notify_done_args.target_surface]
+help = "Surface whose spawn/tell is being watched"
+
+[pi.cli.arg.notify_done_args.command]
+help = "Which command armed the hook: spawn or tell"
+
+[pi.cli.arg.notify_done_args.event]
+help = "Which completion hook ran: idle, idle-twice (a turn end noticed twice), input or exit"
+
+[pi.cli.arg.notify_done_args.done_from]
+help = "Activity sequence a turn end must reach to count as finished work"
+
+[pi.cli.arg.notify_done_args.arm]
+help = "Id of the registration this hook belongs to; a newer registration of the same caller and target replaces it"
 
 [pi.cli.arg.children_args.format]
 help = "Format: table | json. Default: table (parent ID table)"
@@ -98,3 +131,10 @@ missing_child_surface_id = "terminal.spawn response has no 'child_surface_id': {
 total = "{total} child instances are currently spawned under this parent (warning threshold: {threshold}). Consider checking for leaked children."
 idle = " Idle children at index [{indices}] have already finished their work. Consider reusing them instead of spawning a new one."
 stale = " The latest foreground lookup found a shell for children at index [{indices}], but they never reported completion. Check their current state before reusing them."
+
+[pi.notify]
+turn_ended = "surface {target} finished its turn (via {kind})"
+needs_input = "surface {target} is waiting for input (via {kind})"
+exited = "surface {target} exited (via {kind})"
+bad_command = "Invalid 'command' value: {raw}. Use spawn or tell."
+bad_tail = "'event', 'done_from' and 'arm' are required: event is idle, idle-twice, input or exit, and the two numbers are non-negative integers."

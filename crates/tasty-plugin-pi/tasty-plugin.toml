@@ -2,7 +2,7 @@
 manifest_version = 1
 id = "com.tasty.pi"
 name = "pi"
-version = "0.1.3"
+version = "0.1.4"
 description = "pi coding agent integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -16,23 +16,25 @@ command = "tasty-plugin-pi"
 prefix = "pi"
 description_i18n_key = "pi.namespace.desc"
 
-# launch·spawn은 새 터미널에 pi를 띄운다. 자식 조회·닫기는 호스트의 terminal.* IPC에 맡기고 응답을 그대로 돌려준다.
+# launch·spawn은 새 터미널에 pi를 띄우고 tell은 메시지를 보낸다. spawn·tell은 호출자의 완료 알림 훅을 건다.
+# 자식 조회·닫기는 호스트의 terminal.* IPC에 맡기고 응답을 그대로 돌려준다.
 # 새 명령에는 polling·auto_wait·stdin_json을 두지 않는다. polling이 있으면 CLI가 같은 spawn을 반복하고,
 # stdin_json이 있으면 표준입력이 호출자 값을 먼저 넣는다.
 [[contributes.cli]]
 name = "pi"
 help_group = "agents"
-description = "pi coding agent integration (launch, spawn, children, parent, state, kill)"
+description = "pi coding agent integration (launch, spawn, tell, children, parent, state, kill)"
 description_i18n_key = "pi.cli.desc"
 subcommands = [
     { name = "launch",   ipc_method = "pi.launch",    args = "launch_args",   description = "Launch pi in a new workspace", description_i18n_key = "pi.cli.sub.launch.description" },
-    { name = "spawn",    ipc_method = "pi.spawn",     args = "spawn_args",    description = "Spawn a child pi instance into a workspace under a parent surface. Returns immediately with the child's session ID", description_i18n_key = "pi.cli.sub.spawn.description" },
+    { name = "spawn",    ipc_method = "pi.spawn",     args = "spawn_args",    description = "Spawn a child pi instance into a workspace under a parent surface. Returns immediately with the child's session ID; the parent surface gets one line when the child finishes the turn it started, one line each time it waits for input, and one line when its terminal shell exits", description_i18n_key = "pi.cli.sub.spawn.description" },
+    { name = "tell",     ipc_method = "pi.tell",      args = "tell_args",     description = "Send a message to a pi instance. Returns immediately; with a caller surface, that surface gets one line when the target finishes the turn this message started, one line each time it waits for input, and one line when its terminal shell exits. A tell to a target that is running or waiting for input may write a second finished-turn line", description_i18n_key = "pi.cli.sub.tell.description" },
     { name = "children", ipc_method = "pi.children",  args = "children_args", output = "child_table", description = "List the children of a parent surface", description_i18n_key = "pi.cli.sub.children.description" },
     { name = "parent",   ipc_method = "pi.parent_of", args = "parent_args",   description = "Return the parent surface ID of a child surface", description_i18n_key = "pi.cli.sub.parent.description" },
     { name = "state",    ipc_method = "pi.state",     args = "state_args",    description = "Query the status of one surface: idle, needs_input, active, stale (back at a shell), unknown (remote child disconnected), or exited", description_i18n_key = "pi.cli.sub.state.description" },
     { name = "kill",     ipc_method = "pi.kill",      args = "kill_args",     description = "Close a child surface by child index", description_i18n_key = "pi.cli.sub.kill.description" },
+    { name = "notify-done", internal = true, ipc_method = "pi.notify_done", args = "notify_done_args", description = "Internal: decide and write one line of the caller's notification log for a spawn/tell completion hook", description_i18n_key = "pi.cli.sub.notify-done.description" },
 ]
-
 # launch --workspace를 생략하면 처리기가 "pi"를 쓴다. 새 그룹의 어느 인자에도 default를 두지 않는다.
 # CLI는 선언 default를 호출자 값 자동 채움보다 먼저 넣으므로, 부모 surface에 default가 있으면 그 값으로 spawn한다.
 [contributes.cli.arg_groups.launch_args]
@@ -51,6 +53,26 @@ flags = [
     { name = "prompt",    type = "string", flag = "--prompt",    required = false, help = "First message passed to the child pi", help_i18n_key = "pi.cli.arg.spawn_args.prompt.help" },
     { name = "role",      type = "string", flag = "--role",      required = false, help = "Role label attached to the child", help_i18n_key = "pi.cli.arg.spawn_args.role.help" },
     { name = "nickname",  type = "string", flag = "--nickname",  required = false, help = "Display nickname shown on the tab", help_i18n_key = "pi.cli.arg.spawn_args.nickname.help" },
+]
+
+[contributes.cli.arg_groups.tell_args]
+positional = [
+    { name = "message", type = "string", required = true, help = "Message text to send. Newlines are preserved; the message is submitted automatically.", help_i18n_key = "pi.cli.arg.tell_args.message.help" },
+]
+flags = [
+    { name = "surface",        type = "u32", flag = "--surface",        required = false, help = "Target pi surface ID to send the message to (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "pi.cli.arg.tell_args.surface.help" },
+    { name = "caller_surface", type = "u32", flag = "--caller-surface", required = false, help = "Surface that should receive the completion notification (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "pi.cli.arg.tell_args.caller_surface.help" },
+]
+
+# 훅 명령의 꼬리는 셋 모두 필수다. pi에는 꼬리 없이 등록한 옛 훅이 없다. 무장 id는 u32를 넘으므로 i64다.
+[contributes.cli.arg_groups.notify_done_args]
+flags = [
+    { name = "caller_surface", type = "u32",    flag = "--caller-surface", required = true, help = "Surface that issued the spawn/tell command and should receive the notification", help_i18n_key = "pi.cli.arg.notify_done_args.caller_surface.help" },
+    { name = "target_surface", type = "u32",    flag = "--target-surface", required = true, help = "Surface whose spawn/tell is being watched", help_i18n_key = "pi.cli.arg.notify_done_args.target_surface.help" },
+    { name = "command",        type = "string", flag = "--command",        required = true, help = "Which command armed the hook: spawn or tell", help_i18n_key = "pi.cli.arg.notify_done_args.command.help" },
+    { name = "event",          type = "string", flag = "--event",          required = true, help = "Which completion hook ran: idle, idle-twice (a turn end noticed twice), input or exit", help_i18n_key = "pi.cli.arg.notify_done_args.event.help" },
+    { name = "done_from",      type = "i64",    flag = "--done-from",      required = true, help = "Activity sequence a turn end must reach to count as finished work", help_i18n_key = "pi.cli.arg.notify_done_args.done_from.help" },
+    { name = "arm",            type = "i64",    flag = "--arm",            required = true, help = "Id of the registration this hook belongs to; a newer registration of the same caller and target replaces it", help_i18n_key = "pi.cli.arg.notify_done_args.arm.help" },
 ]
 
 [contributes.cli.arg_groups.children_args]
@@ -74,3 +96,13 @@ flags = [
     { name = "surface", type = "u32", flag = "--surface", required = false, help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID; without it, the only parent when exactly one exists)", help_i18n_key = "pi.cli.arg.kill_args.surface.help" },
     { name = "child",   type = "u32", flag = "--child",   required = true,  help = "Child index to close", help_i18n_key = "pi.cli.arg.kill_args.child.help" },
 ]
+
+# 완료 알림 훅이 쓰는 사용자 정의 이벤트. 호스트는 활성 플러그인이 선언한 이름만 hook.set으로 받는다.
+# process-exit은 호스트 내장이라 선언하지 않는다.
+[[contributes.hook_events]]
+key = "pi-idle"
+description = "pi instance finished a turn"
+
+[[contributes.hook_events]]
+key = "needs-input"
+description = "pi instance is waiting for input"

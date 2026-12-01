@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 
 //! pi 코딩 에이전트를 Tasty에 연결하는 플러그인이다. 새 터미널에 pi를 띄우고(launch·spawn),
-//! 자식 목록·부모·상태 조회와 자식 닫기는 호스트의 terminal.* IPC에 맡긴다.
+//! 메시지를 보내며(tell), 완료 알림 훅을 처리한다(notify-done). 자식 목록·부모·상태 조회와 자식 닫기는 호스트의 terminal.* IPC에 맡긴다.
 
 mod handlers;
 mod ids;
 mod line;
+mod notice;
+mod notify;
 mod start;
 
 use serde_json::Value;
@@ -34,6 +36,8 @@ fn dispatch<H: HostCall>(
     match method {
         "pi.launch" => start::handle_launch(host, params, tr, &start::OsFresh),
         "pi.spawn" => start::handle_spawn(host, params, tr, &start::OsFresh),
+        "pi.tell" => notify::handle_tell(host, params, tr),
+        "pi.notify_done" => notify::handle_notify_done(host, params, tr),
         "pi.children" => handlers::handle_children(host, params, tr),
         "pi.parent_of" => handlers::handle_parent_of(host, params, tr),
         "pi.state" => handlers::handle_state(host, params, tr),
@@ -80,5 +84,7 @@ fn main() -> anyhow::Result<()> {
 mod handlers_tests;
 #[cfg(test)]
 mod manifest_tests;
+#[cfg(test)]
+mod notify_tests;
 #[cfg(test)]
 mod start_tests;
