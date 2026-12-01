@@ -91,6 +91,22 @@ fn the_target_goes_to_the_host_as_one_surface_key() {
     let cases = [
         (
             "pi.children",
+            json!({ "surface": 7 }),
+            json!({ "surface": 7 }),
+        ),
+        (
+            "pi.parent_of",
+            json!({ "surface": 7 }),
+            json!({ "surface": 7 }),
+        ),
+        ("pi.state", json!({ "surface": 7 }), json!({ "surface": 7 })),
+        (
+            "pi.kill",
+            json!({ "surface": 7, "child": 2 }),
+            json!({ "surface": 7, "child": 2 }),
+        ),
+        (
+            "pi.children",
             json!({ "surface_id": 7 }),
             json!({ "surface": 7 }),
         ),
