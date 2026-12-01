@@ -1721,7 +1721,13 @@ fn the_entry_point_keeps_the_launch_mark_of_spawn_and_launch_for_the_start_repor
     std::fs::create_dir(&own).unwrap();
     let inner = "gate_tests::entry_point_launch_mark_in_a_dedicated_temp_dir";
     let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([inner, "--exact", "--ignored", "--test-threads=1"])
+        .args([
+            inner,
+            "--exact",
+            "--ignored",
+            "--test-threads=1",
+            "--nocapture",
+        ])
         .env("TMPDIR", &own)
         .env("TMP", &own)
         .env("TEMP", &own)
@@ -1732,6 +1738,11 @@ fn the_entry_point_keeps_the_launch_mark_of_spawn_and_launch_for_the_start_repor
         out.status.success() && stdout.contains("1 passed"),
         "{stdout}\n{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+    // 자식이 프롬프트를 쓴 폴더가 이 전용 폴더다.
+    assert!(
+        stdout.contains(&format!("prompt dir: {}\n", own.display())),
+        "{stdout}"
     );
     assert!(
         foreign.exists(),
@@ -1748,6 +1759,7 @@ fn the_entry_point_keeps_the_launch_mark_of_spawn_and_launch_for_the_start_repor
 #[ignore = "run in a dedicated temp dir by the entry point test above"]
 fn entry_point_launch_mark_in_a_dedicated_temp_dir() {
     let dir = std::env::temp_dir();
+    println!("prompt dir: {}", dir.display());
     let prompts = || -> Vec<PathBuf> {
         std::fs::read_dir(&dir)
             .unwrap()
