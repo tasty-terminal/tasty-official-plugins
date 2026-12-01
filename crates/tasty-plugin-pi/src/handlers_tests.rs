@@ -174,8 +174,11 @@ fn a_conflicting_or_malformed_target_is_refused_before_any_host_call() {
 
 #[test]
 fn children_without_a_target_leaves_the_parent_to_the_host() {
-    let host = Recorder::ok(json!({ "children": [] }));
-    run("pi.children", json!({}), &host).expect("children");
+    // 응답 객체를 그대로 돌려줘야 --format json 출력이 호스트와 같다. 배열만 꺼내면 안 된다.
+    let reply = json!({ "children": [{ "index": 2, "surface_id": 9 }] });
+    let host = Recorder::ok(reply.clone());
+    let got = run("pi.children", json!({}), &host).expect("children");
+    assert_eq!(got, reply, "the children reply is returned whole");
     assert_eq!(
         host.calls(),
         vec![("terminal.children".to_owned(), json!({}))]
