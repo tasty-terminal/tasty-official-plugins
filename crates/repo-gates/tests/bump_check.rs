@@ -11612,7 +11612,7 @@ fn a_build_script_declared_in_a_submodule_stops_only_the_sources_below_it() {
     assert_cases(failures);
 }
 
-// A pinned crate is compared as git stores it, not as git archive writes it (L18): git
+// A pinned crate is compared as git stores it, not as git archive writes it: git
 // archive applies export-subst, ident, eol, smudge filters and the settings of the machine,
 // but Cargo builds a git dependency from what git stores. A Rust file or a manifest with an
 // ident marker is compared by its bytes too, since a checkout writes the blob id into the
@@ -11658,7 +11658,7 @@ fn checked(f: &PinFixture, judged: bool) -> (i32, String) {
     }
 }
 
-/// T-B1: an export-subst Rust constant that changes to what git archive expands it to.
+/// An export-subst Rust constant that changes to what git archive expands it to.
 #[test]
 fn an_export_subst_rust_file_is_compared_as_git_stores_it() {
     both_ways(|judged| {
@@ -11676,7 +11676,7 @@ fn an_export_subst_rust_file_is_compared_as_git_stores_it() {
 
 const EXT_FORMAT_MANIFEST: &str = "[package]\nname = \"ext\"\nversion = \"1.0.0\"\nedition = \"2021\"\ndescription = \"$Format:%s$\"\n";
 
-/// T-B2: an export-subst manifest field that changes to what git archive expands it to.
+/// An export-subst manifest field that changes to what git archive expands it to.
 #[test]
 fn an_export_subst_manifest_is_compared_as_git_stores_it() {
     let f = ext_raw_moved(
@@ -11696,7 +11696,7 @@ fn an_export_subst_manifest_is_compared_as_git_stores_it() {
     );
 }
 
-/// T-B3: the version line of an export-subst manifest is left out as in any other.
+/// The version line of an export-subst manifest is left out as in any other.
 #[test]
 fn the_version_line_of_an_export_subst_manifest_is_left_out() {
     let mut failures = Vec::new();
@@ -11719,7 +11719,7 @@ fn the_version_line_of_an_export_subst_manifest_is_left_out() {
 
 const EXT_ID_LIB: &str = "pub fn e() -> u32 {\n    1\n}\npub const ID: &str = \"$Id$\";\n";
 
-/// T-B11: an ident marker in shipped code makes every change of the file a change, also
+/// An ident marker in shipped code makes every change of the file a change, also
 /// one that rustfmt undoes: a checkout writes the new blob id into it.
 #[test]
 fn an_ident_marker_in_shipped_code_makes_a_formatting_change_count() {
@@ -11736,7 +11736,7 @@ fn an_ident_marker_in_shipped_code_makes_a_formatting_change_count() {
     });
 }
 
-/// T-B4: the marker counts in a file whose test-only part holds it too (conservative).
+/// The marker counts in a file whose test-only part holds it too (conservative).
 #[test]
 fn an_ident_marker_in_test_code_still_makes_the_file_count() {
     let lib =
@@ -11757,8 +11757,8 @@ fn an_ident_marker_in_test_code_still_makes_the_file_count() {
     );
 }
 
-/// T-B16: the markers are the ones git rewrites on checkout. Each case adds one final line
-/// feed to src/lib.rs, which rustfmt and the blank line removal undo.
+/// The markers looked for (id_mark): the marked cases count and the others do not. Each case
+/// adds one final line feed to src/lib.rs, which rustfmt and the blank line removal undo.
 #[test]
 fn the_ident_markers_are_the_ones_git_rewrites() {
     let cases: [(&str, bool); 5] = [
@@ -11788,7 +11788,7 @@ fn the_ident_markers_are_the_ones_git_rewrites() {
     assert_cases(failures);
 }
 
-/// T-B14: an ident marker in the manifest, which shipped code can read
+/// An ident marker in the manifest, which shipped code can read
 /// (env!("CARGO_PKG_DESCRIPTION")), makes a version-only change count.
 #[test]
 fn an_ident_marker_in_the_manifest_makes_a_version_change_count() {
@@ -11830,7 +11830,7 @@ fn ext_link_moved(a: &str, b: &str, attributes: &str) -> PinFixture {
     f
 }
 
-/// T-B5: a Rust link moved between two targets that git archive makes equal: both pin
+/// A Rust link moved between two targets that git archive makes equal: both pin
 /// commits are called "change ext", which git archive writes into a.inc.
 #[test]
 fn a_rust_link_is_compared_by_what_git_stores_in_its_target() {
@@ -11844,7 +11844,7 @@ fn a_rust_link_is_compared_by_what_git_stores_in_its_target() {
     });
 }
 
-/// T-B12: the ident marker of a Rust link is read in its target, not in the link.
+/// The ident marker of a Rust link is read in its target, not in the link.
 #[test]
 fn the_ident_marker_of_a_rust_link_is_read_in_its_target() {
     let f = ext_link_moved(
@@ -11874,7 +11874,7 @@ fn a_rust_link_moved_to_a_target_with_other_attributes_counts() {
     });
 }
 
-/// T-B5c: a link moved between two targets with the same code is no change, and the copy the
+/// A link moved between two targets with the same code is no change, and the copy the
 /// judge reads still has the link where git has one.
 #[test]
 fn a_rust_link_moved_between_equal_targets_stays_a_link() {
@@ -11906,7 +11906,7 @@ fn a_rust_link_moved_between_equal_targets_stays_a_link() {
     assert_cases(failures);
 }
 
-/// T-B7: the includes of a source are read as git stores the source: an export-subst
+/// The includes of a source are read as git stores the source: an export-subst
 /// include path names the file Cargo reads, not the one git archive would name.
 #[test]
 fn an_export_subst_include_path_names_the_file_git_stores() {
@@ -11924,7 +11924,7 @@ fn an_export_subst_include_path_names_the_file_git_stores() {
     });
 }
 
-/// T-C3: under text eol=crlf, a Rust file whose stored line ends change and one whose
+/// Under text eol=crlf, a Rust file whose stored line ends change and one whose
 /// formatting changes are no change, as before.
 #[test]
 fn stored_line_ends_of_rust_under_eol_crlf_are_no_change() {
@@ -11979,7 +11979,7 @@ fn unlock(dir: &Path) {
         .status();
 }
 
-/// T-C3b: what the machine's git settings do to git archive does not move the result. The
+/// What the machine's git settings do to git archive does not move the result. The
 /// manifest is stored with LF and then with CRLF and has no attributes, so core.autocrlf
 /// changes what git archive writes.
 #[test]
@@ -12002,7 +12002,7 @@ fn the_git_settings_of_the_machine_do_not_move_the_result() {
     assert_cases(failures);
 }
 
-/// T-B10, T-B10r and T-B10s: tar.umask decides whether the extracted copy can be read and
+/// Tar.umask decides whether the extracted copy can be read and
 /// written. Putting a file back to what git stores still works when the copy is
 /// read-only, a copy that was unreadable before is not read where it was not read before,
 /// and what failed to read it before still fails.
@@ -12088,7 +12088,7 @@ fn an_extracted_copy_that_tar_locks_reads_as_before() {
     assert_cases(failures);
 }
 
-/// T-B8: a listing of the files to put back that git cannot give is undecidable.
+/// A listing of the files to put back that git cannot give is undecidable.
 #[test]
 fn a_file_list_to_put_back_that_cannot_be_read_is_undecidable() {
     const MARK: &str = "zz-restore-list-died-here";
@@ -12113,7 +12113,7 @@ fn a_file_list_to_put_back_that_cannot_be_read_is_undecidable() {
     );
 }
 
-/// T-B9: a blob to put back that git cannot read is undecidable.
+/// A blob to put back that git cannot read is undecidable.
 #[test]
 fn a_blob_to_put_back_that_cannot_be_read_is_undecidable() {
     const MARK: &str = "zz-restore-blob-died-here";
@@ -12144,7 +12144,7 @@ fn a_blob_to_put_back_that_cannot_be_read_is_undecidable() {
     );
 }
 
-/// T-B17p: an ident marker lookup that cannot read the file is undecidable, not "no marker".
+/// An ident marker lookup that cannot read the file is undecidable, not "no marker".
 #[test]
 fn an_ident_marker_lookup_that_fails_is_undecidable() {
     const MARK: &str = "zz-id-mark-died-here";
@@ -12294,7 +12294,7 @@ fn a_relative_temporary_directory_reads_a_pin_move_as_before() {
     assert_cases(failures);
 }
 
-/// T-B15: a name that is no valid UTF-8 does not hide the files listed after it: the file
+/// A name that is no valid UTF-8 does not hide the files listed after it: the file
 /// list is read as bytes. The name is put into the tree as a git object, so the case does not
 /// depend on the file system of the test. The constant changes to what git archive expands
 /// it to on the side before (the subject of that commit). Where the file system cannot hold
@@ -12469,7 +12469,7 @@ fn plugin_cases(
 const MAIN_FORMAT: &str =
     "fn main() {\n    let msg = \"$Format:%s$\";\n    println!(\"{msg}\");\n}\n";
 
-/// T-B6 and T-B6n: an export-subst constant of a plugin that changes to what git archive
+/// An export-subst constant of a plugin that changes to what git archive
 /// writes for it on the side before, or from what it writes on the side after. git archive
 /// expands the placeholder in a commit and not in a tree, so without the blobs the staged
 /// and the range check would disagree.
@@ -12511,7 +12511,7 @@ fn an_export_subst_plugin_file_is_judged_as_git_stores_it() {
     assert_cases(failures);
 }
 
-/// T-B6c: the staged tree may live only in an object directory of the caller's git, as in a
+/// The staged tree may live only in an object directory of the caller's git, as in a
 /// hook; the blobs are put back through that git, not through the repository alone.
 #[test]
 fn the_blobs_of_a_staged_plugin_tree_are_read_through_the_callers_git() {
@@ -12543,7 +12543,7 @@ fn the_blobs_of_a_staged_plugin_tree_are_read_through_the_callers_git() {
 
 const MAIN_ID: &str = "fn main() {\n    let id = \"$Id$\";\n    println!(\"{id}\");\n}\n";
 
-/// T-B13: an ident marker in shipped plugin code makes a formatting change count.
+/// An ident marker in shipped plugin code makes a formatting change count.
 #[test]
 fn an_ident_marker_in_a_plugin_makes_a_formatting_change_count() {
     let r = plugin_both_modes(
@@ -12586,7 +12586,7 @@ fn plugin_link_moved(a: &str, b: &str, attributes: &str) -> [(&'static str, (i32
     [("staged", staged), ("range", range)]
 }
 
-/// T-B12p: the ident marker of a plugin's Rust link is read in its target.
+/// The ident marker of a plugin's Rust link is read in its target.
 #[test]
 fn the_ident_marker_of_a_plugin_rust_link_is_read_in_its_target() {
     let r = plugin_link_moved(
@@ -12614,7 +12614,7 @@ fn a_plugin_rust_link_moved_to_a_target_with_other_attributes_counts() {
     assert_cases(failures);
 }
 
-/// T-B16, plugin part: the markers are the ones git rewrites on checkout. Each case adds one
+/// The markers looked for in a plugin file, staged and by range. Each case adds one
 /// final line feed, which rustfmt and the blank line removal undo.
 #[test]
 fn the_ident_markers_of_a_plugin_are_the_ones_git_rewrites() {
@@ -12687,7 +12687,7 @@ fn an_ident_marker_after_a_nul_byte_is_not_missed() {
     assert_cases(failures);
 }
 
-/// T-B17: an ident marker lookup of a plugin file that cannot read the file is undecidable,
+/// An ident marker lookup of a plugin file that cannot read the file is undecidable,
 /// also when only the side after fails.
 #[test]
 fn an_ident_marker_lookup_of_a_plugin_that_fails_is_undecidable() {
@@ -12768,7 +12768,7 @@ fn the_marker_of_a_test_only_plugin_file_is_not_looked_for() {
     assert_cases(failures);
 }
 
-/// T-B18: a Rust file that git archive leaves out has no copy from the judge, so its marker
+/// A Rust file that git archive leaves out has no copy from the judge, so its marker
 /// and bytes are read from what git stores, also when the judge runs.
 #[test]
 fn the_ident_marker_of_an_export_ignored_plugin_file_is_read_from_git() {
