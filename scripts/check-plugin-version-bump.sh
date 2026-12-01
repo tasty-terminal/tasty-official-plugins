@@ -225,10 +225,14 @@ restore_blobs() {  # <git> <tree-ish> <raw> <path>...
     done < "$t.unread"
 }
 
-# Prints " <id CKSUM>" with the cksum of the bytes of <file> when <file> holds an ident
-# marker, and nothing otherwise; returns 2 when <file> cannot be read. A checkout with the
-# ident attribute writes the blob id into such a marker, so any change of the file changes
-# what is built even when its code reads the same. The markers are the ones git rewrites:
+# Prints " <id CKSUM ATTRS>" when <file> holds an ident marker, and nothing otherwise:
+# CKSUM is the cksum of its bytes and ATTRS the checkout attributes of the path it is read
+# from (checkout_attrs). That path is <path>, or with a <root> the path of <file> below
+# <root> after its links (raw_target), so that a link moved to a target with other
+# attributes counts. <git> and <tree-ish> name where the attributes are read. Returns 2 when
+# <file>, the path or the attributes cannot be read. A checkout with the ident attribute
+# writes the blob id into such a marker, so any change of the file changes what is built
+# even when its code reads the same. The markers are the ones git rewrites:
 # $Id$, and $Id:...$ on one line without a space inside other than right after the colon
 # or right before the closing dollar (git's convert.c keeps those as foreign).
 # shellcheck disable=SC2016
@@ -245,12 +249,46 @@ ID_MARK_AWK='{
     }
 }
 END { if (found) print 1 }'
-id_mark() {  # <file>
-    local m s
+id_mark() {  # <file> <git> <tree-ish> <root> <path>
+    local m s a rel="$5"
     m=$(LC_ALL=C awk "$ID_MARK_AWK" "$1") || return 2
     [ -n "$m" ] || return 0
     s=$(cksum < "$1") || return 2
-    printf ' <id %s>' "$s"
+    if [ -n "$4" ]; then rel=$(raw_target "$4" "$1") || return 2; fi
+    a=$(checkout_attrs "$2" "$3" "$rel") || return 2
+    printf ' <id %s %s>' "$s" "$a"
+}
+
+# Prints the path of <file> below <root> after following the links on the way, relative to
+# <root>. Returns 2 when a link cannot be read, loops, or leads out of <root>.
+raw_target() {  # <root> <file>
+    local root p t n=0
+    root=$(cd -P -- "$1" && pwd) || return 2
+    p=$2
+    while [ -L "$p" ]; do
+        n=$((n + 1))
+        [ "$n" -le 40 ] || return 2
+        t=$(readlink -- "$p") || return 2
+        case "$t" in /*) p=$t ;; *) p=$(dirname -- "$p")/$t ;; esac
+    done
+    t=$(cd -P -- "$(dirname -- "$p")" && pwd) || return 2
+    p=$t/$(basename -- "$p")
+    case "$p" in "$root"/*) printf '%s' "${p#"$root"/}" ;; *) return 2 ;; esac
+}
+
+# Prints the values of the attributes that decide what a checkout writes for <path> at
+# <tree-ish> (ident, line ends, filters, encoding), read from that tree as a checkout reads
+# them (git check-attr --source, git 2.40 or later). <git> is a repository directory read
+# through xgit, or - for this repository's own git. Returns 2 when git cannot read them.
+CHECKOUT_ATTRS="ident text eol crlf filter working-tree-encoding"
+checkout_attrs() {  # <git> <tree-ish> <path>
+    # CHECKOUT_ATTRS is a space-separated list, so word splitting is intended.
+    # shellcheck disable=SC2086
+    if [ "$1" = - ]; then
+        git check-attr -z --source="$2" $CHECKOUT_ATTRS -- "$3"
+    else
+        xgit -C "$1" check-attr -z --source="$2" $CHECKOUT_ATTRS -- "$3"
+    fi | tr '\0' '\n' | awk 'NR % 3 == 0 { printf "%s ", $0 }' || return 2
 }
 
 # The first version line is the version, and the content comparison leaves out the same line.
@@ -286,7 +324,7 @@ archive_blob_id() {  # <side> <path>
 # final newline counts; tasty-plugin.toml is compared without its version line and with its
 # mode.
 shipped_sum() {
-    local label="$1" ref="$2" path="$3" out fmt cooked vline mode mark="" src
+    local label="$1" ref="$2" path="$3" out fmt cooked vline mode mark="" src root="" tree
     case "$path" in
         *.rs)
             # A missing Rust file and a copy emptied as test-only count as the same.
@@ -294,14 +332,16 @@ shipped_sum() {
             cooked="$WORK/$label.cooked/$path"
             if [ -f "$cooked" ]; then
                 out=$(cat "$cooked")
-                src="$WORK/$label.raw/$path"
+                root="$WORK/$label.raw"
+                src="$root/$path"
             else
                 # A file keeps the final line feed that command substitution drops.
                 src="$WORK/shipped.blob"
                 git show "$ref" > "$src" || return 2
                 out=$(cat "$src")
             fi
-            mark=$(id_mark "$src") || return 2
+            if [ "$label" = before ]; then tree="$BEFORE_REV"; else tree="$AFTER_TREE"; fi
+            mark=$(id_mark "$src" - "$tree" "$root" "$path") || return 2
             fmt=$(printf '%s' "$out" | rustfmt --edition "$RUST_EDITION" --emit stdout 2>/dev/null)
             [ -n "$fmt" ] && out="$fmt"
             out=$(printf '%s' "$out" | sed '/^[[:space:]]*$/d')
@@ -1340,7 +1380,7 @@ package_build_of() {
 # lines, the manifest without its version line (manifest_version_line). A file with an
 # ident marker (id_mark) adds its bytes, through a link the bytes of its target. Any other
 # file is compared by pin_entry. Returns 2 when a file cannot be read.
-pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
+pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition> <src> <commit>
     local f="$1/$3" out fmt vline man root triple mark
     man=$(repo_path "$4" Cargo.toml)
     if [ ! -f "$f" ]; then
@@ -1356,7 +1396,7 @@ pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
             [ -n "$fmt" ] && out="$fmt"
             out=$(printf '%s' "$out" | sed '/^[[:space:]]*$/d')
             [ -n "$out" ] || { printf '<no-ship>'; return; }
-            mark=$(id_mark "$f") || return 2
+            mark=$(id_mark "$f" "$6" "$7" "$1" "") || return 2
             printf '%s' "$out" | cksum
             printf '%s' "$mark"
             ;;
@@ -1368,7 +1408,7 @@ pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
             case "$out" in *"'''"*|*'"""'*) triple=1 ;; *) triple=0 ;; esac
             vline=$(manifest_version_line "$root" "$triple" < "$f")
             [ -n "$vline" ] && out=$(printf '%s' "$out" | sed "${vline}d")
-            mark=$(id_mark "$f") || return 2
+            mark=$(id_mark "$f" "$6" "$7" "$1" "") || return 2
             printf '%s' "$out" | cksum
             printf '%s' "$mark"
             ;;
@@ -2319,9 +2359,9 @@ pin_package_changed() {  # <src> <old> <new> <dir> <name> <edition>
             "$(repo_path "$dir" Cargo.toml)") bytes=0 ;;
         esac
         if [ "$bytes" = 0 ]; then
-            a=$(pin_sum "$WORK/$k.old.raw" "$WORK/$k.old.cooked" "$f" "$dir" "$ed") \
+            a=$(pin_sum "$WORK/$k.old.raw" "$WORK/$k.old.cooked" "$f" "$dir" "$ed" "$src" "$old") \
                 || die "cannot compare $f of $name at ${old:0:8}."
-            b=$(pin_sum "$WORK/$k.new.raw" "$WORK/$k.new.cooked" "$f" "$dir" "$ed") \
+            b=$(pin_sum "$WORK/$k.new.raw" "$WORK/$k.new.cooked" "$f" "$dir" "$ed" "$src" "$new") \
                 || die "cannot compare $f of $name at ${new:0:8}."
         else
             pin_entry "$src" "$old" "$WORK/$k.old.raw" "$f" \

@@ -11843,6 +11843,20 @@ fn the_ident_marker_of_a_rust_link_is_read_in_its_target() {
     );
 }
 
+/// A Rust link of a pinned crate moved between two targets that git stores the same, one
+/// with the ident attribute and one without, counts; between two with the same attributes
+/// it does not.
+#[test]
+fn a_rust_link_moved_to_a_target_with_other_attributes_counts() {
+    both_ways(|judged| {
+        let f = ext_link_moved(G_ID, G_ID, "src/a.inc ident\nsrc/b.inc -ident\n");
+        ext_outcome(&checked(&f, judged), Some("src/gen.rs"))
+            .map_err(|e| format!("ident to -ident: {e}"))?;
+        let f = ext_link_moved(G_ID, G_ID, "src/a.inc ident\nsrc/b.inc ident\n");
+        ext_outcome(&checked(&f, judged), None).map_err(|e| format!("ident to ident: {e}"))
+    });
+}
+
 /// T-B5c: a link moved between two targets with the same code is no change, and the copy the
 /// judge reads still has the link where git has one.
 #[test]
@@ -12341,9 +12355,9 @@ fn an_ident_marker_in_a_plugin_makes_a_formatting_change_count() {
     assert_cases(failures);
 }
 
-/// T-B12p: the ident marker of a plugin's Rust link is read in its target.
-#[test]
-fn the_ident_marker_of_a_plugin_rust_link_is_read_in_its_target() {
+/// The fixture plugin whose Rust module src/gen.rs is a link to src/a.inc, then to
+/// src/b.inc, with `attributes` in src/.gitattributes; checked staged and by range.
+fn plugin_link_moved(a: &str, b: &str, attributes: &str) -> [(&'static str, (i32, String)); 2] {
     let tmp = seed_repo();
     let d = tmp.path();
     let src = d.join(PLUGIN).join("src");
@@ -12352,36 +12366,45 @@ fn the_ident_marker_of_a_plugin_rust_link_is_read_in_its_target() {
         &format!("{PLUGIN}/src/main.rs"),
         "mod gen;\nfn main() {\n    println!(\"{}\", gen::G);\n}\n",
     );
-    write(
-        d,
-        &format!("{PLUGIN}/src/a.inc"),
-        "pub const G: &str = \"$Id$\";\n",
-    );
-    write(
-        d,
-        &format!("{PLUGIN}/src/b.inc"),
-        "pub const G: &str =   \"$Id$\";\n",
-    );
-    write(
-        d,
-        &format!("{PLUGIN}/src/.gitattributes"),
-        "a.inc ident\nb.inc ident\n",
-    );
+    write(d, &format!("{PLUGIN}/src/a.inc"), a);
+    write(d, &format!("{PLUGIN}/src/b.inc"), b);
+    write(d, &format!("{PLUGIN}/src/.gitattributes"), attributes);
     std::os::unix::fs::symlink("a.inc", src.join("gen.rs")).expect("link to a.inc");
     commit_all(d, "base");
     fs::remove_file(src.join("gen.rs")).expect("remove the link");
     std::os::unix::fs::symlink("b.inc", src.join("gen.rs")).expect("link to b.inc");
     run_git(d, &["add", "-A"]);
-    let mut failures = Vec::new();
     let staged = run(judged_gate(d), &["--staged"]);
     run_git(d, &["commit", "--quiet", "-m", "next"]);
     let range = run(judged_gate(d), &["--range", "HEAD^", "HEAD"]);
-    plugin_cases(
-        "link",
-        [("staged", staged), ("range", range)],
-        Some("src/gen.rs"),
-        &mut failures,
+    [("staged", staged), ("range", range)]
+}
+
+/// T-B12p: the ident marker of a plugin's Rust link is read in its target.
+#[test]
+fn the_ident_marker_of_a_plugin_rust_link_is_read_in_its_target() {
+    let r = plugin_link_moved(
+        "pub const G: &str = \"$Id$\";\n",
+        "pub const G: &str =   \"$Id$\";\n",
+        "a.inc ident\nb.inc ident\n",
     );
+    let mut failures = Vec::new();
+    plugin_cases("link", r, Some("src/gen.rs"), &mut failures);
+    assert_cases(failures);
+}
+
+const G_ID: &str = "pub const G: &str = \"$Id$\";\n";
+
+/// A plugin's Rust link moved between two targets that git stores the same, one with the
+/// ident attribute and one without: a checkout writes the blob id into the first only, so
+/// the move counts. Between two targets with the same attributes it does not.
+#[test]
+fn a_plugin_rust_link_moved_to_a_target_with_other_attributes_counts() {
+    let mut failures = Vec::new();
+    let r = plugin_link_moved(G_ID, G_ID, "a.inc ident\nb.inc -ident\n");
+    plugin_cases("ident to -ident", r, Some("src/gen.rs"), &mut failures);
+    let r = plugin_link_moved(G_ID, G_ID, "a.inc ident\nb.inc ident\n");
+    plugin_cases("ident to ident", r, None, &mut failures);
     assert_cases(failures);
 }
 
