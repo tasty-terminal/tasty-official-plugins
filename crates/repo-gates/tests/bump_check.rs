@@ -12639,6 +12639,48 @@ fn an_ident_marker_lookup_of_a_plugin_that_fails_is_undecidable() {
     assert_cases(failures);
 }
 
+/// A plugin file that the judge empties as test-only is no shipped file, so its marker is
+/// not looked for: a lookup of it that would fail does not stop the check.
+#[test]
+fn the_marker_of_a_test_only_plugin_file_is_not_looked_for() {
+    const MARK: &str = "zz-test-only-id-mark-looked-for";
+    let stub = tempfile::tempdir().expect("stub dir");
+    support::write_executable(
+        &stub.path().join("awk"),
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *'\"$Id\"'*only.rs) echo {MARK} >&2; exit 2 ;; esac\nexec \"{real}\" \"$@\"\n",
+            real = real_tool("awk")
+        ),
+    )
+    .expect("write the stub");
+    let only = "pub const ID: &str = \"$Id$\";\n// one\n";
+    let mut failures = Vec::new();
+    for (label, stand_in) in [("this awk", false), ("a failing lookup of only.rs", true)] {
+        let r = plugin_both_modes(
+            &[
+                (
+                    "src/main.rs",
+                    "#[cfg(test)]\nmod only;\n\nfn main() {\n    println!(\"main\");\n}\n",
+                ),
+                ("src/only.rs", only),
+                ("src/.gitattributes", "only.rs ident\n"),
+            ],
+            &[("src/only.rs", &only.replace("one", "two"))],
+            &[],
+            "next",
+            |d| {
+                let mut cmd = judged_gate(d);
+                if stand_in {
+                    cmd.env("PATH", path_with(stub.path()));
+                }
+                cmd
+            },
+        );
+        plugin_cases(label, r, None, &mut failures);
+    }
+    assert_cases(failures);
+}
+
 /// T-B18: a Rust file that git archive leaves out has no copy from the judge, so its marker
 /// and bytes are read from what git stores, also when the judge runs.
 #[test]

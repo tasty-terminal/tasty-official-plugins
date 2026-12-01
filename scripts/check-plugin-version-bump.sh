@@ -350,12 +350,13 @@ shipped_sum() {
                 git show "$ref" > "$src" || return 2
                 out=$(cat "$src") || return 2
             fi
-            if [ "$label" = before ]; then tree="$BEFORE_REV"; else tree="$AFTER_TREE"; fi
-            mark=$(id_mark "$src" - "$tree" "$root" "$path") || return 2
             fmt=$(printf '%s' "$out" | rustfmt --edition "$RUST_EDITION" --emit stdout 2>/dev/null)
             [ -n "$fmt" ] && out="$fmt"
             out=$(printf '%s' "$out" | sed '/^[[:space:]]*$/d') || return 2
             if [ -z "$out" ]; then printf '<no-ship>'; return; fi
+            # Only a file that ships is looked at for a marker, as in pin_sum.
+            if [ "$label" = before ]; then tree="$BEFORE_REV"; else tree="$AFTER_TREE"; fi
+            mark=$(id_mark "$src" - "$tree" "$root" "$path") || return 2
             ;;
         */lang/*|*/assets/NOTICE.md|*/.gitattributes)
             archive_blob_id "$label" "$path"
