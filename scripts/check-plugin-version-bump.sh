@@ -132,7 +132,8 @@ links_crate() {  # <pname> <crate-dir>
     fi
 }
 
-# Extract the crates from a git tree and make a copy with test-only code removed.
+# Extract the crates from a git tree, put them back to what git stores (restore_blobs), and
+# make a copy with test-only code removed.
 materialize() {
     local label="$1" tree="$2"; shift 2
     [ "$#" -gt 0 ] || return 0
@@ -147,6 +148,9 @@ materialize() {
     [ "${#present[@]}" -gt 0 ] || return 0
     git archive --format=tar "$tree" -- "${present[@]}" | tar -x -C "$raw" \
         || die "cannot extract the tree ($label)."
+    # A build and a checkout start from what git stores: the judge and the comparison read
+    # that. The tree is read through this git, which a hook may point at its own objects.
+    restore_blobs - "$tree" "$raw" "${present[@]}"
     # Directories without Rust files are not passed to the judge.
     local scan=() r
     # EXTRA_ROOTS is a space-separated list, so word splitting is intended.
@@ -275,18 +279,29 @@ archive_blob_id() {  # <side> <path>
 }
 
 # Rust is compared after the judge and rustfmt, without blank lines. Without a result from a
-# step the previous content is used. Files that the archive carries as they are, lang/ and
+# step the previous content is used. A Rust file with an ident marker adds its bytes
+# (id_mark): read through the extracted copy the judge read, or from git where the judge
+# made no copy. Returns 2 when those bytes cannot be read. Files that the archive carries as they are, lang/ and
 # assets/NOTICE.md, and .gitattributes files are compared by mode and blob, so a mode or a
 # final newline counts; tasty-plugin.toml is compared without its version line and with its
 # mode.
 shipped_sum() {
-    local label="$1" ref="$2" path="$3" out fmt cooked vline mode
+    local label="$1" ref="$2" path="$3" out fmt cooked vline mode mark="" src
     case "$path" in
         *.rs)
             # A missing Rust file and a copy emptied as test-only count as the same.
             if ! exists_at "$ref"; then printf '<no-ship>'; return; fi
             cooked="$WORK/$label.cooked/$path"
-            if [ -f "$cooked" ]; then out=$(cat "$cooked"); else out=$(git show "$ref"); fi
+            if [ -f "$cooked" ]; then
+                out=$(cat "$cooked")
+                src="$WORK/$label.raw/$path"
+            else
+                # A file keeps the final line feed that command substitution drops.
+                src="$WORK/shipped.blob"
+                git show "$ref" > "$src" || return 2
+                out=$(cat "$src")
+            fi
+            mark=$(id_mark "$src") || return 2
             fmt=$(printf '%s' "$out" | rustfmt --edition "$RUST_EDITION" --emit stdout 2>/dev/null)
             [ -n "$fmt" ] && out="$fmt"
             out=$(printf '%s' "$out" | sed '/^[[:space:]]*$/d')
@@ -317,6 +332,7 @@ shipped_sum() {
             ;;
     esac
     printf '%s' "$out" | cksum
+    printf '%s' "$mark"
 }
 
 # Reads the first version line chosen by the rule above.
@@ -4122,8 +4138,8 @@ $(printf '%s\n' "$CHANGED" | sed -n "s|^\($d/.*\)$|\1|p")"
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         build_affecting "$f" || continue
-        a=$(shipped_sum before "$BEFORE_REV:$f" "$f")
-        b=$(shipped_sum after "$(after_ref "$f")" "$f")
+        a=$(shipped_sum before "$BEFORE_REV:$f" "$f") || die "cannot compare $f before the change."
+        b=$(shipped_sum after "$(after_ref "$f")" "$f") || die "cannot compare $f after the change."
         if [ "$a" != "$b" ]; then
             content_changed=1
             changed_list="$changed_list

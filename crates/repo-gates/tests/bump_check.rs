@@ -162,6 +162,12 @@ fn commit_all(d: &Path, msg: &str) {
 /// commit_all, with the files in `raw` stored as their bytes: git add applies the
 /// attributes (ident, eol) on the way in, and some cases need what it would change.
 fn commit_raw(d: &Path, msg: &str, raw: &[&str]) {
+    stage_raw(d, raw);
+    run_git(d, &["commit", "--quiet", "-m", msg]);
+}
+
+/// git add -A, with the files in `raw` staged as their bytes.
+fn stage_raw(d: &Path, raw: &[&str]) {
     run_git(d, &["add", "-A"]);
     for rel in raw {
         let oid = git_out(d, &["hash-object", "-w", "--no-filters", "--", rel]);
@@ -174,7 +180,6 @@ fn commit_raw(d: &Path, msg: &str, raw: &[&str]) {
             ],
         );
     }
-    run_git(d, &["commit", "--quiet", "-m", msg]);
 }
 
 /// A change that the original scope does not see must be found in both modes after widening.
@@ -12166,4 +12171,305 @@ fn a_name_that_is_no_valid_text_does_not_hide_the_files_after_it() {
             .into_iter()
             .collect(),
     );
+}
+
+// The plugin crates are judged as git stores them too: the extract for the judge is put
+// back to the blobs, and a Rust file with an ident marker is compared by its bytes.
+
+/// The outcome of a plugin check: `Some(file)` wants one violation that names `file`, `None`
+/// wants a pass.
+fn plugin_outcome((code, text): &(i32, String), want: Option<&str>) -> Result<(), String> {
+    let ok = match want {
+        Some(file) => *code == 1 && text.contains("1 violations") && text.contains(file),
+        None => *code == 0,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("want {want:?}, got exit {code}:\n{text}"))
+    }
+}
+
+/// The fixture plugin with `files` added below it (the ones in `raw` stored as their bytes),
+/// then `change` staged and checked with --staged, then committed as `subject` and checked
+/// with --range. `cmd` makes the gate command for the repository.
+fn plugin_both_modes(
+    files: &[(&str, &str)],
+    change: &[(&str, &str)],
+    raw: &[&str],
+    subject: &str,
+    cmd: impl Fn(&Path) -> Command,
+) -> [(&'static str, (i32, String)); 2] {
+    let tmp = seed_repo();
+    let d = tmp.path();
+    let raw: Vec<String> = raw.iter().map(|p| format!("{PLUGIN}/{p}")).collect();
+    let raw: Vec<&str> = raw.iter().map(String::as_str).collect();
+    for (rel, body) in files {
+        write(d, &format!("{PLUGIN}/{rel}"), body);
+    }
+    commit_raw(d, "base", &raw);
+    for (rel, body) in change {
+        write(d, &format!("{PLUGIN}/{rel}"), body);
+    }
+    stage_raw(d, &raw);
+    let staged = run(cmd(d), &["--staged"]);
+    run_git(d, &["commit", "--quiet", "-m", subject]);
+    let range = run(cmd(d), &["--range", "HEAD^", "HEAD"]);
+    [("staged", staged), ("range", range)]
+}
+
+fn judged_gate(d: &Path) -> Command {
+    let mut cmd = gate_command(&script(), d);
+    cmd.env("TASTY_STRIP_CFG_TEST_BIN", installed_judge());
+    cmd
+}
+
+fn plain_gate(d: &Path) -> Command {
+    gate_command(&script(), d)
+}
+
+/// Checks both modes of `plugin_both_modes` against `want` and collects the failures.
+fn plugin_cases(
+    label: &str,
+    results: [(&'static str, (i32, String)); 2],
+    want: Option<&str>,
+    failures: &mut Vec<String>,
+) {
+    for (mode, r) in results {
+        if let Err(e) = plugin_outcome(&r, want) {
+            failures.push(format!("{label}, {mode}: {e}"));
+        }
+    }
+}
+
+const MAIN_FORMAT: &str =
+    "fn main() {\n    let msg = \"$Format:%s$\";\n    println!(\"{msg}\");\n}\n";
+
+/// T-B6 and T-B6n: an export-subst constant of a plugin that changes to what git archive
+/// writes for it on the side before, or from what it writes on the side after. git archive
+/// expands the placeholder in a commit and not in a tree, so without the blobs the staged
+/// and the range check would disagree.
+#[test]
+fn an_export_subst_plugin_file_is_judged_as_git_stores_it() {
+    let attributes = ("src/.gitattributes", "main.rs export-subst\n");
+    let mut failures = Vec::new();
+    let gates: [(&str, fn(&Path) -> Command); 2] =
+        [("judged", judged_gate), ("without the judge", plain_gate)];
+    for (label, cmd) in gates {
+        let to_subject = MAIN_FORMAT.replace("$Format:%s$", "base");
+        let r = plugin_both_modes(
+            &[("src/main.rs", MAIN_FORMAT), attributes],
+            &[("src/main.rs", &to_subject)],
+            &[],
+            "next",
+            cmd,
+        );
+        plugin_cases(
+            &format!("{label}, placeholder to the subject before"),
+            r,
+            Some("src/main.rs"),
+            &mut failures,
+        );
+        let from_subject = MAIN_FORMAT.replace("$Format:%s$", "next");
+        let r = plugin_both_modes(
+            &[("src/main.rs", &from_subject), attributes],
+            &[("src/main.rs", MAIN_FORMAT)],
+            &[],
+            "next",
+            cmd,
+        );
+        plugin_cases(
+            &format!("{label}, the subject after to the placeholder"),
+            r,
+            Some("src/main.rs"),
+            &mut failures,
+        );
+    }
+    assert_cases(failures);
+}
+
+/// T-B6c: the staged tree may live only in an object directory of the caller's git, as in a
+/// hook; the blobs are put back through that git, not through the repository alone.
+#[test]
+fn the_blobs_of_a_staged_plugin_tree_are_read_through_the_callers_git() {
+    let objects = tempfile::tempdir().expect("object dir");
+    let r = plugin_both_modes(
+        &[
+            ("src/main.rs", MAIN_FORMAT),
+            ("src/.gitattributes", "main.rs export-subst\n"),
+        ],
+        &[("src/main.rs", &MAIN_FORMAT.replace("$Format:%s$", "base"))],
+        &[],
+        "next",
+        |d| {
+            let mut cmd = judged_gate(d);
+            cmd.env("GIT_OBJECT_DIRECTORY", objects.path())
+                .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", d.join(".git/objects"));
+            cmd
+        },
+    );
+    let [(mode, staged), _] = r;
+    assert_cases(
+        plugin_outcome(&staged, Some("src/main.rs"))
+            .err()
+            .map(|e| format!("{mode}: {e}"))
+            .into_iter()
+            .collect(),
+    );
+}
+
+const MAIN_ID: &str = "fn main() {\n    let id = \"$Id$\";\n    println!(\"{id}\");\n}\n";
+
+/// T-B13: an ident marker in shipped plugin code makes a formatting change count.
+#[test]
+fn an_ident_marker_in_a_plugin_makes_a_formatting_change_count() {
+    let r = plugin_both_modes(
+        &[
+            ("src/main.rs", MAIN_ID),
+            ("src/.gitattributes", "main.rs ident\n"),
+        ],
+        &[("src/main.rs", &MAIN_ID.replace("let id =", "let  id  ="))],
+        &[],
+        "next",
+        judged_gate,
+    );
+    let mut failures = Vec::new();
+    plugin_cases("ident", r, Some("src/main.rs"), &mut failures);
+    assert_cases(failures);
+}
+
+/// T-B12p: the ident marker of a plugin's Rust link is read in its target.
+#[test]
+fn the_ident_marker_of_a_plugin_rust_link_is_read_in_its_target() {
+    let tmp = seed_repo();
+    let d = tmp.path();
+    let src = d.join(PLUGIN).join("src");
+    write(
+        d,
+        &format!("{PLUGIN}/src/main.rs"),
+        "mod gen;\nfn main() {\n    println!(\"{}\", gen::G);\n}\n",
+    );
+    write(
+        d,
+        &format!("{PLUGIN}/src/a.inc"),
+        "pub const G: &str = \"$Id$\";\n",
+    );
+    write(
+        d,
+        &format!("{PLUGIN}/src/b.inc"),
+        "pub const G: &str =   \"$Id$\";\n",
+    );
+    write(
+        d,
+        &format!("{PLUGIN}/src/.gitattributes"),
+        "a.inc ident\nb.inc ident\n",
+    );
+    std::os::unix::fs::symlink("a.inc", src.join("gen.rs")).expect("link to a.inc");
+    commit_all(d, "base");
+    fs::remove_file(src.join("gen.rs")).expect("remove the link");
+    std::os::unix::fs::symlink("b.inc", src.join("gen.rs")).expect("link to b.inc");
+    run_git(d, &["add", "-A"]);
+    let mut failures = Vec::new();
+    let staged = run(judged_gate(d), &["--staged"]);
+    run_git(d, &["commit", "--quiet", "-m", "next"]);
+    let range = run(judged_gate(d), &["--range", "HEAD^", "HEAD"]);
+    plugin_cases(
+        "link",
+        [("staged", staged), ("range", range)],
+        Some("src/gen.rs"),
+        &mut failures,
+    );
+    assert_cases(failures);
+}
+
+/// T-B16, plugin part: the markers are the ones git rewrites on checkout. Each case adds one
+/// final line feed, which rustfmt and the blank line removal undo.
+#[test]
+fn the_ident_markers_of_a_plugin_are_the_ones_git_rewrites() {
+    let cases: [(&str, bool); 5] = [
+        ("$Id$", true),
+        ("$Id: 0000000000000000000000000000000000000000 $", true),
+        ("$Id:old$", true),
+        ("$Identity$", false),
+        ("$Id: foreign version here $", false),
+    ];
+    let mut failures = Vec::new();
+    for (marker, counts) in cases {
+        let main = MAIN_ID.replace("$Id$", marker);
+        let r = plugin_both_modes(
+            &[
+                ("src/main.rs", &main),
+                ("src/.gitattributes", "main.rs ident\n"),
+            ],
+            &[("src/main.rs", &format!("{main}\n"))],
+            &["src/main.rs"],
+            "next",
+            judged_gate,
+        );
+        plugin_cases(marker, r, counts.then_some("src/main.rs"), &mut failures);
+    }
+    assert_cases(failures);
+}
+
+/// T-B17: an ident marker lookup of a plugin file that cannot read the file is undecidable,
+/// also when only the side after fails.
+#[test]
+fn an_ident_marker_lookup_of_a_plugin_that_fails_is_undecidable() {
+    const MARK: &str = "zz-plugin-id-mark-died-here";
+    let stub = tempfile::tempdir().expect("stub dir");
+    support::write_executable(
+        &stub.path().join("awk"),
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *'\"$Id\"'*after.raw*) echo {MARK} >&2; exit 2 ;; esac\nexec \"{real}\" \"$@\"\n",
+            real = real_tool("awk")
+        ),
+    )
+    .expect("write the stub");
+    let r = plugin_both_modes(
+        &[
+            ("src/main.rs", MAIN_ID),
+            ("src/.gitattributes", "main.rs ident\n"),
+        ],
+        &[("src/main.rs", &MAIN_ID.replace("println", "eprintln"))],
+        &[],
+        "next",
+        |d| {
+            let mut cmd = judged_gate(d);
+            cmd.env("PATH", path_with(stub.path()));
+            cmd
+        },
+    );
+    let mut failures = Vec::new();
+    for (mode, (code, text)) in r {
+        if code != 2 || !text.contains("cannot compare") || !text.contains(MARK) {
+            failures.push(format!(
+                "{mode}: want exit 2 from the lookup, got exit {code}:\n{text}"
+            ));
+        }
+    }
+    assert_cases(failures);
+}
+
+/// T-B18: a Rust file that git archive leaves out has no copy from the judge, so its marker
+/// and bytes are read from what git stores, also when the judge runs.
+#[test]
+fn the_ident_marker_of_an_export_ignored_plugin_file_is_read_from_git() {
+    let hidden = "pub const ID: &str = \"$Id$\";\n";
+    let r = plugin_both_modes(
+        &[
+            (
+                "src/main.rs",
+                "mod hidden;\nfn main() {\n    println!(\"{}\", hidden::ID);\n}\n",
+            ),
+            ("src/hidden.rs", hidden),
+            ("src/.gitattributes", "hidden.rs ident export-ignore\n"),
+        ],
+        &[("src/hidden.rs", &format!("{hidden}\n"))],
+        &[],
+        "next",
+        judged_gate,
+    );
+    let mut failures = Vec::new();
+    plugin_cases("export-ignore", r, Some("src/hidden.rs"), &mut failures);
+    assert_cases(failures);
 }
