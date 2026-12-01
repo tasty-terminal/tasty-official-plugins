@@ -250,8 +250,15 @@ ID_MARK_AWK='{
 }
 END { if (found) print 1 }'
 id_mark() {  # <file> <git> <tree-ish> <root> <path>
-    local m s a rel="$5"
-    m=$(LC_ALL=C awk "$ID_MARK_AWK" "$1") || return 2
+    local m s a n z rel="$5"
+    # Not every awk reads past a NUL byte, so a file that holds one counts as marked.
+    n=$(wc -c < "$1") || return 2
+    z=$(tr -d '\000' < "$1" | wc -c) || return 2
+    if [ "$n" -ne "$z" ]; then
+        m=1
+    else
+        m=$(LC_ALL=C awk "$ID_MARK_AWK" "$1") || return 2
+    fi
     [ -n "$m" ] || return 0
     s=$(cksum < "$1") || return 2
     if [ -n "$4" ]; then rel=$(raw_target "$4" "$1") || return 2; fi

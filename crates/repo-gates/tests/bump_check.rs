@@ -12437,6 +12437,50 @@ fn the_ident_markers_of_a_plugin_are_the_ones_git_rewrites() {
     assert_cases(failures);
 }
 
+/// A plugin file with an ident marker after a NUL byte: some awk implementations stop reading
+/// a line at a NUL, so the file counts as marked whatever awk runs. Each case adds one final
+/// line feed. With the stand-in, awk reads each file only up to its first NUL byte.
+#[test]
+fn an_ident_marker_after_a_nul_byte_is_not_missed() {
+    let stub = tempfile::tempdir().expect("stub dir");
+    support::write_executable(
+        &stub.path().join("awk"),
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *'\"$Id\"'*) ;; *) exec \"{real}\" \"$@\" ;; esac\n\
+             for f; do :; done\n\
+             n=$(od -An -tu1 -v \"$f\" | tr -s ' ' '\\n' | sed '/^$/d' | grep -n '^0$' | head -n 1 | cut -d: -f1)\n\
+             [ -n \"$n\" ] || exec \"{real}\" \"$@\"\n\
+             head -c $((n - 1)) \"$f\" > \"{dir}/cut\"\n\
+             exec \"{real}\" \"$1\" \"{dir}/cut\"\n",
+            real = real_tool("awk"),
+            dir = stub.path().display()
+        ),
+    )
+    .expect("write the stub");
+    let main = "fn main() {\n    let id = \"A\0$Id$\";\n    println!(\"{id:?}\");\n}\n";
+    let mut failures = Vec::new();
+    for (label, stand_in) in [("this awk", false), ("an awk that stops at a NUL", true)] {
+        let r = plugin_both_modes(
+            &[
+                ("src/main.rs", main),
+                ("src/.gitattributes", "main.rs ident\n"),
+            ],
+            &[("src/main.rs", &format!("{main}\n"))],
+            &[],
+            "next",
+            |d| {
+                let mut cmd = judged_gate(d);
+                if stand_in {
+                    cmd.env("PATH", path_with(stub.path()));
+                }
+                cmd
+            },
+        );
+        plugin_cases(label, r, Some("src/main.rs"), &mut failures);
+    }
+    assert_cases(failures);
+}
+
 /// T-B17: an ident marker lookup of a plugin file that cannot read the file is undecidable,
 /// also when only the side after fails.
 #[test]
