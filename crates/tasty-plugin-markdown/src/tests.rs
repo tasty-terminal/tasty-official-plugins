@@ -1897,7 +1897,8 @@ fn mirror_reply_is_explicit_only_for_the_explicit_request() {
     p.on_mirror_content_result(reply(1, 9, true));
     assert_eq!(take_pushed(&p), [(1, Plain)], "superseding reply");
 
-    // 요청이 실패하면 표지를 두지 않는다.
+    // 요청이 실패하면 앞 요청의 표지도 남기지 않는다.
+    record(&mut p, ExplicitReload, Ok(11));
     record(&mut p, ExplicitReload, Err("refused".into()));
     assert_eq!(p.docs[&1].remote.as_ref().unwrap().explicit_request, None);
 
