@@ -1965,3 +1965,37 @@ fn the_redraw_right_after_a_mirror_request_is_plain() {
     assert_eq!(take_pushed(&p), [(1, Plain)], "request refused");
     assert_eq!(p.docs[&1].remote.as_ref().unwrap().explicit_request, None);
 }
+
+/// 뒤늦게 온 옛 요청의 실패 회신은 그리지 않고, 최신 명시적 요청의 표지도 지우지 않는다.
+#[test]
+fn a_late_failed_reply_keeps_the_mark_of_the_latest_explicit_request() {
+    use SetUrlKind::ExplicitReload;
+    let mut p = MarkdownPlugin::new(Translator::default());
+    p.docs.insert(1, MdDoc::new_remote("/remote/a.md".into()));
+    for id in [41, 42] {
+        let doc = p.docs.get_mut(&1).unwrap();
+        assert!(doc.record_remote_request(1, RemoteRequester::User, ExplicitReload, Ok(id)));
+    }
+
+    p.on_mirror_content_result(reply(1, 41, false));
+    assert!(take_pushed(&p).is_empty(), "late reply to request 41");
+    p.on_mirror_content_result(reply(1, 42, true));
+    assert_eq!(
+        take_pushed(&p),
+        [(1, ExplicitReload)],
+        "reply to request 42"
+    );
+}
+
+/// 주소 이동 성공 뒤의 재요청(사용자 출처, 일반)은 요청 직후와 회신 모두 일반으로 그린다.
+#[test]
+fn the_reply_to_a_refetch_after_an_address_move_is_plain() {
+    use SetUrlKind::Plain;
+    let mut p = MarkdownPlugin::new(Translator::default());
+    p.docs.insert(1, MdDoc::new_remote("/remote/a.md".into()));
+
+    p.finish_remote_request(1, RemoteRequester::User, Plain, Ok(42));
+    assert_eq!(take_pushed(&p), [(1, Plain)], "right after the request");
+    p.on_mirror_content_result(reply(1, 42, true));
+    assert_eq!(take_pushed(&p), [(1, Plain)], "reply");
+}
