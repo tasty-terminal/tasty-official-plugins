@@ -159,6 +159,24 @@ fn commit_all(d: &Path, msg: &str) {
     run_git(d, &["commit", "--quiet", "-m", msg]);
 }
 
+/// commit_all, with the files in `raw` stored as their bytes: git add applies the
+/// attributes (ident, eol) on the way in, and some cases need what it would change.
+fn commit_raw(d: &Path, msg: &str, raw: &[&str]) {
+    run_git(d, &["add", "-A"]);
+    for rel in raw {
+        let oid = git_out(d, &["hash-object", "-w", "--no-filters", "--", rel]);
+        run_git(
+            d,
+            &[
+                "update-index",
+                "--cacheinfo",
+                &format!("100644,{oid},{rel}"),
+            ],
+        );
+    }
+    run_git(d, &["commit", "--quiet", "-m", msg]);
+}
+
 /// A change that the original scope does not see must be found in both modes after widening.
 #[test]
 fn widening_the_left_side_moves_both_modes() {
@@ -2770,6 +2788,12 @@ impl PinFixture {
     /// Makes the repository of ext with `manifest` at its root, src/lib.rs, README.md,
     /// tests/t.rs and `files`, pins ext in [workspace.dependencies] for beta, and commits.
     fn root_crate_source(&self, manifest: &str, files: &[(&str, &str)]) {
+        self.root_crate_source_raw(manifest, files, &[]);
+    }
+
+    /// root_crate_source, with the files in `raw` stored as their bytes (no attribute applied
+    /// on the way in).
+    fn root_crate_source_raw(&self, manifest: &str, files: &[(&str, &str)], raw: &[&str]) {
         let e = self.ext_dir();
         fs::create_dir_all(&e).expect("ext dir");
         init_repo(&e);
@@ -2780,7 +2804,7 @@ impl PinFixture {
         for (rel, body) in files {
             self.ext_write(rel, body);
         }
-        commit_all(&e, "ext seed");
+        commit_raw(&e, "ext seed", raw);
         let r1 = git_out(&e, &["rev-parse", "HEAD"]);
         self.add_entry(&format!(
             "ext = {{ git = \"file://{}\", rev = \"{r1}\" }}",
@@ -2798,8 +2822,13 @@ impl PinFixture {
     /// Commits the repository of ext and moves only the ext entry there (move_pin would move
     /// the tasty entries too), then commits.
     fn move_ext_pin(&self) {
+        self.move_ext_pin_raw(&[]);
+    }
+
+    /// move_ext_pin, with the files in `raw` stored as their bytes.
+    fn move_ext_pin_raw(&self, raw: &[&str]) {
         let e = self.ext_dir();
-        commit_all(&e, "change ext");
+        commit_raw(&e, "change ext", raw);
         let r2 = git_out(&e, &["rev-parse", "HEAD"]);
         let toml = fs::read_to_string(self.repo.join("Cargo.toml")).expect("read");
         let line = toml
@@ -3052,7 +3081,7 @@ fn a_tree_lookup_that_fails_on_both_sides_is_undecidable() {
     support::write_executable(
         &stub.path().join("git"),
         format!(
-            "#!/bin/sh\nif [ \"$1\" = -C ]; then case \" $* \" in *\" ls-tree \"*\" --full-tree \"*) echo {MARK} >&2; exit 128 ;; esac; fi\nexec \"{real}\" \"$@\"\n",
+            "#!/bin/sh\nif [ \"$1\" = -C ]; then case \" $* \" in *\" ls-tree -z --full-tree \"*\" -- src/data.txt \"*) echo {MARK} >&2; exit 128 ;; esac; fi\nexec \"{real}\" \"$@\"\n",
             real = real_git()
         ),
     )
@@ -11559,4 +11588,582 @@ fn a_build_script_declared_in_a_submodule_stops_only_the_sources_below_it() {
         }
     }
     assert_cases(failures);
+}
+
+// A pinned crate is compared as git stores it, not as git archive writes it (L18): git
+// archive applies export-subst, ident, eol, smudge filters and the settings of the machine,
+// but Cargo builds a git dependency from what git stores. A Rust file or a manifest with an
+// ident marker is compared by its bytes too, since a checkout writes the blob id into the
+// marker.
+
+const EXT_FORMAT_LIB: &str =
+    "pub fn e() -> u32 {\n    1\n}\npub const S: &str = \"$Format:%s$\";\n";
+const EXT_SEED_LIB: &str = "pub fn e() -> u32 {\n    1\n}\npub const S: &str = \"ext seed\";\n";
+
+/// Runs `check` once with the judge and once without, and collects the failures.
+fn both_ways(check: impl Fn(bool) -> Result<(), String>) {
+    let mut failures = Vec::new();
+    for judged in [false, true] {
+        if let Err(e) = check(judged) {
+            failures.push(format!("judged {judged}: {e}"));
+        }
+    }
+    assert_cases(failures);
+}
+
+/// The pin move of ext with `files` and then `change`, the files in `raw` stored as their
+/// bytes in both commits.
+fn ext_raw_moved(
+    manifest: &str,
+    files: &[(&str, &str)],
+    change: &[(&str, &str)],
+    raw: &[&str],
+) -> PinFixture {
+    let f = PinFixture::new();
+    f.root_crate_source_raw(manifest, files, raw);
+    for (rel, body) in change {
+        f.ext_write(rel, body);
+    }
+    f.move_ext_pin_raw(raw);
+    f
+}
+
+fn checked(f: &PinFixture, judged: bool) -> (i32, String) {
+    if judged {
+        f.check_judged(&HEAD_RANGE)
+    } else {
+        f.check(&HEAD_RANGE)
+    }
+}
+
+/// T-B1: an export-subst Rust constant that changes to what git archive expands it to.
+#[test]
+fn an_export_subst_rust_file_is_compared_as_git_stores_it() {
+    both_ways(|judged| {
+        let r = ext_checked(
+            &[
+                ("src/lib.rs", EXT_FORMAT_LIB),
+                (".gitattributes", "src/lib.rs export-subst\n"),
+            ],
+            &[("src/lib.rs", EXT_SEED_LIB)],
+            judged,
+        );
+        ext_outcome(&r, Some("src/lib.rs"))
+    });
+}
+
+const EXT_FORMAT_MANIFEST: &str = "[package]\nname = \"ext\"\nversion = \"1.0.0\"\nedition = \"2021\"\ndescription = \"$Format:%s$\"\n";
+
+/// T-B2: an export-subst manifest field that changes to what git archive expands it to.
+#[test]
+fn an_export_subst_manifest_is_compared_as_git_stores_it() {
+    let f = ext_raw_moved(
+        EXT_FORMAT_MANIFEST,
+        &[(".gitattributes", "Cargo.toml export-subst\n")],
+        &[(
+            "Cargo.toml",
+            &EXT_FORMAT_MANIFEST.replace("$Format:%s$", "ext seed"),
+        )],
+        &[],
+    );
+    assert_cases(
+        ext_outcome(&f.check(&HEAD_RANGE), Some("Cargo.toml"))
+            .err()
+            .into_iter()
+            .collect(),
+    );
+}
+
+/// T-B3: the version line of an export-subst manifest is left out as in any other.
+#[test]
+fn the_version_line_of_an_export_subst_manifest_is_left_out() {
+    let mut failures = Vec::new();
+    for (label, manifest) in [
+        ("with the placeholder", EXT_FORMAT_MANIFEST),
+        ("without it", EXT_MANIFEST),
+    ] {
+        let f = ext_raw_moved(
+            manifest,
+            &[(".gitattributes", "Cargo.toml export-subst\n")],
+            &[("Cargo.toml", &manifest.replace("1.0.0", "1.0.1"))],
+            &[],
+        );
+        if let Err(e) = ext_outcome(&f.check(&HEAD_RANGE), None) {
+            failures.push(format!("{label}: {e}"));
+        }
+    }
+    assert_cases(failures);
+}
+
+const EXT_ID_LIB: &str = "pub fn e() -> u32 {\n    1\n}\npub const ID: &str = \"$Id$\";\n";
+
+/// T-B11: an ident marker in shipped code makes every change of the file a change, also
+/// one that rustfmt undoes: a checkout writes the new blob id into it.
+#[test]
+fn an_ident_marker_in_shipped_code_makes_a_formatting_change_count() {
+    both_ways(|judged| {
+        let r = ext_checked(
+            &[
+                ("src/lib.rs", EXT_ID_LIB),
+                (".gitattributes", "src/lib.rs ident\n"),
+            ],
+            &[("src/lib.rs", &EXT_ID_LIB.replace("    1\n", "        1\n"))],
+            judged,
+        );
+        ext_outcome(&r, Some("src/lib.rs"))
+    });
+}
+
+/// T-B4: the marker counts in a file whose test-only part holds it too (conservative).
+#[test]
+fn an_ident_marker_in_test_code_still_makes_the_file_count() {
+    let lib =
+        format!("{EXT_LIB}\n#[cfg(test)]\nmod tests {{\n    const ID: &str = \"$Id$\";\n}}\n");
+    let r = ext_checked(
+        &[
+            ("src/lib.rs", &lib),
+            (".gitattributes", "src/lib.rs ident\n"),
+        ],
+        &[("src/lib.rs", &lib.replace("    1\n", "        1\n"))],
+        true,
+    );
+    assert_cases(
+        ext_outcome(&r, Some("src/lib.rs"))
+            .err()
+            .into_iter()
+            .collect(),
+    );
+}
+
+/// T-B16: the markers are the ones git rewrites on checkout. Each case adds one final line
+/// feed to src/lib.rs, which rustfmt and the blank line removal undo.
+#[test]
+fn the_ident_markers_are_the_ones_git_rewrites() {
+    let cases: [(&str, bool); 5] = [
+        ("$Id$", true),
+        ("$Id: 0000000000000000000000000000000000000000 $", true),
+        ("$Id:old$", true),
+        ("$Identity$", false),
+        ("$Id: foreign version here $", false),
+    ];
+    let mut failures = Vec::new();
+    for (marker, counts) in cases {
+        let lib = format!("{EXT_LIB}pub const ID: &str = \"{marker}\";\n");
+        let f = ext_raw_moved(
+            EXT_MANIFEST,
+            &[
+                ("src/lib.rs", &lib),
+                (".gitattributes", "src/lib.rs ident\n"),
+            ],
+            &[("src/lib.rs", &format!("{lib}\n"))],
+            &["src/lib.rs"],
+        );
+        let want = counts.then_some("src/lib.rs");
+        if let Err(e) = ext_outcome(&f.check_judged(&HEAD_RANGE), want) {
+            failures.push(format!("{marker}: {e}"));
+        }
+    }
+    assert_cases(failures);
+}
+
+/// T-B14: an ident marker in the manifest, which shipped code can read
+/// (env!("CARGO_PKG_DESCRIPTION")), makes a version-only change count.
+#[test]
+fn an_ident_marker_in_the_manifest_makes_a_version_change_count() {
+    let manifest = EXT_MANIFEST.replace("edition", "description = \"$Id$\"\nedition");
+    let f = ext_raw_moved(
+        &manifest,
+        &[(".gitattributes", "Cargo.toml ident\n")],
+        &[("Cargo.toml", &manifest.replace("1.0.0", "1.0.1"))],
+        &[],
+    );
+    assert_cases(
+        ext_outcome(&f.check(&HEAD_RANGE), Some("Cargo.toml"))
+            .err()
+            .into_iter()
+            .collect(),
+    );
+}
+
+/// ext with src/a.inc and src/b.inc and a Rust module src/gen.rs that is a link to a.inc,
+/// then a move to b.inc.
+fn ext_link_moved(a: &str, b: &str, attributes: &str) -> PinFixture {
+    let f = PinFixture::new();
+    let lib = format!("{EXT_LIB}mod gen;\npub use gen::G;\n");
+    f.root_crate_source(
+        EXT_MANIFEST,
+        &[
+            ("src/lib.rs", &lib),
+            ("src/a.inc", a),
+            ("src/b.inc", b),
+            (".gitattributes", attributes),
+        ],
+    );
+    let link = f.ext_dir().join("src/gen.rs");
+    std::os::unix::fs::symlink("a.inc", &link).expect("link to a.inc");
+    f.move_ext_pin();
+    fs::remove_file(&link).expect("remove the link");
+    std::os::unix::fs::symlink("b.inc", &link).expect("link to b.inc");
+    f.move_ext_pin();
+    f
+}
+
+/// T-B5: a Rust link moved between two targets that git archive makes equal.
+#[test]
+fn a_rust_link_is_compared_by_what_git_stores_in_its_target() {
+    both_ways(|judged| {
+        let f = ext_link_moved(
+            "pub const G: &str = \"$Format:%s$\";\n",
+            "pub const G: &str = \"ext seed\";\n",
+            "src/a.inc export-subst\n",
+        );
+        ext_outcome(&checked(&f, judged), Some("src/gen.rs"))
+    });
+}
+
+/// T-B12: the ident marker of a Rust link is read in its target, not in the link.
+#[test]
+fn the_ident_marker_of_a_rust_link_is_read_in_its_target() {
+    let f = ext_link_moved(
+        "pub const G: &str = \"$Id$\";\n",
+        "pub const G: &str =   \"$Id$\";\n",
+        "src/a.inc ident\nsrc/b.inc ident\n",
+    );
+    assert_cases(
+        ext_outcome(&f.check_judged(&HEAD_RANGE), Some("src/gen.rs"))
+            .err()
+            .into_iter()
+            .collect(),
+    );
+}
+
+/// T-B5c: a link moved between two targets with the same code is no change, and the copy the
+/// judge reads still has the link where git has one.
+#[test]
+fn a_rust_link_moved_between_equal_targets_stays_a_link() {
+    let f = ext_link_moved("pub const G: u32 = 1;\n", "pub const G: u32 = 1;\n", "");
+    let spy = tempfile::tempdir().expect("spy dir");
+    let log = spy.path().join("links");
+    let judge = spy.path().join("strip-cfg-test");
+    support::write_executable(
+        &judge,
+        format!(
+            "#!/bin/sh\ncase \"$3\" in *.raw) if [ -L \"$3/src/gen.rs\" ]; then readlink \"$3/src/gen.rs\" >> \"{log}\"; else echo '<no link>' >> \"{log}\"; fi ;; esac\nexec \"{real}\" \"$@\"\n",
+            log = log.display(),
+            real = installed_judge()
+        ),
+    )
+    .expect("write the spy");
+    let mut cmd = f.command(false);
+    cmd.env("TASTY_STRIP_CFG_TEST_BIN", &judge);
+    let r = run(cmd, &HEAD_RANGE);
+    let mut failures: Vec<String> = ext_outcome(&r, None).err().into_iter().collect();
+    let seen = fs::read_to_string(&log).unwrap_or_default();
+    let mut seen: Vec<&str> = seen.lines().collect();
+    seen.sort_unstable();
+    if seen != ["a.inc", "b.inc"] {
+        failures.push(format!(
+            "the judge saw {seen:?} at src/gen.rs, want the two links"
+        ));
+    }
+    assert_cases(failures);
+}
+
+/// T-B7: the includes of a source are read as git stores the source: an export-subst
+/// include path names the file Cargo reads, not the one git archive would name.
+#[test]
+fn an_export_subst_include_path_names_the_file_git_stores() {
+    let lib = format!("{EXT_LIB}pub const T: &str = include_str!(\"$Format:%s$.rs\");\n");
+    both_ways(|judged| {
+        let files = [
+            ("src/lib.rs", lib.as_str()),
+            (".gitattributes", "src/lib.rs export-subst\n"),
+            ("src/$Format:%s$.rs", TEXT_RS[0]),
+            ("src/ext seed.rs", TEXT_RS[0]),
+        ];
+        let named = ext_checked(&files, &[("src/$Format:%s$.rs", TEXT_RS[1])], judged);
+        let other = ext_checked(&files, &[("src/ext seed.rs", TEXT_RS[1])], judged);
+        ext_outcome(&named, Some("src/$Format:%s$.rs")).and_then(|()| ext_outcome(&other, None))
+    });
+}
+
+/// T-C3: under text eol=crlf, a Rust file whose stored line ends change and one whose
+/// formatting changes are no change, as before.
+#[test]
+fn stored_line_ends_of_rust_under_eol_crlf_are_no_change() {
+    let crlf = EXT_LIB.replace('\n', "\r\n");
+    let mut failures = Vec::new();
+    for (label, after) in [
+        ("line ends", crlf.as_str()),
+        ("formatting", "pub fn e() -> u32 {\n        1\n}\n"),
+    ] {
+        let f = ext_raw_moved(
+            EXT_MANIFEST,
+            &[(".gitattributes", "src/lib.rs text eol=crlf\n")],
+            &[("src/lib.rs", after)],
+            &["src/lib.rs"],
+        );
+        let ids = git_out(
+            &f.ext_dir(),
+            &["rev-parse", "HEAD^:src/lib.rs", "HEAD:src/lib.rs"],
+        );
+        let ids: Vec<&str> = ids.lines().collect();
+        if ids.len() != 2 || ids[0] == ids[1] {
+            failures.push(format!("{label}: the stored blobs do not differ: {ids:?}"));
+            continue;
+        }
+        if let Err(e) = ext_outcome(&f.check_judged(&HEAD_RANGE), None) {
+            failures.push(format!("{label}: {e}"));
+        }
+    }
+    assert_cases(failures);
+}
+
+/// A gate command of `f` whose git reads `config` as the global config, with a temporary
+/// folder of its own; returns the command and that folder.
+fn with_git_config(f: &PinFixture, judged: bool, config: &str) -> (Command, tempfile::TempDir) {
+    let home = tempfile::tempdir().expect("config dir");
+    let file = home.path().join("gitconfig");
+    fs::write(&file, config).expect("write the config");
+    let tmp = home.path().join("tmp");
+    fs::create_dir_all(&tmp).expect("tmp dir");
+    let mut cmd = f.command(judged);
+    cmd.env("GIT_CONFIG_GLOBAL", &file).env("TMPDIR", &tmp);
+    (cmd, home)
+}
+
+/// Gives the owner every right below `dir` again, so that it can be removed: the gate may
+/// leave a work folder that tar made read-only.
+fn unlock(dir: &Path) {
+    let _ = Command::new("chmod")
+        .arg("-R")
+        .arg("u+rwx")
+        .arg(dir)
+        .status();
+}
+
+/// T-C3b: what the machine's git settings do to git archive does not move the result. The
+/// manifest is stored with LF and then with CRLF and has no attributes, so core.autocrlf
+/// changes what git archive writes.
+#[test]
+fn the_git_settings_of_the_machine_do_not_move_the_result() {
+    let f = ext_raw_moved(
+        EXT_MANIFEST,
+        &[],
+        &[("Cargo.toml", &EXT_MANIFEST.replace('\n', "\r\n"))],
+        &["Cargo.toml"],
+    );
+    let mut failures = Vec::new();
+    for setting in ["false", "true"] {
+        let (cmd, home) = with_git_config(&f, false, &format!("[core]\n\tautocrlf = {setting}\n"));
+        let r = run(cmd, &HEAD_RANGE);
+        unlock(home.path());
+        if let Err(e) = ext_outcome(&r, Some("Cargo.toml")) {
+            failures.push(format!("core.autocrlf {setting}: {e}"));
+        }
+    }
+    assert_cases(failures);
+}
+
+/// T-B10, T-B10r and T-B10s: tar.umask decides whether the extracted copy can be read and
+/// written. Putting a file back to what git stores still works when the copy is
+/// read-only, a copy that was unreadable before is not read where it was not read before,
+/// and what failed to read it before still fails.
+#[test]
+fn an_extracted_copy_that_tar_locks_reads_as_before() {
+    let mut failures = Vec::new();
+    let mut case =
+        |label: &str, f: &PinFixture, umask: &str, judged: bool, want: Result<Option<&str>, ()>| {
+            let (cmd, home) = with_git_config(f, judged, &format!("[tar]\n\tumask = {umask}\n"));
+            let (code, text) = run(cmd, &HEAD_RANGE);
+            unlock(home.path());
+            let r = match want {
+                Ok(w) => ext_outcome(&(code, text), w),
+                Err(()) if code == 2 => Ok(()),
+                Err(()) => Err(format!("want exit 2, got exit {code}:\n{text}")),
+            };
+            if let Err(e) = r {
+                failures.push(format!("{label}: {e}"));
+            }
+        };
+    let subst = PinFixture::ext_moved(
+        &[
+            ("src/lib.rs", EXT_FORMAT_LIB),
+            (".gitattributes", "src/lib.rs export-subst\n"),
+        ],
+        &[("src/lib.rs", EXT_SEED_LIB)],
+    );
+    case(
+        "read-only copy, export-subst",
+        &subst,
+        "0222",
+        true,
+        Ok(Some("src/lib.rs")),
+    );
+    let readme = PinFixture::ext_moved(
+        &[(".gitattributes", "src/lib.rs export-ignore\n")],
+        &[("README.md", "ext, more\n")],
+    );
+    case(
+        "unreadable copy, README only",
+        &readme,
+        "0444",
+        false,
+        Ok(None),
+    );
+    let data = PinFixture::ext_moved(&[("src/data.txt", "1\n")], &[("src/data.txt", "2\n")]);
+    case(
+        "unreadable copy, data only",
+        &data,
+        "0444",
+        false,
+        Ok(Some("src/data.txt")),
+    );
+    let root_lib = PinFixture::ext_moved(
+        &[("lib.rs", EXT_LIB)],
+        &[("lib.rs", "pub fn e() -> u32 {\n        1\n}\n")],
+    );
+    case(
+        "unreadable copy the judge reads",
+        &root_lib,
+        "0444",
+        true,
+        Err(()),
+    );
+    let f = PinFixture::new();
+    f.root_crate_source(EXT_MANIFEST, &[("a", "same\n"), ("b", "same\n")]);
+    let link = f.ext_dir().join("data");
+    std::os::unix::fs::symlink("a", &link).expect("link to a");
+    f.move_ext_pin();
+    fs::remove_file(&link).expect("remove the link");
+    std::os::unix::fs::symlink("b", &link).expect("link to b");
+    f.move_ext_pin();
+    case("unreadable link target", &f, "0444", false, Err(()));
+    assert_cases(failures);
+}
+
+/// T-B8: a listing of the files to put back that git cannot give is undecidable.
+#[test]
+fn a_file_list_to_put_back_that_cannot_be_read_is_undecidable() {
+    const MARK: &str = "zz-restore-list-died-here";
+    let f = PinFixture::ext_moved(&[("src/data.txt", "1\n")], &[("src/data.txt", "2\n")]);
+    let stub = tempfile::tempdir().expect("stub dir");
+    support::write_executable(
+        &stub.path().join("git"),
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = -C ]; then case \" $* \" in *\" ls-tree -r -z --full-tree \"*) echo {MARK} >&2; exit 128 ;; esac; fi\nexec \"{real}\" \"$@\"\n",
+            real = real_git()
+        ),
+    )
+    .expect("write the stub");
+    let mut cmd = f.command(false);
+    cmd.env("PATH", path_with(stub.path()));
+    let (code, text) = run(cmd, &HEAD_RANGE);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("cannot list the files of "), "{text}");
+    assert!(
+        text.contains(MARK),
+        "the stand-in did not fail the listing:\n{text}"
+    );
+}
+
+/// T-B9: a blob to put back that git cannot read is undecidable.
+#[test]
+fn a_blob_to_put_back_that_cannot_be_read_is_undecidable() {
+    const MARK: &str = "zz-restore-blob-died-here";
+    let f = PinFixture::ext_moved(
+        &[
+            ("src/lib.rs", EXT_FORMAT_LIB),
+            (".gitattributes", "src/lib.rs export-subst\n"),
+        ],
+        &[("src/lib.rs", EXT_SEED_LIB)],
+    );
+    let stub = tempfile::tempdir().expect("stub dir");
+    support::write_executable(
+        &stub.path().join("git"),
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = -C ]; then case \" $* \" in *\" cat-file blob \"*) echo {MARK} >&2; exit 128 ;; esac; fi\nexec \"{real}\" \"$@\"\n",
+            real = real_git()
+        ),
+    )
+    .expect("write the stub");
+    let mut cmd = f.command(false);
+    cmd.env("PATH", path_with(stub.path()));
+    let (code, text) = run(cmd, &HEAD_RANGE);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("as git stores it"), "{text}");
+    assert!(
+        text.contains(MARK),
+        "the stand-in did not fail the read:\n{text}"
+    );
+}
+
+/// T-B17p: an ident marker lookup that cannot read the file is undecidable, not "no marker".
+#[test]
+fn an_ident_marker_lookup_that_fails_is_undecidable() {
+    const MARK: &str = "zz-id-mark-died-here";
+    let f = PinFixture::ext_moved(
+        &[
+            ("src/lib.rs", EXT_ID_LIB),
+            (".gitattributes", "src/lib.rs ident\n"),
+        ],
+        &[("src/lib.rs", &EXT_ID_LIB.replace("    1\n", "        1\n"))],
+    );
+    let stub = tempfile::tempdir().expect("stub dir");
+    support::write_executable(
+        &stub.path().join("awk"),
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *'\"$Id\"'*) echo {MARK} >&2; exit 2 ;; esac\nexec \"{real}\" \"$@\"\n",
+            real = real_tool("awk")
+        ),
+    )
+    .expect("write the stub");
+    let mut cmd = f.command(false);
+    cmd.env("PATH", path_with(stub.path()));
+    let (code, text) = run(cmd, &HEAD_RANGE);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("cannot compare src/lib.rs"), "{text}");
+    assert!(
+        text.contains(MARK),
+        "the stand-in did not fail the lookup:\n{text}"
+    );
+}
+
+/// T-B15: a name that is no valid UTF-8 does not hide the files listed after it: the file
+/// list is read as bytes. The constant changes to what git archive expands it to on the
+/// side before (the subject of that commit). Cargo cannot check out such a name where the
+/// file system cannot hold it, so there the case does not apply.
+#[test]
+fn a_name_that_is_no_valid_text_does_not_hide_the_files_after_it() {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::OsStr::from_bytes(b"a\xc2");
+    let probe = tempfile::tempdir().expect("probe dir");
+    if fs::write(probe.path().join(name), "x\n").is_err() {
+        eprintln!("this file system cannot hold the name; the case does not apply");
+        return;
+    }
+    let f = PinFixture::new();
+    f.root_crate_source(
+        EXT_MANIFEST,
+        &[
+            ("src/lib.rs", EXT_FORMAT_LIB),
+            (".gitattributes", "src/lib.rs export-subst\n"),
+        ],
+    );
+    fs::write(f.ext_dir().join(name), "x\n").expect("write the name");
+    f.move_ext_pin();
+    f.ext_write(
+        "src/lib.rs",
+        &EXT_SEED_LIB.replace("ext seed", "change ext"),
+    );
+    f.move_ext_pin();
+    let mut cmd = f.command(false);
+    cmd.env("LC_ALL", "C.UTF-8");
+    let r = run(cmd, &HEAD_RANGE);
+    assert_cases(
+        ext_outcome(&r, Some("src/lib.rs"))
+            .err()
+            .into_iter()
+            .collect(),
+    );
 }

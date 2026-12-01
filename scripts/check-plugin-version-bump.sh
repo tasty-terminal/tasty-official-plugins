@@ -5,7 +5,8 @@
 # copied into the archive as they are (lang/, assets/NOTICE.md, .gitattributes) are compared
 # by file mode and blob id. The inputs outside the crates that decide every archive (the
 # notice set, .gitattributes, and the packaging code, listed in scripts/lib/archive-inputs.txt)
-# ask every plugin with an archive for a bump, once per release.
+# ask every plugin with an archive for a bump, once per release. A git dependency that moves
+# is compared as git stores it, not as git archive writes it (restore_blobs).
 # --staged [--base rev] compares the index with base (default HEAD); --range before after
 # compares two commits. --violations-out <file> writes the plugin directories whose version
 # must go up, one per line. This does not build and compare binaries.
@@ -157,6 +158,95 @@ materialize() {
     [ "${#scan[@]}" -gt 0 ] || return 0
     "$STRIP_BIN" --blank-test-only-files "$cooked" "$raw" "${scan[@]}" >/dev/null \
         || die "the test-only code remover failed ($label)."
+}
+
+# Puts every regular file of the extracted copy <raw> of <path>... at <tree-ish> back to the
+# bytes git stores. git archive applies attributes and settings (export-subst, ident, eol,
+# smudge filters, working-tree-encoding, core.autocrlf), but Cargo and a checkout build
+# from what git stores, and the comparison reads these copies. <git> is a repository
+# directory, read through xgit, or - for this repository's own git (a hook may point it at
+# another object directory). Files that git archive left out (export-ignore), links and
+# submodules are left as they are. Only the files whose bytes differ from their blob are
+# rewritten. A file that the archive made unreadable is read for the hash and made
+# unreadable again, so that what reads it later fails as before. Stops when a list, a hash
+# or a blob cannot be read or written.
+restore_blobs() {  # <git> <tree-ish> <raw> <path>...
+    local g="$1" c="$2" raw="$3" t="$WORK/restore" rec meta p mode oid want got n=0 tab
+    shift 3
+    [ "$#" -gt 0 ] || return 0
+    tab=$(printf '\t')
+    if [ "$g" = - ]; then
+        git --literal-pathspecs ls-tree -r -z --full-tree "$c" -- "$@" > "$t.list"
+    else
+        xgit -C "$g" --literal-pathspecs ls-tree -r -z --full-tree "$c" -- "$@" > "$t.list"
+    fi || die "cannot list the files of ${c:0:8} to read them as git stores them."
+    { : > "$t.paths" && : > "$t.oids" && : > "$t.unread"; } || die "cannot write the work directory."
+    # Bytes, not characters: a name that is no valid text in the locale must not swallow
+    # the records after it.
+    while LC_ALL=C IFS= read -r -d '' rec; do
+        meta=${rec%%"$tab"*}; p=${rec#*"$tab"}
+        mode=${meta%% *}; oid=${meta##* }
+        case "$mode" in 100644|100755) ;; *) continue ;; esac
+        { [ -f "$raw/$p" ] && [ ! -L "$raw/$p" ]; } || continue
+        if [ ! -r "$raw/$p" ]; then
+            chmod u+r "$raw/$p" || die "cannot read $p of the extracted copy."
+            printf '%s\0' "$raw/$p" >> "$t.unread" || die "cannot write the work directory."
+        fi
+        { printf '%s\0' "$raw/$p" >> "$t.paths" && printf '%s\n' "$oid" >> "$t.oids"; } \
+            || die "cannot write the work directory."
+        n=$((n + 1))
+    done < "$t.list"
+    [ "$n" -gt 0 ] || return 0
+    # The paths are absolute, so the hash runs in the repository whatever its object format.
+    if [ "$g" = - ]; then
+        xargs -0 git hash-object --no-filters -- < "$t.paths" > "$t.hash"
+    else
+        (
+            for v in $LOCAL_GIT_VARS; do unset "$v"; done
+            cd "$g" && exec xargs -0 git hash-object --no-filters --
+        ) < "$t.paths" > "$t.hash"
+    fi || die "cannot hash the extracted copy of ${c:0:8}."
+    [ "$(wc -l < "$t.hash")" -eq "$n" ] || die "cannot hash the extracted copy of ${c:0:8}: not one hash per file."
+    while LC_ALL=C IFS= read -r -d '' p <&5 && IFS= read -r want <&3 && IFS= read -r got <&4; do
+        [ "$want" != "$got" ] || continue
+        [ -w "$p" ] || chmod u+w "$p" || die "cannot write ${p#"$raw"/} of the extracted copy."
+        if [ "$g" = - ]; then
+            git cat-file blob "$want" > "$p"
+        else
+            xgit -C "$g" cat-file blob "$want" > "$p"
+        fi || die "cannot read ${p#"$raw"/} at ${c:0:8} as git stores it."
+    done 3< "$t.oids" 4< "$t.hash" 5< "$t.paths"
+    while LC_ALL=C IFS= read -r -d '' p; do
+        chmod u-r "$p" || die "cannot restore the mode of ${p#"$raw"/} of the extracted copy."
+    done < "$t.unread"
+}
+
+# Prints " <id CKSUM>" with the cksum of the bytes of <file> when <file> holds an ident
+# marker, and nothing otherwise; returns 2 when <file> cannot be read. A checkout with the
+# ident attribute writes the blob id into such a marker, so any change of the file changes
+# what is built even when its code reads the same. The markers are the ones git rewrites:
+# $Id$, and $Id:...$ on one line without a space inside other than right after the colon
+# or right before the closing dollar (git's convert.c keeps those as foreign).
+# shellcheck disable=SC2016
+ID_MARK_AWK='{
+    s = $0
+    while ((p = index(s, "$Id")) > 0) {
+        c = substr(s, p + 3, 1)
+        if (c == "$") { found = 1; exit }
+        if (c == ":") {
+            r = substr(s, p + 4); d = index(r, "$")
+            if (d > 0 && index(substr(r, 2, d - 3), " ") == 0) { found = 1; exit }
+        }
+        s = substr(s, p + 1)
+    }
+}
+END { if (found) print 1 }'
+id_mark() {  # <file>
+    local m s
+    m=$(LC_ALL=C awk "$ID_MARK_AWK" "$1") || return 2
+    [ -n "$m" ] || return 0
+    s=$(cksum < "$1") || return 2
+    printf ' <id %s>' "$s"
 }
 
 # The first version line is the version, and the content comparison leaves out the same line.
@@ -1229,11 +1319,13 @@ package_build_of() {
         END { if (bad) print "<bad>"; else if (val != "") print val }'
 }
 
-# The shipped content of one Rust file or of the crate manifest of an extracted tree: Rust
-# after the judge and rustfmt without blank lines, the manifest without its version line
-# (manifest_version_line). Any other file is compared by pin_entry.
+# The shipped content of one Rust file or of the crate manifest of an extracted tree, whose
+# files hold what git stores (restore_blobs): Rust after the judge and rustfmt without blank
+# lines, the manifest without its version line (manifest_version_line). A file with an
+# ident marker (id_mark) adds its bytes, through a link the bytes of its target. Any other
+# file is compared by pin_entry. Returns 2 when a file cannot be read.
 pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
-    local f="$1/$3" out fmt vline man root triple
+    local f="$1/$3" out fmt vline man root triple mark
     man=$(repo_path "$4" Cargo.toml)
     if [ ! -f "$f" ]; then
         # A missing Rust file and a copy emptied as test-only count as the same, as in
@@ -1248,7 +1340,9 @@ pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
             [ -n "$fmt" ] && out="$fmt"
             out=$(printf '%s' "$out" | sed '/^[[:space:]]*$/d')
             [ -n "$out" ] || { printf '<no-ship>'; return; }
+            mark=$(id_mark "$f") || return 2
             printf '%s' "$out" | cksum
+            printf '%s' "$mark"
             ;;
         "$man")
             out=$(cat "$f")
@@ -1258,7 +1352,9 @@ pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition>
             case "$out" in *"'''"*|*'"""'*) triple=1 ;; *) triple=0 ;; esac
             vline=$(manifest_version_line "$root" "$triple" < "$f")
             [ -n "$vline" ] && out=$(printf '%s' "$out" | sed "${vline}d")
+            mark=$(id_mark "$f") || return 2
             printf '%s' "$out" | cksum
+            printf '%s' "$mark"
             ;;
         *) return 1 ;;
     esac
@@ -1306,9 +1402,10 @@ manifest_version_line() {  # <root> <triple>
 
 # Sets PIN_ENTRY to what Cargo checks out at <path> of <src> at <commit>: the mode, type and
 # object id of its tree entry (tree_entry), or <absent>; for a link also the cksum of what
-# the extracted copy <root>/<path> reads through it. git archive output is not compared:
-# it expands export-subst. A mode or a link target that changes is a change. Returns 2 when
-# git cannot list the tree.
+# the extracted copy <root>/<path> reads through it, whose files hold what git stores
+# (restore_blobs); a target it cannot read stops the check. The object id, not the bytes git
+# archive writes, is compared: those expand export-subst. A mode or a link target that
+# changes is a change. Returns 2 when git cannot list the tree.
 pin_entry() {  # <src> <commit> <root> <path>
     local rc=0
     tree_entry "$1" "$2" "$4" || rc=$?
@@ -2092,8 +2189,10 @@ shipped_sources() {  # <src> <commit> <dir> <raw> <out>
 # to the changed paths. Tests, benches, examples and Markdown are left out, except a file
 # that shipped code reads with include_str! or include_bytes! (include_paths, of the code
 # that the judge keeps). Such a file is content as git stores it (pin_entry), also a Rust
-# file: its bytes are what ships, so it is not formatted or judged as code. Stops when git
-# cannot list the changed paths or their tree entries.
+# file: its bytes are what ships, so it is not formatted or judged as code. Both commits are
+# extracted with git archive, which decides which files there are, and their files are put
+# back to what git stores (restore_blobs) before the judge, the include lists and pin_sum
+# read them. Stops when git cannot list the changed paths or their tree entries.
 PIN_SEQ=0
 pin_package_changed() {  # <src> <old> <new> <dir> <name> <edition>
     local src="$1" old="$2" new="$3" dir="$4" name="$5" ed="$6" paths=("$4") e f
@@ -2135,6 +2234,8 @@ pin_package_changed() {  # <src> <old> <new> <dir> <name> <edition>
         if [ "${#present[@]}" -gt 0 ]; then
             xgit -C "$src" archive --format=tar "$c" -- "${present[@]}" | tar -x -C "$raw" \
                 || die "cannot extract $name at ${c:0:8}."
+            # Cargo builds from what git stores: the judge and the comparison read that.
+            restore_blobs "$src" "$c" "$raw" "${present[@]}"
         fi
         if [ "$has_rs" = 1 ] && [ -n "$STRIP_BIN" ] && [ -d "$raw/$dir" ]; then
             "$STRIP_BIN" --blank-test-only-files "$cooked" "$raw" "$dir" >/dev/null \
