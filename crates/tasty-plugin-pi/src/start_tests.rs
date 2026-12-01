@@ -375,7 +375,11 @@ fn a_failed_workspace_create_stops_launch() {
         (err.code, err.message.as_str()),
         (-32004, "host call 'workspace.create' failed: boom")
     );
-    assert_eq!(host.calls().len(), 1);
+    let create = vec![call(
+        "workspace.create",
+        json!({ "type": "terminal", "name": "pi" }),
+    )];
+    assert_eq!(host.calls(), create);
 
     let host = ScriptHost::default().reply("workspace.create", json!({ "surface_id": 5 }));
     let err = launch(&host, json!({}), &Fixed::in_dir(dir.path())).expect_err("no id");
@@ -386,7 +390,7 @@ fn a_failed_workspace_create_stops_launch() {
             "workspace.create response has no 'id': {\"surface_id\":5}"
         )
     );
-    assert_eq!(host.calls().len(), 1);
+    assert_eq!(host.calls(), create);
 }
 
 #[test]
@@ -1058,6 +1062,10 @@ fn spawn_options_are_checked_against_their_declared_types_before_any_host_call()
 #[test]
 fn a_spawn_reply_without_a_child_surface_stops_there() {
     let dir = tempfile::tempdir().unwrap();
+    let create = vec![call(
+        "terminal.spawn",
+        json!({ "parent": 1, "workspace": "w" }),
+    )];
     for reply in [
         json!({ "pane_id": 4 }),
         json!({ "child_surface_id": 4_294_967_296_u64 }),
@@ -1076,8 +1084,30 @@ fn a_spawn_reply_without_a_child_surface_stops_there() {
                 format!("terminal.spawn response has no 'child_surface_id': {reply}")
             )
         );
-        assert_eq!(host.calls().len(), 1);
+        assert_eq!(host.calls(), create, "{reply}");
     }
+
+    // 호스트가 만들기를 거절하면 그 오류의 코드와 본문을 그대로 돌려주고 더 진행하지 않는다.
+    let host = ScriptHost::default().fail(
+        "terminal.spawn",
+        Fail::Refused("no workspace", Some(-32004)),
+    );
+    let err = spawn(
+        &host,
+        json!({ "surface": 1, "workspace": "w", "prompt": "p" }),
+        &Fixed::in_dir(dir.path()),
+    )
+    .expect_err("refused");
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        (-32004, "host call 'terminal.spawn' failed: no workspace")
+    );
+    assert_eq!(host.calls(), create);
+    assert_eq!(
+        std::fs::read_dir(dir.path()).unwrap().count(),
+        0,
+        "no prompt file"
+    );
 }
 
 #[test]
