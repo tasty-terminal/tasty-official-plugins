@@ -1006,6 +1006,19 @@ impl MarkdownPlugin {
                     .and_then(|id| id.as_u64())
                     .ok_or_else(|| format!("{MIRROR_CONTENT_REQUEST_METHOD}: no request_id"))
             });
+        self.finish_remote_request(surface_id, requester, kind, outcome);
+    }
+
+    /// 원문 요청의 결과(받은 request_id 또는 실패 사유)를 문서에 기록하고 다시 그린다. 이 다시 그리기는
+    /// 회신 전의 로딩·실패 화면이라 요청이 명시적이어도 일반 요청으로 보낸다. `kind` 는 회신을 그릴 때
+    /// 쓰도록 기록만 한다.
+    fn finish_remote_request(
+        &mut self,
+        surface_id: u32,
+        requester: RemoteRequester,
+        kind: SetUrlKind,
+        outcome: Result<u64, String>,
+    ) {
         let Some(doc) = self.docs.get_mut(&surface_id) else {
             return;
         };
