@@ -21,7 +21,7 @@ impl MarkdownPlugin {
         };
         let pending = doc.remote.as_ref().and_then(|r| r.pending);
         // 반영하면 표지가 지워지므로 먼저 정한다.
-        let kind = doc.reply_kind(request_id);
+        let kind = doc.reply_kind(request_id, reply.ok);
         let applied = doc.apply_remote_result(reply);
         tracing::debug!(
             "markdown surface {surface_id}: remote content result {request_id} (pending {pending:?}) {}",
@@ -90,10 +90,12 @@ impl MdDoc {
         true
     }
 
-    /// 이 id 의 회신을 그릴 `webview.set_url` 종류. 명시적 새로고침에서 나온 대기 요청의 회신만
-    /// 명시적이다. abandon 통지는 요청의 회신이 아니다.
-    pub(crate) fn reply_kind(&self, request_id: u64) -> SetUrlKind {
-        let explicit = request_id != MIRROR_ABANDON_REQUEST_ID
+    /// 이 id 의 회신을 그릴 `webview.set_url` 종류. 명시적 새로고침에서 나온 대기 요청의 성공 회신만
+    /// 명시적이다. 실패 회신(`ok == false`)은 원문 대신 실패 화면을 그리므로 일반이다. abandon 통지는
+    /// 요청의 회신이 아니다. 실패 회신도 그 요청의 회신이라 반영하면 표지는 지워진다.
+    pub(crate) fn reply_kind(&self, request_id: u64, ok: bool) -> SetUrlKind {
+        let explicit = ok
+            && request_id != MIRROR_ABANDON_REQUEST_ID
             && self
                 .remote
                 .as_ref()

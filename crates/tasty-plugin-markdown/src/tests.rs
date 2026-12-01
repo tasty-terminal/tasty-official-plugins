@@ -1871,19 +1871,16 @@ fn mirror_reply_is_explicit_only_for_the_explicit_request() {
     p.on_mirror_content_result(reply(1, 5, true));
     assert_eq!(take_pushed(&p), [(1, ExplicitReload)], "explicit reply");
 
-    // 실패 회신도 명시적 요청의 회신이면 싣는다.
+    // 실패 회신은 명시적 요청의 회신이어도 싣지 않는다. 그 요청의 회신이라 표지는 지운다.
     record(&mut p, ExplicitReload, Ok(6));
     p.on_mirror_content_result(reply(1, 6, false));
-    assert_eq!(
-        take_pushed(&p),
-        [(1, ExplicitReload)],
-        "explicit failure reply"
-    );
+    assert_eq!(take_pushed(&p), [(1, Plain)], "explicit failure reply");
+    assert_eq!(p.docs[&1].remote.as_ref().unwrap().explicit_request, None);
 
     // 반영한 회신은 표지를 지운다. 같은 id 가 다시 와도 그리지 않는다.
     p.on_mirror_content_result(reply(1, 6, true));
     assert!(take_pushed(&p).is_empty());
-    assert_eq!(p.docs[&1].reply_kind(6), Plain);
+    assert_eq!(p.docs[&1].reply_kind(6, true), Plain);
 
     record(&mut p, Plain, Ok(7));
     p.on_mirror_content_result(reply(1, 7, true));
