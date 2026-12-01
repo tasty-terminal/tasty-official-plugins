@@ -1733,3 +1733,213 @@ fn a_confirm_merged_on_reload_asks_again_and_a_shown_one_keeps_the_mark() {
     assert!(button_asks_again(&p.docs[&4]));
     assert_eq!(p.confirm[&41].surface_id, 3);
 }
+
+/// `reload_webview` 에 넘어간 종류를 꺼내고 기록을 비운다.
+fn take_pushed(p: &MarkdownPlugin) -> Vec<(u32, SetUrlKind)> {
+    std::mem::take(&mut *p.pushed.borrow_mut())
+}
+
+/// 명시적 새로고침만 `explicit_reload: true` 를 싣고, 일반 다시 그리기는 그 키를 넣지 않는다.
+#[test]
+fn set_url_params_adds_explicit_reload_only_for_an_explicit_reload() {
+    for path in ["/docs/readme.md", ""] {
+        let plain = set_url_params(7, path, "<p>a</p>".to_string(), SetUrlKind::Plain);
+        assert!(plain.get("explicit_reload").is_none(), "{plain}");
+        let explicit = set_url_params(7, path, "<p>a</p>".to_string(), SetUrlKind::ExplicitReload);
+        assert_eq!(explicit["explicit_reload"], json!(true), "{explicit}");
+        assert_eq!(explicit["url"], json!("<p>a</p>"));
+        assert_eq!(explicit.get("label").is_some(), !path.is_empty());
+    }
+}
+
+/// 호스트(tasty ee9343ae17 `tasty_ipc::webview_reload::PARAM_EXPLICIT_RELOAD`)가 읽는 이름과 같다.
+#[test]
+fn explicit_reload_param_name_matches_the_host_contract() {
+    assert_eq!(PARAM_EXPLICIT_RELOAD, "explicit_reload");
+}
+
+#[test]
+fn reload_origin_maps_explicit_to_an_explicit_reload() {
+    assert_eq!(
+        SetUrlKind::from(ReloadOrigin::Explicit),
+        SetUrlKind::ExplicitReload
+    );
+    assert_eq!(SetUrlKind::from(ReloadOrigin::Watch), SetUrlKind::Plain);
+}
+
+/// 공통 새로고침, `markdown.reload`, 대기 문서의 열기 버튼은 로컬 문서를 명시적 새로고침으로 다시 싣는다.
+#[test]
+fn explicit_local_reloads_push_an_explicit_reload() {
+    let path = temp_md("explicit-kind", b"# body");
+    let file = path.to_string_lossy().into_owned();
+    let mut p = MarkdownPlugin::new(Translator::default());
+
+    p.docs.insert(1, MdDoc::new(Some(file.clone())));
+    p.on_refresh_requested(&json!({ "surface_id": 1, "kind": "markdown", "trigger": "shortcut" }));
+    assert_eq!(
+        take_pushed(&p),
+        [(1, SetUrlKind::ExplicitReload)],
+        "refresh"
+    );
+
+    p.docs.insert(2, MdDoc::new(Some(file.clone())));
+    p.markdown_reload(&json!({ "surface": 2 })).unwrap();
+    assert_eq!(
+        take_pushed(&p),
+        [(2, SetUrlKind::ExplicitReload)],
+        "markdown.reload"
+    );
+
+    let mut deferred = MdDoc::new_deferred(Some(file));
+    deferred.confirm_requested = false;
+    p.docs.insert(3, deferred);
+    p.open_deferred_local(3);
+    assert_eq!(
+        take_pushed(&p),
+        [(3, SetUrlKind::ExplicitReload)],
+        "open button"
+    );
+    let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시(테스트 결과 무관).
+}
+
+/// 감시·테마·생성·대용량 취소·mirror 변경 통지·주소칸 결과의 다시 그리기는 일반 요청이다.
+#[test]
+fn non_explicit_redraws_push_plain() {
+    use SetUrlKind::Plain;
+    let path = temp_md("plain-kind", b"# body");
+    let file = path.to_string_lossy().into_owned();
+    let mut p = MarkdownPlugin::new(Translator::default());
+
+    p.docs.insert(1, MdDoc::new(Some(file.clone())));
+    p.watch_reload(&json!({ "surface": 1 })).unwrap();
+    assert_eq!(take_pushed(&p), [(1, Plain)], "watch");
+
+    p.reload_all_webviews();
+    assert_eq!(take_pushed(&p), [(1, Plain)], "theme");
+
+    p.open_file_surface(2, Some(file));
+    assert_eq!(take_pushed(&p), [(2, Plain)], "create");
+
+    let mut declined = MdDoc::new_deferred(None);
+    declined.content = "# kept".into();
+    p.docs.insert(3, declined);
+    p.on_large_confirm_closed(3);
+    assert_eq!(take_pushed(&p), [(3, Plain)], "large-file cancel");
+
+    let mut loaded = MdDoc::new_remote("/remote/a.md".into());
+    loaded.remote.as_mut().unwrap().loaded = true;
+    p.docs.insert(4, loaded);
+    p.on_mirror_changed(&json!({ "surface_id": 4 }));
+    assert_eq!(take_pushed(&p), [(4, Plain)], "mirror change");
+
+    let mut addr = MdDoc::new_remote("/remote/b.md".into());
+    addr.remote.as_mut().unwrap().addr_ticket = 1;
+    p.docs.insert(5, addr);
+    p.apply_addr_outcome(
+        5,
+        1,
+        "/remote/typo.md".into(),
+        AddrOutcome::Failed(render::AddrFailureKind::NotFound),
+        false,
+    );
+    assert_eq!(take_pushed(&p), [(5, Plain)], "address entry");
+    let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시(테스트 결과 무관).
+}
+
+fn reply(surface_id: u32, request_id: u64, ok: bool) -> Value {
+    json!({
+        "surface_id": surface_id,
+        "request_id": request_id,
+        "ok": ok,
+        "source": "# remote",
+        "reason": "denied",
+    })
+}
+
+/// mirror 문서는 명시적 요청이 받은 id 의 회신을 그릴 때만 표지를 싣는다.
+#[test]
+fn mirror_reply_is_explicit_only_for_the_explicit_request() {
+    use SetUrlKind::{ExplicitReload, Plain};
+    let mut p = MarkdownPlugin::new(Translator::default());
+    p.docs.insert(1, MdDoc::new_remote("/remote/a.md".into()));
+    let record = |p: &mut MarkdownPlugin, kind, outcome| {
+        let doc = p.docs.get_mut(&1).unwrap();
+        assert!(doc.record_remote_request(1, RemoteRequester::User, kind, outcome));
+    };
+
+    record(&mut p, ExplicitReload, Ok(5));
+    p.on_mirror_content_result(reply(1, 5, true));
+    assert_eq!(take_pushed(&p), [(1, ExplicitReload)], "explicit reply");
+
+    // 실패 회신도 명시적 요청의 회신이면 싣는다.
+    record(&mut p, ExplicitReload, Ok(6));
+    p.on_mirror_content_result(reply(1, 6, false));
+    assert_eq!(
+        take_pushed(&p),
+        [(1, ExplicitReload)],
+        "explicit failure reply"
+    );
+
+    // 반영한 회신은 표지를 지운다. 같은 id 가 다시 와도 그리지 않는다.
+    p.on_mirror_content_result(reply(1, 6, true));
+    assert!(take_pushed(&p).is_empty());
+    assert_eq!(p.docs[&1].reply_kind(6), Plain);
+
+    record(&mut p, Plain, Ok(7));
+    p.on_mirror_content_result(reply(1, 7, true));
+    assert_eq!(take_pushed(&p), [(1, Plain)], "plain reply");
+
+    // 뒤의 일반 요청이 명시적 요청을 대신한다. 옛 회신은 버리고 새 회신은 일반이다.
+    record(&mut p, ExplicitReload, Ok(8));
+    record(&mut p, Plain, Ok(9));
+    p.on_mirror_content_result(reply(1, 8, true));
+    assert!(take_pushed(&p).is_empty(), "superseded reply");
+    p.on_mirror_content_result(reply(1, 9, true));
+    assert_eq!(take_pushed(&p), [(1, Plain)], "superseding reply");
+
+    // 요청이 실패하면 표지를 두지 않는다.
+    record(&mut p, ExplicitReload, Err("refused".into()));
+    assert_eq!(p.docs[&1].remote.as_ref().unwrap().explicit_request, None);
+
+    // abandon 통지는 명시적 요청을 끝내고 일반으로 그린다.
+    record(&mut p, ExplicitReload, Ok(10));
+    p.on_mirror_content_result(reply(1, MIRROR_ABANDON_REQUEST_ID, false));
+    assert_eq!(take_pushed(&p), [(1, Plain)], "abandon");
+    assert_eq!(p.docs[&1].remote.as_ref().unwrap().explicit_request, None);
+    p.on_mirror_content_result(reply(1, 10, true));
+    assert!(take_pushed(&p).is_empty(), "reply after abandon");
+}
+
+/// mirror 원문 요청은 공통 새로고침과 `markdown.reload` 에서만 명시적이다.
+#[test]
+fn mirror_requests_carry_the_origin_kind() {
+    use SetUrlKind::{ExplicitReload, Plain};
+    let mut p = MarkdownPlugin::new(Translator::default());
+    p.docs.insert(1, MdDoc::new_remote("/remote/a.md".into()));
+
+    p.on_refresh_requested(&json!({ "surface_id": 1, "kind": "markdown", "trigger": "shortcut" }));
+    p.markdown_reload(&json!({ "surface": 1 })).unwrap();
+    assert_eq!(
+        std::mem::take(&mut p.remote_requests),
+        [
+            (1, RemoteRequester::User, ExplicitReload),
+            (1, RemoteRequester::Agent, ExplicitReload),
+        ]
+    );
+
+    p.open_remote_surface(2, "/remote/b.md".into());
+    // 원문을 받지 못한 문서의 변경 통지는 다시 요청한다.
+    p.on_mirror_changed(&json!({ "surface_id": 2 }));
+    let mut addr = MdDoc::new_remote("/remote/c.md".into());
+    addr.remote.as_mut().unwrap().addr_ticket = 1;
+    p.docs.insert(3, addr);
+    p.apply_addr_outcome(3, 1, "/remote/d.md".into(), AddrOutcome::Succeeded, false);
+    assert_eq!(
+        std::mem::take(&mut p.remote_requests),
+        [
+            (2, RemoteRequester::Plugin, Plain),
+            (2, RemoteRequester::Plugin, Plain),
+            (3, RemoteRequester::User, Plain),
+        ]
+    );
+}
