@@ -2,7 +2,7 @@
 manifest_version = 1
 id = "com.tasty.pi"
 name = "pi"
-version = "0.1.6"
+version = "0.1.7"
 description = "pi coding agent integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -11,6 +11,12 @@ min_tasty_version = "0.14.1"
 [entry]
 type = "process"
 command = "tasty-plugin-pi"
+
+# pi는 bash 도구 자식에 세션·모델 값을 명령마다 다시 넣고 PI_CODING_AGENT=true 표지를 둔다. pi 도구가 Tasty를 띄우면
+# 이 값이 새 터미널에 남아 그 안의 pi나 셸이 바깥 pi의 값을 물려받는다. PI_CODING_AGENT_DIR 등 사용자 설정과
+# AI_AGENT는 지우지 않는다.
+[contributes.strip_inherited_env]
+names = ["PI_SESSION_ID", "PI_SESSION_FILE", "PI_PROVIDER", "PI_MODEL", "PI_REASONING_LEVEL", "PI_CODING_AGENT"]
 
 [[contributes.ipc_namespace]]
 prefix = "pi"
@@ -124,3 +130,36 @@ description = "pi instance finished a turn"
 [[contributes.hook_events]]
 key = "needs-input"
 description = "pi instance is waiting for input"
+
+# 완료 전략은 같은 namespace의 pi.state를 조회한다. needs_input도 끝으로 본다. 확장 대화를 기다리는 자식을
+# 대기 작업이 끝없이 기다리지 않게 하고, 부모 완료 알림도 입력 대기에서 한 줄을 쓰므로 기준을 맞춘다.
+[[contributes.completion_strategy]]
+id = "spawn-wait"
+priority = 100
+default_for_methods = ["pi.spawn"]
+
+[contributes.completion_strategy.spec]
+kind = "poll"
+poll_method = "pi.state"
+# spawn 응답의 자식 ID를 상태 조회의 surface 인자로 전달한다.
+map_from_response = { child_surface_id = "surface" }
+state_field = "state"
+terminal_states = ["idle", "needs_input"]
+# exited는 실패로 종료해 작업의 on_failure 정책을 적용한다.
+failure_states = ["exited"]
+
+# tell은 호스트가 등록 자식에 입력을 보낼 때 idle·needs_input을 지우므로 이전 턴의 끝을 읽지 않는다.
+[[contributes.completion_strategy]]
+id = "tell-wait"
+priority = 100
+default_for_methods = ["pi.tell"]
+
+[contributes.completion_strategy.spec]
+kind = "poll"
+poll_method = "pi.state"
+# tell 응답의 surface_id를 상태 조회의 surface 인자로 전달한다.
+map_from_response = { surface_id = "surface" }
+state_field = "state"
+terminal_states = ["idle", "needs_input"]
+# exited는 실패로 종료해 작업의 on_failure 정책을 적용한다.
+failure_states = ["exited"]

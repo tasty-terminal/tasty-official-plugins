@@ -890,3 +890,165 @@ fn the_tail_numbers_of_a_notify_done_command_pass_the_cli_up_to_the_i64_maximum(
         Err("--done-from".to_owned())
     );
 }
+
+/// 완료 전략 하나: (id, priority, 기본 메서드, spec 표 전체).
+fn strategies(manifest: &toml::Table) -> Vec<(String, i64, Vec<String>, toml::Table)> {
+    contributes(manifest)
+        .get("completion_strategy")
+        .and_then(toml::Value::as_array)
+        .expect("[[contributes.completion_strategy]]")
+        .iter()
+        .map(|s| {
+            let s = s.as_table().expect("strategy table");
+            let keys: BTreeSet<&str> = s.keys().map(String::as_str).collect();
+            assert_eq!(
+                keys,
+                BTreeSet::from(["id", "priority", "default_for_methods", "spec"]),
+                "{s:?}"
+            );
+            (
+                str_field(s, "id").expect("id").to_owned(),
+                s["priority"].as_integer().expect("priority"),
+                s["default_for_methods"]
+                    .as_array()
+                    .expect("default_for_methods")
+                    .iter()
+                    .map(|m| m.as_str().expect("method").to_owned())
+                    .collect(),
+                s["spec"].as_table().expect("spec").clone(),
+            )
+        })
+        .collect()
+}
+
+fn spec(target_key: &str) -> toml::Table {
+    format!(
+        r#"
+kind = "poll"
+poll_method = "pi.state"
+map_from_response = {{ {target_key} = "surface" }}
+state_field = "state"
+terminal_states = ["idle", "needs_input"]
+failure_states = ["exited"]
+"#
+    )
+    .parse()
+    .expect("spec literal")
+}
+
+/// spawn·tell을 기다리는 작업은 대상 pi의 상태를 pi.state로 묻고, idle이나 needs_input이면 끝나며 exited면
+/// 실패한다.
+#[test]
+fn the_wait_strategies_poll_the_pi_state_of_the_child_or_the_told_surface() {
+    let got = strategies(&manifest());
+    assert_eq!(
+        got,
+        vec![
+            (
+                "spawn-wait".to_owned(),
+                100,
+                vec!["pi.spawn".to_owned()],
+                spec("child_surface_id")
+            ),
+            (
+                "tell-wait".to_owned(),
+                100,
+                vec!["pi.tell".to_owned()],
+                spec("surface_id")
+            ),
+        ]
+    );
+}
+
+/// 실제 spawn·tell 응답에서 전략의 map_from_response대로 옮긴 요청을 pi.state에 주면, 부모가 아니라 기다릴
+/// 대상의 상태를 묻고 호스트 응답을 그대로 돌려준다.
+#[test]
+fn a_strategy_maps_the_real_spawn_and_tell_replies_to_a_state_query_of_the_target() {
+    use crate::start_tests::ScriptHost;
+    let manifest = manifest();
+    let tr = crate::hook_tests::en();
+    let spawn_host = ScriptHost::default().reply(
+        "terminal.spawn",
+        json!({ "child_surface_id": 9, "child_index": 2, "pane_id": 4, "workspace_id": 3 }),
+    );
+    let spawned = crate::start::handle_spawn(
+        &spawn_host,
+        &json!({ "surface": 1, "workspace": "w" }),
+        &tr,
+        &crate::start::OsFresh,
+        &crate::hook::Memory::default(),
+    )
+    .expect("spawn");
+    let tell_host = ScriptHost::default()
+        .reply("terminal.state", json!({ "state": "idle" }))
+        .reply("terminal.tell", json!({ "sent": true, "surface_id": 5 }));
+    let told = crate::notify::handle_tell(
+        &tell_host,
+        &json!({ "surface": 5, "message": "m", "caller_surface": 1 }),
+        &tr,
+    )
+    .expect("tell");
+    for ((id, _, methods, spec), (reply, target)) in strategies(&manifest)
+        .into_iter()
+        .zip([(spawned, 9), (told, 5)])
+    {
+        let mut request = serde_json::Map::new();
+        for (from, to) in spec["map_from_response"].as_table().expect("map") {
+            let to = to.as_str().expect("target key");
+            request.insert(to.to_owned(), reply[from.as_str()].clone());
+        }
+        let state = json!({ "surface_id": target, "state": "needs_input" });
+        let host = Recorder::ok(state.clone());
+        let got = dispatch(
+            spec["poll_method"].as_str().expect("poll_method"),
+            &Value::Object(request),
+            &host,
+            &Translator::default(),
+            &crate::hook::Memory::default(),
+        )
+        .unwrap_or_else(|e| panic!("{id}: {}", e.message));
+        assert_eq!(got, state, "{id}");
+        assert_eq!(
+            host.calls(),
+            vec![("terminal.state".to_owned(), json!({ "surface": target }))],
+            "{id} {methods:?}"
+        );
+    }
+}
+
+/// 새 터미널이 물려받지 않을 pi 변수는 정확히 이 여섯이다. 사용자 설정과 AI_AGENT는 남긴다.
+#[test]
+fn a_new_terminal_drops_exactly_the_six_pi_variables() {
+    let manifest = manifest();
+    let strip = contributes(&manifest)
+        .get("strip_inherited_env")
+        .and_then(toml::Value::as_table)
+        .expect("[contributes.strip_inherited_env]");
+    let keys: Vec<&str> = strip.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["names"], "no prefixes or values");
+    let names: BTreeSet<&str> = strip["names"]
+        .as_array()
+        .expect("names")
+        .iter()
+        .map(|n| n.as_str().expect("name"))
+        .collect();
+    assert_eq!(
+        names,
+        BTreeSet::from([
+            "PI_CODING_AGENT",
+            "PI_MODEL",
+            "PI_PROVIDER",
+            "PI_REASONING_LEVEL",
+            "PI_SESSION_FILE",
+            "PI_SESSION_ID",
+        ])
+    );
+    assert_eq!(
+        strip["names"].as_array().expect("names").len(),
+        6,
+        "no duplicates"
+    );
+    for kept in ["AI_AGENT", "PI_CODING_AGENT_DIR"] {
+        assert!(!names.contains(kept), "{kept}");
+    }
+}
