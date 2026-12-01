@@ -38,6 +38,9 @@ const EXPECTED_MTIME_SITES: &[(&str, usize)] = &[
         "crates/tasty-plugin-claude/src/error_scan/quiet_tests.rs",
         1,
     ),
+    // The prompt sweep test moves old prompt files' mtime back through a write handle
+    // (write(true)) so that the sweep takes them as stale.
+    ("crates/tasty-plugin-pi/src/start_tests.rs", 1),
 ];
 
 /// The Rust sources under crates/ as (relative path, LF text), test code included.
