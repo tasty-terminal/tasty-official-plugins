@@ -1875,3 +1875,124 @@ fn a_resumed_session_replaces_the_stored_id_or_reports_why_it_could_not() {
         assert_eq!(rig.host.meta("pi-session-id").as_deref(), left, "{fault:?}");
     }
 }
+
+// ---- 저장소에서 읽은 값의 기억 ----
+
+/// 새 worker가 저장소에서 읽은 같은 세대의 순번은 하한으로 남는다. 다음 요청의 순번 조회가 성공 null이어도
+/// 더 낮은 순번을 받지 않는다.
+#[test]
+fn an_order_read_from_the_store_stays_the_floor_through_a_later_null_read() {
+    let mut rig = Rig::new();
+    rig.ok("turn-start", 5, json!({}));
+    rig.restart();
+    let (got, calls) = rig.report("input-done", 4, json!({ "running": false }));
+    assert_eq!(got.expect("ignored"), ignored("stale_order"));
+    assert_eq!(calls, vec![get("pi-gen"), get("pi-hook-ord")]);
+    rig.host
+        .fault("surface.meta.get", Some("pi-hook-ord"), Fault::NullRead);
+    let (got, calls) = rig.report("input-done", 3, json!({ "running": false }));
+    assert_eq!(got.expect("ignored"), ignored("stale_order"));
+    assert_eq!(calls, vec![get("pi-gen"), get("pi-hook-ord")]);
+    assert_eq!(rig.host.meta("pi-hook-ord"), Some(ord_val(5)));
+    assert_eq!(rig.host.state().as_deref(), Some("active"));
+    assert!(rig.host.take_unconsumed().is_empty());
+}
+
+/// 새 worker가 저장소에서 읽은 열린 대화는 기억에 남는다. 다음 턴 종료에서 대화 표지 조회가 성공 null이어도
+/// 대기를 유지하고 완료를 알리지 않는다.
+#[test]
+fn a_dialog_mark_read_from_the_store_is_kept_through_a_later_null_read() {
+    let mut rig = Rig::new();
+    rig.ok("input-wait", 1, json!({}));
+    rig.restart();
+    let (_, calls) = rig.ok("turn-start", 2, json!({}));
+    assert_eq!(
+        calls,
+        with(
+            checks(2, true, true),
+            vec![
+                get("pi-activity-seq"),
+                set("pi-activity-seq", "1"),
+                state("needs_input")
+            ]
+        )
+    );
+    rig.host
+        .fault("surface.meta.get", Some("pi-dialog"), Fault::NullRead);
+    let (got, calls) = rig.ok("settled", 3, json!({ "aborted": false }));
+    assert_eq!(
+        got,
+        json!({ "event": "settled", "aborted": false, "host_call_failures": 0 })
+    );
+    assert_eq!(
+        calls,
+        with(
+            checks(3, true, false),
+            vec![
+                set("pi-dialog", &format!("{G}:settled")),
+                state("needs_input")
+            ]
+        )
+    );
+    assert_eq!(rig.host.state().as_deref(), Some("needs_input"));
+    assert!(rig.host.take_unconsumed().is_empty());
+}
+
+/// 새 worker의 첫 시작 보고가 저장소에서 읽은 시작 표지는 기억에 남는다. 첫 턴 전 대화 닫힘에서 시작 표지
+/// 조회가 성공 null이어도 idle을 쓰지 않는다.
+#[test]
+fn a_launch_mark_read_from_the_store_is_kept_through_a_later_null_read() {
+    let rig = Rig::new();
+    rig.host.put(S, "pi-launch-prompt", G);
+    let (_, calls) = rig.ok(
+        "session-start",
+        1,
+        json!({ "session": "s", "reason": "startup" }),
+    );
+    assert_eq!(
+        calls,
+        with(checks(1, true, true), vec![set("pi-session-id", "s")])
+    );
+    rig.host.fault(
+        "surface.meta.get",
+        Some("pi-launch-prompt"),
+        Fault::NullRead,
+    );
+    let (got, calls) = rig.ok("input-done", 2, json!({ "running": false }));
+    assert_eq!(got, resp("input-done", 0));
+    assert_eq!(calls, with(checks(2, true, true), vec![state("active")]));
+    assert_eq!(rig.host.state().as_deref(), Some("active"));
+    assert!(rig.host.take_unconsumed().is_empty());
+}
+
+/// 시작 표지가 남은 자식(첫 턴 시작이 늦게 와 버려짐)이 열린 채 끝난 턴의 대화를 닫으면 active만 쓰고 턴 종료를
+/// 알리지 않는다.
+#[test]
+fn closing_a_held_dialog_before_the_first_turn_writes_active_and_reports_nothing() {
+    let rig = Rig::new();
+    rig.host.put(S, "pi-launch-prompt", G);
+    rig.memory.launch_prompt_written(S, G);
+    rig.ok(
+        "session-start",
+        1,
+        json!({ "session": "s", "reason": "startup" }),
+    );
+    rig.ok("input-wait", 3, json!({}));
+    rig.ok("settled", 4, json!({ "aborted": false }));
+    assert_eq!(rig.host.meta("pi-dialog"), Some(format!("{G}:settled")));
+    let (got, calls) = rig.report("turn-start", 2, json!({}));
+    assert_eq!(got.expect("ignored"), ignored("stale_order"));
+    assert_eq!(calls, vec![get("pi-gen"), get("pi-hook-ord")]);
+    let (got, calls) = rig.ok("input-done", 5, json!({ "running": false }));
+    assert_eq!(got, resp("input-done", 0));
+    assert_eq!(
+        calls,
+        with(
+            checks(5, true, true),
+            vec![unset("pi-dialog"), state("active")]
+        )
+    );
+    assert_eq!(rig.host.state().as_deref(), Some("active"));
+    assert_eq!(rig.host.meta("pi-launch-prompt").as_deref(), Some(G));
+    assert_eq!(rig.host.meta("pi-dialog"), None);
+}

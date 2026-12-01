@@ -377,25 +377,43 @@ pub(crate) fn handle_hook<H: HostCall>(
     let known = memory.get(surface, generation);
     let stored = meta_get(host, surface, ORDER_META_KEY).map_err(IpcMethodError::from)?;
     let floor = stored_order(stored.as_deref(), generation).max(known.order);
+    // 저장소에서 읽어 확인한 같은 세대의 순번도 하한으로 남긴다. 뒤 요청의 조회가 성공 null이어도 낮아지지 않는다.
+    if floor > known.order {
+        memory.update(surface, generation, |k| k.order = k.order.max(floor));
+    }
     if order <= floor {
         return Ok(ignored("stale_order"));
     }
 
     // 5. 이 보고가 쓰는 표지. 조회 오류는 순번을 확정하기 전에 오류로 끝낸다.
+    // 기억이 없을 때 저장소에서 값을 읽었으면 그 값을 기억에 채운다. 성공 null은 읽기 실패와 구별되지 않으므로
+    // 채우지 않는다. 기억이 있으면 기억이 앞선다(쓰기 거절·응답 유실 뒤 처리기가 정한 값).
     let dialog = if input.reads_dialog() {
         let stored = meta_get(host, surface, DIALOG_META_KEY).map_err(IpcMethodError::from)?;
-        known
-            .dialog
-            .unwrap_or_else(|| Dialog::of_stored(stored.as_deref(), generation))
+        match (known.dialog, stored.as_deref()) {
+            (Some(d), _) => d,
+            (None, Some(value)) => {
+                let d = Dialog::of_stored(Some(value), generation);
+                memory.update(surface, generation, |k| k.dialog = Some(d));
+                d
+            }
+            (None, None) => Dialog::Closed,
+        }
     } else {
         Dialog::Closed
     };
     let launch_prompt = if input.reads_launch_prompt() {
         let stored =
             meta_get(host, surface, LAUNCH_PROMPT_META_KEY).map_err(IpcMethodError::from)?;
-        known
-            .launch_prompt
-            .unwrap_or(stored.as_deref() == Some(generation))
+        match (known.launch_prompt, stored.as_deref()) {
+            (Some(p), _) => p,
+            (None, Some(value)) => {
+                let p = value == generation;
+                memory.update(surface, generation, |k| k.launch_prompt = Some(p));
+                p
+            }
+            (None, None) => false,
+        }
     } else {
         false
     };
@@ -480,17 +498,14 @@ pub(crate) fn handle_hook<H: HostCall>(
                 set_dialog(Dialog::Closed);
                 fx.unset_meta(DIALOG_META_KEY);
             }
-            match (dialog, running) {
+            // 첫 턴 전(같은 세대의 시작 표지가 남음)이면 보류된 턴 종료가 있어도 active만 쓴다.
+            match (dialog, running || launch_prompt) {
                 (Dialog::Settled, false) => {
                     fx.set_state("idle")?;
                     fx.turn_ended();
                 }
-                (Dialog::Settled, true) => fx.set_state("active")?,
-                _ => fx.set_state(if running || launch_prompt {
-                    "active"
-                } else {
-                    "idle"
-                })?,
+                (_, true) => fx.set_state("active")?,
+                (_, false) => fx.set_state("idle")?,
             }
         }
         Report::Settled { aborted } => {

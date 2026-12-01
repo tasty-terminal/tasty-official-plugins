@@ -1539,3 +1539,75 @@ fn hook_commands_near_the_activity_cap_stay_parsable_with_exact_thresholds() {
     want.extend(rest_tails(MAX));
     assert_eq!(rig.tails(), want);
 }
+
+/// 처음 메시지를 받은 자식의 첫 턴 시작이 늦게 와 버려진 채, 열린 채 끝난 턴의 대화가 닫힌다. 아직 첫 턴
+/// 전이므로 상태는 active이고, 닫힘은 턴 종료 훅도 화면 완료도 부모 줄도 내지 않는다.
+#[test]
+fn closing_a_held_dialog_before_the_first_turn_reports_no_turn_end() {
+    let rig = Rig::empty();
+    rig.spawn(Some("go"));
+    rig.report_at(
+        "session-start",
+        1,
+        json!({ "session": "s-1", "reason": "startup" }),
+    );
+    rig.tell();
+    assert!(rig.tails().contains(&twice_tail(0)));
+    rig.report_at("input-wait", 3, json!({}));
+    assert_eq!(rig.drain(), [TELL_WAIT]);
+    rig.report_at("settled", 4, json!({ "aborted": false }));
+    let late = rig
+        .send("turn-start", 2, SPAWN_G, json!({}))
+        .expect("answer");
+    assert_eq!(late["ignored"], "stale_order");
+    assert_eq!(rig.seq(), None);
+    assert_eq!(rig.meta("pi-launch-prompt").as_deref(), Some(SPAWN_G));
+    test_log::take();
+    let got = rig.report_at("input-done", 5, json!({ "running": false }));
+    assert_eq!(
+        got,
+        json!({ "event": "input-done", "host_call_failures": 0 })
+    );
+    let journal = test_log::take();
+    let methods: Vec<(&str, Value)> = journal
+        .iter()
+        .map(|(m, p)| (m.as_str(), p.clone()))
+        .collect();
+    assert_eq!(
+        methods,
+        [
+            (
+                "surface.meta.get",
+                json!({ "surface_id": CHILD, "key": "pi-gen" })
+            ),
+            (
+                "surface.meta.get",
+                json!({ "surface_id": CHILD, "key": "pi-hook-ord" })
+            ),
+            (
+                "surface.meta.get",
+                json!({ "surface_id": CHILD, "key": "pi-dialog" })
+            ),
+            (
+                "surface.meta.get",
+                json!({ "surface_id": CHILD, "key": "pi-launch-prompt" })
+            ),
+            (
+                "surface.meta.set",
+                json!({ "surface_id": CHILD, "key": "pi-hook-ord", "value": format!("{SPAWN_G}:5") })
+            ),
+            (
+                "surface.meta.unset",
+                json!({ "surface_id": CHILD, "key": "pi-dialog" })
+            ),
+            (
+                "terminal.set_state",
+                json!({ "surface": CHILD, "state": "active" })
+            ),
+        ]
+    );
+    assert_eq!(rig.state().as_deref(), Some("active"));
+    assert!(rig.take_queued().is_empty(), "no turn end hook fired");
+    assert_eq!(rig.host.completions_of("completion"), 0);
+    assert!(lines().is_empty());
+}
