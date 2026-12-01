@@ -1703,6 +1703,7 @@ fn closing_a_held_dialog_before_the_first_turn_reports_no_turn_end() {
 /// 지운다. 그래서 진입점 시험은 이 시험 바이너리를 자식 프로세스로 다시 띄워 전용 임시 폴더에서 돌린다.
 /// 전용 폴더의 이름에는 작은따옴표를 넣는다(셸 인용이 필요한 유효한 경로). 바깥 폴더에는 다른 프로세스의
 /// 오래된 프롬프트 파일을 두고, 시험 뒤에도 그 파일이 남는지와 전용 폴더에 남은 파일이 없는지 본다.
+/// 전용 폴더는 [`DEDICATED_TEMP_DIR`]로도 넘겨, 자식이 요청 전에 실제 임시 폴더와 비교하게 한다.
 #[test]
 fn the_entry_point_keeps_the_launch_mark_of_spawn_and_launch_for_the_start_report() {
     let outer = tempfile::tempdir().unwrap();
@@ -1731,6 +1732,7 @@ fn the_entry_point_keeps_the_launch_mark_of_spawn_and_launch_for_the_start_repor
         .env("TMPDIR", &own)
         .env("TMP", &own)
         .env("TEMP", &own)
+        .env(DEDICATED_TEMP_DIR, &own)
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -1739,11 +1741,8 @@ fn the_entry_point_keeps_the_launch_mark_of_spawn_and_launch_for_the_start_repor
         "{stdout}\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    // 자식이 프롬프트를 쓴 폴더가 이 전용 폴더다.
-    assert!(
-        stdout.contains(&format!("prompt dir: {}\n", own.display())),
-        "{stdout}"
-    );
+    // 자식이 전용 폴더를 확인하고 두 요청을 모두 마쳤다.
+    assert!(stdout.contains(ENTRY_REQUESTS_DONE), "{stdout}");
     assert!(
         foreign.exists(),
         "another process's stale prompt was removed"
@@ -1752,14 +1751,29 @@ fn the_entry_point_keeps_the_launch_mark_of_spawn_and_launch_for_the_start_repor
     assert!(left.is_empty(), "left in the dedicated temp dir: {left:?}");
 }
 
+/// 바깥 시험이 자식에게 넘기는 전용 임시 폴더.
+const DEDICATED_TEMP_DIR: &str = "TASTY_PI_TEST_DEDICATED_TEMP_DIR";
+
+/// 자식이 두 요청을 모두 마쳤다는 표식.
+const ENTRY_REQUESTS_DONE: &str = "entry point requests done: pi.spawn pi.launch";
+
 /// 실제 진입점으로 처음 메시지와 함께 띄운 자식. 첫 시작 보고에서 시작 표지 조회가 성공 null이어도 같은
 /// 플러그인 기억이 표지를 알아 idle을 쓰지 않는다. spawn과 launch를 각각 본다. 바깥 시험이 전용 임시
-/// 폴더를 준 자식 프로세스에서만 돈다.
+/// 폴더를 준 자식 프로세스에서만 돈다. 진입점은 임시 폴더의 오래된 프롬프트 파일을 지우므로, 전용 폴더
+/// 값이 없으면(직접 `--ignored`로 실행) 요청 없이 끝나고, 값이 실제 임시 폴더와 다르면 요청 전에 실패한다.
 #[test]
 #[ignore = "run in a dedicated temp dir by the entry point test above"]
 fn entry_point_launch_mark_in_a_dedicated_temp_dir() {
+    let Some(expected) = std::env::var_os(DEDICATED_TEMP_DIR) else {
+        println!("no dedicated temp dir was given; no request is sent");
+        return;
+    };
     let dir = std::env::temp_dir();
-    println!("prompt dir: {}", dir.display());
+    assert_eq!(
+        dir.as_path(),
+        std::path::Path::new(&expected),
+        "the temp dir is not the dedicated one"
+    );
     let prompts = || -> Vec<PathBuf> {
         std::fs::read_dir(&dir)
             .unwrap()
@@ -1825,4 +1839,5 @@ fn entry_point_launch_mark_in_a_dedicated_temp_dir() {
         std::fs::remove_file(prompt_file)
             .unwrap_or_else(|e| panic!("{method}: {}: {e}", prompt_file.display()));
     }
+    println!("{ENTRY_REQUESTS_DONE}");
 }
