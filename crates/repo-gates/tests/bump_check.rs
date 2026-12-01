@@ -12242,6 +12242,32 @@ fn a_failing_cksum_of_a_plugin_is_undecidable() {
     assert_cases(failures);
 }
 
+/// A relative TMPDIR gives the same result: the work directory is read from the pin
+/// source too. A formatting change of a pinned crate is no change, a constant is one.
+#[test]
+fn a_relative_temporary_directory_reads_a_pin_move_as_before() {
+    let mut failures = Vec::new();
+    for (label, after, want) in [
+        ("formatting", "pub fn e() -> u32 {\n        1\n}\n", None),
+        (
+            "constant",
+            "pub fn e() -> u32 {\n    2\n}\n",
+            Some("src/lib.rs"),
+        ),
+    ] {
+        let f = PinFixture::ext_moved(&[], &[("src/lib.rs", after)]);
+        fs::create_dir_all(f.repo.join(".git/gate-tmp")).expect("temporary directory");
+        for judged in [false, true] {
+            let mut cmd = f.command(judged);
+            cmd.env("TMPDIR", ".git/gate-tmp");
+            if let Err(e) = ext_outcome(&run(cmd, &HEAD_RANGE), want) {
+                failures.push(format!("{label}, judged {judged}: {e}"));
+            }
+        }
+    }
+    assert_cases(failures);
+}
+
 /// T-B15: a name that is no valid UTF-8 does not hide the files listed after it: the file
 /// list is read as bytes. The constant changes to what git archive expands it to on the
 /// side before (the subject of that commit). Cargo cannot check out such a name where the

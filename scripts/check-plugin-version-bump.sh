@@ -85,7 +85,10 @@ after_ref() { printf '%s:%s' "$AFTER_PREFIX" "$1"; }
 exists_at() { git cat-file -e "$1" 2>/dev/null; }
 
 # Whole crates are extracted because out-of-line test module declarations must be read too.
-WORK="$(mktemp -d)"
+# The path is made absolute here: a relative TMPDIR gives a relative one, and some steps
+# read the work directory from another directory (restore_blobs hashes in the pin source).
+WORK="$(mktemp -d)" || die "cannot create the work directory."
+case "$WORK" in /*) ;; *) WORK="$PWD/$WORK" ;; esac
 trap 'rm -rf "$WORK"' EXIT
 
 # Caches the normal/build dependency list. Called without command substitution so that die
