@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 use tasty_plugin_sdk::HostHandle;
 
-use crate::{MarkdownPlugin, MdDoc, RemoteRequester, render};
+use crate::{MarkdownPlugin, MdDoc, RemoteRequester, SetUrlKind, render};
 
 /// 원격 주소창 이동의 최종 결과를 워커에 돌려주는 자기 호출 메서드. 외부 호출자는 쓸 수 없다.
 pub(crate) const ADDR_RESULT_METHOD: &str = "markdown.address_result";
@@ -251,8 +251,10 @@ impl MarkdownPlugin {
         browse: bool,
     ) {
         match self.settle_addr_outcome(sid, ticket, typed, outcome, browse) {
-            AddrEffect::Refetch => self.request_remote_content(sid, RemoteRequester::User),
-            AddrEffect::Redraw => self.reload_webview(sid),
+            AddrEffect::Refetch => {
+                self.request_remote_content(sid, RemoteRequester::User, SetUrlKind::Plain)
+            }
+            AddrEffect::Redraw => self.reload_webview(sid, SetUrlKind::Plain),
             AddrEffect::Nothing => {}
         }
     }

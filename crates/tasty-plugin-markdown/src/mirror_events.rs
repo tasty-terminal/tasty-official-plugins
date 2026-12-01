@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 use crate::{
-    MIRROR_CHANGED_EVENT, MIRROR_CONTENT_RESULT_EVENT, MarkdownPlugin, MdDoc,
-    MirrorContentResultWire, RemoteChange, RemoteRequester,
+    MIRROR_ABANDON_REQUEST_ID, MIRROR_CHANGED_EVENT, MIRROR_CONTENT_RESULT_EVENT, MarkdownPlugin,
+    MdDoc, MirrorContentResultWire, RemoteChange, RemoteRequester, SetUrlKind,
 };
 
 impl MarkdownPlugin {
@@ -20,13 +20,15 @@ impl MarkdownPlugin {
             return;
         };
         let pending = doc.remote.as_ref().and_then(|r| r.pending);
+        // 반영하면 표지가 지워지므로 먼저 정한다.
+        let kind = doc.reply_kind(request_id);
         let applied = doc.apply_remote_result(reply);
         tracing::debug!(
             "markdown surface {surface_id}: remote content result {request_id} (pending {pending:?}) {}",
             if applied { "applied" } else { "ignored" }
         );
         if applied {
-            self.reload_webview(surface_id);
+            self.reload_webview(surface_id, kind);
         }
     }
 
@@ -47,9 +49,9 @@ impl MarkdownPlugin {
             .map_or(RemoteChange::Ignore, MdDoc::on_remote_changed);
         match change {
             RemoteChange::Ignore => {}
-            RemoteChange::Redraw => self.reload_webview(surface_id),
+            RemoteChange::Redraw => self.reload_webview(surface_id, SetUrlKind::Plain),
             RemoteChange::Refetch => {
-                self.request_remote_content(surface_id, RemoteRequester::Plugin)
+                self.request_remote_content(surface_id, RemoteRequester::Plugin, SetUrlKind::Plain)
             }
         }
     }
@@ -57,11 +59,13 @@ impl MarkdownPlugin {
 
 impl MdDoc {
     /// 원문 요청 결과를 기록한다. 받은 id 를 대기 요청으로 두고, 실패면 사유를 실패 상태로 둔다.
+    /// 명시적 새로고침의 요청이면 그 id 를 표지로 둔다. 새 요청은 앞 요청의 표지를 덮는다.
     /// mirror 문서가 아니면 false.
     pub(crate) fn record_remote_request(
         &mut self,
         surface_id: u32,
         requester: RemoteRequester,
+        kind: SetUrlKind,
         outcome: Result<u64, String>,
     ) -> bool {
         let Some(remote) = self.remote.as_mut() else {
@@ -73,13 +77,31 @@ impl MdDoc {
                     "markdown surface {surface_id}: remote content request {request_id} sent ({requester:?})"
                 );
                 remote.pending = Some(request_id);
+                remote.explicit_request =
+                    (kind == SetUrlKind::ExplicitReload).then_some(request_id);
             }
             Err(e) => {
                 tracing::warn!("markdown surface {surface_id}: remote content request failed: {e}");
                 remote.pending = None;
+                remote.explicit_request = None;
                 self.load_error = Some(e);
             }
         }
         true
+    }
+
+    /// 이 id 의 회신을 그릴 `webview.set_url` 종류. 명시적 새로고침에서 나온 대기 요청의 회신만
+    /// 명시적이다. abandon 통지는 요청의 회신이 아니다.
+    pub(crate) fn reply_kind(&self, request_id: u64) -> SetUrlKind {
+        let explicit = request_id != MIRROR_ABANDON_REQUEST_ID
+            && self
+                .remote
+                .as_ref()
+                .is_some_and(|r| r.explicit_request == Some(request_id));
+        if explicit {
+            SetUrlKind::ExplicitReload
+        } else {
+            SetUrlKind::Plain
+        }
     }
 }

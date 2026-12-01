@@ -154,7 +154,7 @@ impl MarkdownPlugin {
                 if let Some(doc) = self.docs.get_mut(&confirm.surface_id) {
                     doc.resume_load();
                 }
-                self.reload_webview(confirm.surface_id);
+                self.reload_webview(confirm.surface_id, crate::SetUrlKind::Plain);
                 close_popup(&ctx.host, iid);
             }
             Some(ConfirmChoice::Cancel) => close_popup(&ctx.host, iid),

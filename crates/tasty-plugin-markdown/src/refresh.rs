@@ -3,7 +3,9 @@
 
 use serde_json::Value;
 
-use crate::{MarkdownPlugin, MdDoc, REFRESH_REQUESTED_EVENT, ReloadOrigin, RemoteRequester};
+use crate::{
+    MarkdownPlugin, MdDoc, REFRESH_REQUESTED_EVENT, ReloadOrigin, RemoteRequester, SetUrlKind,
+};
 
 /// 새로고침 신호가 가리키는 surface 와 그 kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,9 +52,11 @@ impl MarkdownPlugin {
         };
         match refresh_action(target, self.docs.get(&target.surface_id)) {
             RefreshAction::Ignore => {}
-            RefreshAction::Remote => {
-                self.request_remote_content(target.surface_id, RemoteRequester::User)
-            }
+            RefreshAction::Remote => self.request_remote_content(
+                target.surface_id,
+                RemoteRequester::User,
+                SetUrlKind::ExplicitReload,
+            ),
             RefreshAction::Local => self.reload_local(target.surface_id, ReloadOrigin::Explicit),
         }
     }

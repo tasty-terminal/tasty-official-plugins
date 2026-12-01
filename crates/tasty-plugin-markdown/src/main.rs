@@ -138,9 +138,36 @@ const MIRROR_ABANDON_REQUEST_ID: u64 = 0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReloadOrigin {
     /// 에이전트·CLI의 `markdown.reload`, 사용자의 공통 새로고침, 대용량 대기 문서의 열기 버튼.
+    /// 그 다시 그리기는 [`SetUrlKind::ExplicitReload`]로 보낸다.
     Explicit,
     /// SDK 파일 감시의 자기 호출.
     Watch,
+}
+
+/// `webview.set_url` 의 명시적 새로고침 인자 이름. 정본은 tasty `tasty_ipc::webview_reload::PARAM_EXPLICIT_RELOAD`
+/// (tasty ee9343ae17)다. 상수 하나 때문에 tasty-ipc 를 의존하지 않도록 이름만 옮겨 둔다.
+const PARAM_EXPLICIT_RELOAD: &str = "explicit_reload";
+
+/// 다시 그린 HTML 을 보내는 `webview.set_url` 의 종류.
+///
+/// 명시적 새로고침이 지금 실린 본문과 같은 HTML 을 보내면 호스트가 native WebView 를 새로 만들어 싣는다
+/// (멈춘 WebView 를 되살리는 수단이다). 그래서 새 view 의 스크롤은 처음부터 시작한다. 구 호스트는 인자를
+/// 버리므로 지원 여부를 묻지 않고 보낸다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SetUrlKind {
+    /// 일반 다시 그리기. 인자를 넣지 않는다.
+    Plain,
+    /// 사용자·에이전트의 명시적 새로고침. `explicit_reload: true` 를 넣는다.
+    ExplicitReload,
+}
+
+impl From<ReloadOrigin> for SetUrlKind {
+    fn from(origin: ReloadOrigin) -> Self {
+        match origin {
+            ReloadOrigin::Explicit => SetUrlKind::ExplicitReload,
+            ReloadOrigin::Watch => SetUrlKind::Plain,
+        }
+    }
 }
 
 /// 로컬 문서 reload가 할 일.
@@ -208,6 +235,9 @@ struct MdDoc {
 struct RemoteDoc {
     /// 회신을 기다리는 요청. 새 요청이 나가면 덮어써져 늦게 온 옛 회신은 버려진다.
     pending: Option<u64>,
+    /// 대기 중인 요청이 명시적 새로고침에서 나왔으면 그 id. 그 회신을 그린 `webview.set_url` 에만
+    /// 명시적 새로고침 표지를 붙인다. `pending` 과 함께 세우고 지운다.
+    explicit_request: Option<u64>,
     /// 원문을 한 번이라도 받았는가 — 받기 전에는 본문 자리에 로딩 상태를 그린다.
     loaded: bool,
     /// 받은 뒤 원격 파일이 바뀌었다는 신호가 왔는가.
@@ -302,6 +332,7 @@ impl MdDoc {
         };
         if reply.request_id == MIRROR_ABANDON_REQUEST_ID {
             remote.pending = None;
+            remote.explicit_request = None;
             let changed = !remote.disconnected;
             remote.disconnected = true;
             return changed;
@@ -313,6 +344,7 @@ impl MdDoc {
             return false;
         }
         remote.pending = None;
+        remote.explicit_request = None;
         if reply.ok {
             // 원격에서 이동한 문서는 surface 가 그대로라 새 파일 경로를 이 회신으로만 안다.
             if let Some(file) = reply.file.filter(|f| !f.is_empty()) {
@@ -484,6 +516,12 @@ struct MarkdownPlugin {
     tr: Translator,
     /// 파일 감시 워커에 등록·해제 명령을 보내는 채널. on_start에서 생성한다.
     watch_tx: Option<mpsc::Sender<WatchCmd>>,
+    /// 시험 기록: [`MarkdownPlugin::reload_webview`] 가 받은 (surface, 종류). 호스트 확인 전에 남긴다.
+    #[cfg(test)]
+    pushed: std::cell::RefCell<Vec<(u32, SetUrlKind)>>,
+    /// 시험 기록: [`MarkdownPlugin::request_remote_content`] 가 받은 (surface, 요청자, 종류).
+    #[cfg(test)]
+    remote_requests: Vec<(u32, RemoteRequester, SetUrlKind)>,
 }
 
 impl MarkdownPlugin {
@@ -500,6 +538,10 @@ impl MarkdownPlugin {
             popup_fonts_installed: std::collections::HashSet::new(),
             tr,
             watch_tx: None,
+            #[cfg(test)]
+            pushed: std::cell::RefCell::default(),
+            #[cfg(test)]
+            remote_requests: Vec::new(),
         }
     }
 }
@@ -751,7 +793,9 @@ impl Plugin for MarkdownPlugin {
         let sid = ctx.surface_id;
         match nav_action(intent, self.docs.get(&sid)) {
             NavAction::Ignore => {}
-            NavAction::RefetchRemote => self.request_remote_content(sid, RemoteRequester::User),
+            NavAction::RefetchRemote => {
+                self.request_remote_content(sid, RemoteRequester::User, SetUrlKind::ExplicitReload)
+            }
             NavAction::OpenDeferred => self.open_deferred_local(sid),
             NavAction::External(url) => dispatch_external_link(&host, sid, &url),
             NavAction::Link(dest) => {
@@ -808,7 +852,7 @@ impl MarkdownPlugin {
                         "markdown surface {sid}: markdown.navigate gave no run — the result cannot be shown"
                     );
                     // 페이지가 띄울 대기 행 타이머를 끝낸다. 결과를 알 수 없어 대기를 보이지 않는다.
-                    self.reload_webview(sid);
+                    self.reload_webview(sid, SetUrlKind::Plain);
                 }
             },
             Err(e) => {
@@ -848,7 +892,11 @@ impl MarkdownPlugin {
         // 원격 문서는 파일 감시에 등록하지 않는다. 이 IPC에서 시작한 원문 조회에는
         // 에이전트 출처를 표시해 사용자 토스트를 띄우지 않도록 한다.
         if doc.remote.is_some() {
-            self.request_remote_content(surface_id, RemoteRequester::Agent);
+            self.request_remote_content(
+                surface_id,
+                RemoteRequester::Agent,
+                SetUrlKind::ExplicitReload,
+            );
             return Ok(json!({ "ok": true, "surface_id": surface_id }));
         }
         self.reload_local(surface_id, ReloadOrigin::Explicit);
@@ -900,7 +948,7 @@ impl MarkdownPlugin {
                 }
             }
         }
-        self.reload_webview(surface_id);
+        self.reload_webview(surface_id, origin.into());
     }
 
     /// 로컬 파일을 열고 경로를 snapshot에 저장한다. 생성과 복원에서 함께 사용한다.
@@ -912,7 +960,7 @@ impl MarkdownPlugin {
         // 같은 surface의 경로가 바뀌면 감시 등록도 갱신한다.
         self.watch_register(surface_id, file.clone());
         // 문서를 HTML 로 렌더해 host WebView 에 싣는다 — 이 kind 는 mesh 를 그리지 않는다.
-        self.reload_webview(surface_id);
+        self.reload_webview(surface_id, SetUrlKind::Plain);
         SurfaceResult {
             display_name: None,
             snapshot: file.as_ref().map(|f| json!({ "file": f })),
@@ -923,7 +971,7 @@ impl MarkdownPlugin {
     /// mirror 워크스페이스는 저장되지 않는다. 원문 요청을 먼저 걸고 로딩 상태를 그린다.
     fn open_remote_surface(&mut self, surface_id: u32, file: String) -> SurfaceResult {
         self.docs.insert(surface_id, MdDoc::new_remote(file));
-        self.request_remote_content(surface_id, RemoteRequester::Plugin);
+        self.request_remote_content(surface_id, RemoteRequester::Plugin, SetUrlKind::Plain);
         SurfaceResult {
             display_name: None,
             snapshot: None,
@@ -932,7 +980,15 @@ impl MarkdownPlugin {
 
     /// mirror 문서의 원문을 host 에 요청하고 다시 그린다. 호출이 실패하면 그 사유를 문서의
     /// 실패 상태로 둔다 — 회신이 올 길이 없으므로 로딩 상태로 남기지 않는다.
-    pub(crate) fn request_remote_content(&mut self, surface_id: u32, requester: RemoteRequester) {
+    /// `kind` 는 이 요청의 회신을 그릴 때 쓴다. 요청 직후의 다시 그리기는 언제나 일반이다.
+    pub(crate) fn request_remote_content(
+        &mut self,
+        surface_id: u32,
+        requester: RemoteRequester,
+        kind: SetUrlKind,
+    ) {
+        #[cfg(test)]
+        self.remote_requests.push((surface_id, requester, kind));
         let Some(host) = self.host.clone() else {
             tracing::warn!(
                 "markdown surface {surface_id}: no host handle yet — cannot request remote content"
@@ -953,10 +1009,10 @@ impl MarkdownPlugin {
         let Some(doc) = self.docs.get_mut(&surface_id) else {
             return;
         };
-        if !doc.record_remote_request(surface_id, requester, outcome) {
+        if !doc.record_remote_request(surface_id, requester, kind, outcome) {
             return;
         }
-        self.reload_webview(surface_id);
+        self.reload_webview(surface_id, SetUrlKind::Plain);
     }
 
     /// 문서를 만든다. 크기가 기준을 넘으면 확인 팝업을 열고 읽지 않은 대기 문서를 돌려준다.
@@ -983,7 +1039,7 @@ impl MarkdownPlugin {
         doc.confirm_requested = false;
         if doc.pending_large {
             doc.decline_large();
-            self.reload_webview(surface_id);
+            self.reload_webview(surface_id, SetUrlKind::Plain);
         }
     }
 
@@ -1083,7 +1139,10 @@ impl MarkdownPlugin {
     /// [`render::render_document`] 로 sanitize 된 HTML 문서를 만들어 `webview.set_url` 로
     /// 전달한다. host 의 `sync_webviews` 가 scheme 없는 문자열을 raw HTML 로 인식해
     /// `PlatformWebView::load_html` 을 호출한다(`src/app/webview_sync.rs`).
-    pub(crate) fn reload_webview(&self, surface_id: u32) {
+    /// `kind` 가 [`SetUrlKind::ExplicitReload`] 면 명시적 새로고침 표지를 함께 보낸다.
+    pub(crate) fn reload_webview(&self, surface_id: u32, kind: SetUrlKind) {
+        #[cfg(test)]
+        self.pushed.borrow_mut().push((surface_id, kind));
         let Some(host) = &self.host else {
             tracing::warn!(
                 "markdown surface {surface_id}: no host handle yet (on_start not called?) — cannot load webview"
@@ -1117,13 +1176,13 @@ impl MarkdownPlugin {
             remote: doc.remote_view(),
             large_deferred: doc.shows_large_deferred(),
         });
-        push_html(host, surface_id, file_path, html);
+        push_html(host, surface_id, file_path, html, kind);
     }
 
     /// 살아있는 모든 markdown 문서를 재렌더한다(`theme.changed` 수신 시).
     fn reload_all_webviews(&self) {
         for &surface_id in self.docs.keys() {
-            self.reload_webview(surface_id);
+            self.reload_webview(surface_id, SetUrlKind::Plain);
         }
     }
 }
@@ -1175,20 +1234,24 @@ fn theme_from_wire(w: &ThemeWire) -> Theme {
 
 /// `webview.set_url` 인자. url에는 렌더한 HTML을 싣고, host chrome이 보일 이름은 `label`에
 /// 문서 경로로 따로 보낸다. 경로가 없으면 label을 빼서 chrome이 HTML 원문을 보이지 않게 한다.
-fn set_url_params(surface_id: u32, file_path: &str, html: String) -> Value {
+/// 명시적 새로고침이면 `explicit_reload: true` 를 넣고, 아니면 그 키를 넣지 않는다.
+fn set_url_params(surface_id: u32, file_path: &str, html: String, kind: SetUrlKind) -> Value {
     let mut params = json!({ "surface_id": surface_id, "url": html });
     if !file_path.is_empty() {
         params["label"] = json!(file_path);
+    }
+    if kind == SetUrlKind::ExplicitReload {
+        params[PARAM_EXPLICIT_RELOAD] = json!(true);
     }
     params
 }
 
 /// 렌더한 HTML을 호스트 WebView에 보내고 결과를 기록한다.
-fn push_html(host: &HostHandle, surface_id: u32, file_path: &str, html: String) {
+fn push_html(host: &HostHandle, surface_id: u32, file_path: &str, html: String, kind: SetUrlKind) {
     let html_len = html.len();
     if let Err(e) = host.call(
         "webview.set_url",
-        set_url_params(surface_id, file_path, html),
+        set_url_params(surface_id, file_path, html, kind),
     ) {
         tracing::warn!("markdown surface {surface_id}: webview.set_url failed: {e}");
     } else {

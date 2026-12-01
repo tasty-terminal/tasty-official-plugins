@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.markdown"
 name = "Markdown Viewer"
-version = "0.2.11"
+version = "0.2.12"
 description = "Markdown viewer surface (webview)"
 api_version = "1"
 # WebView에는 set_context가 오지 않으므로 테마·단축키 변경 이벤트로 문서를 다시 만든다.
@@ -88,6 +88,7 @@ name = "markdown"
 help_group = "files"
 description = "Markdown viewer commands"
 description_i18n_key = "markdown.cli.desc"
+# reload는 명시적 새로고침이다. 같은 내용이면 호스트가 view를 다시 만들어 스크롤이 처음으로 간다.
 subcommands = [
     { name = "reload", ipc_method = "markdown.reload", args = "reload_args", description = "Reload the local file or request the remote document again", description_i18n_key = "markdown.cli.sub.reload.description" },
     { name = "recent", ipc_method = "markdown.recent", args = "recent_args", description = "List recently opened markdown files (newest first, up to 10)", description_i18n_key = "markdown.cli.sub.recent.description" },

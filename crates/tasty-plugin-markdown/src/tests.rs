@@ -230,7 +230,7 @@ fn surface_param_file_reads_nested_and_flat() {
 fn reload_webview_without_host_is_noop() {
     let mut p = MarkdownPlugin::new(Translator::default());
     p.docs.insert(7, MdDoc::new(None));
-    p.reload_webview(7); // host 없음 — panic 하지 않아야 한다.
+    p.reload_webview(7, SetUrlKind::Plain); // host 없음 — panic 하지 않아야 한다.
 }
 
 fn mirror_create(p: &mut MarkdownPlugin, surface_id: u32, file: &str) -> SurfaceResult {
@@ -964,7 +964,12 @@ fn only_an_agent_content_request_carries_the_agent_origin() {
 
 #[test]
 fn set_url_sends_the_document_path_as_the_chrome_label() {
-    let params = set_url_params(7, "/docs/readme.md", "<html>body</html>".to_string());
+    let params = set_url_params(
+        7,
+        "/docs/readme.md",
+        "<html>body</html>".to_string(),
+        SetUrlKind::Plain,
+    );
     assert_eq!(params["surface_id"], json!(7));
     assert_eq!(params["url"], json!("<html>body</html>"));
     assert_eq!(params["label"], json!("/docs/readme.md"));
@@ -972,7 +977,7 @@ fn set_url_sends_the_document_path_as_the_chrome_label() {
 
 #[test]
 fn set_url_without_a_path_omits_the_label() {
-    let params = set_url_params(7, "", "<html>body</html>".to_string());
+    let params = set_url_params(7, "", "<html>body</html>".to_string(), SetUrlKind::Plain);
     assert!(params.get("label").is_none());
 }
 

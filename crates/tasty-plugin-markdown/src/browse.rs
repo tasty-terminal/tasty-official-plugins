@@ -123,7 +123,7 @@ impl MarkdownPlugin {
         }
         // 피커 경유 실패는 toast 로만 알리고 다시 그리지 않으므로, 대신한 직접 이동의 대기 행은 여기서 끝낸다.
         if replaced_waiting {
-            self.reload_webview(sid);
+            self.reload_webview(sid, crate::SetUrlKind::Plain);
         }
     }
 
