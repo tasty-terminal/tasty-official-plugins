@@ -11,7 +11,7 @@ description = "親サーフェスの子を一覧表示"
 description = "子サーフェスの親サーフェスIDを返す"
 
 [pi.cli.sub.state]
-description = "サーフェス一つの状態を照会：idle、needs_input、active、exited"
+description = "サーフェス一つの状態を照会：idle、needs_input、active、stale（シェルに戻った）、unknown（リモートの子の接続が切れた）、exited"
 
 [pi.cli.sub.kill]
 description = "子インデックスで子サーフェスを閉じる"

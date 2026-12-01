@@ -11,7 +11,7 @@ description = "부모 서피스의 자식 나열"
 description = "자식 서피스의 부모 서피스 ID 반환"
 
 [pi.cli.sub.state]
-description = "서피스 하나의 상태 조회: idle, needs_input, active, exited"
+description = "서피스 하나의 상태 조회: idle, needs_input, active, stale(셸로 돌아옴), unknown(원격 자식 연결 끊김), exited"
 
 [pi.cli.sub.kill]
 description = "자식 인덱스로 자식 서피스 닫기"

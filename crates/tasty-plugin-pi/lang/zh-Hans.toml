@@ -11,7 +11,7 @@ description = "列出父 Surface 的子实例"
 description = "返回子 Surface 的父 Surface ID"
 
 [pi.cli.sub.state]
-description = "查询单个 Surface 的状态：idle、needs_input、active 或 exited"
+description = "查询单个 Surface 的状态：idle、needs_input、active、stale（已回到 shell）、unknown（远程子实例已断开）或 exited"
 
 [pi.cli.sub.kill]
 description = "按子实例索引关闭子 Surface"

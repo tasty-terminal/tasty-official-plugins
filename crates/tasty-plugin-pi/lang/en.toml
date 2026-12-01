@@ -11,7 +11,7 @@ description = "List the children of a parent surface"
 description = "Return the parent surface ID of a child surface"
 
 [pi.cli.sub.state]
-description = "Query the status of one surface: idle, needs_input, active, or exited"
+description = "Query the status of one surface: idle, needs_input, active, stale (back at a shell), unknown (remote child disconnected), or exited"
 
 [pi.cli.sub.kill]
 description = "Close a child surface by child index"

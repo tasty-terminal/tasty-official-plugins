@@ -2,7 +2,7 @@
 manifest_version = 1
 id = "com.tasty.pi"
 name = "pi"
-version = "0.1.1"
+version = "0.1.2"
 description = "pi coding agent integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -25,7 +25,7 @@ description_i18n_key = "pi.cli.desc"
 subcommands = [
     { name = "children", ipc_method = "pi.children",  args = "children_args", output = "child_table", description = "List the children of a parent surface", description_i18n_key = "pi.cli.sub.children.description" },
     { name = "parent",   ipc_method = "pi.parent_of", args = "parent_args",   description = "Return the parent surface ID of a child surface", description_i18n_key = "pi.cli.sub.parent.description" },
-    { name = "state",    ipc_method = "pi.state",     args = "state_args",    description = "Query the status of one surface: idle, needs_input, active, or exited", description_i18n_key = "pi.cli.sub.state.description" },
+    { name = "state",    ipc_method = "pi.state",     args = "state_args",    description = "Query the status of one surface: idle, needs_input, active, stale (back at a shell), unknown (remote child disconnected), or exited", description_i18n_key = "pi.cli.sub.state.description" },
     { name = "kill",     ipc_method = "pi.kill",      args = "kill_args",     description = "Close a child surface by child index", description_i18n_key = "pi.cli.sub.kill.description" },
 ]
 
