@@ -289,8 +289,18 @@ fn the_hook_memory_lasts_across_requests_of_one_plugin_process() {
         &full_turn(3, Err((-32603, "store write failed"))),
     );
     assert_eq!(answer["error_code"], -32603, "{answer}");
+    // The SDK names a refused call by its call id; the rest of the text is the host's message.
     let text = answer["error"].as_str().expect("error text");
-    assert!(text.ends_with("failed: store write failed"), "{answer}");
+    let call = text
+        .strip_prefix("host call 'call#")
+        .and_then(|rest| rest.split_once('\''))
+        .and_then(|(id, _)| id.parse::<u64>().ok())
+        .unwrap_or_else(|| panic!("a call id in {answer}"));
+    assert_eq!(
+        text,
+        format!("host call 'call#{call}' failed: store write failed"),
+        "{answer}"
+    );
     for (id, ord) in [(2, 3), (3, 2)] {
         let answer = invoke(
             &mut stream,

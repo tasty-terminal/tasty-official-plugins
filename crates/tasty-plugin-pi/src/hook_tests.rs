@@ -30,6 +30,8 @@ pub(crate) enum Fault {
     TimeoutApplied,
     /// 읽기가 저장값과 무관하게 성공 `value:null`을 돌려준다(저장소 읽기 실패가 값 없음으로 합쳐진 경우).
     NullRead,
+    /// 읽기가 문자열이 아닌 숫자 값을 돌려준다.
+    NumberRead,
 }
 
 /// 주입한 실패 하나: (메서드, meta 키, 종류, 소비됨).
@@ -178,6 +180,7 @@ impl HostCall for ModelHost {
                 let key = params["key"].as_str().expect("key");
                 match fault {
                     Some(Fault::NullRead) => Ok(json!({ "value": null })),
+                    Some(Fault::NumberRead) => Ok(json!({ "value": 12 })),
                     Some(f) => Err(fail(f)),
                     None => Ok(json!({ "value": self.meta_of(surface, key) })),
                 }
@@ -742,6 +745,15 @@ fn a_report_of_another_generation_stops_after_reading_the_generation() {
         assert_eq!(calls, vec![get("pi-gen")], "{stored:?}");
         assert_eq!(rig.host.state(), None);
     }
+    // 숫자로 저장된 세대(문자열이 아님)도 다른 세대다. 조회 한 번으로 끝난다.
+    let rig = Rig::new();
+    rig.host
+        .fault("surface.meta.get", Some("pi-gen"), Fault::NumberRead);
+    let (got, calls) = rig.report("settled", 1, json!({ "aborted": false }));
+    assert_eq!(got.expect("ignored"), ignored("stale_generation"));
+    assert_eq!(calls, vec![get("pi-gen")]);
+    assert_eq!(rig.host.state(), None);
+    assert!(rig.host.take_unconsumed().is_empty());
 }
 
 /// GUI는 닫힌 surface의 조회를 meta 처리기 앞에서 거절하고, 헤드리스는 값 없음으로 답한다. 둘을 구별한다.
@@ -1028,12 +1040,20 @@ fn a_failed_dialog_or_launch_read_returns_the_error_before_the_order_is_consumed
         rig.host
             .fault("surface.meta.get", Some(key), Fault::Refused);
         let (got, calls) = rig.report(event, 1, extra.clone());
-        assert_eq!(got.expect_err("read error").code, -32603, "{event} {key}");
-        assert!(
-            calls.iter().all(|c| c.0 == "surface.meta.get"),
-            "{event} {key}: {calls:?}"
+        let mut want = vec![get("pi-gen"), get("pi-hook-ord"), get("pi-dialog")];
+        if key == "pi-launch-prompt" {
+            want.push(get("pi-launch-prompt"));
+        }
+        let err = got.expect_err("read error");
+        assert_eq!(
+            (err.code, err.message.as_str()),
+            (
+                -32603,
+                format!("host call 'call#{}' failed: store write failed", want.len()).as_str()
+            ),
+            "{event} {key}"
         );
-        assert_eq!(calls.last(), Some(&get(key)), "{event} {key}");
+        assert_eq!(calls, want, "{event} {key}");
         assert_eq!(rig.host.meta("pi-hook-ord"), None);
         assert_eq!(rig.host.state(), None);
         // 같은 순번을 다시 보내면 적용된다.
@@ -1175,6 +1195,16 @@ fn the_first_startup_report_writes_idle_only_without_a_marker_of_this_generation
         );
         assert_eq!(rig.host.meta("pi-activity-seq"), None);
     }
+    // 처음 받는 보고면 순번이 1이 아니어도 첫 보고다(앞선 보고가 전달되지 않은 경우).
+    let rig = Rig::new();
+    let calls = startup(&rig, 8);
+    assert_eq!(
+        calls,
+        with(
+            checks(8, true, true),
+            vec![set("pi-session-id", "s"), state("idle")]
+        )
+    );
     // (라) 앞선 보고가 있으면 표지와 무관하게 상태를 쓰지 않는다.
     let rig = Rig::new();
     rig.ok("input-wait", 1, json!({}));
@@ -1334,9 +1364,10 @@ fn spawn_and_tell_arm_with_a_threshold_cut_at_the_cap() {
             .reply("surface.meta.get", json!({ "value": stored }))
             .live_hooks(vec![]);
         crate::notify::arm_spawn(&host, 1, S);
+        let hooks = host.hooks();
         assert_eq!(
-            done_froms(&host.hooks()),
-            vec!["9223372036854775807"; 3],
+            hooks,
+            cap_hooks("spawn", "idle", "9223372036854775807", arm_in(&hooks)),
             "spawn {stored}"
         );
         for (st, want) in [
@@ -1355,29 +1386,48 @@ fn spawn_and_tell_arm_with_a_threshold_cut_at_the_cap() {
                 &en(),
             )
             .expect("tell");
-            let got = done_froms(&host.hooks());
-            assert!(!got.is_empty(), "{st}");
-            assert!(
-                got.iter().all(|d| *d == want),
-                "tell {st} {stored}: {got:?}"
+            let hooks = host.hooks();
+            let idle = if st == "idle" { "idle" } else { "idle-twice" };
+            assert_eq!(
+                hooks,
+                cap_hooks("tell", idle, want, arm_in(&hooks)),
+                "tell {st} {stored}"
             );
         }
     }
 }
 
-fn done_froms(hooks: &[Value]) -> Vec<String> {
-    hooks
-        .iter()
-        .map(|h| {
-            let command = h["command"].as_str().expect("command");
-            let words: Vec<&str> = command.split_whitespace().collect();
-            let at = words
-                .iter()
-                .position(|w| *w == "--done-from")
-                .expect("--done-from");
-            words[at + 1].to_owned()
+/// 부모 1이 대상 S에 건 완료 훅 셋 전체(호스트 이벤트, 명령, once, 훅 id).
+fn cap_hooks(command: &str, idle: &str, done_from: &str, arm: u64) -> Vec<Value> {
+    [
+        ("pi-idle", idle),
+        ("needs-input", "input"),
+        ("process-exit", "exit"),
+    ]
+    .iter()
+    .zip(100..)
+    .map(|((event, tail), id)| {
+        json!({
+            "surface_id": S,
+            "event": event,
+            "command": format!(
+                "tasty pi notify-done --caller-surface 1 --target-surface {S} --command {command} \
+                 --event {tail} --done-from {done_from} --arm {arm}"
+            ),
+            "once": true,
+            "id": id,
         })
-        .collect()
+    })
+    .collect()
+}
+
+/// 첫 훅 명령의 무장 id. 셋이 같은 값을 쓰는지는 [`cap_hooks`]와의 비교가 본다.
+fn arm_in(hooks: &[Value]) -> u64 {
+    let command = hooks[0]["command"].as_str().expect("command");
+    command
+        .rsplit_once("--arm ")
+        .and_then(|(_, a)| a.parse().ok())
+        .expect("--arm")
 }
 
 // ---- 효과 호출 실패 ----
@@ -1387,7 +1437,11 @@ fn a_state_write_failure_is_returned_and_stops_the_report() {
     let rig = Rig::new();
     rig.host.fault("terminal.set_state", None, Fault::Refused);
     let (got, calls) = rig.report("settled", 1, json!({ "aborted": false }));
-    assert_eq!(got.expect_err("refused").code, -32603);
+    let err = got.expect_err("refused");
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        (-32603, "host call 'call#5' failed: store write failed")
+    );
     assert_eq!(calls, with(checks(1, true, false), vec![state("idle")]));
 }
 
@@ -1424,13 +1478,21 @@ fn other_failures_are_counted_and_the_remaining_calls_still_happen() {
     rig.host
         .fault("surface.meta.get", Some("pi-gen"), Fault::Refused);
     let (got, calls) = rig.report("turn-start", 1, json!({}));
-    assert!(got.is_err());
+    let err = got.expect_err("refused");
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        (-32603, "host call 'call#1' failed: store write failed")
+    );
     assert_eq!(calls, vec![get("pi-gen")]);
     let rig = Rig::new();
     rig.host
         .fault("surface.meta.get", Some("pi-hook-ord"), Fault::Refused);
     let (got, calls) = rig.report("turn-start", 1, json!({}));
-    assert!(got.is_err());
+    let err = got.expect_err("refused");
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        (-32603, "host call 'call#2' failed: store write failed")
+    );
     assert_eq!(calls, vec![get("pi-gen"), get("pi-hook-ord")]);
 }
 

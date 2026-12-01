@@ -61,6 +61,10 @@ struct GateHost {
     /// 마지막으로 보낸 실행 줄.
     sent: RefCell<Option<String>>,
     gone: Cell<Gone>,
+    /// 다음 호출 번호. SDK는 거절된 호출을 `call#<번호>`로 표시한다.
+    next_call: Cell<u64>,
+    /// 다음 조회 한 번을 저장값과 무관하게 성공 null로 답할 meta 키.
+    null_reads: RefCell<Vec<String>>,
 }
 
 impl Default for GateHost {
@@ -77,6 +81,8 @@ impl Default for GateHost {
             completions: RefCell::default(),
             sent: RefCell::default(),
             gone: Cell::new(Gone::Headless),
+            next_call: Cell::new(1),
+            null_reads: RefCell::default(),
         }
     }
 }
@@ -100,9 +106,10 @@ impl GateHost {
             .collect()
     }
 
-    /// 대상 정리: 셸이 끝난 surface가 닫혀 훅 목록이 비고 더는 살아 있지 않다.
+    /// 대상 정리: 셸이 끝난 surface가 닫혀 훅 목록과 meta가 비고 더는 살아 있지 않다.
     fn clean_up(&self, surface: u32) {
         self.hooks.borrow_mut().retain(|h| h.surface != surface);
+        self.meta.borrow_mut().retain(|(s, _), _| *s != surface);
         self.alive.borrow_mut().remove(&surface);
     }
 
@@ -151,7 +158,7 @@ impl GateHost {
             .count()
     }
 
-    fn answer(&self, method: &str, p: &Value) -> Result<Value, PluginError> {
+    fn answer(&self, call_id: u64, method: &str, p: &Value) -> Result<Value, PluginError> {
         let surface = |key: &str| p[key].as_u64().unwrap_or(0) as u32;
         let target = match method {
             "terminal.state" | "terminal.tell" | "terminal.set_state" => Some(surface("surface")),
@@ -166,8 +173,10 @@ impl GateHost {
             && self.gone.get() == Gone::Gui
         {
             return Err(PluginError::HostCall {
-                method: "call#0".to_owned(),
-                message: format!("no live surface {s} (named by '{method}')"),
+                method: format!("call#{call_id}"),
+                message: format!(
+                    "no live surface {s} (named by '{method}'); list the resource to get a live id — a named target is never resolved by focus"
+                ),
                 code: Some(-32602),
             });
         }
@@ -209,7 +218,13 @@ impl GateHost {
             }
             "surface.meta.get" => {
                 let key = (surface("surface_id"), p["key"].as_str().unwrap().to_owned());
-                json!({ "value": self.meta.borrow().get(&key).cloned() })
+                let mut nulls = self.null_reads.borrow_mut();
+                if let Some(at) = nulls.iter().position(|k| *k == key.1) {
+                    nulls.remove(at);
+                    json!({ "value": null })
+                } else {
+                    json!({ "value": self.meta.borrow().get(&key).cloned() })
+                }
             }
             "surface.meta.set" => {
                 let key = (surface("surface_id"), p["key"].as_str().unwrap().to_owned());
@@ -257,6 +272,11 @@ impl GateHost {
                 self.hooks.borrow_mut().retain(|h| h.id != id);
                 json!({})
             }
+            "workspace.create" => {
+                // 새 workspace의 첫 터미널. 셸만 있고 아직 활동이 없다.
+                self.alive.borrow_mut().insert(CHILD);
+                json!({ "id": 1, "surface_id": CHILD })
+            }
             "terminal.spawn" => {
                 // 새 자식 터미널. 셸만 있고 아직 활동이 없다.
                 self.alive.borrow_mut().insert(CHILD);
@@ -280,8 +300,10 @@ impl GateHost {
 impl HostCall for GateHost {
     fn call(&self, method: &str, p: Value) -> Result<Value, PluginError> {
         test_log::host_call(method, &p);
+        let call_id = self.next_call.get();
+        self.next_call.set(call_id + 1);
         self.check_trigger(method, false);
-        let reply = self.answer(method, &p);
+        let reply = self.answer(call_id, method, &p);
         self.check_trigger(method, true);
         reply
     }
@@ -528,7 +550,20 @@ impl Rig {
         );
         *self.generation.borrow_mut() = from_meta;
         self.ord.set(0);
-        test_log::take();
+        // spawn은 부모 로그에 쓰지 않는다. 성공한 쓰기도 실패한 시도도 없어야 한다.
+        let journal = test_log::take();
+        let writes: Vec<&(String, Value)> = journal
+            .iter()
+            .filter(|(m, _)| m == test_log::APPEND || m == test_log::APPEND_FAILED)
+            .collect();
+        assert!(
+            writes.is_empty(),
+            "spawn wrote to the parent log: {writes:?}"
+        );
+        assert!(
+            journal.iter().any(|(m, _)| m == "terminal.spawn"),
+            "the spawn calls are in the same record: {journal:?}"
+        );
     }
 
     fn take_queued(&self) -> Vec<String> {
@@ -635,7 +670,7 @@ fn rest_tails(done_from: i64) -> [(String, String, i64); 2] {
     ]
 }
 
-// ---- L2에서 온 시나리오(실제 처리기로) ----
+// ---- spawn·tell 완료 알림 시나리오(실제 처리기로) ----
 
 #[test]
 fn spawn_notices_its_first_turn_once_and_an_exit_after_the_hook_is_set() {
@@ -797,6 +832,8 @@ fn a_tell_to_a_running_or_waiting_target_notices_this_turn_and_the_next() {
 }
 
 /// 사라진 대상: GUI는 조회를 거절하고 헤드리스는 exited로 답한다. 어느 쪽이든 종료 한 줄이고 훅이 남지 않는다.
+/// 정리가 끝난 surface의 늦은 보고는 세대 조회 한 번으로 끝나고 아무 효과도 없다. 헤드리스는 meta가 지워져
+/// 다른 세대로 끝나고, GUI는 호스트의 거절을 그대로 돌려준다.
 #[test]
 fn a_gone_target_is_not_rearmed_and_loses_its_hooks() {
     for gone in [Gone::Headless, Gone::Gui] {
@@ -807,18 +844,62 @@ fn a_gone_target_is_not_rearmed_and_loses_its_hooks() {
         rig.exit();
         assert_eq!(rig.drain(), [TELL_EXIT], "{gone:?}");
         assert!(rig.host.done_hooks().is_empty(), "{gone:?}");
-        // 닫힌 surface의 늦은 보고는 상태도 발화도 남기지 않는다.
+        rig.host.clean_up(CHILD);
+        let state = rig.state();
+        let completions = rig.host.completions.borrow().len();
+        test_log::take();
+        let call_id = rig.host.next_call.get();
         let late = rig.send("settled", rig.ord.get() + 1, G, json!({ "aborted": false }));
         match gone {
-            Gone::Gui => assert_eq!(late.expect_err("refused").code, -32602),
+            Gone::Gui => {
+                let err = late.expect_err("refused");
+                assert_eq!(
+                    (err.code, err.message),
+                    (
+                        -32602,
+                        format!(
+                            "host call 'call#{call_id}' failed: no live surface 5 (named by 'surface.meta.get'); list the resource to get a live id — a named target is never resolved by focus"
+                        )
+                    )
+                );
+            }
             Gone::Headless => assert_eq!(
-                late.expect("answer")["host_call_failures"],
-                json!(0),
-                "the store still has this generation"
+                late.expect("answer"),
+                json!({ "ignored": "stale_generation", "host_call_failures": 0 })
             ),
         }
-        assert!(rig.drain().is_empty(), "{gone:?}");
+        assert_eq!(
+            test_log::take(),
+            [(
+                "surface.meta.get".to_owned(),
+                json!({ "surface_id": CHILD, "key": "pi-gen" })
+            )],
+            "{gone:?}"
+        );
+        assert_eq!(rig.state(), state, "{gone:?}");
+        assert_eq!(rig.host.completions.borrow().len(), completions);
+        assert!(rig.take_queued().is_empty(), "{gone:?}");
     }
+}
+
+/// 헤드리스에서 셸이 끝났지만 정리 전이라 meta가 남은 surface의 늦은 턴 종료는 같은 세대로 적용된다. 발화할
+/// 훅이 없어 부모 줄은 없다(현재 동작 기록).
+#[test]
+fn a_late_turn_end_before_the_cleanup_still_applies_to_the_closed_shell() {
+    let rig = Rig::idle();
+    rig.tell();
+    rig.activity();
+    rig.exit();
+    assert_eq!(rig.drain(), [TELL_EXIT]);
+    let got = rig.report("settled", json!({ "aborted": false }));
+    assert_eq!(
+        got,
+        json!({ "event": "settled", "aborted": false, "host_call_failures": 0 })
+    );
+    assert_eq!(rig.state().as_deref(), Some("idle"));
+    assert_eq!(rig.host.completions_of("completion"), 1);
+    assert!(rig.take_queued().is_empty(), "no hook is left to fire");
+    assert!(lines().is_empty());
 }
 
 #[test]
@@ -856,6 +937,8 @@ fn an_exit_during_a_tell_replacement_depends_on_which_exit_hook_is_set() {
     for cleanup in [false, true] {
         let rig = Rig::idle();
         rig.tell();
+        let old = rig.host.done_hooks();
+        assert_eq!(old[2].1, "process-exit");
         *rig.host.trigger.borrow_mut() = Some(Trigger {
             method: "hook.list",
             n: 1,
@@ -869,7 +952,11 @@ fn an_exit_during_a_tell_replacement_depends_on_which_exit_hook_is_set() {
             "the exit was injected during the tell"
         );
         assert_eq!(rig.host.done_ids(), new_arm(), "cleanup {cleanup}");
-        assert_eq!(rig.host.queued.borrow().len(), 1, "the old exit command");
+        assert_eq!(
+            *rig.host.queued.borrow(),
+            [old[2].2.clone()],
+            "the fired command is the old arm's exit command"
+        );
         if cleanup {
             rig.host.clean_up(CHILD);
             assert_eq!(rig.drain(), [TELL_EXIT]);
@@ -1610,4 +1697,65 @@ fn closing_a_held_dialog_before_the_first_turn_reports_no_turn_end() {
     assert!(rig.take_queued().is_empty(), "no turn end hook fired");
     assert_eq!(rig.host.completions_of("completion"), 0);
     assert!(lines().is_empty());
+}
+
+/// 실행 줄에서 프롬프트 파일 경로를 꺼낸다.
+fn prompt_path_in(line: &str) -> PathBuf {
+    let (_, rest) = line
+        .split_once("cat -- ")
+        .expect("a prompt file in the line");
+    let (path, _) = rest.split_once(" && printf").expect("the end of the path");
+    PathBuf::from(path.trim_matches('\''))
+}
+
+/// 실제 진입점으로 처음 메시지와 함께 띄운 자식. 첫 시작 보고에서 시작 표지 조회가 성공 null이어도 같은
+/// 플러그인 기억이 표지를 알아 idle을 쓰지 않는다. spawn과 launch를 각각 본다.
+#[test]
+fn the_entry_point_keeps_the_launch_mark_of_spawn_and_launch_for_the_start_report() {
+    for (method, params) in [
+        (
+            "pi.spawn",
+            json!({ "surface": PARENT, "workspace": "1", "prompt": "go" }),
+        ),
+        ("pi.launch", json!({ "task": "go" })),
+    ] {
+        let rig = Rig::empty();
+        crate::dispatch(method, &params, &rig.host, &rig.tr, &rig.memory).expect(method);
+        let line = rig.host.sent.borrow().clone().expect("a start line");
+        let prompt_file = prompt_path_in(&line);
+        let generation = rig.meta("pi-gen").expect("pi-gen");
+        assert_eq!(
+            rig.meta("pi-launch-prompt").as_deref(),
+            Some(generation.as_str()),
+            "{method}"
+        );
+        rig.host
+            .null_reads
+            .borrow_mut()
+            .push("pi-launch-prompt".to_owned());
+        test_log::take();
+        let report = json!({
+            "event": "session-start", "surface": CHILD, "gen": generation, "ord": 1,
+            "session": "s-1", "reason": "startup",
+        });
+        let got =
+            crate::dispatch("pi.hook", &report, &rig.host, &rig.tr, &rig.memory).expect("hook");
+        assert_eq!(
+            got,
+            json!({ "event": "session-start", "session_stored": true, "host_call_failures": 0 }),
+            "{method}"
+        );
+        assert!(
+            rig.host.null_reads.borrow().is_empty(),
+            "{method}: the null read was used"
+        );
+        let journal = test_log::take();
+        assert!(
+            !journal.iter().any(|(m, _)| m == "terminal.set_state"),
+            "{method}: {journal:?}"
+        );
+        assert_eq!(rig.state(), None, "{method}");
+        std::fs::remove_file(&prompt_file)
+            .unwrap_or_else(|e| panic!("{method}: {}: {e}", prompt_file.display()));
+    }
 }

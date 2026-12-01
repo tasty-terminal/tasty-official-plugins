@@ -889,6 +889,22 @@ fn the_tail_numbers_of_a_notify_done_command_pass_the_cli_up_to_the_i64_maximum(
         ),
         Err("--done-from".to_owned())
     );
+    // 두 플래그는 따로 판정된다. 범위 안의 문턱 0과 범위 밖 무장 id, 그 반대.
+    let pair = |done_from: &'static str, arm: &'static str| {
+        let mut f = flags(done_from);
+        f[5] = ("--arm", arm);
+        cli_request(&manifest, "notify_done_args", &[], &f, &json!({}))
+    };
+    assert_eq!(pair("0", "9223372036854775808"), Err("--arm".to_owned()));
+    assert_eq!(
+        pair("9223372036854775808", "1"),
+        Err("--done-from".to_owned())
+    );
+    let req = pair("0", "9223372036854775807").expect("both in range");
+    assert_eq!(
+        (req["done_from"].clone(), req["arm"].clone()),
+        (json!(0), json!(i64::MAX))
+    );
 }
 
 /// 완료 전략 하나: (id, priority, 기본 메서드, spec 표 전체).
