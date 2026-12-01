@@ -72,4 +72,4 @@ pub(crate) fn render(
 
 #[cfg(test)]
 #[path = "line_tests.rs"]
-mod tests;
+pub(crate) mod tests;

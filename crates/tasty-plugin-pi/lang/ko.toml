@@ -115,6 +115,8 @@ nul = "'{key}'에 NUL 문자가 있습니다. 명령줄 인자로 전달할 수 
 file_reference = "'{key}'가 '@'로 시작합니다. pi는 이 값을 메시지가 아니라 파일 참조로 읽습니다. 다른 문자로 시작하세요."
 offline = "'{key}'가 정확히 '--offline'입니다. pi는 이 값을 오프라인 시작 옵션으로도 읽습니다. 메시지에 다른 내용을 더하세요."
 temp_dir_not_utf8 = "임시 폴더 경로가 올바른 UTF-8이 아니어서 프롬프트 파일을 셸에 넘길 수 없습니다: {path}"
+temp_dir_control = "임시 폴더 경로에 탭이나 CR 같은 제어 문자가 있습니다. 터미널이 셸보다 먼저 이 문자를 바꾸므로 프롬프트 파일을 셸에 넘길 수 없습니다: {path}"
+temp_dir_unresolved = "임시 폴더 {path}를 절대 경로로 바꾸지 못했습니다: {error}"
 write_failed = "프롬프트 파일 {path}을 쓰지 못했습니다: {error}"
 
 [pi.start]
@@ -138,3 +140,4 @@ needs_input = "서피스 {target}가 입력을 기다립니다({kind})"
 exited = "서피스 {target}가 종료됐습니다({kind})"
 bad_command = "'command' 값 {raw}이 올바르지 않습니다. spawn 또는 tell을 쓰세요."
 bad_tail = "'event', 'done_from', 'arm'이 모두 필요합니다. event는 idle, idle-twice, input, exit 중 하나이고 두 숫자는 0 이상의 정수입니다."
+tail_too_large = "'{key}' 값이 잘못되었습니다: {raw}. 훅 명령에 실을 수 있는 9223372036854775807 이하의 정수를 쓰세요."

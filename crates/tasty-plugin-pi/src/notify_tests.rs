@@ -302,6 +302,46 @@ fn notify_done_without_a_valid_tail_or_command_is_refused_before_any_host_call()
     }
 }
 
+/// 다시 거는 훅 명령에 실릴 두 숫자는 CLI가 i64로 읽는다. 각 필드의 i64 최댓값은 받고, 그보다 1 큰 값은
+/// 호스트 호출과 부모 로그 쓰기 없이 거절한다.
+#[test]
+fn notify_done_numbers_above_the_signed_64_bit_range_are_refused_before_any_host_call_or_write() {
+    let max = i64::MAX as u64;
+    for key in ["done_from", "arm"] {
+        let mut params = done_params("tell", "input", 8, 5);
+        params[key] = json!(max);
+        let host = target("needs_input", 8, true, vec![]);
+        let (got, journal) = run(&host, params);
+        assert_eq!(got, json!({ "written": true }), "{key}");
+        let (done_from, arm) = if key == "arm" { (8, max) } else { (max, 5) };
+        assert_eq!(
+            journal.last(),
+            Some(&set(
+                "needs-input",
+                command(1, "tell", "input", done_from, arm)
+            )),
+            "{key}: the hook set again carries the largest value"
+        );
+
+        let mut params = done_params("tell", "input", 8, 5);
+        params[key] = json!(max + 1);
+        let host = target("needs_input", 8, true, vec![]);
+        test_log::take();
+        let err = notify_done(&host, params).expect_err("refused");
+        assert_eq!(
+            (err.code, err.message),
+            (
+                -32602,
+                format!(
+                    "invalid params: Invalid '{key}' value: 9223372036854775808. Use an integer \
+                     no larger than 9223372036854775807, which the hook command can carry."
+                )
+            )
+        );
+        assert_eq!(test_log::take(), vec![], "{key}: no host call and no write");
+    }
+}
+
 /// 판정마다 공통 앞부분(그룹 조회 → 상태 → 순번) 뒤의 호출과 부모 로그 줄을 한 목록에서 본다.
 fn common() -> Vec<(String, Value)> {
     vec![

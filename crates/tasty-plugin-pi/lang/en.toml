@@ -115,6 +115,8 @@ nul = "'{key}' contains a NUL character, which a command-line argument cannot ca
 file_reference = "'{key}' starts with '@', which pi reads as a file reference instead of message text. Start the message with another character."
 offline = "'{key}' is exactly '--offline', which pi also reads as its offline start option. Add other text to the message."
 temp_dir_not_utf8 = "The temporary folder path is not valid UTF-8, so the prompt file cannot be passed to the shell: {path}"
+temp_dir_control = "The temporary folder path contains a control character such as a tab or carriage return. A terminal changes these before the shell reads them, so the prompt file cannot be passed to the shell: {path}"
+temp_dir_unresolved = "Could not make the temporary folder {path} an absolute path: {error}"
 write_failed = "Could not write the prompt file {path}: {error}"
 
 [pi.start]
@@ -138,3 +140,4 @@ needs_input = "surface {target} is waiting for input (via {kind})"
 exited = "surface {target} exited (via {kind})"
 bad_command = "Invalid 'command' value: {raw}. Use spawn or tell."
 bad_tail = "'event', 'done_from' and 'arm' are required: event is idle, idle-twice, input or exit, and the two numbers are non-negative integers."
+tail_too_large = "Invalid '{key}' value: {raw}. Use an integer no larger than 9223372036854775807, which the hook command can carry."

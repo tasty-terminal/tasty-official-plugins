@@ -148,17 +148,20 @@ impl HostCall for ScriptHost {
     }
 }
 
-/// 고정 생성기. `generation`이 None이면 OS 난수 실패를 흉내 낸다.
+/// 고정 생성기. `generation`이 None이면 OS 난수 실패를 흉내 낸다. `cwd`가 None이면 작업 폴더를 읽지 못한다.
 struct Fixed {
     generation: Option<&'static str>,
     dir: PathBuf,
+    cwd: Option<PathBuf>,
 }
 
 impl Fixed {
+    /// 절대 폴더. 작업 폴더를 읽으면 실패하므로 절대 폴더를 그대로 쓰는지도 함께 본다.
     fn in_dir(dir: &Path) -> Self {
         Self {
             generation: Some(GEN),
             dir: dir.to_owned(),
+            cwd: None,
         }
     }
 }
@@ -176,6 +179,12 @@ impl Fresh for Fixed {
 
     fn prompt_dir(&self) -> PathBuf {
         self.dir.clone()
+    }
+
+    fn current_dir(&self) -> std::io::Result<PathBuf> {
+        self.cwd
+            .clone()
+            .ok_or_else(|| std::io::Error::other("no working folder"))
     }
 }
 
@@ -514,6 +523,7 @@ fn a_failed_generation_stops_both_entries_before_any_host_call() {
         let fresh = Fixed {
             generation: None,
             dir: dir.path().to_owned(),
+            cwd: None,
         };
         let err = run_entry(entry, &host, base, &fresh).expect_err("no generation");
         assert_eq!(
@@ -551,6 +561,174 @@ fn a_temp_dir_that_is_not_utf8_refuses_only_requests_with_a_prompt() {
         let host = entry_host(entry);
         run_entry(entry, &host, base, &Fixed::in_dir(&dir)).expect("no prompt, no path");
         assert!(!host.calls().is_empty(), "{entry}");
+    }
+}
+
+/// 프롬프트가 있는 요청에서 그 요청이 보낼 줄을 꺼낸다.
+fn sent_text(host: &ScriptHost) -> String {
+    host.calls()
+        .iter()
+        .find(|c| c.0 == "surface.send")
+        .and_then(|c| c.1["text"].as_str().map(str::to_owned))
+        .expect("a surface.send call")
+}
+
+/// 진입점별 새 surface 번호.
+fn surface_of(entry: &str) -> u32 {
+    if entry == "launch" { 5 } else { 9 }
+}
+
+/// 프롬프트가 없을 때 두 진입점의 호출 목록 전체.
+fn calls_without_a_prompt(entry: &str, host: &ScriptHost) -> Vec<(String, Value)> {
+    match entry {
+        "launch" => vec![
+            call(
+                "workspace.create",
+                json!({ "type": "terminal", "name": "pi" }),
+            ),
+            call(
+                "surface.meta.set",
+                json!({ "surface_id": 5, "key": "pi-gen", "value": GEN }),
+            ),
+            call(
+                "surface.send",
+                json!({ "surface_id": 5, "text": launch_line(None) }),
+            ),
+        ],
+        _ => spawn_calls(
+            None,
+            None,
+            json!({ "parent": 1, "workspace": "w" }),
+            arm_of(&host.calls()),
+        ),
+    }
+}
+
+fn full_entry_host(entry: &str) -> ScriptHost {
+    entry_host(entry).reply("terminal.children", json!({ "children": [] }))
+}
+
+/// 터미널이 셸보다 먼저 바꾸는 제어 문자가 폴더 경로에 있으면 프롬프트가 있는 요청을 생성 전에 거절한다.
+/// 호스트 호출이 없으므로 세션 발급도 줄 보내기도 없다. 프롬프트가 없으면 경로를 쓰지 않으므로 그대로 간다.
+#[test]
+fn a_temp_dir_with_a_terminal_control_character_is_refused_before_any_host_call() {
+    let root = tempfile::tempdir().unwrap();
+    for name in [
+        "tab\tpart",
+        "carriage\rreturn",
+        "escape\u{1b}x",
+        "delete\u{7f}x",
+        "next\u{85}line",
+    ] {
+        let dir = root.path().join(name);
+        for (entry, base, key) in entries() {
+            let mut params = base.clone();
+            params[key] = json!("hello");
+            let host = entry_host(entry);
+            let err = run_entry(entry, &host, params, &Fixed::in_dir(&dir)).expect_err("refused");
+            assert_eq!(
+                (err.code, err.message),
+                (
+                    -32000,
+                    format!(
+                        "The temporary folder path contains a control character such as a tab or \
+                         carriage return. A terminal changes these before the shell reads them, so \
+                         the prompt file cannot be passed to the shell: {}",
+                        dir.to_str().unwrap().escape_debug()
+                    )
+                ),
+                "{entry} {name:?}"
+            );
+            assert_eq!(host.calls(), vec![], "{entry} {name:?}");
+
+            let host = full_entry_host(entry);
+            run_entry(entry, &host, base.clone(), &Fixed::in_dir(&dir)).expect("no prompt");
+            assert_eq!(
+                host.calls(),
+                calls_without_a_prompt(entry, &host),
+                "{entry} {name:?}"
+            );
+        }
+        assert!(!dir.exists(), "{name:?}: nothing was written");
+    }
+}
+
+/// 줄 바꿈은 인용 안에서 그대로 가므로 거절하지 않는다.
+#[cfg(unix)]
+#[test]
+fn a_temp_dir_with_a_line_feed_is_still_used() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("line\nfeed");
+    std::fs::create_dir(&dir).unwrap();
+    for (entry, base, key) in entries() {
+        let mut params = base.clone();
+        params[key] = json!("hello");
+        let host = full_entry_host(entry);
+        run_entry(entry, &host, params, &Fixed::in_dir(&dir)).expect("allowed");
+        let path = prompt_path(&dir, surface_of(entry));
+        assert_eq!(std::fs::read(&path).unwrap(), b"hello", "{entry}");
+        assert!(sent_text(&host).contains(&quote(&path)), "{entry}");
+    }
+}
+
+/// 상대 임시 폴더는 이 프로세스의 작업 폴더 기준 절대 경로로 한 번 정한다. 파일을 쓴 경로와 줄의 경로가 같고,
+/// 작업 폴더가 다른 셸에서도 같은 파일을 읽는다.
+#[test]
+fn a_relative_temp_dir_becomes_one_absolute_path_for_the_file_and_the_line() {
+    let base = tempfile::tempdir().unwrap();
+    std::fs::create_dir(base.path().join("rel-tmp")).unwrap();
+    let fresh = Fixed {
+        generation: Some(GEN),
+        dir: PathBuf::from("rel-tmp"),
+        cwd: Some(base.path().to_owned()),
+    };
+    for (entry, base_params, key) in entries() {
+        let mut params = base_params.clone();
+        params[key] = json!("hello\n");
+        let host = full_entry_host(entry);
+        run_entry(entry, &host, params, &fresh).expect("started");
+        let path = prompt_path(&base.path().join("rel-tmp"), surface_of(entry));
+        assert!(Path::new(&path).is_absolute(), "{entry}: {path}");
+        let want = match entry {
+            "launch" => launch_line(Some(&path)),
+            _ => spawn_line(None, Some(&path)),
+        };
+        let text = sent_text(&host);
+        assert_eq!(text, want, "{entry}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"hello\n", "{entry}");
+
+        #[cfg(unix)]
+        {
+            use crate::line::tests::shell::{args, run, shells};
+            let elsewhere = tempfile::tempdir().unwrap();
+            let cd = format!("cd {}", quote(elsewhere.path().to_str().unwrap()));
+            for shell in shells() {
+                let got = run(shell, &cd, &text).pi.expect("pi ran");
+                assert_eq!(got.args, args(&[b"--", b"hello\n"]), "{entry} {shell}");
+            }
+        }
+    }
+
+    // 작업 폴더를 읽지 못하면 생성 전에 멈춘다.
+    let fresh = Fixed {
+        generation: Some(GEN),
+        dir: PathBuf::from("rel-tmp"),
+        cwd: None,
+    };
+    for (entry, base_params, key) in entries() {
+        let mut params = base_params.clone();
+        params[key] = json!("hello");
+        let host = entry_host(entry);
+        let err = run_entry(entry, &host, params, &fresh).expect_err("no working folder");
+        assert_eq!(
+            (err.code, err.message.as_str()),
+            (
+                -32000,
+                "Could not make the temporary folder rel-tmp an absolute path: no working folder"
+            ),
+            "{entry}"
+        );
+        assert_eq!(host.calls(), vec![], "{entry}");
     }
 }
 
@@ -725,6 +903,68 @@ fn spawn_input_that_cannot_name_a_parent_and_workspace_is_refused_before_any_hos
         assert_eq!(err.code, -32602, "{params}: {}", err.message);
         assert!(host.calls().is_empty(), "{params}");
     }
+}
+
+/// 호스트로 넘기는 선택 인자는 선언 타입(pane u32, 나머지 문자열)대로 생성 전에 확인한다.
+#[test]
+fn spawn_options_are_checked_against_their_declared_types_before_any_host_call() {
+    let dir = tempfile::tempdir().unwrap();
+    for pane in [json!(0), json!(u32::MAX)] {
+        let host = spawn_host().reply("terminal.children", json!({ "children": [] }));
+        spawn(
+            &host,
+            json!({ "surface": 1, "workspace": "w", "pane": pane }),
+            &Fixed::in_dir(dir.path()),
+        )
+        .expect("in range");
+        assert_eq!(
+            host.calls(),
+            spawn_calls(
+                None,
+                None,
+                json!({ "parent": 1, "workspace": "w", "pane": pane }),
+                arm_of(&host.calls())
+            ),
+            "{pane}"
+        );
+    }
+
+    let number = |raw: &str| {
+        format!(
+            "invalid params: Invalid 'pane' value: {raw}. Use an unsigned integer that fits in 32 bits. Larger \
+             values are rejected to avoid selecting a different target."
+        )
+    };
+    let string = |key: &str, raw: &str| {
+        format!("invalid params: Invalid '{key}' value: {raw}. Use a string.")
+    };
+    let cases = [
+        ("pane", json!(u64::from(u32::MAX) + 1), number("4294967296")),
+        ("pane", json!(-1), number("-1")),
+        ("pane", json!("2"), number("\"2\"")),
+        ("pane", json!(1.5), number("1.5")),
+        ("pane", json!(true), number("true")),
+        ("cwd", json!(5), string("cwd", "5")),
+        ("role", json!(["r"]), string("role", "[\"r\"]")),
+        (
+            "nickname",
+            json!({ "n": 1 }),
+            string("nickname", "{\"n\":1}"),
+        ),
+    ];
+    for (key, value, message) in cases {
+        let mut params = json!({ "surface": 1, "workspace": "w", "prompt": "p" });
+        params[key] = value.clone();
+        let host = spawn_host();
+        let err = spawn(&host, params, &Fixed::in_dir(dir.path())).expect_err("refused");
+        assert_eq!((err.code, err.message), (-32602, message), "{key} {value}");
+        assert_eq!(host.calls(), vec![], "{key} {value}");
+    }
+    assert_eq!(
+        std::fs::read_dir(dir.path()).unwrap().count(),
+        0,
+        "no prompt file"
+    );
 }
 
 #[test]

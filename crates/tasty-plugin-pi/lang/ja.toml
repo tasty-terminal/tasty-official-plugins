@@ -115,6 +115,8 @@ nul = "'{key}' に NUL 文字が含まれています。コマンドライン引
 file_reference = "'{key}' が '@' で始まっています。pi はこの値をメッセージではなくファイル参照として読みます。別の文字で始めてください。"
 offline = "'{key}' がちょうど '--offline' です。pi はこの値をオフライン起動オプションとしても読みます。メッセージに別の内容を加えてください。"
 temp_dir_not_utf8 = "一時フォルダのパスが有効な UTF-8 ではないため、プロンプトファイルをシェルに渡せません：{path}"
+temp_dir_control = "一時フォルダのパスにタブや CR などの制御文字があります。端末がシェルより先にこれらの文字を変えるため、プロンプトファイルをシェルに渡せません：{path}"
+temp_dir_unresolved = "一時フォルダ {path} を絶対パスにできませんでした：{error}"
 write_failed = "プロンプトファイル {path} を書き込めませんでした：{error}"
 
 [pi.start]
@@ -138,3 +140,4 @@ needs_input = "サーフェス {target} が入力を待っている（{kind}）"
 exited = "サーフェス {target} が終了した（{kind}）"
 bad_command = "'command' の値 {raw} は無効です。spawn または tell を指定してください。"
 bad_tail = "'event'、'done_from'、'arm' がすべて必要です。event は idle、idle-twice、input、exit のいずれかで、二つの数値は 0 以上の整数です。"
+tail_too_large = "'{key}' の値が無効です：{raw}。フックコマンドに載せられる 9223372036854775807 以下の整数を使ってください。"

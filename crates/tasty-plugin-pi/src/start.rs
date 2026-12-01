@@ -13,7 +13,7 @@ use tasty_plugin_agent_common::params::forward;
 use tasty_plugin_agent_common::prompt_file;
 use tasty_plugin_sdk::{IpcMethodError, PluginError, i18n::Translator};
 
-use crate::handlers::{host_call, require_target_surface, t_args};
+use crate::handlers::{host_call, optional_u32, require_target_surface, t_args};
 use crate::ids;
 use crate::line::{self, Token};
 use crate::notify;
@@ -45,11 +45,13 @@ pub(crate) const CHILD_PERMISSIONS: [&str; 10] = [
 pub(crate) trait Fresh {
     fn generation(&self) -> std::io::Result<String>;
     fn session_id(&self) -> String;
-    /// 프롬프트 파일을 둘 폴더.
+    /// 프롬프트 파일을 둘 폴더. 상대 경로일 수 있다.
     fn prompt_dir(&self) -> PathBuf;
+    /// 상대 폴더를 절대 경로로 바꿀 때 기준으로 삼는 이 프로세스의 작업 폴더.
+    fn current_dir(&self) -> std::io::Result<PathBuf>;
 }
 
-/// 제품 경로의 값: OS 난수 세대, uuid v4 세션 id, 시스템 임시 폴더.
+/// 제품 경로의 값: OS 난수 세대, uuid v4 세션 id, 시스템 임시 폴더, 프로세스 작업 폴더.
 pub(crate) struct OsFresh;
 
 impl Fresh for OsFresh {
@@ -63,6 +65,10 @@ impl Fresh for OsFresh {
 
     fn prompt_dir(&self) -> PathBuf {
         std::env::temp_dir()
+    }
+
+    fn current_dir(&self) -> std::io::Result<PathBuf> {
+        std::env::current_dir()
     }
 }
 
@@ -118,7 +124,7 @@ fn prompt_text(
 struct Plan {
     generation: String,
     session_id: String,
-    /// 프롬프트가 있을 때만: (본문, UTF-8로 확인한 폴더).
+    /// 프롬프트가 있을 때만: (본문, 절대 경로로 정하고 UTF-8과 제어 문자를 확인한 폴더).
     prompt: Option<(String, PathBuf)>,
 }
 
@@ -138,8 +144,9 @@ impl Plan {
         let session_id = fresh.session_id();
         let prompt = match prompt {
             Some(text) => {
-                let dir = fresh.prompt_dir();
-                utf8_path(&dir, tr)?;
+                let dir = absolute_dir(fresh, tr)?;
+                let shown = utf8_path(&dir, tr)?;
+                refuse_terminal_controls(shown, tr)?;
                 Some((text, dir))
             }
             None => None,
@@ -173,6 +180,38 @@ impl Plan {
         })?;
         Ok(Some(shown))
     }
+}
+
+/// 프롬프트 폴더를 이 프로세스 기준의 절대 경로로 한 번 정한다. 파일을 쓰는 경로와 셸에 넘기는 경로가 이
+/// 값 하나에서 나온다. 상대 경로를 그대로 넘기면 작업 폴더가 다른 새 터미널의 셸이 다른 파일을 찾는다.
+fn absolute_dir<F: Fresh>(fresh: &F, tr: &Translator) -> Result<PathBuf, IpcMethodError> {
+    let dir = fresh.prompt_dir();
+    if dir.is_absolute() {
+        return Ok(dir);
+    }
+    fresh.current_dir().map(|cwd| cwd.join(&dir)).map_err(|e| {
+        IpcMethodError::new(t_args(
+            tr,
+            "pi.prompt.temp_dir_unresolved",
+            &[
+                ("{path}", &dir.to_string_lossy()),
+                ("{error}", &e.to_string()),
+            ],
+        ))
+    })
+}
+
+/// 줄 바꿈(LF)이 아닌 제어 문자가 든 경로를 거절한다. 실행 줄은 터미널 입력으로 들어가므로 셸이 읽기 전에
+/// 줄 편집기가 탭·CR 같은 문자를 바꾼다. 그러면 셸이 다른 파일을 찾는다. LF는 인용 안에서 그대로 간다.
+fn refuse_terminal_controls(path: &str, tr: &Translator) -> Result<(), IpcMethodError> {
+    if path.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(IpcMethodError::new(tr.t_replace(
+            "pi.prompt.temp_dir_control",
+            "{path}",
+            &path.escape_debug().to_string(),
+        )));
+    }
+    Ok(())
 }
 
 /// 경로를 문자열로 읽는다. 손실 변환하면 셸이 다른 파일을 읽으므로 UTF-8이 아니면 거절한다.
@@ -332,6 +371,11 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
             "{key}",
             "workspace",
         )));
+    }
+    // 호스트로 넘기는 선택 인자도 선언 타입대로 먼저 확인한다. 범위를 넘는 pane을 호스트가 받게 두지 않는다.
+    optional_u32(params, "pane", tr)?;
+    for key in ["cwd", "role", "nickname"] {
+        optional_string(params, key, tr)?;
     }
     let prompt = prompt_text(params, "prompt", tr)?;
     let plan = Plan::new(fresh, prompt, tr)?;

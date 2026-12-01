@@ -193,6 +193,10 @@ impl Fresh for Fixed {
     fn prompt_dir(&self) -> PathBuf {
         self.0.clone()
     }
+
+    fn current_dir(&self) -> std::io::Result<PathBuf> {
+        Err(std::io::Error::other("the rig uses an absolute folder"))
+    }
 }
 
 struct Rig {

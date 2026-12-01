@@ -139,6 +139,19 @@ pub(crate) fn handle_notify_done<H: HostCall>(
             ));
         }
     };
+    // 다시 거는 훅 명령은 이 두 값을 그대로 싣고, CLI는 그 값을 i64로 읽는다. 그보다 큰 값을 받으면 다음 발화를
+    // CLI가 거절하므로 처음부터 받지 않는다.
+    for key in ["done_from", "arm"] {
+        if let Some(n) = params.get(key).and_then(Value::as_u64)
+            && n > i64::MAX as u64
+        {
+            return Err(IpcMethodError::invalid_params(&t_args(
+                tr,
+                "pi.notify.tail_too_large",
+                &[("{key}", key), ("{raw}", &n.to_string())],
+            )));
+        }
+    }
     // 꼬리 없는 옛 형식 훅은 pi에 없다. 꼬리를 읽지 못하면 거절한다.
     let Some(tail) = Tail::of_params(params) else {
         return Err(IpcMethodError::invalid_params(tr.t("pi.notify.bad_tail")));

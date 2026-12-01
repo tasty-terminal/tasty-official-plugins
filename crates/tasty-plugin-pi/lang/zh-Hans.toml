@@ -115,6 +115,8 @@ nul = "'{key}' 包含 NUL 字符，无法作为命令行参数传递。"
 file_reference = "'{key}' 以 '@' 开头，pi 会把它当作文件引用而不是消息文本。请用其他字符开头。"
 offline = "'{key}' 恰好是 '--offline'，pi 也会把它当作离线启动选项。请在消息中加入其他内容。"
 temp_dir_not_utf8 = "临时文件夹路径不是有效的 UTF-8，无法把提示文件传给 shell：{path}"
+temp_dir_control = "临时文件夹路径包含制表符或回车符等控制字符。终端会在 shell 读取之前改变这些字符，因此无法把提示文件传给 shell：{path}"
+temp_dir_unresolved = "无法把临时文件夹 {path} 转为绝对路径：{error}"
 write_failed = "无法写入提示文件 {path}：{error}"
 
 [pi.start]
@@ -138,3 +140,4 @@ needs_input = "Surface {target} 正在等待输入（{kind}）"
 exited = "Surface {target} 已退出（{kind}）"
 bad_command = "'command' 的值无效：{raw}。使用 spawn 或 tell。"
 bad_tail = "必须提供 'event'、'done_from' 和 'arm'：event 为 idle、idle-twice、input 或 exit，两个数字为非负整数。"
+tail_too_large = "'{key}' 的值无效：{raw}。请使用不大于 9223372036854775807 的整数，这样钩子命令才能携带它。"

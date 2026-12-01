@@ -98,7 +98,7 @@ fn values_are_single_quoted_only_when_the_shell_would_read_them_differently() {
 
 /// 실제 셸에 줄을 넘겨 PATH 앞의 가짜 `pi`가 받은 인자·환경을 기록한다.
 #[cfg(unix)]
-mod shell {
+pub(crate) mod shell {
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
@@ -116,20 +116,20 @@ mod shell {
 
     /// 가짜 pi 한 번의 실행 기록.
     #[derive(Debug, PartialEq, Eq)]
-    pub(super) struct Seen {
-        pub(super) args: Vec<Vec<u8>>,
+    pub(crate) struct Seen {
+        pub(crate) args: Vec<Vec<u8>>,
         /// (이름, 값). 없는 변수는 들어가지 않는다.
-        pub(super) env: Vec<(String, Vec<u8>)>,
+        pub(crate) env: Vec<(String, Vec<u8>)>,
     }
 
     /// 셸 하나로 한 번 실행한 결과.
     #[derive(Debug)]
-    pub(super) struct Run {
+    pub(crate) struct Run {
         /// 가짜 pi가 실행되지 않았으면 None.
-        pub(super) pi: Option<Seen>,
+        pub(crate) pi: Option<Seen>,
         /// 줄을 실행한 뒤 바깥 셸에서 읽은 프롬프트 변수와 토큰(없으면 None).
-        pub(super) outer_prompt_var: Option<Vec<u8>>,
-        pub(super) outer_token: Option<Vec<u8>>,
+        pub(crate) outer_prompt_var: Option<Vec<u8>>,
+        pub(crate) outer_token: Option<Vec<u8>>,
     }
 
     fn script(path: &Path, body: &str) {
@@ -142,7 +142,7 @@ mod shell {
     }
 
     /// 시험할 셸. `sh`는 항상, `bash`는 있을 때만 쓴다.
-    pub(super) fn shells() -> Vec<&'static str> {
+    pub(crate) fn shells() -> Vec<&'static str> {
         ["sh", "bash"]
             .into_iter()
             .filter(|sh| {
@@ -158,7 +158,7 @@ mod shell {
     /// `prelude`를 실행한 셸에서 줄을 실행한다. 줄 끝의 CR은 대화형 셸의 제출 키이므로 하나만 떼고
     /// 넘긴다. 실행은 한 번에 하나씩 한다. 가짜 스크립트를 쓰는 동안 다른 시험이 띄운 자식이 그 쓰기
     /// fd 사본을 쥐면 스크립트 실행이 "Text file busy"로 거절되기 때문이다.
-    pub(super) fn run(shell: &str, prelude: &str, line: &str) -> Run {
+    pub(crate) fn run(shell: &str, prelude: &str, line: &str) -> Run {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _serial = LOCK
             .lock()
@@ -228,19 +228,19 @@ mod shell {
     }
 
     /// 프롬프트 파일을 제품과 같은 함수로 쓰고 그 경로를 돌려준다.
-    pub(super) fn prompt_file(dir: &Path, text: &str) -> String {
+    pub(crate) fn prompt_file(dir: &Path, text: &str) -> String {
         let path = tasty_plugin_agent_common::prompt_file::path_for(dir, "tasty-pi-prompt-", 9);
         tasty_plugin_agent_common::prompt_file::write(&path, text).unwrap();
         path.to_str().unwrap().to_owned()
     }
 
-    pub(super) fn args(rest: &[&[u8]]) -> Vec<Vec<u8>> {
+    pub(crate) fn args(rest: &[&[u8]]) -> Vec<Vec<u8>> {
         let mut out = vec![b"--session-id".to_vec(), SID.as_bytes().to_vec()];
         out.extend(rest.iter().map(|a| a.to_vec()));
         out
     }
 
-    pub(super) fn env(pairs: &[(&str, &[u8])]) -> Vec<(String, Vec<u8>)> {
+    pub(crate) fn env(pairs: &[(&str, &[u8])]) -> Vec<(String, Vec<u8>)> {
         // WATCHED 순서로 맞춘다.
         WATCHED
             .iter()
