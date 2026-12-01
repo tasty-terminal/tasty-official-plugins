@@ -229,9 +229,11 @@ fn flag(kind: &str, flag: &str, required: bool) -> FlagDecl {
     (kind.to_owned(), flag.to_owned(), required)
 }
 
-/// 하위 명령 하나에 기대하는 출력 형식과 플래그.
+/// 하위 명령 하나에 기대하는 IPC 메서드, 인자 그룹, 출력 형식과 플래그.
 struct Expected {
     name: &'static str,
+    ipc_method: &'static str,
+    args: &'static str,
     output: Option<&'static str>,
     flags: Vec<(String, FlagDecl)>,
 }
@@ -246,6 +248,8 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
     let want = [
         Expected {
             name: "children",
+            ipc_method: "pi.children",
+            args: "children_args",
             output: Some("child_table"),
             flags: vec![
                 surface(),
@@ -254,16 +258,22 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
         },
         Expected {
             name: "parent",
+            ipc_method: "pi.parent_of",
+            args: "parent_args",
             output: None,
             flags: vec![surface()],
         },
         Expected {
             name: "state",
+            ipc_method: "pi.state",
+            args: "state_args",
             output: None,
             flags: vec![surface()],
         },
         Expected {
             name: "kill",
+            ipc_method: "pi.kill",
+            args: "kill_args",
             output: None,
             flags: vec![
                 surface(),
@@ -273,11 +283,20 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
     ];
     for Expected {
         name,
+        ipc_method,
+        args,
         output,
         flags: want_flags,
     } in want
     {
-        let (_, group, got_output) = &declared[name];
+        let (got_method, group, got_output) = &declared[name];
+        // 그룹 이름도 직접 본다. 플래그 모양이 같은 두 그룹을 맞바꾸면 플래그 비교로는 못 잡고,
+        // 호스트 CLI는 이 이름으로 도움말을 고른다.
+        assert_eq!(
+            (name, got_method.as_str(), group.as_str()),
+            (name, ipc_method, args),
+            "{name}: (name, ipc_method, args)"
+        );
         assert_eq!(got_output.as_deref(), output, "{name}: output");
         let want_flags: BTreeMap<_, _> = want_flags.into_iter().collect();
         assert_eq!(
