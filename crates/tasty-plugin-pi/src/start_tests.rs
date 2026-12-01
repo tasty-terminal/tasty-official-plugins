@@ -97,10 +97,13 @@ impl ScriptHost {
         self.hooks.borrow().clone().unwrap_or_default()
     }
 
-    fn live(&self, method: &str, params: &Value) -> Option<Value> {
+    /// `failing`이면 정한 실패를 돌려줄 호출이다. 그 호출은 훅 표를 바꾸지 않는다. 보내기 직전의 발화는 호출의
+    /// 결과가 아니라 대상 쪽 사건이므로 그대로 흉내 낸다.
+    fn live(&self, method: &str, params: &Value, failing: bool) -> Option<Value> {
         let mut hooks = self.hooks.borrow_mut();
         let hooks = hooks.as_mut()?;
         match method {
+            "hook.set" | "hook.unset" if failing => None,
             "hook.set" => {
                 let mut id = self.next_hook_id.borrow_mut();
                 let mut hook = params.clone();
@@ -137,14 +140,18 @@ impl HostCall for ScriptHost {
         self.calls
             .borrow_mut()
             .push((method.to_owned(), params.clone()));
-        let live = self.live(method, &params);
-        let mut replies = self.replies.borrow_mut();
-        let reply = match replies.get_mut(method) {
-            Some(queue) if queue.len() > 1 => queue.pop_front().expect("non-empty"),
-            Some(queue) => queue.front().cloned().expect("non-empty"),
-            None => Ok(live.unwrap_or_else(|| json!({}))),
+        let scripted = {
+            let mut replies = self.replies.borrow_mut();
+            match replies.get_mut(method) {
+                Some(queue) if queue.len() > 1 => queue.pop_front(),
+                Some(queue) => queue.front().cloned(),
+                None => None,
+            }
         };
-        reply.map_err(|f| f.error(method))
+        let live = self.live(method, &params, matches!(scripted, Some(Err(_))));
+        scripted
+            .unwrap_or_else(|| Ok(live.unwrap_or_else(|| json!({}))))
+            .map_err(|f| f.error(method))
     }
 }
 
@@ -389,13 +396,16 @@ fn a_failed_prompt_write_or_mark_sends_nothing_from_launch() {
     let host = workspace_host();
     let err =
         launch(&host, json!({ "task": "t" }), &Fixed::in_dir(&missing)).expect_err("write fails");
-    assert_eq!(err.code, -32000);
     let path = prompt_path(&missing, 5);
-    assert!(
-        err.message
-            .starts_with(&format!("Could not write the prompt file {path}: ")),
-        "{}",
-        err.message
+    assert_eq!(
+        (err.code, err.message),
+        (
+            -32000,
+            format!(
+                "Could not write the prompt file {path}: {}",
+                open_error(&path)
+            )
+        )
     );
     assert_eq!(
         host.calls(),
@@ -411,8 +421,30 @@ fn a_failed_prompt_write_or_mark_sends_nothing_from_launch() {
         (err.code, err.message.as_str()),
         (-32000, "host call 'surface.meta.set' failed: no meta")
     );
-    let methods: Vec<String> = host.calls().into_iter().map(|c| c.0).collect();
-    assert_eq!(methods, ["workspace.create", "surface.meta.set"]);
+    assert_eq!(
+        host.calls(),
+        vec![
+            call(
+                "workspace.create",
+                json!({ "type": "terminal", "name": "pi" })
+            ),
+            call(
+                "surface.meta.set",
+                json!({ "surface_id": 5, "key": "pi-gen", "value": GEN })
+            ),
+        ]
+    );
+}
+
+/// 그 경로에 파일을 만들 때 OS가 내는 오류 문구.
+fn open_error(path: &str) -> String {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+        .expect_err("cannot create")
+        .to_string()
 }
 
 #[test]
@@ -424,7 +456,7 @@ fn a_failed_send_is_an_error_from_launch_and_an_unknown_outcome_says_so() {
         (err.code, err.message.as_str()),
         (-32602, "host call 'surface.send' failed: not sent")
     );
-    assert_eq!(host.calls().len(), 3);
+    assert_eq!(host.calls(), calls_without_a_prompt("launch", &host));
 
     for (fail, cause) in [
         (Fail::Timeout, "host call 'surface.send' timed out after 5s"),
@@ -442,7 +474,11 @@ fn a_failed_send_is_an_error_from_launch_and_an_unknown_outcome_says_so() {
                 )
             )
         );
-        assert_eq!(host.calls().len(), 3, "no retry");
+        assert_eq!(
+            host.calls(),
+            calls_without_a_prompt("launch", &host),
+            "no retry"
+        );
     }
 }
 
@@ -747,25 +783,40 @@ pub(crate) fn arm_of(calls: &[(String, Value)]) -> u64 {
         .expect("--arm value")
 }
 
-/// 부모 1, 자식 9의 spawn 완료 훅 하나.
+/// 부모 1, 자식 9의 spawn 완료 훅 하나(문턱 1).
 pub(crate) fn spawn_hook(event: &str, tail_event: &str, arm: u64) -> Value {
+    spawn_hook_from(event, tail_event, 1, arm)
+}
+
+fn spawn_hook_from(event: &str, tail_event: &str, done_from: u64, arm: u64) -> Value {
     json!({
         "surface_id": 9,
         "event": event,
         "command": format!(
             "tasty pi notify-done --caller-surface 1 --target-surface 9 --command spawn \
-             --event {tail_event} --done-from 1 --arm {arm}"
+             --event {tail_event} --done-from {done_from} --arm {arm}"
         ),
         "once": true,
     })
 }
 
-/// 새 자식 spawn의 호출 목록 전체(11회). 무장은 줄을 보내기 전이다.
+/// 새 자식 spawn의 호출 목록 전체(11회). 무장은 줄을 보내기 전이다. 새 surface의 순번은 없으므로 문턱은 1이다.
 fn spawn_calls(
     token: Option<&str>,
     prompt: Option<&str>,
     spawn_params: Value,
     arm: u64,
+) -> Vec<(String, Value)> {
+    spawn_calls_from(token, prompt, spawn_params, arm, 1)
+}
+
+/// 문턱 `done_from`으로 무장한 spawn의 호출 목록 전체.
+fn spawn_calls_from(
+    token: Option<&str>,
+    prompt: Option<&str>,
+    spawn_params: Value,
+    arm: u64,
+    done_from: u64,
 ) -> Vec<(String, Value)> {
     vec![
         call("terminal.spawn", spawn_params),
@@ -782,9 +833,18 @@ fn spawn_calls(
             json!({ "surface_id": 9, "key": "pi-activity-seq" }),
         ),
         call("hook.list", json!({ "surface_id": 9 })),
-        call("hook.set", spawn_hook("pi-idle", "idle", arm)),
-        call("hook.set", spawn_hook("needs-input", "input", arm)),
-        call("hook.set", spawn_hook("process-exit", "exit", arm)),
+        call(
+            "hook.set",
+            spawn_hook_from("pi-idle", "idle", done_from, arm),
+        ),
+        call(
+            "hook.set",
+            spawn_hook_from("needs-input", "input", done_from, arm),
+        ),
+        call(
+            "hook.set",
+            spawn_hook_from("process-exit", "exit", done_from, arm),
+        ),
         call(
             "surface.send",
             json!({ "surface_id": 9, "text": spawn_line(token, prompt) }),
@@ -840,6 +900,34 @@ fn spawn_creates_marks_issues_sends_and_counts_in_this_order() {
         )
     );
     assert_eq!(std::fs::read(&path).unwrap(), b"hi\n");
+}
+
+/// spawn은 무장 직전에 읽은 활동 순번 + 1을 문턱으로 쓴다. 순번 7이면 세 훅 모두 8이다.
+#[test]
+fn spawn_arms_from_the_activity_seq_it_reads_plus_one() {
+    let dir = tempfile::tempdir().unwrap();
+    for (seq, done_from) in [(json!({ "value": "7" }), 8), (json!({ "value": null }), 1)] {
+        let host = spawn_host()
+            .reply("surface.meta.get", seq.clone())
+            .reply("terminal.children", json!({ "children": [] }));
+        spawn(
+            &host,
+            json!({ "surface": 1, "workspace": "w" }),
+            &Fixed::in_dir(dir.path()),
+        )
+        .expect("spawn");
+        assert_eq!(
+            host.calls(),
+            spawn_calls_from(
+                None,
+                None,
+                json!({ "parent": 1, "workspace": "w" }),
+                arm_of(&host.calls()),
+                done_from
+            ),
+            "{seq}"
+        );
+    }
 }
 
 #[test]
@@ -1002,9 +1090,18 @@ fn a_failed_mark_or_prompt_write_issues_no_session_and_sends_nothing() {
         &Fixed::in_dir(root.path()),
     )
     .expect_err("meta fails");
-    assert_eq!(err.message, "host call 'surface.meta.set' failed: no meta");
-    let methods: Vec<String> = host.calls().into_iter().map(|c| c.0).collect();
-    assert_eq!(methods, ["terminal.spawn", "surface.meta.set"]);
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        (-32000, "host call 'surface.meta.set' failed: no meta")
+    );
+    let before_issue = vec![
+        call("terminal.spawn", json!({ "parent": 1, "workspace": "w" })),
+        call(
+            "surface.meta.set",
+            json!({ "surface_id": 9, "key": "pi-gen", "value": GEN }),
+        ),
+    ];
+    assert_eq!(host.calls(), before_issue);
 
     let missing = root.path().join("missing");
     let host = spawn_host();
@@ -1014,16 +1111,18 @@ fn a_failed_mark_or_prompt_write_issues_no_session_and_sends_nothing() {
         &Fixed::in_dir(&missing),
     )
     .expect_err("write fails");
-    assert!(
-        err.message.starts_with(&format!(
-            "Could not write the prompt file {}: ",
-            prompt_path(&missing, 9)
-        )),
-        "{}",
-        err.message
+    let path = prompt_path(&missing, 9);
+    assert_eq!(
+        (err.code, err.message),
+        (
+            -32000,
+            format!(
+                "Could not write the prompt file {path}: {}",
+                open_error(&path)
+            )
+        )
     );
-    let methods: Vec<String> = host.calls().into_iter().map(|c| c.0).collect();
-    assert_eq!(methods, ["terminal.spawn", "surface.meta.set"]);
+    assert_eq!(host.calls(), before_issue);
 }
 
 #[test]
@@ -1212,11 +1311,66 @@ fn a_refused_spawn_send_reclaims_only_the_hooks_left_in_this_arm() {
     }
 }
 
+/// 같은 부모·대상의 다른 무장(tell) 훅. 무장할 때 해제가 실패해 남았다.
+fn same_group_other_arm_hook() -> Value {
+    json!({
+        "surface_id": 9,
+        "event": "pi-idle",
+        "command": "tasty pi notify-done --caller-surface 1 --target-surface 9 --command tell \
+                    --event idle --done-from 1 --arm 77",
+        "once": true,
+        "id": 51,
+    })
+}
+
+/// 무장 때 이전 무장 해제가 실패해 같은 부모·대상의 다른 무장이 남은 채 보내기가 거절되면, 회수는 이번 무장의
+/// 훅만 지우고 그 다른 무장은 남긴다. 실패한 해제는 훅 표를 바꾸지 않는다.
+#[test]
+fn a_refused_spawn_send_keeps_another_arm_of_the_same_parent_and_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = spawn_host()
+        .live_hooks(vec![other_parent_hook(), same_group_other_arm_hook()])
+        .fail("hook.unset", Fail::Refused("busy", None))
+        .reply("hook.unset", json!({}))
+        .fail("surface.send", Fail::Refused("not sent", Some(-32602)));
+    let err = spawn(
+        &host,
+        json!({ "surface": 1, "workspace": "w" }),
+        &Fixed::in_dir(dir.path()),
+    )
+    .expect_err("refused");
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        (-32602, "host call 'surface.send' failed: not sent")
+    );
+    let calls = host.calls();
+    let mut want = spawn_calls(
+        None,
+        None,
+        json!({ "parent": 1, "workspace": "w" }),
+        arm_of(&calls),
+    );
+    want.truncate(9);
+    want.insert(5, call("hook.unset", json!({ "hook_id": 51 })));
+    want.push(call("hook.list", json!({ "surface_id": 9 })));
+    for id in [100, 101, 102] {
+        want.push(call("hook.unset", json!({ "hook_id": id })));
+    }
+    assert_eq!(calls, want);
+    assert_eq!(
+        host.hooks(),
+        vec![other_parent_hook(), same_group_other_arm_hook()]
+    );
+}
+
 /// 보내기 결과를 모르면 무장을 남긴다. 이미 뜬 pi가 끝을 알릴 수 있어야 한다. 다시 보내지도 않는다.
 #[test]
 fn an_unknown_spawn_send_outcome_keeps_the_arm() {
     let dir = tempfile::tempdir().unwrap();
-    for fail in [Fail::Timeout, Fail::Closed] {
+    for (fail, cause) in [
+        (Fail::Timeout, "host call 'surface.send' timed out after 5s"),
+        (Fail::Closed, "host closed connection"),
+    ] {
         let host = spawn_host()
             .live_hooks(vec![other_parent_hook()])
             .fail("surface.send", fail);
@@ -1226,11 +1380,15 @@ fn an_unknown_spawn_send_outcome_keeps_the_arm() {
             &Fixed::in_dir(dir.path()),
         )
         .expect_err("unknown");
-        assert!(
-            err.message
-                .starts_with("It is not known whether the start line reached surface 9: "),
-            "{}",
-            err.message
+        assert_eq!(
+            (err.code, err.message),
+            (
+                -32000,
+                format!(
+                    "It is not known whether the start line reached surface 9: {cause}. pi may \
+                     already be running there. Check that surface before trying again."
+                )
+            )
         );
         let calls = host.calls();
         let arm = arm_of(&calls);
@@ -1254,6 +1412,59 @@ fn an_unknown_spawn_send_outcome_keeps_the_arm() {
     }
 }
 
+/// 처리기가 쓴 프롬프트 파일은 소유자만 읽고 쓸 수 있다. 정리는 오래된 pi 파일만 지우고, 같은 폴더의 Claude·Codex
+/// 파일과 아직 새 pi 파일은 남긴다.
+#[cfg(unix)]
+#[test]
+fn the_handler_writes_owner_only_prompt_files_and_sweeps_only_old_pi_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    for (entry, base, key) in entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |name: &str, aged: bool| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "x").unwrap();
+            if aged {
+                std::fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(old)
+                    .unwrap();
+            }
+        };
+        put("tasty-pi-prompt-1-2.txt", true);
+        put("tasty-pi-prompt-1-3.txt", false);
+        put("tasty-prompt-1-2.txt", true);
+        put("tasty-codex-prompt-1-2.txt", true);
+        let mut params = base.clone();
+        params[key] = json!("hello");
+        let host = full_entry_host(entry);
+        run_entry(entry, &host, params, &Fixed::in_dir(dir.path())).expect("started");
+        let path = prompt_path(dir.path(), surface_of(entry));
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{entry}");
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        let mut want = vec![
+            "tasty-codex-prompt-1-2.txt".to_owned(),
+            "tasty-pi-prompt-1-3.txt".to_owned(),
+            "tasty-prompt-1-2.txt".to_owned(),
+            Path::new(&path)
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned(),
+        ];
+        want.sort();
+        assert_eq!(names, want, "{entry}");
+    }
+}
+
 // ---- 제품 진입점 ----
 
 /// 줄에서 `name=` 다음 값을 꺼낸다.
@@ -1265,6 +1476,45 @@ fn env_value<'a>(line: &'a str, name: &str) -> &'a str {
 fn session_of(line: &str) -> &str {
     let start = line.find("--session-id ").expect("session id") + "--session-id ".len();
     line[start..].split(' ').next().expect("session id")
+}
+
+/// 16자리 소문자 hex.
+fn is_generation(s: &str) -> bool {
+    s.len() == 16 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// 소문자 하이픈 형식의 UUID v4(버전 4, 변형 10xx).
+fn is_uuid_v4(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12])
+        && parts
+            .iter()
+            .all(|p| p.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        && parts[2].starts_with('4')
+        && parts[3].starts_with(['8', '9', 'a', 'b'])
+}
+
+#[test]
+fn the_format_checks_refuse_near_misses() {
+    assert!(is_generation("0123456789abcdef"));
+    for bad in [
+        "0123456789ABCDEF",
+        "0123456789abcde",
+        "0123456789abcdefa",
+        "0123456789abcdeg",
+    ] {
+        assert!(!is_generation(bad), "{bad}");
+    }
+    assert!(is_uuid_v4("6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b"));
+    for bad in [
+        "6f1c2a8e3b4d4e5f8a9b0c1d2e3f4a5b",
+        "6F1C2A8E-3B4D-4E5F-8A9B-0C1D2E3F4A5B",
+        "6f1c2a8e-3b4d-1e5f-8a9b-0c1d2e3f4a5b",
+        "6f1c2a8e-3b4d-4e5f-ca9b-0c1d2e3f4a5b",
+        "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5",
+    ] {
+        assert!(!is_uuid_v4(bad), "{bad}");
+    }
 }
 
 /// 실제 생성기를 쓰는 분기 진입점은 요청마다 새 세대와 세션 id를 만들고, 한 요청 안의 meta·줄·응답이
@@ -1295,6 +1545,8 @@ fn each_request_through_dispatch_gets_its_own_generation_and_session_id() {
                 .expect("send");
             let generation = meta.1["value"].as_str().expect("value").to_owned();
             assert_eq!(env_value(&text, "TASTY_PI_GEN"), generation, "{method}");
+            assert!(is_generation(&generation), "{method}: {generation}");
+            assert!(is_uuid_v4(session_of(&text)), "{method}: {text}");
             assert_eq!(
                 got["session_id"].as_str(),
                 Some(session_of(&text)),
