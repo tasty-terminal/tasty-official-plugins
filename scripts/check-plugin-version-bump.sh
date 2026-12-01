@@ -235,9 +235,10 @@ restore_blobs() {  # <git> <tree-ish> <raw> <path>...
 # attributes counts. <git> and <tree-ish> name where the attributes are read. Returns 2 when
 # <file>, the path or the attributes cannot be read. A checkout with the ident attribute
 # writes the blob id into such a marker, so any change of the file changes what is built
-# even when its code reads the same. The markers are the ones git rewrites:
-# $Id$, and $Id:...$ on one line without a space inside other than right after the colon
-# or right before the closing dollar (git's convert.c keeps those as foreign).
+# even when its code reads the same. The markers looked for are $Id$, and $Id:...$ on one
+# line without a space inside other than right after the colon or right before the closing
+# dollar. Which $Id:...$ forms git rewrites differs between git versions, so this is not
+# the rule of every git. A file with a NUL byte counts as marked.
 # shellcheck disable=SC2016
 ID_MARK_AWK='{
     s = $0
@@ -327,12 +328,12 @@ archive_blob_id() {  # <side> <path>
 }
 
 # Rust is compared after the judge and rustfmt, without blank lines. Without a result from a
-# step the previous content is used. A Rust file with an ident marker adds its bytes
-# (id_mark): read through the extracted copy the judge read, or from git where the judge
-# made no copy. Returns 2 when those bytes cannot be read. Files that the archive carries as they are, lang/ and
-# assets/NOTICE.md, and .gitattributes files are compared by mode and blob, so a mode or a
-# final newline counts; tasty-plugin.toml is compared without its version line and with its
-# mode.
+# step the previous content is used. A Rust file that ships and has an ident marker adds its
+# bytes (id_mark): read through the extracted copy the judge read, or from git where the
+# judge made no copy. Returns 2 when a step fails. Files that the archive carries as they
+# are, lang/ and assets/NOTICE.md, and .gitattributes files are compared by mode and blob,
+# so a mode or a final newline counts; tasty-plugin.toml is compared without its version
+# line and with its mode.
 shipped_sum() {
     local label="$1" ref="$2" path="$3" out fmt cooked vline mode mark="" src root="" tree
     case "$path" in

@@ -438,13 +438,16 @@ would leave that range unchecked.
 - Path names are read as they are, also outside ASCII. A name that git still prints
   quoted stops the check where it could be judged; `git_quotes` and its callers in the
   script, and the tests on quoted names, give the cases.
-- The check compares what git stores, not what `git archive` writes. The copy that the
-  judge and the comparison read, of a plugin and of a moved git dependency, is put back to
-  the blobs (`restore_blobs`), so `export-subst`, `ident`, line end attributes, smudge
-  filters, and the git settings of the machine do not move the result. A Rust file, and
-  the manifest of a pinned crate, that holds an ident marker git rewrites on checkout is
-  compared with its bytes too (`id_mark`): any change of such a file counts, also one that
-  rustfmt undoes. Not covered: a smudge filter that a checkout of this repository runs
+- The check compares the bytes git stores, not the bytes `git archive` writes. The files of
+  the copy that the judge and the comparison read, of a plugin and of a moved git
+  dependency, are put back to their blobs (`restore_blobs`), so `export-subst`, `ident`,
+  line end attributes, smudge filters, and the git settings of the machine do not move the
+  bytes compared. Which files the copy has, whether the extract works, and the file modes
+  still come from `git archive` and those settings (`export-ignore`, `tar.umask`). A Rust
+  file that ships, and the manifest of a pinned crate, that holds an ident marker is
+  compared with its bytes and the checkout attributes of its path too (`id_mark`): any
+  change of such a file counts, also one that rustfmt undoes, unless the judge empties the
+  whole file as test-only. Not covered: a smudge filter that a checkout of this repository runs
   can change what is built while what git stores stays the same after rustfmt, a stored
   Rust file that is no UTF-8 stops the judge (undecidable), and a marker in an include
   path (`include_str!("$Id$.rs")`) or in a plugin manifest is not read.
