@@ -48,14 +48,28 @@ struct GateHost {
 }
 
 impl GateHost {
-    /// 완료 그룹의 훅 (이벤트, 명령).
-    fn done_hooks(&self) -> Vec<(String, String)> {
+    /// 완료 그룹의 훅 (id, 이벤트, 명령). 같은 명령으로 다시 건 훅을 id로 구별한다.
+    fn done_hooks(&self) -> Vec<(u64, String, String)> {
         self.hooks
             .borrow()
             .iter()
             .filter(|h| h.command.starts_with("tasty pi notify-done "))
-            .map(|h| (h.event.clone(), h.command.clone()))
+            .map(|h| (h.id, h.event.clone(), h.command.clone()))
             .collect()
+    }
+
+    /// 완료 그룹의 훅 (id, 이벤트).
+    fn done_ids(&self) -> Vec<(u64, String)> {
+        self.done_hooks()
+            .into_iter()
+            .map(|(id, event, _)| (id, event))
+            .collect()
+    }
+
+    /// 대상 정리: 셸이 끝난 surface가 닫혀 훅 목록이 비고 더는 살아 있지 않다.
+    fn clean_up(&self, surface: u32) {
+        self.hooks.borrow_mut().retain(|h| h.surface != surface);
+        self.alive.borrow_mut().remove(&surface);
     }
 
     /// 대상의 그 이벤트 훅을 발화한다. once 훅은 목록에서 빠지고 명령은 실행 대기열에 들어간다.
@@ -284,10 +298,10 @@ impl Rig {
         self.host.queued.borrow_mut().drain(..).collect()
     }
 
-    /// 대기열의 명령을 차례로 실행하고 부모 로그 줄 (부모, 줄)을 돌려준다.
+    /// 대기열의 명령을 차례로 실행하고 부모 로그 줄 (부모, 줄)을 돌려준다. 앞서 읽지 않은 줄(예: tell이 쓴 줄)도
+    /// 버리지 않고 함께 돌려준다.
     fn drain_from(&self) -> Vec<(u64, String)> {
         let queued = self.take_queued();
-        test_log::take();
         for command in &queued {
             handle_notify_done(&self.host, &params_of(command), &self.tr).expect("notify-done");
         }
@@ -356,14 +370,21 @@ fn one_finished_turn_line_per_tell() {
     let rig = Rig::new();
     rig.set_state("idle");
     rig.tell();
-    // 새 활동 없이 idle이 다시 발화해도 줄이 없고 같은 무장이 남는다.
-    let mut armed = rig.host.done_hooks();
-    armed.sort();
+    // 새 활동 없이 idle이 다시 발화해도 줄이 없고 같은 무장이 남는다. 다시 건 턴 종료 훅은 새 id다.
+    let armed = rig.host.done_hooks();
     rig.end_turn();
     assert!(rig.drain().is_empty());
-    let mut kept = rig.host.done_hooks();
-    kept.sort();
-    assert_eq!(kept, armed, "the same arm is set again");
+    let (pi_idle, rest): (Vec<_>, Vec<_>) = rig
+        .host
+        .done_hooks()
+        .into_iter()
+        .partition(|h| h.1 == "pi-idle");
+    assert_eq!(rest, armed[1..], "the input and exit hooks stay");
+    assert_eq!(
+        pi_idle,
+        [(4, armed[0].1.clone(), armed[0].2.clone())],
+        "the same turn end command is set again"
+    );
     rig.turn();
     assert_eq!(rig.drain(), [TELL_DONE]);
     rig.turn();
@@ -379,7 +400,8 @@ fn an_input_wait_then_the_answer_then_the_turn_end_each_write_one_line_in_order(
     rig.wait_input();
     assert_eq!(rig.drain(), [TELL_WAIT]);
     rig.tell();
-    assert!(rig.drain().is_empty(), "the answering tell writes nothing");
+    assert!(lines().is_empty(), "the answering tell writes nothing");
+    assert!(rig.drain().is_empty(), "nothing fired yet");
     rig.end_turn();
     assert_eq!(rig.drain(), [TELL_DONE]);
 }
@@ -457,10 +479,19 @@ fn two_parents_telling_one_child_each_get_their_own_line() {
     );
 }
 
-/// tell 교체 중 PTY 종료. (가) 이전 exit 훅 해제 전: 그 명령은 새 무장이 보이면 줄 없이 끝나고, 그룹에 훅이
-/// 없으면 한 줄이다. (나) 이전 exit 해제 뒤 새 exit 설정 전: 발화할 훅이 없어 줄이 없다. (다) 새 exit 설정 뒤: 한 줄.
+/// tell 교체 중 PTY 종료. 첫 tell은 훅 1~3, 둘째 tell은 4~6을 건다. (가) 이전 exit 훅 해제 전: 그 명령은 새 무장이
+/// 보이면 줄 없이 끝나고, 대상 정리로 훅과 surface가 없어진 뒤면 한 줄이고 아무것도 다시 걸지 않는다. (나) 이전
+/// exit 해제 뒤 새 exit 설정 전: 발화할 훅이 없어 줄이 없다. (다) 새 exit 설정 뒤 정리 전: 한 줄이고 대상이 아직
+/// 있으므로 같은 무장의 exit 훅을 새 id로 다시 건다. 구간마다 부모 줄과 남은 훅 id 전체를 본다.
 #[test]
 fn an_exit_during_a_tell_replacement_depends_on_which_exit_hook_is_set() {
+    let new_arm = || {
+        vec![
+            (4, "pi-idle".to_owned()),
+            (5, "needs-input".to_owned()),
+            (6, "process-exit".to_owned()),
+        ]
+    };
     // (가) arm은 hook.list 뒤에 이전 훅을 해제한다. 첫 hook.list 직후에 발화시킨다.
     for cleanup in [false, true] {
         let rig = Rig::new();
@@ -473,14 +504,15 @@ fn an_exit_during_a_tell_replacement_depends_on_which_exit_hook_is_set() {
             seen: 0,
         });
         rig.tell();
-        let new_arm = rig.host.done_hooks();
-        assert_eq!(new_arm.len(), 3);
+        assert_eq!(rig.host.done_ids(), new_arm(), "cleanup {cleanup}");
+        assert_eq!(rig.host.queued.borrow().len(), 1, "the old exit command");
         if cleanup {
-            rig.host.hooks.borrow_mut().clear();
+            rig.host.clean_up(CHILD);
             assert_eq!(rig.drain(), [TELL_EXIT]);
+            assert_eq!(rig.host.done_ids(), vec![], "nothing set again");
         } else {
             assert!(rig.drain().is_empty());
-            assert_eq!(rig.host.done_hooks(), new_arm);
+            assert_eq!(rig.host.done_ids(), new_arm());
         }
     }
 
@@ -495,8 +527,9 @@ fn an_exit_during_a_tell_replacement_depends_on_which_exit_hook_is_set() {
         seen: 0,
     });
     rig.tell();
-    assert!(rig.take_queued().is_empty(), "no exit hook to fire");
-    assert_eq!(rig.host.done_hooks().len(), 3);
+    assert!(rig.host.queued.borrow().is_empty(), "no exit hook to fire");
+    assert!(rig.drain().is_empty());
+    assert_eq!(rig.host.done_ids(), new_arm());
 
     // (다) 새 exit 훅(세 번째 hook.set)을 건 뒤.
     let rig = Rig::new();
@@ -509,7 +542,19 @@ fn an_exit_during_a_tell_replacement_depends_on_which_exit_hook_is_set() {
         seen: 0,
     });
     rig.tell();
+    assert_eq!(
+        rig.host.done_ids(),
+        vec![(4, "pi-idle".to_owned()), (5, "needs-input".to_owned())]
+    );
     assert_eq!(rig.drain(), [TELL_EXIT]);
+    assert_eq!(
+        rig.host.done_ids(),
+        vec![
+            (4, "pi-idle".to_owned()),
+            (5, "needs-input".to_owned()),
+            (7, "process-exit".to_owned()),
+        ]
+    );
 }
 
 /// 이전 무장 해제가 실패해 두 무장이 함께 남으면 먼저 처리된 명령의 무장이 물러난다. 새 무장의 명령이 먼저면
@@ -519,11 +564,11 @@ fn when_two_arms_coexist_the_first_command_processed_retires_its_own_arm() {
     for new_first in [false, true] {
         let rig = Rig::new();
         rig.tell();
-        let old = arm_of(&rig.host.done_hooks()[0].1);
+        let old = arm_of(&rig.host.done_hooks()[0].2);
         *rig.host.fail_unset.borrow_mut() = true;
         rig.tell();
         *rig.host.fail_unset.borrow_mut() = false;
-        let arms: HashSet<u64> = rig.host.done_hooks().iter().map(|h| arm_of(&h.1)).collect();
+        let arms: HashSet<u64> = rig.host.done_hooks().iter().map(|h| arm_of(&h.2)).collect();
         assert_eq!(arms.len(), 2);
         let new = *arms.iter().find(|a| **a != old).unwrap();
         rig.turn();
@@ -537,7 +582,7 @@ fn when_two_arms_coexist_the_first_command_processed_retires_its_own_arm() {
             .host
             .done_hooks()
             .iter()
-            .map(|h| (h.0.clone(), arm_of(&h.1)))
+            .map(|h| (h.1.clone(), arm_of(&h.2)))
             .collect();
         assert_eq!(
             left,
@@ -568,7 +613,7 @@ fn two_exit_commands_from_one_exit_write_two_lines_only_after_cleanup() {
                 queued.reverse();
             }
             if cleanup {
-                rig.host.hooks.borrow_mut().clear();
+                rig.host.clean_up(CHILD);
             }
             rig.host.queued.borrow_mut().extend(queued);
             assert_eq!(
@@ -591,7 +636,7 @@ fn a_late_turn_end_behind_an_input_wait_keeps_the_next_turn_end() {
     rig.wait_input();
     assert_eq!(rig.drain(), [TELL_WAIT]);
     assert!(
-        rig.host.done_hooks().iter().any(|h| h.0 == "pi-idle"),
+        rig.host.done_hooks().iter().any(|h| h.1 == "pi-idle"),
         "the turn end hook is set again"
     );
     rig.end_turn();
@@ -630,8 +675,8 @@ fn a_failed_write_on_the_first_end_of_a_twice_arm_is_not_retried() {
         .host
         .done_hooks()
         .into_iter()
-        .filter(|h| h.0 == "pi-idle")
-        .map(|h| h.1)
+        .filter(|h| h.1 == "pi-idle")
+        .map(|h| h.2)
         .collect();
     assert_eq!(idle.len(), 1);
     let next = params_of(&idle[0]);
