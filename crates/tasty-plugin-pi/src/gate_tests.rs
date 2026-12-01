@@ -504,6 +504,10 @@ fn an_exit_during_a_tell_replacement_depends_on_which_exit_hook_is_set() {
             seen: 0,
         });
         rig.tell();
+        assert!(
+            rig.host.trigger.borrow().is_none(),
+            "the exit was injected during the tell"
+        );
         assert_eq!(rig.host.done_ids(), new_arm(), "cleanup {cleanup}");
         assert_eq!(rig.host.queued.borrow().len(), 1, "the old exit command");
         if cleanup {
@@ -527,6 +531,10 @@ fn an_exit_during_a_tell_replacement_depends_on_which_exit_hook_is_set() {
         seen: 0,
     });
     rig.tell();
+    assert!(
+        rig.host.trigger.borrow().is_none(),
+        "the exit was injected during the tell"
+    );
     assert!(rig.host.queued.borrow().is_empty(), "no exit hook to fire");
     assert!(rig.drain().is_empty());
     assert_eq!(rig.host.done_ids(), new_arm());
@@ -542,6 +550,10 @@ fn an_exit_during_a_tell_replacement_depends_on_which_exit_hook_is_set() {
         seen: 0,
     });
     rig.tell();
+    assert!(
+        rig.host.trigger.borrow().is_none(),
+        "the exit was injected during the tell"
+    );
     assert_eq!(
         rig.host.done_ids(),
         vec![(4, "pi-idle".to_owned()), (5, "needs-input".to_owned())]
