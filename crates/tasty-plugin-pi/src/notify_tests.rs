@@ -560,3 +560,12 @@ fn the_first_end_of_a_twice_arm_writes_a_line_and_arms_the_next_turn_end() {
         (NoticeEvent::Idle, false, 9)
     );
 }
+
+/// 쓰이지 않은 실패 주입은 기록을 꺼낼 때 시험을 실패시킨다. 주입을 조용히 지우면 쓰기를 건너뛴 시험도 통과한다.
+#[test]
+#[should_panic(expected = "an injected write failure was never used")]
+fn an_unused_write_failure_injection_fails_the_test() {
+    test_log::take();
+    test_log::fail_next_append();
+    test_log::take();
+}
