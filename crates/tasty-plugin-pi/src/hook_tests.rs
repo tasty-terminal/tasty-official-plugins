@@ -32,13 +32,16 @@ pub(crate) enum Fault {
     NullRead,
 }
 
+/// 주입한 실패 하나: (메서드, meta 키, 종류, 소비됨).
+type Injected = (String, Option<String>, Fault, bool);
+
 /// meta 저장소와 surface 상태를 기억하는 호스트. 모르는 메서드는 시험을 실패시킨다. 호출 기록은 지우지
 /// 않는다. 주입한 실패는 처음 맞는 호출이 한 번 소비하고, 소비되지 않은 주입이 남으면 끝에서 실패한다.
 pub(crate) struct ModelHost {
     meta: RefCell<BTreeMap<(u32, String), String>>,
     states: RefCell<BTreeMap<u32, String>>,
     calls: RefCell<Vec<(String, Value)>>,
-    faults: RefCell<Vec<(String, Option<String>, Fault, bool)>>,
+    faults: RefCell<Vec<Injected>>,
     next_call: Cell<u64>,
 }
 
