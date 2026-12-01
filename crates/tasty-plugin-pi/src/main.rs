@@ -81,6 +81,8 @@ fn main() -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
+mod gate_tests;
+#[cfg(test)]
 mod handlers_tests;
 #[cfg(test)]
 mod manifest_tests;
