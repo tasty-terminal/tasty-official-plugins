@@ -183,6 +183,20 @@ fn invoke(
     params: Value,
     script: &[Step],
 ) -> Value {
+    invoke_noting_refusals(stream, reader, id, method, params, script).0
+}
+
+/// Like [`invoke`], and also returns the method and call id of each host call this host refused,
+/// as the host saw them on the socket.
+fn invoke_noting_refusals(
+    stream: &mut TcpStream,
+    reader: &mut BufReader<TcpStream>,
+    id: u64,
+    method: &str,
+    params: Value,
+    script: &[Step],
+) -> (Value, Vec<(String, u64)>) {
+    let mut refused = Vec::new();
     send(
         stream,
         &json!({ "method": "ipc.invoke", "params": { "method": method, "params": params }, "id": id }),
@@ -196,7 +210,7 @@ fn invoke(
                 script.len(),
                 "host calls answered before the response"
             );
-            return message;
+            return (message, refused);
         }
         let event = &message["event"];
         if event["kind"] != "ipc_call" {
@@ -211,7 +225,10 @@ fn invoke(
         let call_id = event["call_id"].as_u64().expect("call_id");
         let result = match answer {
             Ok(v) => json!({ "call_id": call_id, "result": v }),
-            Err((code, text)) => json!({ "call_id": call_id, "error": text, "error_code": code }),
+            Err((code, text)) => {
+                refused.push(((*want_method).to_owned(), call_id));
+                json!({ "call_id": call_id, "error": text, "error_code": code })
+            }
         };
         send(
             stream,
@@ -280,7 +297,7 @@ fn shut_down(plugin: &mut Plugin, stream: &mut TcpStream, reader: &mut BufReader
 fn the_hook_memory_lasts_across_requests_of_one_plugin_process() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
     let (mut plugin, mut stream, mut reader) = connect(&listener);
-    let answer = invoke(
+    let (answer, refused) = invoke_noting_refusals(
         &mut stream,
         &mut reader,
         1,
@@ -290,14 +307,13 @@ fn the_hook_memory_lasts_across_requests_of_one_plugin_process() {
     );
     assert_eq!(answer["error_code"], -32603, "{answer}");
     // The SDK names a refused call by its call id; the rest of the text is the host's message.
-    let text = answer["error"].as_str().expect("error text");
-    let call = text
-        .strip_prefix("host call 'call#")
-        .and_then(|rest| rest.split_once('\''))
-        .and_then(|(id, _)| id.parse::<u64>().ok())
-        .unwrap_or_else(|| panic!("a call id in {answer}"));
+    // The id is the one the host refused on the socket, not one read back from the reply.
+    let [(refused_method, call)] = refused.as_slice() else {
+        panic!("one refused host call: {refused:?}");
+    };
+    assert_eq!(refused_method, "terminal.set_state");
     assert_eq!(
-        text,
+        answer["error"],
         format!("host call 'call#{call}' failed: store write failed"),
         "{answer}"
     );

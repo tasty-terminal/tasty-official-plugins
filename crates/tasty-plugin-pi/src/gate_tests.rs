@@ -1699,19 +1699,66 @@ fn closing_a_held_dialog_before_the_first_turn_reports_no_turn_end() {
     assert!(lines().is_empty());
 }
 
-/// 실행 줄에서 프롬프트 파일 경로를 꺼낸다.
-fn prompt_path_in(line: &str) -> PathBuf {
-    let (_, rest) = line
-        .split_once("cat -- ")
-        .expect("a prompt file in the line");
-    let (path, _) = rest.split_once(" && printf").expect("the end of the path");
-    PathBuf::from(path.trim_matches('\''))
+/// 실제 진입점은 프로세스 임시 폴더에 프롬프트 파일을 쓰고, 쓰기 전에 그 폴더의 오래된 프롬프트 파일을
+/// 지운다. 그래서 진입점 시험은 이 시험 바이너리를 자식 프로세스로 다시 띄워 전용 임시 폴더에서 돌린다.
+/// 전용 폴더의 이름에는 작은따옴표를 넣는다(셸 인용이 필요한 유효한 경로). 바깥 폴더에는 다른 프로세스의
+/// 오래된 프롬프트 파일을 두고, 시험 뒤에도 그 파일이 남는지와 전용 폴더에 남은 파일이 없는지 본다.
+#[test]
+fn the_entry_point_keeps_the_launch_mark_of_spawn_and_launch_for_the_start_report() {
+    let outer = tempfile::tempdir().unwrap();
+    let foreign = outer.path().join(format!(
+        "{}987654-999.txt",
+        crate::start::PROMPT_FILE_PREFIX
+    ));
+    std::fs::write(&foreign, "someone else's prompt").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&foreign)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))
+        .unwrap();
+    let own = outer.path().join("it's a dir");
+    std::fs::create_dir(&own).unwrap();
+    let inner = "gate_tests::entry_point_launch_mark_in_a_dedicated_temp_dir";
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([inner, "--exact", "--ignored", "--test-threads=1"])
+        .env("TMPDIR", &own)
+        .env("TMP", &own)
+        .env("TEMP", &own)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        foreign.exists(),
+        "another process's stale prompt was removed"
+    );
+    let left: Vec<_> = std::fs::read_dir(&own).unwrap().collect();
+    assert!(left.is_empty(), "left in the dedicated temp dir: {left:?}");
 }
 
 /// 실제 진입점으로 처음 메시지와 함께 띄운 자식. 첫 시작 보고에서 시작 표지 조회가 성공 null이어도 같은
-/// 플러그인 기억이 표지를 알아 idle을 쓰지 않는다. spawn과 launch를 각각 본다.
+/// 플러그인 기억이 표지를 알아 idle을 쓰지 않는다. spawn과 launch를 각각 본다. 바깥 시험이 전용 임시
+/// 폴더를 준 자식 프로세스에서만 돈다.
 #[test]
-fn the_entry_point_keeps_the_launch_mark_of_spawn_and_launch_for_the_start_report() {
+#[ignore = "run in a dedicated temp dir by the entry point test above"]
+fn entry_point_launch_mark_in_a_dedicated_temp_dir() {
+    let dir = std::env::temp_dir();
+    let prompts = || -> Vec<PathBuf> {
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(crate::start::PROMPT_FILE_PREFIX))
+            })
+            .collect()
+    };
     for (method, params) in [
         (
             "pi.spawn",
@@ -1721,8 +1768,16 @@ fn the_entry_point_keeps_the_launch_mark_of_spawn_and_launch_for_the_start_repor
     ] {
         let rig = Rig::empty();
         crate::dispatch(method, &params, &rig.host, &rig.tr, &rig.memory).expect(method);
-        let line = rig.host.sent.borrow().clone().expect("a start line");
-        let prompt_file = prompt_path_in(&line);
+        // 처리기가 쓴 파일은 전용 폴더의 프롬프트 파일 하나다.
+        let written = prompts();
+        let [prompt_file] = written.as_slice() else {
+            panic!("{method}: one prompt file: {written:?}");
+        };
+        assert_eq!(
+            std::fs::read_to_string(prompt_file).unwrap(),
+            "go",
+            "{method}"
+        );
         let generation = rig.meta("pi-gen").expect("pi-gen");
         assert_eq!(
             rig.meta("pi-launch-prompt").as_deref(),
@@ -1755,7 +1810,7 @@ fn the_entry_point_keeps_the_launch_mark_of_spawn_and_launch_for_the_start_repor
             "{method}: {journal:?}"
         );
         assert_eq!(rig.state(), None, "{method}");
-        std::fs::remove_file(&prompt_file)
+        std::fs::remove_file(prompt_file)
             .unwrap_or_else(|e| panic!("{method}: {}: {e}", prompt_file.display()));
     }
 }

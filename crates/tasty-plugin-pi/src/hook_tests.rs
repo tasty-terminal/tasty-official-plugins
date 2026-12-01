@@ -2032,6 +2032,8 @@ fn a_launch_mark_read_from_the_store_is_kept_through_a_later_null_read() {
 #[test]
 fn closing_a_held_dialog_before_the_first_turn_writes_active_and_reports_nothing() {
     let rig = Rig::new();
+    // 이 사건열 전체에서 부모 로그 쓰기 시도(성공·실패 모두)를 센다.
+    crate::notice::test_log::take();
     rig.host.put(S, "pi-launch-prompt", G);
     rig.memory.launch_prompt_written(S, G);
     rig.ok(
@@ -2057,4 +2059,11 @@ fn closing_a_held_dialog_before_the_first_turn_writes_active_and_reports_nothing
     assert_eq!(rig.host.state().as_deref(), Some("active"));
     assert_eq!(rig.host.meta("pi-launch-prompt").as_deref(), Some(G));
     assert_eq!(rig.host.meta("pi-dialog"), None);
+    let writes: Vec<_> = crate::notice::test_log::take()
+        .into_iter()
+        .filter(|(m, _)| {
+            m == crate::notice::test_log::APPEND || m == crate::notice::test_log::APPEND_FAILED
+        })
+        .collect();
+    assert!(writes.is_empty(), "parent log writes: {writes:?}");
 }
