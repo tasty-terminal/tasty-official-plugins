@@ -1442,15 +1442,18 @@ fn an_unknown_spawn_send_outcome_keeps_the_arm() {
     }
 }
 
-/// 처리기가 쓴 프롬프트 파일은 소유자만 읽고 쓸 수 있다. 같은 경로에 남아 있던 0644 파일도 0600 새 파일로
-/// 바뀐다. 이 경우는 umask가 077이어도 일반 쓰기와 구별된다. 정리는 오래된 pi 파일만 지우고, 같은 폴더의 Claude·Codex
-/// 파일과 아직 새 pi 파일은 남긴다.
+/// 처리기가 쓴 프롬프트 파일은 소유자만 읽고 쓸 수 있다. 진입점마다 출력 경로가 비어 있어 새로 만드는 경우와
+/// 같은 경로에 남아 있던 0644 파일을 바꾸는 경우를 모두 본다. 앞 경우는 umask 022에서, 뒤 경우는 umask 077에서도
+/// 일반 쓰기와 구별된다. 정리는 오래된 pi 파일만 지우고, 같은 폴더의 Claude·Codex 파일과 아직 새 pi 파일은 남긴다.
 #[cfg(unix)]
 #[test]
 fn the_handler_writes_owner_only_prompt_files_and_sweeps_only_old_pi_files() {
     use std::os::unix::fs::PermissionsExt;
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-    for (entry, base, key) in entries() {
+    for ((entry, base, key), reuse) in entries()
+        .into_iter()
+        .flat_map(|e| [(e.clone(), false), (e, true)])
+    {
         let dir = tempfile::tempdir().unwrap();
         let put = |name: &str, aged: bool| {
             let path = dir.path().join(name);
@@ -1469,15 +1472,23 @@ fn the_handler_writes_owner_only_prompt_files_and_sweeps_only_old_pi_files() {
         put("tasty-prompt-1-2.txt", true);
         put("tasty-codex-prompt-1-2.txt", true);
         let path = prompt_path(dir.path(), surface_of(entry));
-        std::fs::write(&path, "left over").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        if reuse {
+            std::fs::write(&path, "left over").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        } else {
+            assert!(!Path::new(&path).exists(), "{entry}");
+        }
         let mut params = base.clone();
         params[key] = json!("hello");
         let host = full_entry_host(entry);
         run_entry(entry, &host, params, &Fixed::in_dir(dir.path())).expect("started");
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600, "{entry}");
-        assert_eq!(std::fs::read(&path).unwrap(), b"hello", "{entry}");
+        assert_eq!(mode, 0o600, "{entry} reuse {reuse}");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"hello",
+            "{entry} reuse {reuse}"
+        );
         let mut names: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -1495,7 +1506,7 @@ fn the_handler_writes_owner_only_prompt_files_and_sweeps_only_old_pi_files() {
                 .to_owned(),
         ];
         want.sort();
-        assert_eq!(names, want, "{entry}");
+        assert_eq!(names, want, "{entry} reuse {reuse}");
     }
 }
 
