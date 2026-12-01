@@ -2832,12 +2832,6 @@ impl PinFixture {
 
     /// move_ext_pin, with the files in `raw` stored as their bytes.
     fn move_ext_pin_raw(&self, raw: &[&str]) {
-        assert!(self.move_ext_pin_with(raw, true));
-    }
-
-    /// move_ext_pin_raw; with `strict` false a cargo that fails is no failure of the test,
-    /// and the result tells whether it worked.
-    fn move_ext_pin_with(&self, raw: &[&str], strict: bool) -> bool {
         let e = self.ext_dir();
         commit_raw(&e, "change ext", raw);
         let r2 = git_out(&e, &["rev-parse", "HEAD"]);
@@ -2849,17 +2843,40 @@ impl PinFixture {
             .to_string();
         let head = line.split_once("rev = \"").expect("rev").0;
         self.edit_root(&line, &format!("{head}rev = \"{r2}\" }}"));
-        let ok = if strict {
-            self.cargo(&["metadata", "--format-version", "1"]);
-            true
-        } else {
-            git_env::command(real_cargo())
-                .args(["metadata", "--format-version", "1"])
-                .current_dir(&self.repo)
-                .env("CARGO_HOME", &self.cargo_home)
-                .output()
-                .is_ok_and(|o| o.status.success())
-        };
+        self.cargo(&["metadata", "--format-version", "1"]);
+        self.commit("move the ext pin");
+    }
+
+    /// move_ext_pin with the new commit written in place of the old one in the root
+    /// Cargo.toml and in Cargo.lock, so the two locks differ also where Cargo cannot check
+    /// ext out. Cargo then reads the lock as it is (--locked); the result tells whether it
+    /// could.
+    fn move_ext_pin_by_text(&self) -> bool {
+        let e = self.ext_dir();
+        commit_raw(&e, "change ext", &[]);
+        let new = git_out(&e, &["rev-parse", "HEAD"]);
+        let toml = fs::read_to_string(self.repo.join("Cargo.toml")).expect("read");
+        let line = toml
+            .lines()
+            .find(|l| l.starts_with("ext = "))
+            .expect("ext entry");
+        let old = line
+            .split_once("rev = \"")
+            .and_then(|(_, r)| r.split_once('"'))
+            .expect("rev")
+            .0
+            .to_string();
+        for file in ["Cargo.toml", "Cargo.lock"] {
+            let body = fs::read_to_string(self.repo.join(file)).expect("read");
+            assert!(body.contains(&old), "{old} in {file}");
+            self.write(file, &body.replace(&old, &new));
+        }
+        let ok = git_env::command(real_cargo())
+            .args(["metadata", "--locked", "--format-version", "1"])
+            .current_dir(&self.repo)
+            .env("CARGO_HOME", &self.cargo_home)
+            .output()
+            .is_ok_and(|o| o.status.success());
         self.commit("move the ext pin");
         ok
     }
@@ -12295,10 +12312,11 @@ fn a_relative_temporary_directory_reads_a_pin_move_as_before() {
 }
 
 /// A name that is no valid UTF-8 does not hide the files listed after it: the file
-/// list is read as bytes. The name is put into the tree as a git object, so the case does not
-/// depend on the file system of the test. The constant changes to what git archive expands
-/// it to on the side before (the subject of that commit). Where the file system cannot hold
-/// the name, Cargo and git archive cannot write it, and the check is undecidable.
+/// list is read as bytes. The name is put into the tree as a git object and the pins are
+/// moved in the text of the lock, so the two locks differ on any file system. The constant
+/// changes to what git archive expands it to on the side before (the subject of that
+/// commit). Where the file system cannot hold the name (as on macOS), Cargo cannot check ext
+/// out and git archive cannot write it, so the check of the pin move is undecidable.
 #[test]
 fn a_name_that_is_no_valid_text_does_not_hide_the_files_after_it() {
     use std::os::unix::ffi::OsStrExt;
@@ -12338,12 +12356,18 @@ fn a_name_that_is_no_valid_text_does_not_hide_the_files_after_it() {
             .expect("run git");
         assert!(out.status.success(), "git {args:?} failed");
     }
-    let mut moved = f.move_ext_pin_with(&[], holds);
+    let mut moved = f.move_ext_pin_by_text();
     f.ext_write(
         "src/lib.rs",
         &EXT_SEED_LIB.replace("ext seed", "change ext"),
     );
-    moved &= f.move_ext_pin_with(&[], holds);
+    moved &= f.move_ext_pin_by_text();
+    let lock_at = |rev: &str| git_out(&f.repo, &["rev-parse", &format!("{rev}:Cargo.lock")]);
+    assert_ne!(
+        lock_at("HEAD^"),
+        lock_at("HEAD"),
+        "the pin move left Cargo.lock as it was"
+    );
     let listed = git_env::command("git")
         .args(["ls-tree", "-r", "--name-only", "-z", "HEAD"])
         .current_dir(&e)
@@ -12369,6 +12393,10 @@ fn a_name_that_is_no_valid_text_does_not_hide_the_files_after_it() {
         );
     } else {
         assert_eq!(code, 2, "a name the file system cannot hold:\n{text}");
+        assert!(
+            text.contains("cargo tree failed") || text.contains("cannot extract ext at"),
+            "the check did not stop at the pin move:\n{text}"
+        );
     }
 }
 
