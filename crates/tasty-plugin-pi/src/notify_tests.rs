@@ -457,7 +457,21 @@ fn an_input_wait_writes_a_warning_before_rearming_even_when_the_write_fails() {
     test_log::fail_next_append();
     let got = notify_done(&host, done_params("tell", "input", 8, arm as i64)).expect("ok");
     assert_eq!(got, json!({ "written": false }));
-    assert_eq!(test_log::take(), after);
+    // 쓰기를 시도해 실패했다(건너뛴 것이 아니다). 실패한 시도의 인자와 위치를 보고, 성공한 줄은 없다.
+    let journal = test_log::take();
+    let mut want = after.clone();
+    want.insert(
+        3,
+        (
+            test_log::APPEND_FAILED.to_owned(),
+            json!({
+                "caller_surface": 1,
+                "line": "[warning] surface 9 is waiting for input (via tell)",
+            }),
+        ),
+    );
+    assert_eq!(journal, want);
+    assert!(journal.iter().all(|(m, _)| m != test_log::APPEND));
 }
 
 #[test]

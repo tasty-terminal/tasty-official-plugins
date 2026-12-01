@@ -56,6 +56,8 @@ pub(crate) mod test_log {
 
     /// 기록 목록에서 부모 로그 쓰기를 나타내는 이름.
     pub(crate) const APPEND: &str = "append";
+    /// 실패한 부모 로그 쓰기 시도. 쓰기를 건너뛴 경우와 구별한다.
+    pub(crate) const APPEND_FAILED: &str = "append_failed";
 
     thread_local! {
         static JOURNAL: RefCell<Vec<(String, Value)>> = const { RefCell::new(Vec::new()) };
@@ -67,27 +69,32 @@ pub(crate) mod test_log {
         JOURNAL.with(|j| j.borrow_mut().push((method.to_owned(), params.clone())));
     }
 
-    /// 다음 쓰기 한 번을 실패시킨다. 실패한 쓰기는 기록에 남지 않는다.
+    /// 다음 쓰기 한 번을 실패시킨다. 실패한 시도는 `APPEND_FAILED`로 기록에 남는다.
     pub(crate) fn fail_next_append() {
         FAIL_NEXT.with(|f| f.set(true));
     }
 
     pub(super) fn append(caller_surface: u32, line: String) -> std::io::Result<()> {
-        if FAIL_NEXT.with(|f| f.replace(false)) {
-            return Err(std::io::Error::other("injected write failure"));
-        }
+        let failed = FAIL_NEXT.with(|f| f.replace(false));
+        let name = if failed { APPEND_FAILED } else { APPEND };
         JOURNAL.with(|j| {
             j.borrow_mut().push((
-                APPEND.to_owned(),
+                name.to_owned(),
                 json!({ "caller_surface": caller_surface, "line": line }),
             ))
         });
+        if failed {
+            return Err(std::io::Error::other("injected write failure"));
+        }
         Ok(())
     }
 
-    /// 이 스레드의 기록을 꺼내고 비운다. 실패 주입도 지운다.
+    /// 이 스레드의 기록을 꺼내고 비운다. 쓰이지 않은 실패 주입이 남아 있으면 시험이 실패한다.
     pub(crate) fn take() -> Vec<(String, Value)> {
-        FAIL_NEXT.with(|f| f.set(false));
+        assert!(
+            !FAIL_NEXT.with(Cell::get),
+            "an injected write failure was never used"
+        );
         JOURNAL.with(|j| std::mem::take(&mut *j.borrow_mut()))
     }
 }
