@@ -1,0 +1,17 @@
+# pi 코딩 에이전트(@earendil-works/pi-coding-agent) 1.7.0의 확장 API를 기준으로 확인했다.
+manifest_version = 1
+id = "com.tasty.pi"
+name = "pi"
+version = "0.1.0"
+description = "pi coding agent integration for Tasty"
+api_version = "1"
+lang_dir = "lang"
+min_tasty_version = "0.14.1"
+
+[entry]
+type = "process"
+command = "tasty-plugin-pi"
+
+[[contributes.ipc_namespace]]
+prefix = "pi"
+description_i18n_key = "pi.namespace.desc"

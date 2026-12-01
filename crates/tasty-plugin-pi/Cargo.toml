@@ -1,0 +1,26 @@
+[package]
+name = "tasty-plugin-pi"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "External Tasty plugin: pi coding agent integration"
+repository = "https://github.com/tasty-terminal/tasty-official-plugins"
+
+[[bin]]
+name = "tasty-plugin-pi"
+path = "src/main.rs"
+
+[dependencies]
+tasty-plugin-sdk.workspace = true
+tasty-plugin-agent-common.workspace = true
+serde_json = "1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"
+
+[dev-dependencies]
+# 언어별 시험의 대상 목록을 내장 언어 정본에서 얻는다.
+tasty-i18n.workspace = true
+toml = "0.8"
+
+[lints]
+workspace = true

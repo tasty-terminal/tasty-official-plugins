@@ -33,6 +33,7 @@ PLUGINS=(
   tasty-plugin-html
   tasty-plugin-image
   tasty-plugin-markdown
+  tasty-plugin-pi
 )
 # Library-only crates among PLUGINS. They build but produce no executable. A
 # pin-check test compares this list with the members that have no bin target.

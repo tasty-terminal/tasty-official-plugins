@@ -7,7 +7,7 @@
 //! from a throwaway repository whose one commit is the tag commit: it holds this
 //! repository's scripts/check.sh and the tasty-plugin.toml of every crate that
 //! `scripts/check.sh list-bins` names, so the good world publishes the files of a real
-//! release (8 plugins on 5 platforms, 51 files). Check 8 reads min_tasty_version from those
+//! release (9 plugins on 5 platforms, 56 files). Check 8 reads min_tasty_version from those
 //! manifests, so the tree drops the value the real files have and each world sets its own:
 //! the good world gives every manifest MIN.
 

@@ -2488,6 +2488,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tasty-plugin-pi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tasty-i18n",
+ "tasty-plugin-agent-common",
+ "tasty-plugin-sdk",
+ "toml",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "tasty-plugin-protocol"
 version = "0.2.16"
 source = "git+https://github.com/tasty-terminal/tasty?rev=81d61424ae428ab846dde0f4c2e57a56a87f90b2#81d61424ae428ab846dde0f4c2e57a56a87f90b2"

@@ -16,7 +16,7 @@ and pull requests target `develop`. See [docs/branching.md](docs/branching.md).
 
 ## Releases
 
-A `v*` tag on `main` publishes the eight plugins for five platforms as a pre-release on a
+A `v*` tag on `main` publishes the nine plugins for five platforms as a pre-release on a
 GitHub Release of this repository: one archive per plugin and platform, a SHA-256 list
 and a TSV list per platform, and `release-meta.toml`. The tag is `v` + the version in
 `VERSION`. The packages are not signed. A Release becomes Latest only after a published
@@ -127,6 +127,7 @@ at once, fail the egui pin test, and require a bump of every plugin.
 | `tasty-plugin-html` | binary |
 | `tasty-plugin-image` | binary |
 | `tasty-plugin-markdown` | binary |
+| `tasty-plugin-pi` | binary |
 
 Each crate's source is in `crates/<crate>/` in this repository. `tasty-plugin-protocol`,
 `tasty-plugin-manifest`, and `tasty-plugin-sdk` stay in tasty and come in as git
@@ -172,8 +173,8 @@ scripts/check.sh test [ARGS]     # cargo test --workspace --locked [ARGS]
 scripts/check.sh build [ARGS]    # cargo build --locked -p <each plugin> [ARGS]
 scripts/check.sh audit           # cargo audit --file Cargo.lock (needs cargo-audit, not part of all)
 scripts/check.sh licenses        # cargo deny check licenses (needs cargo-deny, not in all)
-scripts/check.sh list-plugins    # the PLUGINS list: the nine plugin crates, one per line
-scripts/check.sh list-bins       # PLUGINS without LIBS: the eight with an executable
+scripts/check.sh list-plugins    # the PLUGINS list: the ten plugin crates, one per line
+scripts/check.sh list-bins       # PLUGINS without LIBS: the nine with an executable
 bash scripts/dev-setup.sh        # use the .githooks hooks, then cargo fetch --locked
 bash scripts/install-judge.sh    # install strip-cfg-test for the plugin version check
 bash scripts/check-plugin-version-bump.sh --staged   # plugin version check on the index

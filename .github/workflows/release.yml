@@ -31,8 +31,8 @@ env:
   # Relative so Git Bash tar on Windows never sees a drive letter.
   PKG_OUT: target/package
   GH_REPO: ${{ github.repository }}
-  # The plugins and platforms of one release: 8 plugins x 5 platforms.
-  PLUGIN_COUNT: "8"
+  # The plugins and platforms of one release: 9 plugins x 5 platforms.
+  PLUGIN_COUNT: "9"
   PLATFORMS: windows-x64 windows-arm64 macos-arm64 linux-x64 linux-arm64
 
 defaults:
@@ -392,7 +392,7 @@ jobs:
 
       # Checks every SHA-256 list and the expected files, and every TSV list
       # against its SHA-256 list as promotion (check 7) does, then gathers only
-      # the files it checked in one folder to upload: per platform, 8 archives,
+      # the files it checked in one folder to upload: per platform, 9 archives,
       # SHA256SUMS-<platform>.txt and plugins-<platform>.tsv, plus one
       # release-meta.toml. Other files of the artifacts are left out.
       - name: Verify the release files

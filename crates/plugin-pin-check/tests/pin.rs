@@ -194,7 +194,7 @@ fn show_versions(versions: &BTreeSet<String>) -> String {
 #[test]
 fn build_list_matches_workspace_members() {
     let members = member_plugins();
-    assert_eq!(members.len(), 9, "expected nine plugin crates: {members:?}");
+    assert_eq!(members.len(), 10, "expected ten plugin crates: {members:?}");
     let names: BTreeSet<String> = members.keys().cloned().collect();
     assert_eq!(script_plugins(), names, "PLUGINS in scripts/check.sh");
     let libs: BTreeSet<String> = members
@@ -577,7 +577,7 @@ fn plugin_manifest_versions_match_crate_versions() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 8, "expected eight plugin manifests");
+    assert_eq!(checked, 9, "expected nine plugin manifests");
 }
 
 /// What `min_tasty_of` in scripts/lib/min-tasty.sh, the reading of promotion check 8, prints
@@ -645,7 +645,7 @@ fn plugin_manifests_require_the_same_minimum_tasty() {
         );
         values.insert(plugin, top.to_string());
     }
-    assert_eq!(values.len(), 8, "expected eight plugin manifests");
+    assert_eq!(values.len(), 9, "expected nine plugin manifests");
     let distinct: BTreeSet<&String> = values.values().collect();
     assert_eq!(
         distinct.len(),
@@ -931,7 +931,7 @@ fn lucide_row_names_the_plugins_that_link_tasty_icons() {
             linking.insert(short.to_owned());
         }
     }
-    assert_eq!(plugins, 8, "expected eight plugin manifests");
+    assert_eq!(plugins, 9, "expected nine plugin manifests");
     let row = lucide_row(&read_root_file(NOTICE_INVENTORY), NOTICE_INVENTORY)
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
@@ -1166,7 +1166,7 @@ fn manifest_id_matches_the_plugin_id_constant() {
             (plugin, manifest.id)
         })
         .collect();
-    assert_eq!(plugins.len(), 8, "expected eight plugin manifests");
+    assert_eq!(plugins.len(), 9, "expected nine plugin manifests");
     let IdScan { blind, mismatches } = id_scan(&sources, &plugins);
     assert!(
         blind.is_empty(),
