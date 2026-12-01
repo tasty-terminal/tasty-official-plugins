@@ -338,20 +338,20 @@ shipped_sum() {
             if ! exists_at "$ref"; then printf '<no-ship>'; return; fi
             cooked="$WORK/$label.cooked/$path"
             if [ -f "$cooked" ]; then
-                out=$(cat "$cooked")
+                out=$(cat "$cooked") || return 2
                 root="$WORK/$label.raw"
                 src="$root/$path"
             else
                 # A file keeps the final line feed that command substitution drops.
                 src="$WORK/shipped.blob"
                 git show "$ref" > "$src" || return 2
-                out=$(cat "$src")
+                out=$(cat "$src") || return 2
             fi
             if [ "$label" = before ]; then tree="$BEFORE_REV"; else tree="$AFTER_TREE"; fi
             mark=$(id_mark "$src" - "$tree" "$root" "$path") || return 2
             fmt=$(printf '%s' "$out" | rustfmt --edition "$RUST_EDITION" --emit stdout 2>/dev/null)
             [ -n "$fmt" ] && out="$fmt"
-            out=$(printf '%s' "$out" | sed '/^[[:space:]]*$/d')
+            out=$(printf '%s' "$out" | sed '/^[[:space:]]*$/d') || return 2
             if [ -z "$out" ]; then printf '<no-ship>'; return; fi
             ;;
         */lang/*|*/assets/NOTICE.md|*/.gitattributes)
@@ -378,7 +378,7 @@ shipped_sum() {
             out=$(git show "$ref")
             ;;
     esac
-    printf '%s' "$out" | cksum
+    printf '%s' "$out" | cksum || return 2
     printf '%s' "$mark"
 }
 
@@ -1398,25 +1398,25 @@ pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition> <src> <commit>
     fi
     case "$3" in
         *.rs)
-            if [ -f "$2/$3" ]; then out=$(cat "$2/$3"); else out=$(cat "$f"); fi
+            if [ -f "$2/$3" ]; then out=$(cat "$2/$3"); else out=$(cat "$f"); fi || return 2
             fmt=$(printf '%s' "$out" | rustfmt --edition "$5" --emit stdout 2>/dev/null)
             [ -n "$fmt" ] && out="$fmt"
-            out=$(printf '%s' "$out" | sed '/^[[:space:]]*$/d')
+            out=$(printf '%s' "$out" | sed '/^[[:space:]]*$/d') || return 2
             [ -n "$out" ] || { printf '<no-ship>'; return; }
             mark=$(id_mark "$f" "$6" "$7" "$1" "") || return 2
-            printf '%s' "$out" | cksum
+            printf '%s' "$out" | cksum || return 2
             printf '%s' "$mark"
             ;;
         "$man")
-            out=$(cat "$f")
+            out=$(cat "$f") || return 2
             # The version declared in [package] is left out, at the root of a repository
             # too, where [workspace.package] can come first with a version of its own.
             if [ "$4" = . ]; then root=1; else root=0; fi
             case "$out" in *"'''"*|*'"""'*) triple=1 ;; *) triple=0 ;; esac
-            vline=$(manifest_version_line "$root" "$triple" < "$f")
-            [ -n "$vline" ] && out=$(printf '%s' "$out" | sed "${vline}d")
+            vline=$(manifest_version_line "$root" "$triple" < "$f") || return 2
+            if [ -n "$vline" ]; then out=$(printf '%s' "$out" | sed "${vline}d") || return 2; fi
             mark=$(id_mark "$f" "$6" "$7" "$1" "") || return 2
-            printf '%s' "$out" | cksum
+            printf '%s' "$out" | cksum || return 2
             printf '%s' "$mark"
             ;;
         *) return 1 ;;

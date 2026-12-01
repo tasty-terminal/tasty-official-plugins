@@ -12149,6 +12149,99 @@ fn an_ident_marker_lookup_that_fails_is_undecidable() {
     );
 }
 
+/// A cksum that fails on any input that holds G4CHECK and works as before otherwise.
+fn failing_cksum(dir: &Path, mark: &str) {
+    support::write_executable(
+        &dir.join("cksum"),
+        format!(
+            "#!/bin/sh\n[ \"$#\" -eq 0 ] || exec \"{real}\" \"$@\"\n\
+             t=\"{dir}/in.$$\"\ncat > \"$t\"\n\
+             if grep -q G4CHECK \"$t\"; then rm -f \"$t\"; echo {mark} >&2; exit 7; fi\n\
+             \"{real}\" < \"$t\"; rc=$?; rm -f \"$t\"; exit $rc\n",
+            real = real_tool("cksum"),
+            dir = dir.display()
+        ),
+    )
+    .expect("write the stub");
+}
+
+/// A cksum of the compared content of a pinned crate that fails stops the check: neither
+/// the Rust file nor the manifest reads as the same on both sides.
+#[test]
+fn a_failing_cksum_of_a_pinned_crate_is_undecidable() {
+    const MARK: &str = "zz-pin-cksum-died-here";
+    let stub = tempfile::tempdir().expect("stub dir");
+    failing_cksum(stub.path(), MARK);
+    let lib = format!("{EXT_LIB}pub const G4CHECK: u32 = 1;\n");
+    let manifest = EXT_MANIFEST.replace("edition", "description = \"G4CHECK one\"\nedition");
+    let mut failures = Vec::new();
+    for (label, f) in [
+        (
+            "Rust constant",
+            PinFixture::ext_moved(
+                &[("src/lib.rs", &lib)],
+                &[("src/lib.rs", &lib.replace("= 1;", "= 2;"))],
+            ),
+        ),
+        (
+            "manifest description",
+            ext_raw_moved(
+                &manifest,
+                &[],
+                &[("Cargo.toml", &manifest.replace("one", "two"))],
+                &[],
+            ),
+        ),
+    ] {
+        for judged in [false, true] {
+            let mut cmd = f.command(judged);
+            cmd.env("PATH", path_with(stub.path()));
+            let (code, text) = run(cmd, &HEAD_RANGE);
+            if code != 2 || !text.contains("cannot compare") || !text.contains(MARK) {
+                failures.push(format!(
+                    "{label}, judged {judged}: want exit 2, got exit {code}:\n{text}"
+                ));
+            }
+        }
+    }
+    assert_cases(failures);
+}
+
+/// The same for a plugin, staged and by range.
+#[test]
+fn a_failing_cksum_of_a_plugin_is_undecidable() {
+    const MARK: &str = "zz-plugin-cksum-died-here";
+    let stub = tempfile::tempdir().expect("stub dir");
+    failing_cksum(stub.path(), MARK);
+    let main = "fn main() {\n    let g4check = \"G4CHECK 1\";\n    println!(\"{g4check}\");\n}\n";
+    let mut failures = Vec::new();
+    for judged in [false, true] {
+        let r = plugin_both_modes(
+            &[("src/main.rs", main)],
+            &[("src/main.rs", &main.replace("G4CHECK 1", "G4CHECK 2"))],
+            &[],
+            "next",
+            |d| {
+                let mut cmd = if judged {
+                    judged_gate(d)
+                } else {
+                    plain_gate(d)
+                };
+                cmd.env("PATH", path_with(stub.path()));
+                cmd
+            },
+        );
+        for (mode, (code, text)) in r {
+            if code != 2 || !text.contains("cannot compare") || !text.contains(MARK) {
+                failures.push(format!(
+                    "judged {judged}, {mode}: want exit 2, got exit {code}:\n{text}"
+                ));
+            }
+        }
+    }
+    assert_cases(failures);
+}
+
 /// T-B15: a name that is no valid UTF-8 does not hide the files listed after it: the file
 /// list is read as bytes. The constant changes to what git archive expands it to on the
 /// side before (the subject of that commit). Cargo cannot check out such a name where the
