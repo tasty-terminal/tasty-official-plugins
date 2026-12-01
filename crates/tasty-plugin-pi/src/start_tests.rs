@@ -1442,7 +1442,8 @@ fn an_unknown_spawn_send_outcome_keeps_the_arm() {
     }
 }
 
-/// 처리기가 쓴 프롬프트 파일은 소유자만 읽고 쓸 수 있다. 정리는 오래된 pi 파일만 지우고, 같은 폴더의 Claude·Codex
+/// 처리기가 쓴 프롬프트 파일은 소유자만 읽고 쓸 수 있다. 같은 경로에 남아 있던 0644 파일도 0600 새 파일로
+/// 바뀐다. 이 경우는 umask가 077이어도 일반 쓰기와 구별된다. 정리는 오래된 pi 파일만 지우고, 같은 폴더의 Claude·Codex
 /// 파일과 아직 새 pi 파일은 남긴다.
 #[cfg(unix)]
 #[test]
@@ -1467,13 +1468,16 @@ fn the_handler_writes_owner_only_prompt_files_and_sweeps_only_old_pi_files() {
         put("tasty-pi-prompt-1-3.txt", false);
         put("tasty-prompt-1-2.txt", true);
         put("tasty-codex-prompt-1-2.txt", true);
+        let path = prompt_path(dir.path(), surface_of(entry));
+        std::fs::write(&path, "left over").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         let mut params = base.clone();
         params[key] = json!("hello");
         let host = full_entry_host(entry);
         run_entry(entry, &host, params, &Fixed::in_dir(dir.path())).expect("started");
-        let path = prompt_path(dir.path(), surface_of(entry));
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "{entry}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"hello", "{entry}");
         let mut names: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
