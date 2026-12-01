@@ -188,8 +188,11 @@ fn each_declared_command_reaches_its_fixed_host_method() {
     }
 }
 
-/// 인자 그룹 하나의 플래그: 이름 → (타입, 플래그, 필수). 위치 인자는 없어야 한다.
-fn flags(manifest: &toml::Table, group: &str) -> BTreeMap<String, (String, String, bool)> {
+/// 플래그 하나의 (타입, 플래그, 필수).
+type FlagDecl = (String, String, bool);
+
+/// 인자 그룹 하나의 플래그: 이름 → 선언. 위치 인자는 없어야 한다.
+fn flags(manifest: &toml::Table, group: &str) -> BTreeMap<String, FlagDecl> {
     let table = the_cli(manifest)
         .get("arg_groups")
         .and_then(|g| g.get(group))
@@ -222,7 +225,7 @@ fn flags(manifest: &toml::Table, group: &str) -> BTreeMap<String, (String, Strin
     out
 }
 
-fn flag(kind: &str, flag: &str, required: bool) -> (String, String, bool) {
+fn flag(kind: &str, flag: &str, required: bool) -> FlagDecl {
     (kind.to_owned(), flag.to_owned(), required)
 }
 
@@ -233,7 +236,7 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
     // 대상 surface는 모두 선택이다. 필수로 바꾸면 인자 파싱이 먼저 실패해 호출자의
     // TASTY_SURFACE_ID 자동 채움이나 호스트의 단일 부모 선택에 닿지 못한다.
     let surface = || ("surface".to_owned(), flag("u32", "--surface", false));
-    let want: [(&str, Option<&str>, Vec<(String, (String, String, bool))>); 4] = [
+    let want: [(&str, Option<&str>, Vec<(String, FlagDecl)>); 4] = [
         (
             "children",
             Some("child_table"),
