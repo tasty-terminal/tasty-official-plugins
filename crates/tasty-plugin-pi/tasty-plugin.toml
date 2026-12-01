@@ -2,7 +2,7 @@
 manifest_version = 1
 id = "com.tasty.pi"
 name = "pi"
-version = "0.1.9"
+version = "0.1.10"
 description = "pi coding agent integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -12,9 +12,9 @@ min_tasty_version = "0.14.1"
 type = "process"
 command = "tasty-plugin-pi"
 
-# pi는 bash 도구 자식에 세션·모델 값을 명령마다 다시 넣고 PI_CODING_AGENT=true 표지를 둔다. pi 도구가 Tasty를 띄우면
-# 이 값이 새 터미널에 남아 그 안의 pi나 셸이 바깥 pi의 값을 물려받는다. PI_CODING_AGENT_DIR 등 사용자 설정과
-# AI_AGENT는 지우지 않는다.
+# pi는 세션 환경을 노출할 때 bash 도구 자식에 세션 값을 넣고(파일·모델·추론 수준은 값이 있을 때만)
+# PI_CODING_AGENT=true 표지를 둔다. pi 도구가 Tasty를 띄우면 이 값이 새 터미널에 남아 그 안의 pi나 셸이 바깥
+# pi의 값을 물려받는다. PI_CODING_AGENT_DIR 등 사용자 설정과 AI_AGENT는 지우지 않는다.
 [contributes.strip_inherited_env]
 names = ["PI_SESSION_ID", "PI_SESSION_FILE", "PI_PROVIDER", "PI_MODEL", "PI_REASONING_LEVEL", "PI_CODING_AGENT"]
 
