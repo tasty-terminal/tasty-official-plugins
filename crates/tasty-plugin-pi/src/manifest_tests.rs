@@ -229,6 +229,13 @@ fn flag(kind: &str, flag: &str, required: bool) -> FlagDecl {
     (kind.to_owned(), flag.to_owned(), required)
 }
 
+/// 하위 명령 하나에 기대하는 출력 형식과 플래그.
+struct Expected {
+    name: &'static str,
+    output: Option<&'static str>,
+    flags: Vec<(String, FlagDecl)>,
+}
+
 #[test]
 fn the_arguments_and_output_of_each_command_are_fixed() {
     let manifest = manifest();
@@ -236,27 +243,40 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
     // 대상 surface는 모두 선택이다. 필수로 바꾸면 인자 파싱이 먼저 실패해 호출자의
     // TASTY_SURFACE_ID 자동 채움이나 호스트의 단일 부모 선택에 닿지 못한다.
     let surface = || ("surface".to_owned(), flag("u32", "--surface", false));
-    let want: [(&str, Option<&str>, Vec<(String, FlagDecl)>); 4] = [
-        (
-            "children",
-            Some("child_table"),
-            vec![
+    let want = [
+        Expected {
+            name: "children",
+            output: Some("child_table"),
+            flags: vec![
                 surface(),
                 ("format".to_owned(), flag("string", "--format", false)),
             ],
-        ),
-        ("parent", None, vec![surface()]),
-        ("state", None, vec![surface()]),
-        (
-            "kill",
-            None,
-            vec![
+        },
+        Expected {
+            name: "parent",
+            output: None,
+            flags: vec![surface()],
+        },
+        Expected {
+            name: "state",
+            output: None,
+            flags: vec![surface()],
+        },
+        Expected {
+            name: "kill",
+            output: None,
+            flags: vec![
                 surface(),
                 ("child".to_owned(), flag("u32", "--child", true)),
             ],
-        ),
+        },
     ];
-    for (name, output, want_flags) in want {
+    for Expected {
+        name,
+        output,
+        flags: want_flags,
+    } in want
+    {
         let (_, group, got_output) = &declared[name];
         assert_eq!(got_output.as_deref(), output, "{name}: output");
         let want_flags: BTreeMap<_, _> = want_flags.into_iter().collect();
