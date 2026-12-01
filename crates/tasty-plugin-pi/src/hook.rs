@@ -68,7 +68,7 @@ impl Event {
 }
 
 /// 이벤트마다 검사를 마친 입력.
-enum Input {
+enum Report {
     SessionStart { session: String, startup: bool },
     TurnStart,
     InputWait,
@@ -77,7 +77,7 @@ enum Input {
     SessionEnd { quit: bool },
 }
 
-impl Input {
+impl Report {
     /// 대화 표지를 읽는 보고. quit과 startup이 아닌 시작은 표지와 무관하게 처리하므로 읽지 않는다.
     fn reads_dialog(&self) -> bool {
         match self {
@@ -225,25 +225,25 @@ fn require_string(params: &Value, key: &str, tr: &Translator) -> Result<String, 
     }
 }
 
-fn read_input(event: Event, params: &Value, tr: &Translator) -> Result<Input, IpcMethodError> {
+fn read_input(event: Event, params: &Value, tr: &Translator) -> Result<Report, IpcMethodError> {
     Ok(match event {
         Event::SessionStart => {
             let session = require_string(params, "session", tr)?;
             let reason = require_reason(params, &SESSION_START_REASONS, tr)?;
-            Input::SessionStart {
+            Report::SessionStart {
                 session,
                 startup: reason == "startup",
             }
         }
-        Event::TurnStart => Input::TurnStart,
-        Event::InputWait => Input::InputWait,
-        Event::InputDone => Input::InputDone {
+        Event::TurnStart => Report::TurnStart,
+        Event::InputWait => Report::InputWait,
+        Event::InputDone => Report::InputDone {
             running: require_bool(params, "running", tr)?,
         },
-        Event::Settled => Input::Settled {
+        Event::Settled => Report::Settled {
             aborted: require_bool(params, "aborted", tr)?,
         },
-        Event::SessionEnd => Input::SessionEnd {
+        Event::SessionEnd => Report::SessionEnd {
             quit: require_reason(params, &SESSION_END_REASONS, tr)? == "quit",
         },
     })
@@ -428,7 +428,7 @@ pub(crate) fn handle_hook<H: HostCall>(
     let set_dialog = |d: Dialog| memory.update(surface, generation, |k| k.dialog = Some(d));
     let mut out = json!({ "event": event.name() });
     match input {
-        Input::SessionStart { session, startup } => {
+        Report::SessionStart { session, startup } => {
             let stored = if storable_session_id(&session) {
                 fx.set_meta(SESSION_META_KEY, &session)
             } else {
@@ -441,7 +441,7 @@ pub(crate) fn handle_hook<H: HostCall>(
                 fx.set_state("idle")?;
             }
         }
-        Input::TurnStart => {
+        Report::TurnStart => {
             match meta_get(host, surface, ACTIVITY_SEQ_META_KEY) {
                 Ok(value) => {
                     let next = next_activity_seq(value.as_deref(), surface);
@@ -464,7 +464,7 @@ pub(crate) fn handle_hook<H: HostCall>(
                 fx.unset_meta(LAUNCH_PROMPT_META_KEY);
             }
         }
-        Input::InputWait => {
+        Report::InputWait => {
             if dialog == Dialog::Settled {
                 set_dialog(Dialog::Settled);
             } else {
@@ -475,7 +475,7 @@ pub(crate) fn handle_hook<H: HostCall>(
             fx.fire(notify::HOOK_EVENTS.input);
             fx.completion("needs_input");
         }
-        Input::InputDone { running } => {
+        Report::InputDone { running } => {
             if dialog != Dialog::Closed {
                 set_dialog(Dialog::Closed);
                 fx.unset_meta(DIALOG_META_KEY);
@@ -493,7 +493,7 @@ pub(crate) fn handle_hook<H: HostCall>(
                 })?,
             }
         }
-        Input::Settled { aborted } => {
+        Report::Settled { aborted } => {
             out["aborted"] = json!(aborted);
             match dialog {
                 Dialog::Open => {
@@ -511,7 +511,7 @@ pub(crate) fn handle_hook<H: HostCall>(
                 }
             }
         }
-        Input::SessionEnd { quit: true } => {
+        Report::SessionEnd { quit: true } => {
             fx.set_state("idle")?;
             memory.update(surface, generation, |k| {
                 k.dialog = Some(Dialog::Closed);
@@ -522,7 +522,7 @@ pub(crate) fn handle_hook<H: HostCall>(
             fx.unset_meta(LAUNCH_PROMPT_META_KEY);
             fx.turn_ended();
         }
-        Input::SessionEnd { quit: false } => match dialog {
+        Report::SessionEnd { quit: false } => match dialog {
             Dialog::Closed => return Ok(ignored("session_switch")),
             Dialog::Open | Dialog::Settled => {
                 set_dialog(Dialog::Closed);
