@@ -2832,6 +2832,12 @@ impl PinFixture {
 
     /// move_ext_pin, with the files in `raw` stored as their bytes.
     fn move_ext_pin_raw(&self, raw: &[&str]) {
+        assert!(self.move_ext_pin_with(raw, true));
+    }
+
+    /// move_ext_pin_raw; with `strict` false a cargo that fails is no failure of the test,
+    /// and the result tells whether it worked.
+    fn move_ext_pin_with(&self, raw: &[&str], strict: bool) -> bool {
         let e = self.ext_dir();
         commit_raw(&e, "change ext", raw);
         let r2 = git_out(&e, &["rev-parse", "HEAD"]);
@@ -2843,8 +2849,19 @@ impl PinFixture {
             .to_string();
         let head = line.split_once("rev = \"").expect("rev").0;
         self.edit_root(&line, &format!("{head}rev = \"{r2}\" }}"));
-        self.cargo(&["metadata", "--format-version", "1"]);
+        let ok = if strict {
+            self.cargo(&["metadata", "--format-version", "1"]);
+            true
+        } else {
+            git_env::command(real_cargo())
+                .args(["metadata", "--format-version", "1"])
+                .current_dir(&self.repo)
+                .env("CARGO_HOME", &self.cargo_home)
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
         self.commit("move the ext pin");
+        ok
     }
 
     /// The pin move of ext after `change`, with the default manifest and files.
@@ -11992,20 +12009,23 @@ fn the_git_settings_of_the_machine_do_not_move_the_result() {
 #[test]
 fn an_extracted_copy_that_tar_locks_reads_as_before() {
     let mut failures = Vec::new();
-    let mut case =
-        |label: &str, f: &PinFixture, umask: &str, judged: bool, want: Result<Option<&str>, ()>| {
-            let (cmd, home) = with_git_config(f, judged, &format!("[tar]\n\tumask = {umask}\n"));
-            let (code, text) = run(cmd, &HEAD_RANGE);
-            unlock(home.path());
-            let r = match want {
-                Ok(w) => ext_outcome(&(code, text), w),
-                Err(()) if code == 2 => Ok(()),
-                Err(()) => Err(format!("want exit 2, got exit {code}:\n{text}")),
-            };
-            if let Err(e) = r {
-                failures.push(format!("{label}: {e}"));
-            }
+    let mut case = |label: &str,
+                    f: &PinFixture,
+                    umask: &str,
+                    judged: bool,
+                    want: Result<Option<&str>, &str>| {
+        let (cmd, home) = with_git_config(f, judged, &format!("[tar]\n\tumask = {umask}\n"));
+        let (code, text) = run(cmd, &HEAD_RANGE);
+        unlock(home.path());
+        let r = match want {
+            Ok(w) => ext_outcome(&(code, text), w),
+            Err(why) if code == 2 && text.contains(why) => Ok(()),
+            Err(why) => Err(format!("want exit 2 ({why}), got exit {code}:\n{text}")),
         };
+        if let Err(e) = r {
+            failures.push(format!("{label}: {e}"));
+        }
+    };
     let subst = PinFixture::ext_moved(
         &[
             ("src/lib.rs", EXT_FORMAT_LIB),
@@ -12039,16 +12059,22 @@ fn an_extracted_copy_that_tar_locks_reads_as_before() {
         false,
         Ok(Some("src/data.txt")),
     );
-    let root_lib = PinFixture::ext_moved(
+    // A crate whose library is lib.rs at its root, which the judge reads.
+    let root_lib = PinFixture::new();
+    root_lib.root_crate_source(
+        &format!("{EXT_MANIFEST}\n[lib]\npath = \"lib.rs\"\n"),
         &[("lib.rs", EXT_LIB)],
-        &[("lib.rs", "pub fn e() -> u32 {\n        1\n}\n")],
     );
+    fs::remove_file(root_lib.ext_dir().join("src/lib.rs")).expect("remove src/lib.rs");
+    root_lib.move_ext_pin();
+    root_lib.ext_write("lib.rs", "pub fn e() -> u32 {\n        1\n}\n");
+    root_lib.move_ext_pin();
     case(
         "unreadable copy the judge reads",
         &root_lib,
         "0444",
         true,
-        Err(()),
+        Err("the test-only code remover failed"),
     );
     let f = PinFixture::new();
     f.root_crate_source(EXT_MANIFEST, &[("a", "same\n"), ("b", "same\n")]);
@@ -12058,7 +12084,7 @@ fn an_extracted_copy_that_tar_locks_reads_as_before() {
     fs::remove_file(&link).expect("remove the link");
     std::os::unix::fs::symlink("b", &link).expect("link to b");
     f.move_ext_pin();
-    case("unreadable link target", &f, "0444", false, Err(()));
+    case("unreadable link target", &f, "0444", false, Err(""));
     assert_cases(failures);
 }
 
@@ -12269,18 +12295,16 @@ fn a_relative_temporary_directory_reads_a_pin_move_as_before() {
 }
 
 /// T-B15: a name that is no valid UTF-8 does not hide the files listed after it: the file
-/// list is read as bytes. The constant changes to what git archive expands it to on the
-/// side before (the subject of that commit). Cargo cannot check out such a name where the
-/// file system cannot hold it, so there the case does not apply.
+/// list is read as bytes. The name is put into the tree as a git object, so the case does not
+/// depend on the file system of the test. The constant changes to what git archive expands
+/// it to on the side before (the subject of that commit). Where the file system cannot hold
+/// the name, Cargo and git archive cannot write it, and the check is undecidable.
 #[test]
 fn a_name_that_is_no_valid_text_does_not_hide_the_files_after_it() {
     use std::os::unix::ffi::OsStrExt;
     let name = std::ffi::OsStr::from_bytes(b"a\xc2");
     let probe = tempfile::tempdir().expect("probe dir");
-    if fs::write(probe.path().join(name), "x\n").is_err() {
-        eprintln!("this file system cannot hold the name; the case does not apply");
-        return;
-    }
+    let holds = fs::write(probe.path().join(name), "x\n").is_ok();
     let f = PinFixture::new();
     f.root_crate_source(
         EXT_MANIFEST,
@@ -12289,33 +12313,96 @@ fn a_name_that_is_no_valid_text_does_not_hide_the_files_after_it() {
             (".gitattributes", "src/lib.rs export-subst\n"),
         ],
     );
-    fs::write(f.ext_dir().join(name), "x\n").expect("write the name");
-    f.move_ext_pin();
+    let e = f.ext_dir();
+    let oid = git_out(&e, &["hash-object", "-w", "--stdin"]);
+    let mut entry = std::ffi::OsString::from(format!("100644,{oid},"));
+    entry.push(name);
+    for args in [
+        vec![
+            std::ffi::OsString::from("update-index"),
+            "--add".into(),
+            "--cacheinfo".into(),
+            entry,
+        ],
+        vec![
+            "update-index".into(),
+            "--skip-worktree".into(),
+            "--".into(),
+            name.into(),
+        ],
+    ] {
+        let out = git_env::command("git")
+            .args(&args)
+            .current_dir(&e)
+            .output()
+            .expect("run git");
+        assert!(out.status.success(), "git {args:?} failed");
+    }
+    let mut moved = f.move_ext_pin_with(&[], holds);
     f.ext_write(
         "src/lib.rs",
         &EXT_SEED_LIB.replace("ext seed", "change ext"),
     );
-    f.move_ext_pin();
+    moved &= f.move_ext_pin_with(&[], holds);
+    let listed = git_env::command("git")
+        .args(["ls-tree", "-r", "--name-only", "-z", "HEAD"])
+        .current_dir(&e)
+        .output()
+        .expect("list the tree")
+        .stdout;
+    let at = |entry: &[u8]| listed.split(|b| *b == 0).position(|n| n == entry);
+    assert!(
+        matches!((at(b"a\xc2"), at(b"src/lib.rs")), (Some(n), Some(l)) if n < l),
+        "the name is not listed before src/lib.rs: {}",
+        String::from_utf8_lossy(&listed)
+    );
     let mut cmd = f.command(false);
     cmd.env("LC_ALL", "C.UTF-8");
-    let r = run(cmd, &HEAD_RANGE);
-    assert_cases(
-        ext_outcome(&r, Some("src/lib.rs"))
-            .err()
-            .into_iter()
-            .collect(),
-    );
+    let (code, text) = run(cmd, &HEAD_RANGE);
+    if holds {
+        assert!(moved, "cargo could not check out the name");
+        assert_cases(
+            ext_outcome(&(code, text), Some("src/lib.rs"))
+                .err()
+                .into_iter()
+                .collect(),
+        );
+    } else {
+        assert_eq!(code, 2, "a name the file system cannot hold:\n{text}");
+    }
 }
 
 // The plugin crates are judged as git stores them too: the extract for the judge is put
 // back to the blobs, and a Rust file with an ident marker is compared by its bytes.
 
-/// The outcome of a plugin check: `Some(file)` wants one violation that names `file`, `None`
-/// wants a pass.
+/// What follows this line in the output of run_listed is the list --violations-out wrote.
+const LISTED: &str = "\n<violations-out>\n";
+
+/// Runs the gate with --violations-out and appends the list it wrote to its output.
+fn run_listed(cmd: Command, args: &[&str]) -> (i32, String) {
+    let dir = tempfile::tempdir().expect("list dir");
+    let list = dir.path().join("violations");
+    let list_arg = list.to_str().expect("a list path in UTF-8");
+    let mut all = args.to_vec();
+    all.extend(["--violations-out", list_arg]);
+    let (code, text) = run(cmd, &all);
+    let listed = fs::read_to_string(&list).unwrap_or_else(|e| format!("<no list: {e}>"));
+    (code, format!("{text}{LISTED}{listed}"))
+}
+
+/// The outcome of a plugin check of run_listed: `Some(file)` wants one violation that names
+/// `file`, with the fixture plugin as the only line of the list, `None` wants a pass with an
+/// empty list.
 fn plugin_outcome((code, text): &(i32, String), want: Option<&str>) -> Result<(), String> {
+    let listed = text.rsplit_once(LISTED).map_or("<no list>", |(_, l)| l);
     let ok = match want {
-        Some(file) => *code == 1 && text.contains("1 violations") && text.contains(file),
-        None => *code == 0,
+        Some(file) => {
+            *code == 1
+                && text.contains("1 violations")
+                && text.contains(file)
+                && listed == format!("{PLUGIN}\n")
+        }
+        None => *code == 0 && listed.is_empty(),
     };
     if ok {
         Ok(())
@@ -12346,9 +12433,9 @@ fn plugin_both_modes(
         write(d, &format!("{PLUGIN}/{rel}"), body);
     }
     stage_raw(d, &raw);
-    let staged = run(cmd(d), &["--staged"]);
+    let staged = run_listed(cmd(d), &["--staged"]);
     run_git(d, &["commit", "--quiet", "-m", subject]);
-    let range = run(cmd(d), &["--range", "HEAD^", "HEAD"]);
+    let range = run_listed(cmd(d), &["--range", "HEAD^", "HEAD"]);
     [("staged", staged), ("range", range)]
 }
 
@@ -12493,9 +12580,9 @@ fn plugin_link_moved(a: &str, b: &str, attributes: &str) -> [(&'static str, (i32
     fs::remove_file(src.join("gen.rs")).expect("remove the link");
     std::os::unix::fs::symlink("b.inc", src.join("gen.rs")).expect("link to b.inc");
     run_git(d, &["add", "-A"]);
-    let staged = run(judged_gate(d), &["--staged"]);
+    let staged = run_listed(judged_gate(d), &["--staged"]);
     run_git(d, &["commit", "--quiet", "-m", "next"]);
-    let range = run(judged_gate(d), &["--range", "HEAD^", "HEAD"]);
+    let range = run_listed(judged_gate(d), &["--range", "HEAD^", "HEAD"]);
     [("staged", staged), ("range", range)]
 }
 
