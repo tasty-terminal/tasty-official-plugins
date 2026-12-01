@@ -2,7 +2,7 @@
 manifest_version = 1
 id = "com.tasty.pi"
 name = "pi"
-version = "0.1.5"
+version = "0.1.6"
 description = "pi coding agent integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -18,8 +18,8 @@ description_i18n_key = "pi.namespace.desc"
 
 # launch·spawn은 새 터미널에 pi를 띄우고 tell은 메시지를 보낸다. spawn·tell은 호출자의 완료 알림 훅을 건다.
 # 자식 조회·닫기는 호스트의 terminal.* IPC에 맡기고 응답을 그대로 돌려준다.
-# 새 명령에는 polling·auto_wait·stdin_json을 두지 않는다. polling이 있으면 CLI가 같은 spawn을 반복하고,
-# stdin_json이 있으면 표준입력이 호출자 값을 먼저 넣는다.
+# 새 명령에는 polling·auto_wait를 두지 않는다. polling이 있으면 CLI가 같은 spawn을 반복한다. stdin_json은
+# pi 확장이 부르는 내부 명령 hook에만 둔다. 사람이 부르는 명령에 두면 표준입력이 호출자 값을 먼저 넣는다.
 [[contributes.cli]]
 name = "pi"
 help_group = "agents"
@@ -34,6 +34,7 @@ subcommands = [
     { name = "state",    ipc_method = "pi.state",     args = "state_args",    description = "Query the status of one surface: idle, needs_input, active, stale (back at a shell), unknown (remote child disconnected), or exited", description_i18n_key = "pi.cli.sub.state.description" },
     { name = "kill",     ipc_method = "pi.kill",      args = "kill_args",     description = "Close a child surface by child index", description_i18n_key = "pi.cli.sub.kill.description" },
     { name = "notify-done", internal = true, ipc_method = "pi.notify_done", args = "notify_done_args", description = "Internal: decide and write one line of the caller's notification log for a spawn/tell completion hook", description_i18n_key = "pi.cli.sub.notify-done.description" },
+    { name = "hook",        internal = true, ipc_method = "pi.hook",        args = "hook_args",        stdin_json = true, description = "Internal: apply a state report from the pi extension to its terminal", description_i18n_key = "pi.cli.sub.hook.description" },
 ]
 # launch --workspace를 생략하면 처리기가 "pi"를 쓴다. 새 그룹의 어느 인자에도 default를 두지 않는다.
 # CLI는 선언 default를 호출자 값 자동 채움보다 먼저 넣으므로, 부모 surface에 default가 있으면 그 값으로 spawn한다.
@@ -73,6 +74,23 @@ flags = [
     { name = "event",          type = "string", flag = "--event",          required = true, help = "Which completion hook ran: idle, idle-twice (a turn end noticed twice), input or exit", help_i18n_key = "pi.cli.arg.notify_done_args.event.help" },
     { name = "done_from",      type = "i64",    flag = "--done-from",      required = true, help = "Activity sequence a turn end must reach to count as finished work", help_i18n_key = "pi.cli.arg.notify_done_args.done_from.help" },
     { name = "arm",            type = "i64",    flag = "--arm",            required = true, help = "Id of the registration this hook belongs to; a newer registration of the same caller and target replaces it", help_i18n_key = "pi.cli.arg.notify_done_args.arm.help" },
+]
+
+# pi 확장이 보내는 상태 보고. 확장은 argv에 이벤트·대상·세대·보고 순번을 주고, 이벤트별 값은 표준입력 JSON으로
+# 준다. CLI는 stdin_field 키를 찾아 인자 이름으로 넣는다(세션 id는 stdin `session_id` → `session`).
+# aborted·running은 string으로 선언한다. bool이면 지정하지 않아도 false가 채워져 표준입력 값을 가린다.
+[contributes.cli.arg_groups.hook_args]
+positional = [
+    { name = "event", type = "string", required = true, help = "Report: session-start, turn-start, input-wait, input-done, settled or session-end", help_i18n_key = "pi.cli.arg.hook_args.event.help" },
+]
+flags = [
+    { name = "surface", type = "u32",    flag = "--surface", required = false, help = "Surface the pi instance runs in (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "pi.cli.arg.hook_args.surface.help" },
+    { name = "gen",     type = "string", flag = "--gen",     required = false, help = "Generation of the pi run that sends the report", help_i18n_key = "pi.cli.arg.hook_args.gen.help" },
+    { name = "ord",     type = "i64",    flag = "--ord",     required = true,  help = "Report order number; a report not larger than the last applied one is ignored", help_i18n_key = "pi.cli.arg.hook_args.ord.help" },
+    { name = "session", type = "string", flag = "--session", required = false, stdin_field = "session_id", help = "pi session ID (session-start)", help_i18n_key = "pi.cli.arg.hook_args.session.help" },
+    { name = "reason",  type = "string", flag = "--reason",  required = false, stdin_field = "reason",     help = "Why the session started or ended (session-start, session-end)", help_i18n_key = "pi.cli.arg.hook_args.reason.help" },
+    { name = "aborted", type = "string", flag = "--aborted", required = false, stdin_field = "aborted",    help = "Whether the turn was aborted: true or false (settled)", help_i18n_key = "pi.cli.arg.hook_args.aborted.help" },
+    { name = "running", type = "string", flag = "--running", required = false, stdin_field = "running",    help = "Whether pi is still working when the dialog closes: true or false (input-done)", help_i18n_key = "pi.cli.arg.hook_args.running.help" },
 ]
 
 [contributes.cli.arg_groups.children_args]

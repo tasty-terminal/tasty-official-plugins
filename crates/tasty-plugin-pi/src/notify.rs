@@ -21,6 +21,15 @@ pub(crate) const HOOK_EVENTS: HookEvents = HookEvents {
 /// 활동 순번 meta 키. pi의 hook 처리기가 새 활동마다 1 올린다.
 pub(crate) const ACTIVITY_SEQ_META_KEY: &str = "pi-activity-seq";
 
+/// pi가 쓰는 활동 순번의 상한. 완료 그룹은 읽은 순번에 1을 더한 문턱을 훅 명령에 싣고 CLI는 그 값을 i64로
+/// 읽으므로, 순번이 이 값을 넘지 않아야 다음 무장의 문턱도 i64 안에 든다.
+pub(crate) const SEQ_CAP: i64 = i64::MAX - 1;
+
+/// 활동 순번을 읽어 상한으로 자른다. 외부에서 더 큰 값을 넣었어도 문턱이 i64를 넘지 않는다.
+fn capped_activity_seq<H: HostCall>(host: &H, target: u32) -> u64 {
+    completion_gate::activity_seq(host, target, ACTIVITY_SEQ_META_KEY).min(SEQ_CAP as u64)
+}
+
 /// 완료 그룹의 명령 종류.
 pub(crate) const KINDS: [&str; 2] = ["spawn", "tell"];
 
@@ -43,7 +52,7 @@ pub(crate) fn group<'a>(target: u32, prefix: &'a str, kind: &'a str) -> Group<'a
 /// 새 자식의 완료 그룹을 무장한다. 새 surface라 첫 활동부터 센다. 무장 id를 돌려준다.
 pub(crate) fn arm_spawn<H: HostCall>(host: &H, parent: u32, child: u32) -> (String, u64) {
     let prefix = group_prefix(parent, child);
-    let done_from = completion_gate::activity_seq(host, child, ACTIVITY_SEQ_META_KEY) + 1;
+    let done_from = capped_activity_seq(host, child) + 1;
     let arm = completion_gate::arm(
         host,
         &group(child, &prefix, "spawn"),
@@ -103,7 +112,7 @@ pub(crate) fn handle_tell<H: HostCall>(
         );
     };
     let state = completion_gate::target_state(host, target);
-    let seq = completion_gate::activity_seq(host, target, ACTIVITY_SEQ_META_KEY);
+    let seq = capped_activity_seq(host, target);
     let threshold = completion_gate::threshold(state.as_deref(), seq, false);
     let resp = host_call(
         host,

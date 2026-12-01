@@ -85,6 +85,33 @@ help = "回合结束要计为完成必须达到的活动序号"
 [pi.cli.arg.notify_done_args.arm]
 help = "此钩子所属注册的 ID；同一调用方和目标的新注册会替换它"
 
+[pi.cli.sub.hook]
+description = "内部：将 pi 扩展发来的状态报告应用到其终端"
+
+[pi.cli.arg.hook_args.event]
+help = "报告：session-start、turn-start、input-wait、input-done、settled 或 session-end"
+
+[pi.cli.arg.hook_args.surface]
+help = "pi 实例运行所在的 Surface（默认为调用方的 TASTY_SURFACE_ID）"
+
+[pi.cli.arg.hook_args.gen]
+help = "发送报告的 pi 运行的世代"
+
+[pi.cli.arg.hook_args.ord]
+help = "报告序号；不大于上次已应用序号的报告会被忽略"
+
+[pi.cli.arg.hook_args.session]
+help = "pi 会话 ID（session-start）"
+
+[pi.cli.arg.hook_args.reason]
+help = "会话开始或结束的原因（session-start、session-end）"
+
+[pi.cli.arg.hook_args.aborted]
+help = "回合是否被中止：true 或 false（settled）"
+
+[pi.cli.arg.hook_args.running]
+help = "对话关闭时 pi 是否仍在工作：true 或 false（input-done）"
+
 [pi.cli.arg.children_args.format]
 help = "格式：table | json。默认值：table（父 ID 表）"
 
@@ -141,3 +168,9 @@ exited = "Surface {target} 已退出（{kind}）"
 bad_command = "'command' 的值无效：{raw}。使用 spawn 或 tell。"
 bad_tail = "必须提供 'event'、'done_from' 和 'arm'：event 为 idle、idle-twice、input 或 exit，两个数字为非负整数。"
 tail_too_large = "'{key}' 的值无效：{raw}。请使用不大于 9223372036854775807 的整数，这样钩子命令才能携带它。"
+
+[pi.hook]
+bad_event = "'event' 的值无效：{raw}。使用 session-start、turn-start、input-wait、input-done、settled 或 session-end。"
+bad_ord = "'ord' 的值无效：{raw}。请使用 1 到 9223372036854775807 之间的整数。"
+bad_reason = "'reason' 的值无效：{raw}。请使用以下之一：{allowed}。"
+bad_bool = "'{key}' 的值无效：{raw}。请使用 true 或 false。"

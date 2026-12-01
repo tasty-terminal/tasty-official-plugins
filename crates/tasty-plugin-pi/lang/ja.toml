@@ -85,6 +85,33 @@ help = "ターン終了が完了と数えられるために達する必要があ
 [pi.cli.arg.notify_done_args.arm]
 help = "このフックが属する登録の ID。同じ呼び出し元と対象の新しい登録がこれを置き換える"
 
+[pi.cli.sub.hook]
+description = "内部用：pi 拡張から届いた状態報告をそのターミナルに反映する"
+
+[pi.cli.arg.hook_args.event]
+help = "報告：session-start、turn-start、input-wait、input-done、settled、session-end"
+
+[pi.cli.arg.hook_args.surface]
+help = "pi インスタンスが動いているサーフェス（既定値：呼び出し元の TASTY_SURFACE_ID）"
+
+[pi.cli.arg.hook_args.gen]
+help = "報告を送った pi 実行の世代"
+
+[pi.cli.arg.hook_args.ord]
+help = "報告の順番。最後に反映した順番より大きくない報告は無視する"
+
+[pi.cli.arg.hook_args.session]
+help = "pi セッション ID（session-start）"
+
+[pi.cli.arg.hook_args.reason]
+help = "セッションが始まった、または終わった理由（session-start、session-end）"
+
+[pi.cli.arg.hook_args.aborted]
+help = "ターンが中断されたか：true または false（settled）"
+
+[pi.cli.arg.hook_args.running]
+help = "ダイアログが閉じたときに pi がまだ作業中か：true または false（input-done）"
+
 [pi.cli.arg.children_args.format]
 help = "形式: table | json。デフォルト: table（親 ID 表）"
 
@@ -141,3 +168,9 @@ exited = "サーフェス {target} が終了した（{kind}）"
 bad_command = "'command' の値 {raw} は無効です。spawn または tell を指定してください。"
 bad_tail = "'event'、'done_from'、'arm' がすべて必要です。event は idle、idle-twice、input、exit のいずれかで、二つの数値は 0 以上の整数です。"
 tail_too_large = "'{key}' の値が無効です：{raw}。フックコマンドに載せられる 9223372036854775807 以下の整数を使ってください。"
+
+[pi.hook]
+bad_event = "'event' の値が無効です：{raw}。session-start、turn-start、input-wait、input-done、settled、session-end のいずれかを使ってください。"
+bad_ord = "'ord' の値が無効です：{raw}。1 から 9223372036854775807 までの整数を使ってください。"
+bad_reason = "'reason' の値が無効です：{raw}。次のいずれかを使ってください：{allowed}。"
+bad_bool = "'{key}' の値が無効です：{raw}。true または false を使ってください。"

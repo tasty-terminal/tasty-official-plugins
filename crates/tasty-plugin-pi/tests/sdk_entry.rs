@@ -156,3 +156,171 @@ fn a_declared_method_goes_through_the_sdk_entry_to_the_host() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+/// Starts the plugin and finishes the handshake.
+fn connect(listener: &TcpListener) -> (Plugin, TcpStream, BufReader<TcpStream>) {
+    let port = listener.local_addr().expect("address").port();
+    let plugin = start_plugin(port);
+    let mut stream = accept(listener);
+    let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
+    read_json(&mut reader);
+    send(&mut stream, &json!({ "auth_ack": { "ok": true } }));
+    let hello = read_json(&mut reader);
+    assert_eq!(hello["event"]["kind"], "hello", "{hello}");
+    (plugin, stream, reader)
+}
+
+/// One expected host call: method, params, and the answer (a result, or an error code and text).
+type Step = (&'static str, Value, Result<Value, (i32, &'static str)>);
+
+/// Sends one `ipc.invoke` and answers the plugin's host calls from `script` in order, checking
+/// each call's method and params. Returns the response to the request.
+fn invoke(
+    stream: &mut TcpStream,
+    reader: &mut BufReader<TcpStream>,
+    id: u64,
+    method: &str,
+    params: Value,
+    script: &[Step],
+) -> Value {
+    send(
+        stream,
+        &json!({ "method": "ipc.invoke", "params": { "method": method, "params": params }, "id": id }),
+    );
+    let mut next = 0;
+    loop {
+        let message = read_json(reader);
+        if message.get("id").and_then(Value::as_u64) == Some(id) {
+            assert_eq!(
+                next,
+                script.len(),
+                "host calls answered before the response"
+            );
+            return message;
+        }
+        let event = &message["event"];
+        if event["kind"] != "ipc_call" {
+            continue;
+        }
+        let (want_method, want_params, answer) = script
+            .get(next)
+            .unwrap_or_else(|| panic!("unexpected host call {message}"));
+        next += 1;
+        assert_eq!(event["method"], *want_method, "{message}");
+        assert_eq!(event["params"], *want_params, "{message}");
+        let call_id = event["call_id"].as_u64().expect("call_id");
+        let result = match answer {
+            Ok(v) => json!({ "call_id": call_id, "result": v }),
+            Err((code, text)) => json!({ "call_id": call_id, "error": text, "error_code": code }),
+        };
+        send(
+            stream,
+            &json!({ "method": "ipc.result", "params": result, "id": 10_000 + call_id }),
+        );
+    }
+}
+
+const GEN: &str = "0123456789abcdef";
+
+fn get(key: &str, value: Value) -> Step {
+    (
+        "surface.meta.get",
+        json!({ "surface_id": 7, "key": key }),
+        Ok(json!({ "value": value })),
+    )
+}
+
+fn turn_start(ord: i64) -> Value {
+    json!({ "event": "turn-start", "surface": 7, "gen": GEN, "ord": ord })
+}
+
+/// A full turn-start whose order write and activity raise succeed; `state` answers the state write.
+fn full_turn(ord: i64, state: Result<Value, (i32, &'static str)>) -> Vec<Step> {
+    vec![
+        get("pi-gen", json!(GEN)),
+        get("pi-hook-ord", Value::Null),
+        get("pi-dialog", Value::Null),
+        get("pi-launch-prompt", Value::Null),
+        (
+            "surface.meta.set",
+            json!({ "surface_id": 7, "key": "pi-hook-ord", "value": format!("{GEN}:{ord}") }),
+            Ok(json!({})),
+        ),
+        get("pi-activity-seq", Value::Null),
+        (
+            "surface.meta.set",
+            json!({ "surface_id": 7, "key": "pi-activity-seq", "value": "1" }),
+            Ok(json!({})),
+        ),
+        (
+            "terminal.set_state",
+            json!({ "surface": 7, "state": "active" }),
+            state,
+        ),
+    ]
+}
+
+fn shut_down(plugin: &mut Plugin, stream: &mut TcpStream, reader: &mut BufReader<TcpStream>) {
+    send(
+        stream,
+        &json!({ "method": "shutdown", "params": {}, "id": 999 }),
+    );
+    response(reader, 999);
+    let deadline = Instant::now() + WAIT;
+    while matches!(plugin.0.try_wait(), Ok(None)) {
+        assert!(Instant::now() < deadline, "the plugin did not exit");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The hook handler's memory lives as long as the plugin: after a report consumed its order and
+/// only the state write failed, the same plugin ignores that order and a smaller one even when
+/// the store answers the order read with no value. A new plugin cannot tell and applies it.
+#[test]
+fn the_hook_memory_lasts_across_requests_of_one_plugin_process() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+    let (mut plugin, mut stream, mut reader) = connect(&listener);
+    let answer = invoke(
+        &mut stream,
+        &mut reader,
+        1,
+        "pi.hook",
+        turn_start(3),
+        &full_turn(3, Err((-32603, "store write failed"))),
+    );
+    assert_eq!(answer["error_code"], -32603, "{answer}");
+    let text = answer["error"].as_str().expect("error text");
+    assert!(text.ends_with("failed: store write failed"), "{answer}");
+    for (id, ord) in [(2, 3), (3, 2)] {
+        let answer = invoke(
+            &mut stream,
+            &mut reader,
+            id,
+            "pi.hook",
+            turn_start(ord),
+            &[get("pi-gen", json!(GEN)), get("pi-hook-ord", Value::Null)],
+        );
+        assert_eq!(
+            answer["result"],
+            json!({ "ignored": "stale_order", "host_call_failures": 0 }),
+            "{answer}"
+        );
+    }
+    shut_down(&mut plugin, &mut stream, &mut reader);
+
+    let (mut plugin, mut stream, mut reader) = connect(&listener);
+    let answer = invoke(
+        &mut stream,
+        &mut reader,
+        1,
+        "pi.hook",
+        turn_start(2),
+        &full_turn(2, Ok(json!({}))),
+    );
+    assert_eq!(
+        answer["result"],
+        json!({ "event": "turn-start", "host_call_failures": 0 }),
+        "{answer}"
+    );
+    shut_down(&mut plugin, &mut stream, &mut reader);
+}

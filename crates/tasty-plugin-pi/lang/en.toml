@@ -85,6 +85,33 @@ help = "Activity sequence a turn end must reach to count as finished work"
 [pi.cli.arg.notify_done_args.arm]
 help = "Id of the registration this hook belongs to; a newer registration of the same caller and target replaces it"
 
+[pi.cli.sub.hook]
+description = "Internal: apply a state report from the pi extension to its terminal"
+
+[pi.cli.arg.hook_args.event]
+help = "Report: session-start, turn-start, input-wait, input-done, settled or session-end"
+
+[pi.cli.arg.hook_args.surface]
+help = "Surface the pi instance runs in (defaults to caller's TASTY_SURFACE_ID)"
+
+[pi.cli.arg.hook_args.gen]
+help = "Generation of the pi run that sends the report"
+
+[pi.cli.arg.hook_args.ord]
+help = "Report order number; a report not larger than the last applied one is ignored"
+
+[pi.cli.arg.hook_args.session]
+help = "pi session ID (session-start)"
+
+[pi.cli.arg.hook_args.reason]
+help = "Why the session started or ended (session-start, session-end)"
+
+[pi.cli.arg.hook_args.aborted]
+help = "Whether the turn was aborted: true or false (settled)"
+
+[pi.cli.arg.hook_args.running]
+help = "Whether pi is still working when the dialog closes: true or false (input-done)"
+
 [pi.cli.arg.children_args.format]
 help = "Format: table | json. Default: table (parent ID table)"
 
@@ -141,3 +168,9 @@ exited = "surface {target} exited (via {kind})"
 bad_command = "Invalid 'command' value: {raw}. Use spawn or tell."
 bad_tail = "'event', 'done_from' and 'arm' are required: event is idle, idle-twice, input or exit, and the two numbers are non-negative integers."
 tail_too_large = "Invalid '{key}' value: {raw}. Use an integer no larger than 9223372036854775807, which the hook command can carry."
+
+[pi.hook]
+bad_event = "Invalid 'event' value: {raw}. Use session-start, turn-start, input-wait, input-done, settled or session-end."
+bad_ord = "Invalid 'ord' value: {raw}. Use an integer from 1 to 9223372036854775807."
+bad_reason = "Invalid 'reason' value: {raw}. Use one of: {allowed}."
+bad_bool = "Invalid '{key}' value: {raw}. Use true or false."

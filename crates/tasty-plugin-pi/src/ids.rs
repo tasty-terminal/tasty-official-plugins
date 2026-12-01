@@ -1,10 +1,18 @@
-//! 실행마다 새로 만드는 값: 세대와 세션 id.
+//! 실행마다 새로 만드는 값(세대와 세션 id)과 세대 형식 판정.
 
 /// 세대. 같은 surface의 이전 pi 실행과 구분하는 64비트 OS 난수를 소문자 16진수 16자로 돌려준다.
 pub(crate) fn new_generation() -> std::io::Result<String> {
     let mut buf = [0u8; 8];
     getrandom::fill(&mut buf).map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// 세대 형식(소문자 16진수 16자)인지 본다. hook 보고의 `--gen`이 이 형식이 아니면 처리하지 않는다.
+pub(crate) fn is_generation(value: &str) -> bool {
+    value.len() == 16
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// pi `--session-id`에 넘길 새 세션 id(UUID v4, 소문자).

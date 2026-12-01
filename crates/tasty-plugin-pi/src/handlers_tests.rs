@@ -49,7 +49,13 @@ impl HostCall for Recorder {
 }
 
 fn run(method: &str, params: Value, host: &Recorder) -> Result<Value, IpcMethodError> {
-    dispatch(method, &params, host, &Translator::default())
+    dispatch(
+        method,
+        &params,
+        host,
+        &Translator::default(),
+        &crate::hook::Memory::default(),
+    )
 }
 
 /// 요청 하나를 넣고, 호스트 호출이 하나도 없이 invalid_params로 끝나는지 본다.
@@ -239,7 +245,6 @@ fn a_host_error_keeps_its_code_and_the_sdk_message() {
 #[test]
 fn methods_of_later_versions_are_not_found() {
     for method in [
-        "pi.hook",
         "pi.install",
         "pi.uninstall",
         "pi.parent",

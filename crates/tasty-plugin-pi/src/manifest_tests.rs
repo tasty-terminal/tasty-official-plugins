@@ -177,8 +177,9 @@ fn subcommands(manifest: &toml::Table) -> BTreeMap<String, SubDecl> {
 }
 
 /// 선언해야 하는 하위 명령 전체. 별칭이나 빠진 명령이 있으면 시험이 실패한다.
-const DECLARED: [&str; 8] = [
+const DECLARED: [&str; 9] = [
     "children",
+    "hook",
     "kill",
     "launch",
     "notify-done",
@@ -207,6 +208,7 @@ fn each_declared_command_reaches_its_fixed_host_method() {
             &json!({ "surface": 7, "child": 2 }),
             &host,
             &Translator::default(),
+            &crate::hook::Memory::default(),
         )
         .unwrap_or_else(|e| panic!("{name}: {}", e.message));
         assert_eq!(got, reply, "{name}: reply");
@@ -239,6 +241,11 @@ fn each_declared_command_reaches_its_fixed_host_method() {
             }),
             "hook.list",
         ),
+        (
+            "hook",
+            json!({ "event": "turn-start", "surface": 7, "gen": "0123456789abcdef", "ord": 1 }),
+            "surface.meta.get",
+        ),
     ] {
         let host = Recorder::ok(json!({ "id": 1, "surface_id": 2, "child_surface_id": 3 }));
         dispatch(
@@ -246,14 +253,23 @@ fn each_declared_command_reaches_its_fixed_host_method() {
             &params,
             &host,
             &Translator::default(),
+            &crate::hook::Memory::default(),
         )
         .unwrap_or_else(|e| panic!("{name}: {}", e.message));
         assert_eq!(host.calls()[0].0, first, "{name}: first host method");
     }
 }
 
-/// 인자 하나: (위치 인자인지, 타입, 플래그, 필수, path_kind, default).
-type ArgDecl = (bool, String, String, bool, Option<String>, Option<String>);
+/// 인자 하나: (위치 인자인지, 타입, 플래그, 필수, path_kind, default, stdin_field).
+type ArgDecl = (
+    bool,
+    String,
+    String,
+    bool,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
 /// 인자 그룹 하나의 인자 전부: 이름 → 선언. 위치 인자와 플래그를 함께 모은다.
 fn group_args(manifest: &toml::Table, group: &str) -> BTreeMap<String, ArgDecl> {
@@ -282,6 +298,7 @@ fn group_args(manifest: &toml::Table, group: &str) -> BTreeMap<String, ArgDecl> 
                     .unwrap_or(false),
                 str_field(arg, "path_kind").map(str::to_owned),
                 arg.get("default").map(toml::Value::to_string),
+                str_field(arg, "stdin_field").map(str::to_owned),
             );
             assert!(
                 out.insert(name.clone(), entry).is_none(),
@@ -293,7 +310,15 @@ fn group_args(manifest: &toml::Table, group: &str) -> BTreeMap<String, ArgDecl> 
 }
 
 fn positional(kind: &str, required: bool) -> ArgDecl {
-    (true, kind.to_owned(), String::new(), required, None, None)
+    (
+        true,
+        kind.to_owned(),
+        String::new(),
+        required,
+        None,
+        None,
+        None,
+    )
 }
 
 fn flag(kind: &str, flag: &str, required: bool) -> ArgDecl {
@@ -304,6 +329,20 @@ fn flag(kind: &str, flag: &str, required: bool) -> ArgDecl {
         required,
         None,
         None,
+        None,
+    )
+}
+
+/// 표준입력 JSON의 `stdin_field` 키로도 채우는 선택 string 플래그.
+fn stdin_flag(flag: &str, stdin_field: &str) -> ArgDecl {
+    (
+        false,
+        "string".to_owned(),
+        flag.to_owned(),
+        false,
+        None,
+        None,
+        Some(stdin_field.to_owned()),
     )
 }
 
@@ -315,6 +354,7 @@ fn dir_flag(flag: &str) -> ArgDecl {
         false,
         Some("directory".to_owned()),
         None,
+        None,
     )
 }
 
@@ -325,6 +365,7 @@ struct Expected {
     args: &'static str,
     output: Option<&'static str>,
     internal: bool,
+    stdin_json: bool,
     arguments: Vec<(&'static str, ArgDecl)>,
 }
 
@@ -343,6 +384,7 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
             args: "launch_args",
             output: None,
             internal: false,
+            stdin_json: false,
             arguments: vec![
                 ("workspace", flag("string", "--workspace", false)),
                 ("directory", dir_flag("--directory")),
@@ -355,6 +397,7 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
             args: "spawn_args",
             output: None,
             internal: false,
+            stdin_json: false,
             arguments: vec![
                 surface(),
                 ("workspace", flag("string", "--workspace", true)),
@@ -371,6 +414,7 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
             args: "tell_args",
             output: None,
             internal: false,
+            stdin_json: false,
             arguments: vec![
                 ("message", positional("string", true)),
                 surface(),
@@ -383,6 +427,7 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
             args: "notify_done_args",
             output: None,
             internal: true,
+            stdin_json: false,
             // 꼬리 셋은 필수다. 무장 id는 u32를 넘는다.
             arguments: vec![
                 ("caller_surface", flag("u32", "--caller-surface", true)),
@@ -393,12 +438,33 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
                 ("arm", flag("i64", "--arm", true)),
             ],
         },
+        // pi 확장이 부르는 상태 보고. 이벤트별 값은 표준입력 JSON에서 온다. aborted·running은 string이다.
+        // bool이면 지정하지 않아도 false가 채워져 표준입력 값을 가린다. 보고 순번은 필수 i64다.
+        Expected {
+            name: "hook",
+            ipc_method: "pi.hook",
+            args: "hook_args",
+            output: None,
+            internal: true,
+            stdin_json: true,
+            arguments: vec![
+                ("event", positional("string", true)),
+                surface(),
+                ("gen", flag("string", "--gen", false)),
+                ("ord", flag("i64", "--ord", true)),
+                ("session", stdin_flag("--session", "session_id")),
+                ("reason", stdin_flag("--reason", "reason")),
+                ("aborted", stdin_flag("--aborted", "aborted")),
+                ("running", stdin_flag("--running", "running")),
+            ],
+        },
         Expected {
             name: "children",
             ipc_method: "pi.children",
             args: "children_args",
             output: Some("child_table"),
             internal: false,
+            stdin_json: false,
             arguments: vec![surface(), ("format", flag("string", "--format", false))],
         },
         Expected {
@@ -407,6 +473,7 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
             args: "parent_args",
             output: None,
             internal: false,
+            stdin_json: false,
             arguments: vec![surface()],
         },
         Expected {
@@ -415,6 +482,7 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
             args: "state_args",
             output: None,
             internal: false,
+            stdin_json: false,
             arguments: vec![surface()],
         },
         Expected {
@@ -423,6 +491,7 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
             args: "kill_args",
             output: None,
             internal: false,
+            stdin_json: false,
             arguments: vec![surface(), ("child", flag("u32", "--child", true))],
         },
     ];
@@ -438,12 +507,14 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
         args,
         output,
         internal,
+        stdin_json,
         arguments,
     } in want
     {
         // 그룹 이름도 직접 본다. 인자 모양이 같은 두 그룹을 맞바꾸면 인자 비교로는 못 잡고,
         // 호스트 CLI는 이 이름으로 도움말을 고른다. polling이 있으면 CLI가 같은 메서드를 끝 상태까지
-        // 다시 부르고, stdin_json이 있으면 표준입력이 호출자 값을 먼저 넣으므로 모두 없어야 한다.
+        // 다시 부르므로 없어야 한다. stdin_json은 pi 확장이 부르는 hook에만 있다. 사람이 부르는 명령에
+        // 있으면 표준입력이 호출자 값을 먼저 넣는다.
         assert_eq!(
             declared[name],
             SubDecl {
@@ -453,7 +524,7 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
                 internal,
                 polling: None,
                 auto_wait: None,
-                stdin_json: false,
+                stdin_json,
             },
             "{name}"
         );
@@ -543,10 +614,7 @@ fn a_hook_command_parses_with_the_declared_flags_back_into_the_same_tail() {
                 let (name, kind) = by_flag
                     .get(pair[0])
                     .unwrap_or_else(|| panic!("undeclared flag {} in {command}", pair[0]));
-                let value = match *kind {
-                    "string" => json!(pair[1]),
-                    _ => json!(pair[1].parse::<i64>().expect("integer")),
-                };
+                let value = typed(kind, pair[1]).expect("declared type");
                 params.insert((*name).to_owned(), value);
             }
             let params = Value::Object(params);
@@ -561,4 +629,264 @@ fn a_hook_command_parses_with_the_declared_flags_back_into_the_same_tail() {
             );
         }
     }
+}
+
+/// 호스트 CLI처럼 선언 타입대로 값을 읽는다: u32는 u32, i64는 i64, string은 그대로. 읽지 못하면 None.
+fn typed(kind: &str, raw: &str) -> Option<Value> {
+    match kind {
+        "u32" => raw.parse::<u32>().ok().map(Value::from),
+        "i64" => raw.parse::<i64>().ok().map(Value::from),
+        "string" => Some(json!(raw)),
+        other => panic!("undeclared type {other}"),
+    }
+}
+
+/// 호스트 CLI가 요청을 만드는 규칙을 매니페스트 선언만으로 흉내 낸다. argv의 값은 선언 타입대로 읽고, 표준입력
+/// JSON은 비어 있는 인자만 채운다(찾는 키는 `stdin_field`, 없으면 인자 이름. 넣는 키는 인자 이름). 명시한
+/// `--surface`는 같은 값의 `surface_id`로도 보충한다. 변환 실패는 그 플래그를 담은 Err다.
+fn cli_request(
+    manifest: &toml::Table,
+    group: &str,
+    positional: &[&str],
+    flags: &[(&str, &str)],
+    stdin: &Value,
+) -> Result<Value, String> {
+    let table = the_cli(manifest)
+        .get("arg_groups")
+        .and_then(|g| g.get(group))
+        .and_then(toml::Value::as_table)
+        .expect("arg group");
+    let list = |key: &str| -> Vec<toml::Table> {
+        table
+            .get(key)
+            .and_then(toml::Value::as_array)
+            .map(|a| a.iter().filter_map(|v| v.as_table().cloned()).collect())
+            .unwrap_or_default()
+    };
+    let (pos, fl) = (list("positional"), list("flags"));
+    let mut params = serde_json::Map::new();
+    for (decl, raw) in pos.iter().zip(positional) {
+        let name = str_field(decl, "name").expect("name");
+        let kind = str_field(decl, "type").expect("type");
+        params.insert(name.to_owned(), typed(kind, raw).ok_or(name.to_owned())?);
+    }
+    for (flag, raw) in flags {
+        let decl = fl
+            .iter()
+            .find(|d| str_field(d, "flag") == Some(flag))
+            .unwrap_or_else(|| panic!("undeclared flag {flag}"));
+        let name = str_field(decl, "name").expect("name");
+        let kind = str_field(decl, "type").expect("type");
+        params.insert(name.to_owned(), typed(kind, raw).ok_or((*flag).to_owned())?);
+    }
+    for decl in pos.iter().chain(&fl) {
+        let name = str_field(decl, "name").expect("name");
+        if params.contains_key(name) {
+            continue;
+        }
+        let key = str_field(decl, "stdin_field").unwrap_or(name);
+        if let Some(v) = stdin.get(key).filter(|v| !v.is_null()) {
+            let v = match str_field(decl, "type").expect("type") {
+                "string" => v.clone(),
+                kind => {
+                    let raw = v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+                    typed(kind, &raw).ok_or(name.to_owned())?
+                }
+            };
+            params.insert(name.to_owned(), v);
+        }
+    }
+    if let Some(surface) = params.get("surface").cloned() {
+        params.insert("surface_id".to_owned(), surface);
+    }
+    Ok(Value::Object(params))
+}
+
+/// 엔진은 헤드리스 PTY id 공간의 surface를 조회 전에 거절한다.
+struct PtySpace(crate::hook_tests::ModelHost);
+
+impl tasty_plugin_agent_common::host_call::HostCall for PtySpace {
+    fn call(&self, method: &str, params: Value) -> Result<Value, tasty_plugin_sdk::PluginError> {
+        if let Some(id) = params["surface_id"].as_u64()
+            && id >= 0x8000_0000
+        {
+            let _ = self.0.call(method, params.clone());
+            return Err(tasty_plugin_sdk::PluginError::HostCall {
+                method: "call#1".to_owned(),
+                message: format!("'surface_id' {id} is inside the headless PTY id space"),
+                code: Some(-32602),
+            });
+        }
+        self.0.call(method, params)
+    }
+}
+
+fn hook_dispatch(
+    host: &impl tasty_plugin_agent_common::host_call::HostCall,
+    params: &Value,
+) -> Result<Value, tasty_plugin_sdk::IpcMethodError> {
+    dispatch(
+        "pi.hook",
+        params,
+        host,
+        &crate::hook_tests::en(),
+        &crate::hook::Memory::default(),
+    )
+}
+
+/// 확장이 보내는 argv와 표준입력을 매니페스트 선언대로 요청으로 바꿔 분기에 넣으면, 처리기가 같은 키를 읽는다.
+#[test]
+fn a_hook_report_built_from_the_declared_arguments_and_stdin_reaches_the_handler() {
+    use crate::hook_tests::{G, ModelHost, S};
+    let manifest = manifest();
+    let s = S.to_string();
+    let base = [("--surface", s.as_str()), ("--gen", G), ("--ord", "1")];
+    // 표준입력의 session_id는 처리기의 session으로 간다.
+    let stdin = json!({ "session_id": "U-1", "reason": "startup" });
+    let req =
+        cli_request(&manifest, "hook_args", &["session-start"], &base, &stdin).expect("request");
+    assert_eq!(
+        req,
+        json!({
+            "event": "session-start", "surface": S, "surface_id": S, "gen": G, "ord": 1,
+            "session": "U-1", "reason": "startup",
+        })
+    );
+    let host = ModelHost::new();
+    let got = hook_dispatch(&host, &req).expect("handled");
+    assert_eq!(
+        got,
+        json!({ "event": "session-start", "session_stored": true, "host_call_failures": 0 })
+    );
+    assert_eq!(host.meta("pi-session-id").as_deref(), Some("U-1"));
+    // 명시한 플래그가 표준입력보다 앞선다.
+    let mut flags = base.to_vec();
+    flags.push(("--session", "F-2"));
+    let req =
+        cli_request(&manifest, "hook_args", &["session-start"], &flags, &stdin).expect("request");
+    let host = ModelHost::new();
+    hook_dispatch(&host, &req).expect("handled");
+    assert_eq!(host.meta("pi-session-id").as_deref(), Some("F-2"));
+    // 표준입력의 JSON bool과 플래그의 문자열을 모두 받는다.
+    for (flags_extra, stdin, want) in [
+        (vec![], json!({ "aborted": true }), true),
+        (
+            vec![("--aborted", "false")],
+            json!({ "aborted": true }),
+            false,
+        ),
+    ] {
+        let mut flags = base.to_vec();
+        flags.extend(flags_extra);
+        let req =
+            cli_request(&manifest, "hook_args", &["settled"], &flags, &stdin).expect("request");
+        let host = ModelHost::new();
+        let got = hook_dispatch(&host, &req).expect("handled");
+        assert_eq!(got["aborted"], json!(want), "{req}");
+    }
+    // 보고 순번의 i64 경계: 최댓값은 CLI를 지나고, 하나 큰 값은 CLI가 거절한다.
+    let max = [
+        ("--surface", s.as_str()),
+        ("--gen", G),
+        ("--ord", "9223372036854775807"),
+    ];
+    let req = cli_request(&manifest, "hook_args", &["turn-start"], &max, &json!({})).expect("max");
+    assert_eq!(req["ord"], json!(i64::MAX));
+    let over = [
+        ("--surface", s.as_str()),
+        ("--gen", G),
+        ("--ord", "9223372036854775808"),
+    ];
+    assert_eq!(
+        cli_request(&manifest, "hook_args", &["turn-start"], &over, &json!({})),
+        Err("--ord".to_owned())
+    );
+}
+
+/// `--surface`의 세 경계: 호스트 surface id 공간, u32 최댓값(엔진이 거절), u32 밖(CLI가 거절).
+#[test]
+fn the_surface_of_a_hook_report_is_judged_at_three_boundaries() {
+    use crate::hook_tests::{G, ModelHost};
+    let manifest = manifest();
+    let req_for = |surface: &str| {
+        cli_request(
+            &manifest,
+            "hook_args",
+            &["input-done"],
+            &[
+                ("--surface", surface),
+                ("--gen", G),
+                ("--ord", "1"),
+                ("--running", "true"),
+            ],
+            &json!({}),
+        )
+    };
+    let req = req_for("2147483647").expect("request");
+    let host = ModelHost::new();
+    host.put(2_147_483_647, "pi-gen", G);
+    let got = hook_dispatch(&PtySpace(host), &req).expect("handled");
+    assert_eq!(
+        got,
+        json!({ "event": "input-done", "host_call_failures": 0 })
+    );
+
+    let req = req_for("4294967295").expect("request");
+    let host = PtySpace(ModelHost::new());
+    let err = hook_dispatch(&host, &req).expect_err("engine refusal");
+    assert_eq!(err.code, -32602);
+    assert_eq!(
+        err.message,
+        "host call 'call#1' failed: 'surface_id' 4294967295 is inside the headless PTY id space"
+    );
+    assert_eq!(host.0.calls().len(), 1);
+
+    assert_eq!(req_for("4294967296"), Err("--surface".to_owned()));
+    let host = ModelHost::new();
+    let mut direct = req_for("1").expect("request");
+    direct["surface"] = json!(4_294_967_296u64);
+    direct["surface_id"] = json!(4_294_967_296u64);
+    assert_eq!(
+        hook_dispatch(&host, &direct).expect_err("refused").code,
+        -32602
+    );
+    assert!(host.calls().is_empty());
+}
+
+/// 훅 명령 꼬리의 i64 경계도 CLI 변환에서 나뉜다.
+#[test]
+fn the_tail_numbers_of_a_notify_done_command_pass_the_cli_up_to_the_i64_maximum() {
+    let manifest = manifest();
+    let flags = |n: &'static str| {
+        vec![
+            ("--caller-surface", "1"),
+            ("--target-surface", "7"),
+            ("--command", "tell"),
+            ("--event", "idle"),
+            ("--done-from", n),
+            ("--arm", n),
+        ]
+    };
+    let req = cli_request(
+        &manifest,
+        "notify_done_args",
+        &[],
+        &flags("9223372036854775807"),
+        &json!({}),
+    )
+    .expect("max");
+    assert_eq!(
+        (req["done_from"].clone(), req["arm"].clone()),
+        (json!(i64::MAX), json!(i64::MAX))
+    );
+    assert_eq!(
+        cli_request(
+            &manifest,
+            "notify_done_args",
+            &[],
+            &flags("9223372036854775808"),
+            &json!({})
+        ),
+        Err("--done-from".to_owned())
+    );
 }

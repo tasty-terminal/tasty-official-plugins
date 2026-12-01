@@ -85,6 +85,33 @@ help = "턴 종료가 완료로 세어지려면 닿아야 하는 활동 순번"
 [pi.cli.arg.notify_done_args.arm]
 help = "이 훅이 속한 등록의 ID. 같은 호출자와 대상의 새 등록이 이를 대신합니다"
 
+[pi.cli.sub.hook]
+description = "내부용: pi 확장이 보낸 상태 보고를 그 터미널에 반영합니다"
+
+[pi.cli.arg.hook_args.event]
+help = "보고: session-start, turn-start, input-wait, input-done, settled, session-end"
+
+[pi.cli.arg.hook_args.surface]
+help = "pi 인스턴스가 실행 중인 서피스(기본값: 호출자의 TASTY_SURFACE_ID)"
+
+[pi.cli.arg.hook_args.gen]
+help = "보고를 보낸 pi 실행의 세대"
+
+[pi.cli.arg.hook_args.ord]
+help = "보고 순번. 마지막으로 반영한 순번보다 크지 않은 보고는 무시합니다"
+
+[pi.cli.arg.hook_args.session]
+help = "pi 세션 ID(session-start)"
+
+[pi.cli.arg.hook_args.reason]
+help = "세션이 시작되거나 끝난 이유(session-start, session-end)"
+
+[pi.cli.arg.hook_args.aborted]
+help = "턴이 중단됐는지: true 또는 false(settled)"
+
+[pi.cli.arg.hook_args.running]
+help = "대화가 닫힐 때 pi가 아직 작업 중인지: true 또는 false(input-done)"
+
 [pi.cli.arg.children_args.format]
 help = "형식: table | json. 기본값: table (부모 ID 표)"
 
@@ -141,3 +168,9 @@ exited = "서피스 {target}가 종료됐습니다({kind})"
 bad_command = "'command' 값 {raw}이 올바르지 않습니다. spawn 또는 tell을 쓰세요."
 bad_tail = "'event', 'done_from', 'arm'이 모두 필요합니다. event는 idle, idle-twice, input, exit 중 하나이고 두 숫자는 0 이상의 정수입니다."
 tail_too_large = "'{key}' 값이 잘못되었습니다: {raw}. 훅 명령에 실을 수 있는 9223372036854775807 이하의 정수를 쓰세요."
+
+[pi.hook]
+bad_event = "'event' 값이 잘못되었습니다: {raw}. session-start, turn-start, input-wait, input-done, settled, session-end 중 하나를 쓰세요."
+bad_ord = "'ord' 값이 잘못되었습니다: {raw}. 1부터 9223372036854775807까지의 정수를 쓰세요."
+bad_reason = "'reason' 값이 잘못되었습니다: {raw}. 다음 중 하나를 쓰세요: {allowed}."
+bad_bool = "'{key}' 값이 잘못되었습니다: {raw}. true 또는 false를 쓰세요."

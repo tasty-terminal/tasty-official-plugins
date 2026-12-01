@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tasty_plugin_agent_common::host_call::HostCall;
 use tasty_plugin_sdk::{IpcMethodError, PluginError, i18n::Translator};
 
+use crate::hook::Memory;
 use crate::line::quote;
 use crate::start::{Fresh, handle_launch, handle_spawn};
 
@@ -24,6 +25,8 @@ pub(crate) enum Fail {
     Timeout,
     /// 연결이 닫혔다.
     Closed,
+    /// 호스트가 거절했다. SDK처럼 메서드 자리에 `call#<id>`가 든다.
+    Rejected(u64, &'static str, i32),
 }
 
 impl Fail {
@@ -39,6 +42,11 @@ impl Fail {
                 timeout: std::time::Duration::from_secs(5),
             },
             Self::Closed => PluginError::HostClosed,
+            Self::Rejected(id, message, code) => PluginError::HostCall {
+                method: format!("call#{id}"),
+                message: (*message).to_owned(),
+                code: Some(*code),
+            },
         }
     }
 }
@@ -266,11 +274,11 @@ fn workspace_host() -> ScriptHost {
 }
 
 fn launch(host: &ScriptHost, params: Value, fresh: &Fixed) -> Result<Value, IpcMethodError> {
-    handle_launch(host, &params, &en(), fresh)
+    handle_launch(host, &params, &en(), fresh, &Memory::default())
 }
 
 fn spawn(host: &ScriptHost, params: Value, fresh: &Fixed) -> Result<Value, IpcMethodError> {
-    handle_spawn(host, &params, &en(), fresh)
+    handle_spawn(host, &params, &en(), fresh, &Memory::default())
 }
 
 // ---- launch ----
@@ -337,6 +345,10 @@ fn launch_with_a_task_writes_the_prompt_file_before_marking_the_surface() {
             call(
                 "surface.meta.set",
                 json!({ "surface_id": 5, "key": "pi-gen", "value": GEN })
+            ),
+            call(
+                "surface.meta.set",
+                json!({ "surface_id": 5, "key": "pi-launch-prompt", "value": GEN })
             ),
             call(
                 "surface.send",
@@ -435,6 +447,34 @@ fn a_failed_prompt_write_or_mark_sends_nothing_from_launch() {
             call(
                 "surface.meta.set",
                 json!({ "surface_id": 5, "key": "pi-gen", "value": GEN })
+            ),
+        ]
+    );
+
+    // 세대 다음의 시작 표지 쓰기가 거절되면 줄을 보내지 않는다. 표지 없이 줄이 가면 첫 작업 전에 idle이 보인다.
+    let host = workspace_host()
+        .reply("surface.meta.set", json!({}))
+        .fail("surface.meta.set", Fail::Rejected(3, "no meta", -32603));
+    let err = launch(&host, json!({ "task": "t" }), &Fixed::in_dir(root.path()))
+        .expect_err("marker fails");
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        (-32603, "host call 'call#3' failed: no meta")
+    );
+    assert_eq!(
+        host.calls(),
+        vec![
+            call(
+                "workspace.create",
+                json!({ "type": "terminal", "name": "pi" })
+            ),
+            call(
+                "surface.meta.set",
+                json!({ "surface_id": 5, "key": "pi-gen", "value": GEN })
+            ),
+            call(
+                "surface.meta.set",
+                json!({ "surface_id": 5, "key": "pi-launch-prompt", "value": GEN })
             ),
         ]
     );
@@ -804,7 +844,7 @@ fn spawn_hook_from(event: &str, tail_event: &str, done_from: u64, arm: u64) -> V
     })
 }
 
-/// 새 자식 spawn의 호출 목록 전체(11회). 무장은 줄을 보내기 전이다. 새 surface의 순번은 없으므로 문턱은 1이다.
+/// 새 자식 spawn의 호출 목록 전체(프롬프트가 없으면 11회, 있으면 시작 표지를 더해 12회). 무장은 줄을 보내기 전이다. 새 surface의 순번은 없으므로 문턱은 1이다.
 fn spawn_calls(
     token: Option<&str>,
     prompt: Option<&str>,
@@ -828,6 +868,15 @@ fn spawn_calls_from(
             "surface.meta.set",
             json!({ "surface_id": 9, "key": "pi-gen", "value": GEN }),
         ),
+    ]
+    .into_iter()
+    .chain(prompt.map(|_| {
+        call(
+            "surface.meta.set",
+            json!({ "surface_id": 9, "key": "pi-launch-prompt", "value": GEN }),
+        )
+    }))
+    .chain([
         call(
             "session.issue",
             json!({ "agent_id": "pi_s9", "permissions": permissions() }),
@@ -858,7 +907,8 @@ fn spawn_calls_from(
             "settings.get_plugin_setting",
             json!({ "storage_key": "spawn_child_warn_threshold" }),
         ),
-    ]
+    ])
+    .collect()
 }
 
 #[test]
@@ -1152,7 +1202,79 @@ fn a_failed_mark_or_prompt_write_issues_no_session_and_sends_nothing() {
             )
         )
     );
-    assert_eq!(host.calls(), before_issue);
+    // 세대와 시작 표지를 모두 쓴 뒤 파일 쓰기에서 멈춘다.
+    let marked = [
+        before_issue.clone(),
+        vec![call(
+            "surface.meta.set",
+            json!({ "surface_id": 9, "key": "pi-launch-prompt", "value": GEN }),
+        )],
+    ]
+    .concat();
+    assert_eq!(host.calls(), marked);
+
+    // 시작 표지 쓰기만 거절되면 세션도 줄도 없다.
+    let host = spawn_host()
+        .reply("surface.meta.set", json!({}))
+        .fail("surface.meta.set", Fail::Rejected(3, "no meta", -32603));
+    let err = spawn(
+        &host,
+        json!({ "surface": 1, "workspace": "w", "prompt": "p" }),
+        &Fixed::in_dir(root.path()),
+    )
+    .expect_err("marker fails");
+    assert_eq!(
+        (err.code, err.message.as_str()),
+        (-32603, "host call 'call#3' failed: no meta")
+    );
+    assert_eq!(host.calls(), marked);
+}
+
+/// launch·spawn이 시작 표지를 쓰면 같은 처리기 기억이 그것을 안다. 저장소 읽기가 값 없음으로 답해도 첫 시작
+/// 보고는 idle을 쓰지 않는다. 처음 메시지가 없으면 표지가 없어 idle을 쓴다.
+#[test]
+fn a_marker_written_by_launch_or_spawn_is_known_to_the_hook_handler_of_the_same_worker() {
+    use crate::hook_tests::{G, ModelHost, S};
+    let root = tempfile::tempdir().unwrap();
+    let gen_fixed = Fixed {
+        generation: Some(G),
+        ..Fixed::in_dir(root.path())
+    };
+    for (entry, with_prompt) in [
+        ("launch", true),
+        ("launch", false),
+        ("spawn", true),
+        ("spawn", false),
+    ] {
+        let memory = Memory::default();
+        let surface = surface_of(entry);
+        let host = match entry {
+            "launch" => workspace_host(),
+            _ => full_entry_host(entry),
+        };
+        let params = match (entry, with_prompt) {
+            ("launch", true) => json!({ "task": "t" }),
+            ("launch", false) => json!({}),
+            (_, true) => json!({ "surface": 1, "workspace": "w", "prompt": "p" }),
+            _ => json!({ "surface": 1, "workspace": "w" }),
+        };
+        let got = match entry {
+            "launch" => handle_launch(&host, &params, &en(), &gen_fixed, &memory),
+            _ => handle_spawn(&host, &params, &en(), &gen_fixed, &memory),
+        };
+        got.unwrap_or_else(|e| panic!("{entry}: {}", e.message));
+        // 같은 기억을 쓰는 hook 처리기. 시험 호스트의 surface 번호를 이 진입점의 새 surface로 맞춘다.
+        let model = ModelHost::new();
+        model.put(surface, "pi-gen", G);
+        let report = json!({
+            "event": "session-start", "surface": surface, "gen": G, "ord": 1,
+            "session": "s", "reason": "startup",
+        });
+        crate::hook::handle_hook(&model, &report, &en(), &memory).expect("hook");
+        let wrote_state = model.calls().iter().any(|c| c.0 == "terminal.set_state");
+        assert_eq!(wrote_state, !with_prompt, "{entry} {with_prompt}");
+        assert_ne!(surface, S);
+    }
 }
 
 #[test]
@@ -1576,8 +1698,14 @@ fn each_request_through_dispatch_gets_its_own_generation_and_session_id() {
                 "pi.launch" => workspace_host(),
                 _ => spawn_host(),
             };
-            let got = crate::dispatch(method, &params, &host, &Translator::default())
-                .unwrap_or_else(|e| panic!("{method}: {}", e.message));
+            let got = crate::dispatch(
+                method,
+                &params,
+                &host,
+                &Translator::default(),
+                &Memory::default(),
+            )
+            .unwrap_or_else(|e| panic!("{method}: {}", e.message));
             let calls = host.calls();
             let meta = calls
                 .iter()

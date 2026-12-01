@@ -290,6 +290,7 @@ impl Rig {
             &params,
             &self.tr,
             &Fixed(self.dir.path().to_owned()),
+            &crate::hook::Memory::default(),
         )
         .expect("spawn");
     }

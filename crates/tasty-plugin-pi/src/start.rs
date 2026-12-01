@@ -2,7 +2,7 @@
 //!
 //! 요청마다 세대와 세션 id를 새로 만든다. 세대는 surface meta `pi-gen`과 실행 줄의 `TASTY_PI_GEN`에
 //! 같은 값으로 들어가고, 세션 id는 `pi --session-id`와 응답 `session_id`에 들어간다. 입력 검증과
-//! 값 생성은 호스트 호출 전에 끝낸다.
+//! 값 생성은 호스트 호출 전에 끝낸다. 처음 메시지가 있으면 세대 다음에 시작 표지 `pi-launch-prompt`를 적는다.
 
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,7 @@ use tasty_plugin_agent_common::prompt_file;
 use tasty_plugin_sdk::{IpcMethodError, PluginError, i18n::Translator};
 
 use crate::handlers::{host_call, optional_u32, require_target_surface, t_args};
+use crate::hook;
 use crate::ids;
 use crate::line::{self, Token};
 use crate::notify;
@@ -266,6 +267,26 @@ impl SendFailure {
     }
 }
 
+/// 처음 메시지가 있으면 시작 표지를 적는다. 표지가 있는 동안 hook 처리기는 첫 턴 전의 시작·대화 닫힘을 idle로
+/// 보지 않는다. 쓰지 못하면 오류다. 표지 없이 줄을 보내면 메시지를 처리하기 전에 idle이 보인다.
+fn set_launch_prompt<H: HostCall>(
+    host: &H,
+    memory: &hook::Memory,
+    surface: u32,
+    plan: &Plan,
+) -> Result<(), IpcMethodError> {
+    if plan.prompt.is_none() {
+        return Ok(());
+    }
+    host_call(
+        host,
+        "surface.meta.set",
+        json!({ "surface_id": surface, "key": hook::LAUNCH_PROMPT_META_KEY, "value": plan.generation }),
+    )?;
+    memory.launch_prompt_written(surface, &plan.generation);
+    Ok(())
+}
+
 /// 새 surface에 세대를 적는다.
 fn set_generation<H: HostCall>(
     host: &H,
@@ -286,6 +307,7 @@ pub(crate) fn handle_launch<H: HostCall, F: Fresh>(
     params: &Value,
     tr: &Translator,
     fresh: &F,
+    memory: &hook::Memory,
 ) -> Result<Value, IpcMethodError> {
     let workspace_name =
         optional_string(params, "workspace", tr)?.unwrap_or_else(|| DEFAULT_WORKSPACE.to_owned());
@@ -323,6 +345,7 @@ pub(crate) fn handle_launch<H: HostCall, F: Fresh>(
 
     let prompt_path = plan.write_prompt(surface, tr)?;
     set_generation(host, surface, &plan.generation)?;
+    set_launch_prompt(host, memory, surface, &plan)?;
     let text = line::render(
         Token::Inherit,
         &[("TASTY_PI_GEN", &plan.generation)],
@@ -363,6 +386,7 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
     params: &Value,
     tr: &Translator,
     fresh: &F,
+    memory: &hook::Memory,
 ) -> Result<Value, IpcMethodError> {
     let parent = require_target_surface(params, tr)?;
     if optional_string(params, "workspace", tr)?.is_none() {
@@ -397,6 +421,7 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
 
     // 세대는 줄을 보내기 전에 적는다. 자식이 보내는 첫 알림이 meta 없이 도착하지 않게 한다.
     set_generation(host, child, &plan.generation)?;
+    set_launch_prompt(host, memory, child, &plan)?;
     // 파일을 준비한 뒤에 발급한다. 쓰기에 실패하면 쓸 곳 없는 세션을 만들지 않는다.
     let prompt_path = plan.write_prompt(child, tr)?;
     let agent_id = format!("pi_s{child}");
