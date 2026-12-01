@@ -1944,3 +1944,27 @@ fn mirror_requests_carry_the_origin_kind() {
         ]
     );
 }
+
+/// mirror 원문 요청 직후의 다시 그리기는 회신 전 화면이라 명시적 요청이어도 일반 요청이다.
+#[test]
+fn the_redraw_right_after_a_mirror_request_is_plain() {
+    use SetUrlKind::{ExplicitReload, Plain};
+    let mut p = MarkdownPlugin::new(Translator::default());
+    p.docs.insert(1, MdDoc::new_remote("/remote/a.md".into()));
+
+    p.finish_remote_request(1, RemoteRequester::User, ExplicitReload, Ok(5));
+    assert_eq!(take_pushed(&p), [(1, Plain)], "request accepted");
+    assert_eq!(
+        p.docs[&1].remote.as_ref().unwrap().explicit_request,
+        Some(5)
+    );
+
+    p.finish_remote_request(
+        1,
+        RemoteRequester::Agent,
+        ExplicitReload,
+        Err("refused".into()),
+    );
+    assert_eq!(take_pushed(&p), [(1, Plain)], "request refused");
+    assert_eq!(p.docs[&1].remote.as_ref().unwrap().explicit_request, None);
+}
