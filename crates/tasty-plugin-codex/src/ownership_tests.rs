@@ -545,4 +545,30 @@ fn a_bad_stored_policy_stops_spawn_and_respawn_before_anything_changes() {
     assert!(host.calls_of("terminal.respawn").is_empty());
     assert!(host.calls_of("terminal.spawn").is_empty());
     assert_eq!(files_under(fx.root()), before);
+
+    // 수신처가 아직 없는 Codex 호출자도 수신처가 만들어지기 전에 멈춘다.
+    let fx = Fixture::new();
+    let host = Host::new(&fx);
+    owned_parent(&fx, &host);
+    *host.stored_approval.borrow_mut() = Some("untrusted");
+    let before = files_under(fx.root());
+    for name in ["respawn", "spawn"] {
+        let params = match name {
+            "spawn" => codex(json!({ "surface": 5, "workspace": "w" })),
+            _ => codex(json!({ "surface": 5, "child": 1 })),
+        };
+        let err = fx
+            .with(|d| match name {
+                "spawn" => handlers::handle_spawn(&host, &params, &fx.tr, d),
+                _ => handlers::handle_respawn(&host, &params, &fx.tr, d),
+            })
+            .unwrap_err();
+        assert!(
+            err.message
+                .contains("default_approval_policy is set to 'untrusted'"),
+            "{name} {params}: {}",
+            err.message
+        );
+        assert_eq!(files_under(fx.root()), before, "{name}");
+    }
 }
