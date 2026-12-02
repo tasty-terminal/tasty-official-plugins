@@ -17,7 +17,13 @@ use crate::install::{
     find_pi, read_list,
 };
 
-const FAKE_PI: &str = "/fake/bin/pi";
+/// 가짜 PATH의 유일한 폴더.
+const FAKE_BIN: &str = "/fake/bin";
+
+/// 가짜 PATH에서 찾는 pi. 제품처럼 폴더와 이름을 `Path::join`으로 잇는다(Windows에서는 `\`로 이어진다).
+fn fake_pi() -> PathBuf {
+    Path::new(FAKE_BIN).join("pi")
+}
 
 /// 가짜 pi 한 번의 동작.
 enum Step {
@@ -82,9 +88,9 @@ struct Fake {
 impl Fake {
     fn new(steps: Vec<Step>) -> Self {
         Self {
-            vars: BTreeMap::from([("PATH", OsString::from("/fake/bin"))]),
+            vars: BTreeMap::from([("PATH", OsString::from(FAKE_BIN))]),
             platform: Platform::Unix,
-            executables: Some(BTreeSet::from([PathBuf::from(FAKE_PI)])),
+            executables: Some(BTreeSet::from([fake_pi()])),
             steps: Mutex::new(steps.into()),
             calls: Mutex::new(Vec::new()),
             killed: Arc::new(Mutex::new(0)),
@@ -460,7 +466,7 @@ impl Rig {
         let env = expected_env(agent);
         vec![
             Call {
-                exe: PathBuf::from(FAKE_PI),
+                exe: fake_pi(),
                 args: vec![
                     "install".to_owned(),
                     self.package_text(),
@@ -470,7 +476,7 @@ impl Rig {
                 env: env.clone(),
             },
             Call {
-                exe: PathBuf::from(FAKE_PI),
+                exe: fake_pi(),
                 args: vec!["list".to_owned(), "--no-approve".to_owned()],
                 cwd: self.data(),
                 env,
@@ -1074,7 +1080,8 @@ fn a_pi_that_cannot_start_is_reported_and_the_written_package_stays() {
         (
             -32000,
             format!(
-                "Could not run {FAKE_PI}: {}",
+                "Could not run {}: {}",
+                fake_pi().display(),
                 io::Error::from(io::ErrorKind::PermissionDenied)
             )
         )
