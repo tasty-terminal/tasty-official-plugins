@@ -963,3 +963,37 @@ fn an_unreadable_key_the_proposal_affects_leaves_the_check_incomplete() {
     let out = run(&[(APPROVAL, None)], skip(), &mut fake);
     assert_eq!(out["complete"], false, "{out}");
 }
+
+/// 설치판 거절을 막지 않기로 바꾸면 항목 차단과 두 모드의 저장 판단이 같이 바뀐다.
+#[test]
+fn the_rejection_switch_moves_item_blocking_and_saving_together() {
+    let line = "error: invalid value 'never' for '--ask-for-approval <APPROVAL_POLICY>'";
+    let stderr = "error: invalid value 'never' for '--ask-for-approval <APPROVAL_POLICY>'\n";
+    let stored = [(APPROVAL, Some(json!("never")))];
+    for params in [json!({}), json!({ "proposed": { APPROVAL: "never" } })] {
+        for blocks in [true, false] {
+            let mut fake = Fake::new(&[(&["-a", "never", "--help"], Answer::Exit(2, "", stderr))]);
+            let host = SettingsHost::with(&stored);
+            let request = parse_request(&params, &tr()).unwrap();
+            let limits = limits(&fake);
+            let out = check_with(&host, &request, &mut fake, limits, &tr(), blocks);
+            let approval = item(&out, APPROVAL);
+            assert_eq!(approval["installed"], "rejected_value", "{out}");
+            assert_eq!(approval["blocking"], blocks, "{params}: {out}");
+            assert_eq!(out["runnable"], !blocks, "{params}: {out}");
+            assert_eq!(out["save_allowed"], !blocks, "{params}: {out}");
+            assert_eq!(out["ok"], false, "{out}");
+            let blockers = out["save_blockers"].as_array().unwrap();
+            if blocks {
+                assert_eq!(
+                    blockers.as_slice(),
+                    [json!({ "code": "rejected_by_installed", "key": APPROVAL, "detail": line })],
+                    "{params}: {out}"
+                );
+                assert_ne!(approval["detail"], line, "{out}");
+            } else {
+                assert!(blockers.is_empty(), "{params}: {out}");
+            }
+        }
+    }
+}

@@ -594,6 +594,25 @@ pub(crate) fn check(
     limits: Limits,
     tr: &Translator,
 ) -> Value {
+    check_with(
+        source,
+        request,
+        installed,
+        limits,
+        tr,
+        INSTALLED_REJECTION_BLOCKS,
+    )
+}
+
+/// [`check`]의 본체. `rejection_blocks`가 설치판 거절의 항목 차단과 저장 판단을 함께 정한다.
+fn check_with(
+    source: &dyn SettingsSource,
+    request: &Request,
+    installed: &mut dyn Installed,
+    limits: Limits,
+    tr: &Translator,
+    rejection_blocks: bool,
+) -> Value {
     let (stored, late) = read_settings(source, &|| installed.now(), limits.deadline, tr);
     let stored = &stored;
     let proposed_keys: Vec<usize> = match &request.proposed {
@@ -649,7 +668,13 @@ pub(crate) fn check(
     for (i, result) in stage.items.iter().enumerate() {
         let status = state.status(i);
         let rejected = result.rejected().map(str::to_string);
-        let blocking = status != "ok" || (INSTALLED_REJECTION_BLOCKS && rejected.is_some());
+        // 설치판 거절이 막는지는 여기서 한 번 정하고 항목 차단과 저장 판단이 같이 쓴다.
+        let rejection_blocking = if rejection_blocks {
+            rejected.as_deref()
+        } else {
+            None
+        };
+        let blocking = status != "ok" || rejection_blocking.is_some();
         runnable &= !blocking;
         all_ok &= status == "ok" && rejected.is_none();
         // 영향 키의 조회 실패는 필요한 확인의 실패다. 제안과 무관한 키는 예외다.
@@ -674,7 +699,7 @@ pub(crate) fn check(
         // 저장 판단: 제안값 모드는 이번 변경이 만든 오류와 영향 키의 확인 실패, 저장값 모드는
         // 모든 오류가 막는다. 설치판 확인 실패는 어느 쪽이든 막는다.
         let counts = !proposal || origin == json!("introduced");
-        let code = match (status, &rejected, result) {
+        let code = match (status, rejection_blocking, result) {
             ("unreadable", _, _) if !proposal || affected.contains(&i) => Some("unreadable"),
             ("invalid" | "conflict", _, _) if counts => Some(status),
             ("ok", Some(_), _) if counts => Some("rejected_by_installed"),
@@ -682,7 +707,12 @@ pub(crate) fn check(
             _ => None,
         };
         if let Some(code) = code {
-            blockers.push(json!({ "code": code, "key": KEYS[i], "detail": detail }));
+            // 거절 사유는 파서 진단 줄 그대로다. 항목의 표시 문장은 `detail`에 따로 있다.
+            let reason = match (code, rejection_blocking) {
+                ("rejected_by_installed", Some(line)) => line.to_string(),
+                _ => detail.clone(),
+            };
+            blockers.push(json!({ "code": code, "key": KEYS[i], "detail": reason }));
         }
         let source = if proposed_keys.contains(&i) {
             "proposed"
