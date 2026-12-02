@@ -29,7 +29,7 @@ description = "子インデックスで子サーフェスを閉じる"
 description = "Tasty 拡張を pi に登録する（pi install）。ファイルは Tasty プラグインのデータフォルダに置く。応答にはパッケージフォルダ、書いたファイル、pi のメッセージが入る"
 
 [pi.cli.sub.uninstall]
-description = "pi から Tasty 拡張の登録を解除（pi remove）し、パッケージフォルダーを削除する"
+description = "pi から Tasty 拡張の登録を解除（pi remove）し、パッケージフォルダを削除する"
 
 [pi.cli.arg.launch_args.workspace]
 help = "作成するワークスペース名（既定値：\"pi\"）"
@@ -196,7 +196,7 @@ busy = "別の pi install または uninstall がまだ実行中です。終わ�
 not_registered = "pi install は終わりましたが、pi list に {path} がないため、パッケージは登録されていません。pi install の出力：\n{stderr}\npi list の出力：\n{list_stdout}\n{list_stderr}"
 verify_failed = "pi list からパッケージの状態を読めませんでした（{exit}）。{command} の出力：\n{stderr}\npi list の出力：\n{list_stdout}\n{list_stderr}"
 not_unregistered = "pi remove は終わりましたが、pi list にまだ {path} があるため、何も削除していません。pi remove の出力：\n{stderr}"
-target_changed = "pi が登録を解除している間にパッケージフォルダー {path} が変わったため、何も削除していません。登録は解除されました。"
+target_changed = "pi が登録を解除している間にパッケージフォルダ {path} が変わったため、何も削除していません。登録は解除されました。"
 cleanup_failed = "登録は解除されましたが、{path} を削除できませんでした：{error}。残っているもの：{left}。確認できなかったもの：{unknown}。同じ Tasty コマンドをもう一度実行すると完了します。"
 exit_code = "終了コード {code}"
 exit_signal = "シグナルで停止"
