@@ -77,13 +77,36 @@ pub(crate) struct Prepared {
     baseline: String,
 }
 
+/// 별도 스레드가 돌리는 재시작 절차의 입력.
+pub(crate) struct Sequence {
+    surface_id: u32,
+    delay_secs: u64,
+    baseline: String,
+    command: String,
+    extra_prompt: Option<String>,
+    profile_file: Option<String>,
+    notice_base: String,
+}
+
+/// 재시작 절차를 맡길 수 있는 호스트. 실제 호스트 핸들은 Ctrl+C·resume·안내 절차를 돌린다.
+/// 시험 호스트는 절차를 돌리지 않고 공통 처리기의 검사와 쓰기만 기록한다.
+pub(crate) trait RebootHost: HostCall + Clone + Send + 'static {
+    fn run_sequence(&self, sequence: Sequence);
+}
+
+impl RebootHost for HostHandle {
+    fn run_sequence(&self, sequence: Sequence) {
+        run_reboot_sequence(self, &sequence);
+    }
+}
+
 /// reboot과 child-profile이 대상 터미널을 정한 뒤 사용하는 공통 처리기.
 /// 같은 inflight 집합으로 대상별 중복 실행을 거부한다.
 /// 오류로 끝나는 호출은 프로필 메타데이터와 부착 기록을 바꾸지 않는다. 쓰기는 거절할 수 있는 모든
 /// 검사와 스레드 기동이 끝난 뒤, 스레드가 Ctrl+C 절차를 시작하기 전에 한다.
-pub(crate) fn reboot_surface(
+pub(crate) fn reboot_surface<H: RebootHost>(
     inflight: &Arc<Mutex<HashSet<u32>>>,
-    host: &HostHandle,
+    host: &H,
     surface_id: u32,
     params: &Value,
     data_dir: Option<&Path>,
@@ -123,16 +146,15 @@ pub(crate) fn reboot_surface(
         .name(format!("claude-reboot-s{surface_id}"))
         .spawn(move || {
             if start_rx.recv().is_ok() {
-                run_reboot_sequence(
-                    &thread_host,
+                thread_host.run_sequence(Sequence {
                     surface_id,
                     delay_secs,
-                    &baseline,
-                    &command,
-                    extra_prompt.as_deref(),
-                    profile_file.as_deref(),
-                    &notice_base,
-                );
+                    baseline,
+                    command,
+                    extra_prompt,
+                    profile_file,
+                    notice_base,
+                });
             } else {
                 tracing::warn!("claude reboot s{surface_id}: start signal dropped; not rebooting");
             }
@@ -566,18 +588,12 @@ pub(crate) fn after_delay_action(current: &str, baseline: &str) -> AfterDelay {
 }
 
 /// 별도 스레드에서 재시작 절차를 수행한다. 각 단계가 실패하면 경고 후 중단한다.
-#[allow(clippy::too_many_arguments)]
-fn run_reboot_sequence(
-    host: &HostHandle,
-    surface_id: u32,
-    delay_secs: u64,
-    baseline: &str,
-    command: &str,
-    extra_prompt: Option<&str>,
-    profile_file: Option<&str>,
-    notice_base: &str,
-) {
-    thread::sleep(Duration::from_secs(delay_secs));
+fn run_reboot_sequence(host: &HostHandle, sequence: &Sequence) {
+    let surface_id = sequence.surface_id;
+    let baseline = sequence.baseline.as_str();
+    let command = sequence.command.as_str();
+    let profile_file = sequence.profile_file.as_deref();
+    thread::sleep(Duration::from_secs(sequence.delay_secs));
 
     let Some(current) = query_foreground(host, surface_id) else {
         tracing::warn!(
@@ -599,7 +615,7 @@ fn run_reboot_sequence(
         host,
         surface_id,
         baseline,
-        &build_notice(notice_base, extra_prompt),
+        &build_notice(&sequence.notice_base, sequence.extra_prompt.as_deref()),
     ) {
         tracing::warn!(
             "claude reboot s{surface_id}: notice not confirmed on screen after {NOTICE_ATTEMPTS} attempts"
@@ -830,7 +846,7 @@ mod tests {
             "prepare_reboot",
             &["preflight_profile(params", "fetch_session_id(host"],
         );
-        let reboot = fn_body("pub(crate) fn reboot_surface(");
+        let reboot = fn_body("pub(crate) fn reboot_surface<");
         let first_host_use = reboot.find("host").expect("reboot_surface uses host");
         let prepare = reboot
             .find("prepare_reboot(host")
@@ -874,7 +890,7 @@ mod tests {
                 assert!(!body.contains(write), "{sig} must not write: {write}");
             }
         }
-        let reboot = fn_body("pub(crate) fn reboot_surface(");
+        let reboot = fn_body("pub(crate) fn reboot_surface<");
         assert_in_order(
             &reboot,
             "reboot_surface",
@@ -882,7 +898,7 @@ mod tests {
                 "prepare_reboot(host",
                 "set.insert(surface_id)",
                 "start_rx.recv()",
-                "run_reboot_sequence(",
+                "run_sequence(",
                 "if let Err(e) = spawned",
                 "apply_profile_change(host",
                 "start_tx.send(())",
@@ -893,7 +909,7 @@ mod tests {
         )
         .unwrap();
         let at = handlers
-            .find("pub(crate) fn handle_child_profile(")
+            .find("pub(crate) fn handle_child_profile<")
             .unwrap();
         let child = &handlers[at..];
         let reboot_call = child

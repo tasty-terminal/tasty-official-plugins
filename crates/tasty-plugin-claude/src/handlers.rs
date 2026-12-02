@@ -968,10 +968,10 @@ pub(crate) fn build_launch_command(
 
 /// 호스트 terminal.respawn으로 자식을 준비한 뒤 Claude 실행 명령을 보낸다.
 /// 같은 surface id를 다시 쓰므로 오류 감시의 중복 알림 상태도 초기화한다.
-pub(crate) fn handle_respawn(
+pub(crate) fn handle_respawn<H: HostCall>(
     scanner: &Arc<Mutex<ErrorScanner>>,
     returns: &Returns,
-    host: &HostHandle,
+    host: &H,
     params: &Value,
     data_dir: Option<&Path>,
     tr: &Translator,
@@ -1033,9 +1033,9 @@ pub(crate) fn handle_respawn(
 
 /// 자식 인덱스를 surface id로 바꿔 같은 reboot 경로로 프로필을 적용한다.
 /// 재시작 중복 검사도 공유한다. 부모가 아닌 자식을 재시작하고 부모에게 완료 알림을 등록한다.
-pub(crate) fn handle_child_profile(
+pub(crate) fn handle_child_profile<H: crate::reboot::RebootHost>(
     inflight: &Arc<Mutex<HashSet<u32>>>,
-    host: &HostHandle,
+    host: &H,
     params: &Value,
     data_dir: Option<&Path>,
     tr: &Translator,
@@ -2469,7 +2469,7 @@ mod tests {
         .replace("\r\n", "\n");
         for (sig, later) in [
             (
-                "pub(crate) fn handle_respawn(",
+                "pub(crate) fn handle_respawn<",
                 &["returns.insert_parent(", "create_child("][..],
             ),
             ("pub(crate) fn handle_spawn<", &["create_child("][..]),
