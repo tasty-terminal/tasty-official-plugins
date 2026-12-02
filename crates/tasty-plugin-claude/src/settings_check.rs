@@ -249,6 +249,7 @@ impl InstalledResult {
 }
 
 /// `value`를 권한 모드 파싱 오류로 거절한 진단 줄. rc 1이고 그 옵션과 그 값을 함께 든 줄만 인정한다.
+/// 옵션 이름 바로 뒤는 값 이름 앞의 공백이나 닫는 따옴표여야 한다. 이름이 더 긴 옵션은 다른 옵션이다.
 fn parse_rejection(value: &str, ran: &Ran) -> Option<String> {
     let Ran::Exited {
         rc: Some(1),
@@ -263,7 +264,11 @@ fn parse_rejection(value: &str, ran: &Ran) -> Option<String> {
     stderr
         .lines()
         .map(str::trim)
-        .find(|line| line.starts_with(&option) && line.contains(&argument))
+        .find(|line| {
+            line.strip_prefix(&option)
+                .is_some_and(|rest| rest.starts_with([' ', '\'']))
+                && line.contains(&argument)
+        })
         .map(str::to_string)
 }
 

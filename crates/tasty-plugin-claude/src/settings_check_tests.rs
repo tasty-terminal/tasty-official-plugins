@@ -760,6 +760,12 @@ fn only_the_parse_error_for_the_value_counts_as_a_rejection() {
         classify("plan", &ran(Some(0), "")),
         InstalledResult::Accepted
     );
+    // 값 이름이 없는 꼴도 같은 옵션이다.
+    let bare = "error: option '--permission-mode' argument 'plan' is invalid.";
+    assert_eq!(
+        classify("plan", &ran(Some(1), bare)),
+        InstalledResult::RejectedValue(bare.to_string())
+    );
     for (rc, stderr) in [
         (Some(1), refusal("auto")),
         (Some(2), refusal("plan")),
@@ -767,6 +773,14 @@ fn only_the_parse_error_for_the_value_counts_as_a_rejection() {
         (
             Some(1),
             "error: option '--model <model>' argument 'plan' is invalid.".to_string(),
+        ),
+        (
+            Some(1),
+            "error: option '--permission-modes <mode>' argument 'plan' is invalid.".to_string(),
+        ),
+        (
+            Some(1),
+            "error: option '--permission-mode-x' argument 'plan' is invalid.".to_string(),
         ),
     ] {
         assert!(
