@@ -261,7 +261,17 @@ impl InstalledResult {
     }
 }
 
+/// 값을 받는 플래그가 파서 진단에 보이는 긴 이름.
+fn long_name(flag: &str) -> &str {
+    match flag {
+        "-a" => "--ask-for-approval",
+        "-s" => "--sandbox",
+        other => other,
+    }
+}
+
 /// rc와 stderr로 설치판 결과를 정한다. `args[0]`은 플래그, 값이 있으면 `args[1]`이다.
+/// 값 거절은 검사한 값과 그 플래그의 긴 이름이 함께 든 진단 줄일 때만 인정한다.
 fn classify(args: &[String], ran: &Ran) -> InstalledResult {
     let (rc, stdout, stderr) = match ran {
         Ran::TimedOut => return InstalledResult::Unchecked("timed out".into()),
@@ -275,10 +285,14 @@ fn classify(args: &[String], ran: &Ran) -> InstalledResult {
         let value_line = args
             .get(1)
             .filter(|v| v.as_str() != "--help")
-            .map(|v| format!("error: invalid value '{v}' for '"));
+            .map(|v| format!("error: invalid value '{v}' for '{}", long_name(flag)));
         let flag_line = format!("error: unexpected argument '{flag}'");
         for line in stderr.lines().map(str::trim) {
-            if value_line.as_deref().is_some_and(|p| line.starts_with(p)) {
+            let names_the_flag = value_line
+                .as_deref()
+                .and_then(|p| line.strip_prefix(p))
+                .is_some_and(|rest| rest.starts_with(' ') || rest.starts_with('\''));
+            if names_the_flag {
                 return InstalledResult::RejectedValue(line.to_string());
             }
             if line.starts_with(&flag_line) {

@@ -400,6 +400,33 @@ fn installed_codex_results_are_classified_from_rc_and_the_matching_line() {
     let out = run(&[(TOGGLE, Some(json!(true)))], json!({}), &mut fake);
     assert_eq!(item(&out, TOGGLE)["installed"], "rejected_flag");
 
+    // 같은 값이라도 다른 옵션의 진단이면 이 플래그의 거절로 보지 않는다.
+    for (args, stored, stderr) in [
+        (
+            ["-a", "never", "--help"],
+            (APPROVAL, "never"),
+            "error: invalid value 'never' for '--profile <PROFILE>'\n",
+        ),
+        (
+            ["-s", "read-only", "--help"],
+            (SANDBOX, "read-only"),
+            "error: invalid value 'read-only' for '--ask-for-approval <APPROVAL_POLICY>'\n",
+        ),
+        (
+            ["-a", "never", "--help"],
+            (APPROVAL, "never"),
+            "error: invalid value 'never' for '--ask-for-approval-extra <X>'\n",
+        ),
+    ] {
+        let mut fake = Fake::new(&[(&args[..], Answer::Exit(2, "", stderr))]);
+        let out = run(&[(stored.0, Some(json!(stored.1)))], json!({}), &mut fake);
+        assert_eq!(item(&out, stored.0)["installed"], "unchecked", "{out}");
+        assert_eq!(
+            blocker_codes(&out),
+            [("installed_unchecked".to_string(), json!(stored.0))]
+        );
+    }
+
     for answer in [
         Answer::Exit(2, "", "error: something else\n"),
         Answer::Exit(1, "", "boom\n"),
