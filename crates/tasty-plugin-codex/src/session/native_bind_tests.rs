@@ -116,6 +116,12 @@ fn only_normalized_interactive_restore_options_are_accepted() {
         "invalid params: native_args must be interactive"
     );
     assert_eq!(
+        open_with_native(root.path(), &["doctor"])
+            .unwrap_err()
+            .message,
+        "invalid params: native_args must be interactive"
+    );
+    assert_eq!(
         open_with_native(root.path(), &["--model", "x"])
             .unwrap_err()
             .message,

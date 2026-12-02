@@ -7,27 +7,42 @@ pub(crate) struct NativeArgs {
     pub restore: Vec<String>,
 }
 
+/// Subcommands handed to the native CLI: the base names of `codex --help` Commands except
+/// `resume` (intercepted) and `fork` (refused), plus the aliases `e` and `a`. A first
+/// positional token is a subcommand only when it equals one of these names.
+pub(crate) const NATIVE_COMMANDS: &[&str] = &[
+    "agents",
+    "exec",
+    "e",
+    "review",
+    "login",
+    "logout",
+    "mcp",
+    "plugin",
+    "app-server",
+    "remote-control",
+    "completion",
+    "update",
+    "doctor",
+    "sandbox",
+    "debug",
+    "apply",
+    "a",
+    "queue",
+    "archive",
+    "delete",
+    "migrate-rollouts",
+    "migrate-nfs-db",
+    "unarchive",
+    "cloud",
+    "exec-server",
+    "features",
+    "help",
+];
+
 /// None leaves utility commands and explicit remote connections to the native CLI.
 /// Unsupported interactive options fail visibly instead of silently losing their semantics.
 pub(crate) fn parse(args: &[String]) -> Result<Option<NativeArgs>, String> {
-    let commands = [
-        "exec",
-        "e",
-        "review",
-        "login",
-        "logout",
-        "mcp",
-        "mcp-server",
-        "app-server",
-        "completion",
-        "sandbox",
-        "debug",
-        "apply",
-        "a",
-        "cloud",
-        "features",
-        "help",
-    ];
     let mut out = NativeArgs::default();
     let mut positional = false;
     let mut resume = false;
@@ -40,13 +55,17 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<NativeArgs>, String> {
             i += 1;
             continue;
         }
-        let (key, inline) = arg
-            .split_once('=')
-            .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)));
+        // Only options carry an inline value. A positional token is compared whole, as codex does.
+        let (key, inline) = if arg.starts_with('-') {
+            arg.split_once('=')
+                .map_or((arg.as_str(), None), |(k, v)| (k, Some(v)))
+        } else {
+            (arg.as_str(), None)
+        };
         if matches!(
             key,
             "--help" | "-h" | "--version" | "-V" | "--remote" | "--remote-auth-token-env"
-        ) || (!has_position && commands.contains(&key))
+        ) || (!has_position && NATIVE_COMMANDS.contains(&key))
         {
             return Ok(None);
         }
@@ -226,6 +245,70 @@ mod tests {
         ];
         for (args, want) in cases {
             assert_eq!(parse(&s(args)).unwrap().as_ref(), Some(want), "{args:?}");
+        }
+    }
+
+    /// Commands of `codex --help`, codex-cli 0.167.1 (2026-12-02): base names and aliases.
+    const BASE_NAMES: [&str; 27] = [
+        "exec",
+        "review",
+        "login",
+        "logout",
+        "mcp",
+        "plugin",
+        "remote-control",
+        "app-server",
+        "completion",
+        "update",
+        "doctor",
+        "sandbox",
+        "debug",
+        "apply",
+        "resume",
+        "fork",
+        "cloud",
+        "exec-server",
+        "features",
+        "agents",
+        "queue",
+        "archive",
+        "delete",
+        "unarchive",
+        "migrate-rollouts",
+        "migrate-nfs-db",
+        "help",
+    ];
+    const ALIASES: [&str; 2] = ["e", "a"];
+
+    #[test]
+    fn current_subcommands_go_to_the_native_cli() {
+        let handed = BASE_NAMES
+            .iter()
+            .chain(ALIASES.iter())
+            .filter(|n| !matches!(**n, "resume" | "fork"));
+        for &name in handed {
+            assert_eq!(parse(&s(&[name])), Ok(None), "{name}");
+            assert_eq!(parse(&s(&[name, "--x"])), Ok(None), "{name}");
+        }
+        for prompt in ["mcp-server", "doctor=x", "features=x"] {
+            assert_eq!(
+                parse(&s(&[prompt])),
+                Ok(Some(interactive(&[prompt], &[], &[]))),
+                "{prompt}"
+            );
+        }
+        assert_eq!(parse(&s(&["--help=x"])), Ok(None));
+    }
+
+    #[test]
+    fn every_listed_command_is_handed_over_intercepted_or_refused() {
+        for &name in BASE_NAMES.iter().chain(ALIASES.iter()) {
+            let got = parse(&s(&[name]));
+            match name {
+                "resume" => assert_eq!(got, Ok(Some(interactive(&["resume"], &[], &[])))),
+                "fork" => assert!(got.is_err(), "{got:?}"),
+                _ => assert_eq!(got, Ok(None), "{name}"),
+            }
         }
     }
 }

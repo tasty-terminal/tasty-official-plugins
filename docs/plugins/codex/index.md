@@ -270,6 +270,9 @@ install과 uninstall이 지워 같은 스크립트를 두 번 읽지 않게 한�
 대화형 터미널에서 입력한 `codex`·`codex resume`은 플러그인의 `terminal` 모드로 연결된다.
 Codex 도구 안의 실행, 비대화형 stdin, `command codex`, 유틸리티 명령과 명시적 `--remote`는
 원래 CLI로 실행한다. uninstall은 통합 파일도 제거한다.
+유틸리티 명령은 설치된 codex의 Commands 이름(alias `e`·`a` 포함, `resume`·`fork` 제외)이며 정본은
+`src/session/native_args.rs`의 `NATIVE_COMMANDS`다. codex처럼 첫 위치 인자가 그 이름과 정확히 같을 때만 넘기고,
+`doctor=x`처럼 `=`가 붙은 단어나 Commands에 없는 `mcp-server`는 프롬프트로 본다.
 셸 통합으로 실행한 TUI에도 [복사 전달](#세션-실행-전용-app-server)의 `HERDR_ENV` 보충이
 적용된다. install이 만드는 스크립트는 바뀌지 않고 실행 중인 Codex에는 소급되지 않는다.
 
