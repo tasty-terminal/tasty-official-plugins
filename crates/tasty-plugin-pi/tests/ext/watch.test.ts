@@ -631,6 +631,52 @@ test("a log that grows within the limit after its size check is read to its end 
   assert.ok((plain?.bytes.buffer.byteLength ?? 0) <= 10003);
 });
 
+test("a log that grows past the limit after its real size check is refused and the cursor stays", async () => {
+  const r = await rig();
+  writeFileSync(r.log, `${"y".repeat(MAX_READ - 101)}\n`);
+  const { pi } = begin(r);
+  await r.gate.step();
+  const before = structuredClone(r.slot.cursor);
+  let grown = 0;
+  await onRead(r.log, (count) => {
+    if (count === 1) {
+      appendFileSync(r.log, `${"z".repeat(199)}\n`);
+      grown += 1;
+    }
+  });
+  await r.gate.step();
+  assert.equal(grown, 1);
+  assert.equal(statSync(r.log).size, MAX_READ + 100);
+  assert.deepEqual(pi.sent, []);
+  assert.deepEqual(r.slot.cursor, before);
+});
+
+test("a log emptied with the total between the two meta reads is read again on the next poll", async () => {
+  const r = await rig();
+  writeFileSync(r.log, "");
+  const { pi } = begin(r);
+  await r.gate.step();
+  appendFileSync(r.log, "[info] a\n");
+  await r.gate.step();
+  assert.deepEqual(pi.sent, [note(r, 1, 9, "[info] a\n")]);
+  const before = structuredClone(r.slot.cursor);
+  let changed = 0;
+  await onRead(r.log, (count) => {
+    if (count === 1) {
+      truncateSync(r.log, 0);
+      appendFileSync(r.log, "[info] b\n");
+      writeMeta(r, 9);
+      changed += 1;
+    }
+  });
+  await r.gate.step();
+  assert.equal(changed, 1);
+  assert.equal(pi.sent.length, 1);
+  assert.deepEqual(r.slot.cursor, before);
+  await r.gate.step();
+  assert.deepEqual(pi.sent, [note(r, 1, 9, "[info] a\n"), note(r, 2, 18, "[info] b\n")]);
+});
+
 test("a meta update the writer could not finish is read as it is left", async () => {
   // b: the meta stays as it was; c1: another number; c2: no number; c3: past the safe integers.
   const outcomes: [string, string | undefined, string | undefined][] = [
