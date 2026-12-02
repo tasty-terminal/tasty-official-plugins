@@ -77,12 +77,13 @@ struct Row {
     args: String,
 }
 
-/// The process list by `ps -A`, by process id. It counts only when ps succeeds and the list holds
+/// The process list by `ps -A -ww`, by process id. It counts only when ps succeeds and the list holds
 /// this test process itself, so a ps that cannot run, fails or prints something else is an error.
-/// No exit code of ps is read as "no such process", since that differs between systems.
+/// No exit code of ps is read as "no such process", since that differs between systems. `-ww`
+/// keeps ps from cutting command lines to a terminal or `COLUMNS` width.
 fn processes() -> Result<BTreeMap<u32, Row>, String> {
     let out = Command::new("ps")
-        .args(["-A", "-o", "pid=", "-o", "stat=", "-o", "args="])
+        .args(["-A", "-ww", "-o", "pid=", "-o", "stat=", "-o", "args="])
         .output()
         .map_err(|e| format!("could not run ps: {e}"))?;
     let mut rows = BTreeMap::new();
@@ -102,7 +103,7 @@ fn processes() -> Result<BTreeMap<u32, Row>, String> {
     }
     if !out.status.success() || !rows.contains_key(&std::process::id()) {
         return Err(format!(
-            "ps -A did not list the processes: {}, {} rows, stderr {:?}",
+            "ps -A -ww did not list the processes: {}, {} rows, stderr {:?}",
             out.status,
             rows.len(),
             String::from_utf8_lossy(&out.stderr).trim()

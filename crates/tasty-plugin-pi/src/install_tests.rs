@@ -1303,13 +1303,14 @@ impl Drop for Leftover {
     }
 }
 
-/// `ps -A`로 읽은 프로세스 목록(번호 → (상태, 명령 줄)). ps가 성공하고 목록에 이 시험 프로세스 자신이
+/// `ps -A -ww`로 읽은 프로세스 목록(번호 → (상태, 명령 줄)). ps가 성공하고 목록에 이 시험 프로세스 자신이
 /// 있을 때만 목록으로 친다. 그래서 ps를 돌리지 못했거나 실패했거나 다른 것을 찍으면 오류다. 대상이
-/// 없을 때의 ps 종료 코드는 시스템마다 달라 그것을 "없음"으로 읽지 않는다.
+/// 없을 때의 ps 종료 코드는 시스템마다 달라 그것을 "없음"으로 읽지 않는다. `-ww`는 명령 줄이 터미널
+/// 폭이나 `COLUMNS`에 맞춰 잘리지 않게 한다.
 #[cfg(unix)]
 fn processes() -> Result<BTreeMap<u32, (String, String)>, String> {
     let out = std::process::Command::new("ps")
-        .args(["-A", "-o", "pid=", "-o", "stat=", "-o", "args="])
+        .args(["-A", "-ww", "-o", "pid=", "-o", "stat=", "-o", "args="])
         .output()
         .map_err(|e| format!("could not run ps: {e}"))?;
     let mut rows = BTreeMap::new();
@@ -1325,7 +1326,7 @@ fn processes() -> Result<BTreeMap<u32, (String, String)>, String> {
     }
     if !out.status.success() || !rows.contains_key(&std::process::id()) {
         return Err(format!(
-            "ps -A did not list the processes: {}, {} rows, stderr {:?}",
+            "ps -A -ww did not list the processes: {}, {} rows, stderr {:?}",
             out.status,
             rows.len(),
             String::from_utf8_lossy(&out.stderr).trim()
