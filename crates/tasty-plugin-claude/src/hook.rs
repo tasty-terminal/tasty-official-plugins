@@ -1026,7 +1026,8 @@ pub(crate) const NOTIFICATION_EFFECTS: &[(&str, NotificationEffect)] = &[
     // payload 로 teammate 설정 질문과 구분할 수 없어 이 세션의 대기로 본다.
     ("agent_needs_input", NotificationEffect::NeedsInput),
     // worker 의 권한 요청 대화상자를 팀 리더 surface 에 띄우도록 요청한 뒤 보낸다. 요청 묶음을 처리하기 시작할 때
-    // 리더가 응답 생성 중(`isLoading`)이면 보내지 않는다(2.1.334). 승인 뒤 상태를 되돌리는 훅은 없다.
+    // 리더 입력 상태의 `isLoading` 이 참이거나 다른 대화상자가 보이면 보내지 않는다(2.1.334). `isLoading` 의 정확한
+    // 뜻은 확인하지 못했다. 승인 뒤 상태를 되돌리는 훅은 없다.
     ("worker_permission_prompt", NotificationEffect::NeedsInput),
     ("quota_auto_resume_fired", NotificationEffect::Active),
     // 턴이 끝난 지 약 60초 뒤의 재알림이다. 턴 종료는 Stop 이 이미 기록했다.
@@ -1037,7 +1038,7 @@ pub(crate) const NOTIFICATION_EFFECTS: &[(&str, NotificationEffect)] = &[
     ("elicitation_complete", NotificationEffect::Unchanged),
     ("elicitation_response", NotificationEffect::Unchanged),
     ("quota_auto_resume_disabled", NotificationEffect::Unchanged),
-    // 아래 여섯 값과 `worker_permission_prompt` 는 claude 2.1.334 설치판의 유형 목록에서 더했다.
+    // 아래 여섯 값과 `worker_permission_prompt` 의 확인 판: claude 2.1.334 설치판의 유형 목록.
     // 모델이 보내는 자유 문구 알림이다. 사용자가 자리에 없을 때만 나가며 입력 대기를 뜻하지 않는다.
     ("push_notification", NotificationEffect::Unchanged),
     // 발화 조건 미확인. 입력 대기 근거가 없어 모르는 유형일 때와 같은 효과로 둔다.

@@ -383,7 +383,7 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 
 `Notification`은 `notification_type`에 따라 처리한다. 아래 표는 공식 hooks 문서의 Notification matcher 값과 claude 2.1.334 설치판의 유형 목록이다.
 `needs_input`은 상태를 `needs_input`으로 바꾸고 `needs-input` 훅과 `needs_input` 화면 알림을 함께 보낸다. 질문 대기 표지가 켜진 동안은 훅과 화면 알림을 보내지 않는다(훅 표 아래의 질문 대기 표지 문단).
-`active`는 상태만 바꾼다. 변경 없음은 호스트 호출을 만들지 않는다. 입력 토큰 기록(`input_tokens`)은 유형과 무관하게 `message`에서 읽는다.
+`active`는 상태만 바꾼다. 변경 없음은 상태 처리에서 호스트 호출을 만들지 않는다. 입력 토큰 기록(`input_tokens`)은 유형과 무관하게 `message`에서 읽는다.
 
 | 유형 | 상태 | 이유 |
 |---|---|---|
@@ -392,7 +392,7 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 | `elicitation_url_dialog` | `needs_input` | MCP 서버의 URL 열기 요청 대기 |
 | `quota_auto_resume_stale` | `needs_input` | 사용량 한도가 풀린 뒤 `Enter`를 기다린다 |
 | `agent_needs_input` | `needs_input` | agent view의 다른 백그라운드 세션이 기다리는 경우와 auto mode의 classifier 요금 안내(약 6초 동안 입력이 없을 때)도 이 유형이지만, payload로 teammate 설정 질문과 구분할 수 없어 이 세션의 대기로 본다 |
-| `worker_permission_prompt` | `needs_input` | 팀 리더 세션이 worker의 권한 요청 대화상자를 띄우도록 요청한 뒤 보낸다. worker는 리더의 응답을 기다린다. 요청 묶음을 처리하기 시작할 때 리더가 응답 생성 중이면 보내지 않는다. 승인 뒤 상태를 되돌리는 훅은 없어 다음 이벤트(`UserPromptSubmit` 등)까지 `needs_input`이 남는다 |
+| `worker_permission_prompt` | `needs_input` | 팀 리더 세션이 worker의 권한 요청 대화상자를 띄우도록 요청한 뒤 보낸다. worker는 리더의 응답을 기다린다. 요청 묶음을 처리하기 시작할 때 리더 입력 상태의 `isLoading`이 참이거나 다른 대화상자가 보이면 보내지 않는다(`isLoading`의 정확한 뜻은 확인하지 못했다). 승인 뒤 상태를 되돌리는 훅은 없어 다음 이벤트(`UserPromptSubmit` 등)까지 `needs_input`이 남는다 |
 | `quota_auto_resume_fired` | `active` | 사용량 한도로 멈췄던 작업을 이어 간다 |
 | `idle_prompt` | 변경 없음 | 응답을 마친 지 약 60초 뒤의 재알림이다. 턴 종료는 `Stop`이 이미 기록했다 |
 | `auth_success` | 변경 없음 | 인증 완료. 입력 대기가 아니다 |
