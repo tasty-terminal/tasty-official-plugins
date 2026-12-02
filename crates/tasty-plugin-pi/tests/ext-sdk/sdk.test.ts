@@ -24,10 +24,12 @@ const SETTINGS = { cacheWarming: "off", compaction: { enabled: false }, retry: {
 let pi: Loose;
 let ai: Loose;
 let typebox: Loose;
+let root: { dir: string; remove: () => Promise<void> } | undefined;
+let restoreRoot: (() => void) | undefined;
 let outsideBefore: string[] = [];
 
-// Names and sizes of what a run could write outside the test folders: the home folder's
-// entries, pi's default agent dir, the working dir, and the temp dir.
+// Names and sizes of what a run could write outside its session folders. The run's home and
+// temp dir are folders of a root this file makes, so nothing outside that root is read.
 function outside(): string[] {
   const list = (dir: string, depth: number): string[] => {
     if (!existsSync(dir)) return [];
@@ -44,18 +46,19 @@ function outside(): string[] {
     }
     return found;
   };
-  return [
-    ...list(homedir(), 0),
-    ...list(join(homedir(), ".pi"), 8),
-    ...list(process.cwd(), 0),
-    ...list(tmpdir(), 0).filter((path) => !path.includes("tasty-pi-sdk-")),
-  ];
+  assert.ok(root);
+  return [...list(join(root.dir, "home"), 8), ...list(join(root.dir, "tmp"), 0).filter((path) => !path.includes("tasty-pi-sdk-"))];
 }
 
 before(async () => {
   const dir = process.env.TASTY_PI_SDK_DIR;
   assert.ok(dir !== undefined && isAbsolute(dir), "TASTY_PI_SDK_DIR must name the folder of the pi-coding-agent package");
   assert.equal(JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version, "1.7.0");
+  root = await testDir("tasty-pi-sdk-root-");
+  for (const name of ["home", "tmp"]) mkdirSync(join(root.dir, name));
+  restoreRoot = useEnv({ HOME: join(root.dir, "home"), TMPDIR: join(root.dir, "tmp") });
+  assert.equal(homedir(), join(root.dir, "home"));
+  assert.equal(tmpdir(), join(root.dir, "tmp"));
   const at = (...parts: string[]) => pathToFileURL(join(dir, ...parts)).href;
   pi = await import(at("dist", "index.js"));
   ai = await import(at("node_modules", "@earendil-works", "pi-ai", "dist", "index.js"));
@@ -63,8 +66,11 @@ before(async () => {
   outsideBefore = outside();
 });
 
-after(() => {
-  assert.deepEqual(outside(), outsideBefore, "a run wrote outside its test folder");
+after(async () => {
+  const found = outside();
+  restoreRoot?.();
+  await root?.remove();
+  assert.deepEqual(found, outsideBefore, "a run wrote outside its test folder");
 });
 
 const cleanups: (() => Promise<void> | void)[] = [];

@@ -18,7 +18,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { open } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { queueHeading } from "../../src/ext/messages.ts";
@@ -991,12 +990,18 @@ test("a relative temp dir fails before any folder is made and an absolute one le
   await assert.rejects(testDir("tasty-pi-clean-"), /absolute path/);
   assert.equal(existsSync(relative), false);
   put();
-  const left = () => readdirSync(tmpdir()).filter((name) => name.startsWith("tasty-pi-clean-"));
+  // Only a folder this test made is listed.
+  const base = await testDir("tasty-pi-clean-base-");
+  cleanups.push(base.remove);
+  process.env.TMPDIR = base.dir;
+  const left = () => readdirSync(base.dir);
   assert.deepEqual(left(), []);
   const { dir, remove } = await testDir("tasty-pi-clean-");
+  assert.equal(join(dir, ".."), base.dir);
   assert.equal(existsSync(dir), true);
   await remove();
   assert.deepEqual(left(), []);
+  put();
 });
 
 test("after a test the marker, the slot and the timer are as before", async () => {
