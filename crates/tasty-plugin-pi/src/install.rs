@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::JoinHandle;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -92,8 +92,9 @@ pub(crate) trait Running: Send {
     fn try_wait(&mut self) -> io::Result<Option<Exit>>;
     /// 끝내고 거둔다.
     fn kill(&mut self);
-    /// 끝난 뒤 stdout·stderr 전체.
-    fn output(self: Box<Self>) -> (Vec<u8>, Vec<u8>);
+    /// 끝난 뒤 stdout·stderr 전체. 끝난 pi가 남긴 프로세스가 파이프를 열어 두어 `deadline`까지 다 모으지
+    /// 못하면 `None`이다.
+    fn output(self: Box<Self>, deadline: Instant) -> Option<(Vec<u8>, Vec<u8>)>;
 }
 
 /// 설치기가 밖과 닿는 자리. 시험은 이 trait의 가짜로 pi 실행과 쓰기 실패를 주입한다.
@@ -205,19 +206,23 @@ impl System for OsSystem {
     }
 }
 
-fn drain<R: Read + Send + 'static>(mut pipe: R) -> JoinHandle<Vec<u8>> {
+/// 파이프를 끝까지 읽는 스레드를 띄운다. 다 읽으면 받은 바이트를 보낸다.
+fn drain<R: Read + Send + 'static>(mut pipe: R) -> Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = Vec::new();
         let read = pipe.read_to_end(&mut buf);
         drop(read);
-        buf
-    })
+        let sent = tx.send(buf);
+        drop(sent);
+    });
+    rx
 }
 
 struct OsChild {
     child: Child,
-    stdout: Option<JoinHandle<Vec<u8>>>,
-    stderr: Option<JoinHandle<Vec<u8>>>,
+    stdout: Option<Receiver<Vec<u8>>>,
+    stderr: Option<Receiver<Vec<u8>>>,
 }
 
 impl Running for OsChild {
@@ -235,10 +240,21 @@ impl Running for OsChild {
         drop(reaped);
     }
 
-    fn output(mut self: Box<Self>) -> (Vec<u8>, Vec<u8>) {
-        let join =
-            |h: Option<JoinHandle<Vec<u8>>>| h.and_then(|h| h.join().ok()).unwrap_or_default();
-        (join(self.stdout.take()), join(self.stderr.take()))
+    fn output(mut self: Box<Self>, deadline: Instant) -> Option<(Vec<u8>, Vec<u8>)> {
+        // 읽기를 마치지 못한 스레드는 파이프가 닫힐 때까지 남고, 그 결과는 버린다.
+        let take = |rx: Option<Receiver<Vec<u8>>>| {
+            let Some(rx) = rx else {
+                return Some(Vec::new());
+            };
+            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(buf) => Some(buf),
+                Err(RecvTimeoutError::Disconnected) => Some(Vec::new()),
+                Err(RecvTimeoutError::Timeout) => None,
+            }
+        };
+        let stdout = take(self.stdout.take())?;
+        let stderr = take(self.stderr.take())?;
+        Some((stdout, stderr))
     }
 }
 
@@ -680,7 +696,7 @@ impl Installer {
         Err(self.io_error("pi.install.write_failed", target, &last))
     }
 
-    /// pi를 한 번 실행하고 끝나기를 상한까지 기다린다. 넘으면 끝낸다.
+    /// pi를 한 번 실행하고 끝나기와 출력 수집을 같은 상한까지 기다린다. 넘으면 끝낸다.
     fn run_pi(
         &self,
         exe: &Path,
@@ -694,11 +710,22 @@ impl Installer {
             .sys
             .spawn(exe, args, cwd, env)
             .map_err(|e| start_failed(&e))?;
+        let timeout = || {
+            IpcMethodError::new(
+                self.tr
+                    .t("pi.install.pi_timeout")
+                    .replace("{command}", &command)
+                    .replace("{seconds}", &self.limit.as_secs_f64().to_string()),
+            )
+        };
         let started = Instant::now();
+        let deadline = started + self.limit;
         loop {
             match child.try_wait() {
                 Ok(Some(exit)) => {
-                    let (stdout, stderr) = child.output();
+                    let Some((stdout, stderr)) = child.output(deadline) else {
+                        return Err(timeout());
+                    };
                     return Ok(PiOutput {
                         exit,
                         stdout: strip_ansi(&String::from_utf8_lossy(&stdout)),
@@ -713,12 +740,7 @@ impl Installer {
             }
             if started.elapsed() >= self.limit {
                 child.kill();
-                return Err(IpcMethodError::new(
-                    self.tr
-                        .t("pi.install.pi_timeout")
-                        .replace("{command}", &command)
-                        .replace("{seconds}", &self.limit.as_secs_f64().to_string()),
-                ));
+                return Err(timeout());
             }
             std::thread::sleep(self.sys.poll_interval());
         }

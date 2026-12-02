@@ -2,7 +2,7 @@
 manifest_version = 1
 id = "com.tasty.pi"
 name = "pi"
-version = "0.1.21"
+version = "0.1.22"
 description = "pi coding agent integration for Tasty"
 api_version = "1"
 lang_dir = "lang"

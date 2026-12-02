@@ -31,6 +31,8 @@ enum Step {
     Gate(mpsc::Receiver<()>, String),
     /// 끝났는지 물으면 패닉한다.
     Panic,
+    /// 이 종료 코드로 바로 끝나지만, 남긴 프로세스가 출력 파이프를 닫지 않는다.
+    OpenPipes(i32),
     /// 실행될 때 이 일을 한 뒤 바로 끝난다: 할 일, 종료 코드, stdout, stderr.
     Act(Box<dyn FnOnce() + Send>, i32, String, String),
 }
@@ -103,6 +105,7 @@ impl Running for FakeRunning {
             Step::Hang => Ok(None),
             Step::Gate(rx, _) => Ok(rx.try_recv().ok().map(|()| Exit::Code(0))),
             Step::Panic => panic!("the fake pi panics"),
+            Step::OpenPipes(code) => Ok(Some(Exit::Code(*code))),
             Step::StartError(_) => unreachable!("a start error never runs"),
             Step::Act(..) => unreachable!("an act ends when it starts"),
         }
@@ -112,11 +115,15 @@ impl Running for FakeRunning {
         *self.killed.lock().unwrap() += 1;
     }
 
-    fn output(self: Box<Self>) -> (Vec<u8>, Vec<u8>) {
+    fn output(self: Box<Self>, deadline: Instant) -> Option<(Vec<u8>, Vec<u8>)> {
         match self.step {
-            Step::Exit(_, out, err) => (out.into_bytes(), err.into_bytes()),
-            Step::Gate(_, out) => (out.into_bytes(), Vec::new()),
-            _ => (Vec::new(), Vec::new()),
+            Step::Exit(_, out, err) => Some((out.into_bytes(), err.into_bytes())),
+            Step::Gate(_, out) => Some((out.into_bytes(), Vec::new())),
+            Step::OpenPipes(_) => {
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                None
+            }
+            _ => Some((Vec::new(), Vec::new())),
         }
     }
 }
@@ -1033,6 +1040,109 @@ fn a_pi_call_past_the_limit_is_killed_no_sooner_than_the_limit() {
         "pi remove took {took:?}"
     );
     assert_eq!(snapshot(rig.root()), installed, "nothing was deleted");
+}
+
+#[test]
+fn output_held_open_after_pi_exits_stops_at_the_same_limit_and_frees_the_next_call() {
+    let limit = Duration::from_millis(300);
+    for (steps, command) in [
+        (vec![Step::OpenPipes(0)], "pi install"),
+        (
+            vec![
+                Step::Exit(0, String::new(), String::new()),
+                Step::OpenPipes(0),
+            ],
+            "pi list",
+        ),
+    ] {
+        let rig = Rig::with(Fake::new(steps), limit);
+        let agent = rig.agent();
+        let (tx, rx) = mpsc::channel();
+        let started = Instant::now();
+        rig.installer
+            .handle(Op::Install, &json!({ "agent_dir": agent }), || {
+                ChanReply::boxed(&tx)
+            })
+            .unwrap();
+        let answer = rx.recv_timeout(ANSWER).unwrap();
+        let took = started.elapsed();
+        assert_eq!(
+            err_parts(answer),
+            (
+                -32000,
+                format!(
+                    "{command} did not finish within 0.3 seconds and was stopped. pi may already have changed its settings; run the same Tasty command again."
+                )
+            )
+        );
+        assert!(took >= limit, "{command} gave up after {took:?}");
+        assert!(
+            took <= limit + Duration::from_secs(5),
+            "{command} took {took:?}"
+        );
+        rig.fake
+            .steps
+            .lock()
+            .unwrap()
+            .extend(install_ok(&rig.package_text()));
+        assert_eq!(
+            rig.install(json!({ "agent_dir": agent })).unwrap(),
+            rig.install_reply(Some(&agent), &[], &[]),
+            "{command}: the next call is not refused as busy"
+        );
+        assert_eq!(rig.fake.steps_left(), 0, "{command}");
+    }
+}
+
+/// 실제 프로세스가 끝날 때까지 기다린다.
+#[cfg(unix)]
+fn wait_exit(child: &mut Box<dyn Running>) -> Exit {
+    let deadline = Instant::now() + ANSWER;
+    loop {
+        if let Some(exit) = child.try_wait().unwrap() {
+            return exit;
+        }
+        assert!(Instant::now() < deadline, "the shell did not exit");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn collecting_the_output_of_a_real_process_stops_at_the_deadline() {
+    let dir = test_dir();
+    let env = crate::install::child_env(None);
+    let mut child = OsSystem
+        .spawn(
+            Path::new("/bin/sh"),
+            &["-c", "printf started; sleep 3 & exit 0"],
+            dir.path(),
+            &env,
+        )
+        .unwrap();
+    assert_eq!(wait_exit(&mut child), Exit::Code(0));
+    let wait = Duration::from_millis(200);
+    let started = Instant::now();
+    let got = child.output(started + wait);
+    let took = started.elapsed();
+    assert_eq!(got, None, "the background sleep still holds the pipes");
+    assert!(took >= wait, "gave up after {took:?}");
+    assert!(took <= wait + Duration::from_secs(2), "took {took:?}");
+
+    // 남긴 프로세스가 없으면 출력 전체를 받는다.
+    let mut child = OsSystem
+        .spawn(
+            Path::new("/bin/sh"),
+            &["-c", "printf out; printf err >&2"],
+            dir.path(),
+            &env,
+        )
+        .unwrap();
+    assert_eq!(wait_exit(&mut child), Exit::Code(0));
+    assert_eq!(
+        child.output(Instant::now() + ANSWER),
+        Some((b"out".to_vec(), b"err".to_vec()))
+    );
 }
 
 /// 미룬 답을 채널로 넘기는 기록기. 답하지 않고 버려지면 그 사실을 넘긴다.
