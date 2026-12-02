@@ -3,7 +3,7 @@
 //! pi 코딩 에이전트를 Tasty에 연결하는 플러그인이다. 새 터미널에 pi를 띄우고(launch·spawn),
 //! 메시지를 보내며(tell), 완료 알림 훅을 처리한다(notify-done). pi 확장의 상태 보고는 hook이 받는다.
 //! 자식 목록·부모·상태 조회와 자식 닫기는 호스트의 terminal.* IPC에 맡긴다. pi 확장은 플러그인 데이터 폴더의
-//! 패키지로 pi에 등록한다(install).
+//! 패키지로 pi에 등록하고 해제한다(install·uninstall).
 
 mod ext;
 mod handlers;
@@ -72,6 +72,7 @@ fn route<H: HostCall>(
 ) -> Result<Value, IpcMethodError> {
     match method {
         "pi.install" => package.handle(install::Op::Install, params, defer),
+        "pi.uninstall" => package.handle(install::Op::Uninstall, params, defer),
         _ => dispatch(method, params, host, tr, memory),
     }
 }

@@ -2,7 +2,7 @@
 desc = "pi coding agent IPC namespace"
 
 [pi.cli]
-desc = "pi coding agent integration (launch, spawn, tell, children, parent, state, install, kill)"
+desc = "pi coding agent integration (launch, spawn, tell, children, parent, state, install, uninstall, kill)"
 
 [pi.cli.sub.launch]
 description = "Launch pi in a new workspace"
@@ -27,6 +27,9 @@ description = "Close a child surface by child index"
 
 [pi.cli.sub.install]
 description = "Register the Tasty extension with pi (pi install); its files are kept in the Tasty plugin data directory. The response names the package directory, the files written and pi's messages"
+
+[pi.cli.sub.uninstall]
+description = "Unregister the Tasty extension from pi (pi remove) and delete its package directory"
 
 [pi.cli.arg.launch_args.workspace]
 help = "Workspace name to create (defaults to \"pi\")"
@@ -192,6 +195,9 @@ pi_timeout = "{command} did not finish within {seconds} seconds and was stopped.
 busy = "Another pi install or uninstall is still running. Try again when it finishes."
 not_registered = "pi install finished, but pi list does not show {path}, so the package is not registered. pi install printed:\n{stderr}"
 verify_failed = "Could not read the package state from pi list ({exit}). pi list printed:\n{stdout}\n{stderr}"
+not_unregistered = "pi remove finished, but pi list still shows {path}, so nothing was deleted. pi remove printed:\n{stderr}"
+target_changed = "The package directory {path} changed while pi was unregistering it, so nothing was deleted. The registration was removed."
+cleanup_failed = "The registration was removed, but {path} could not be deleted: {error}. Still present: {left}. Run the same Tasty command again to finish."
 exit_code = "exit code {code}"
 exit_signal = "stopped by a signal"
 link = "Refusing to use {path}: it is a symbolic link."

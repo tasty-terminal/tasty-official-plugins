@@ -2,7 +2,7 @@
 manifest_version = 1
 id = "com.tasty.pi"
 name = "pi"
-version = "0.1.19"
+version = "0.1.20"
 description = "pi coding agent integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -29,7 +29,7 @@ description_i18n_key = "pi.namespace.desc"
 [[contributes.cli]]
 name = "pi"
 help_group = "agents"
-description = "pi coding agent integration (launch, spawn, tell, children, parent, state, install, kill)"
+description = "pi coding agent integration (launch, spawn, tell, children, parent, state, install, uninstall, kill)"
 description_i18n_key = "pi.cli.desc"
 subcommands = [
     { name = "launch",   ipc_method = "pi.launch",    args = "launch_args",   description = "Launch pi in a new workspace", description_i18n_key = "pi.cli.sub.launch.description" },
@@ -39,6 +39,7 @@ subcommands = [
     { name = "parent",   ipc_method = "pi.parent_of", args = "parent_args",   description = "Return the parent surface ID of a child surface", description_i18n_key = "pi.cli.sub.parent.description" },
     { name = "state",    ipc_method = "pi.state",     args = "state_args",    description = "Query the status of one surface: idle, needs_input, active, stale (back at a shell), unknown (remote child disconnected), or exited", description_i18n_key = "pi.cli.sub.state.description" },
     { name = "install",  ipc_method = "pi.install",  args = "install_args",  description = "Register the Tasty extension with pi (pi install); its files are kept in the Tasty plugin data directory. The response names the package directory, the files written and pi's messages", description_i18n_key = "pi.cli.sub.install.description" },
+    { name = "uninstall", ipc_method = "pi.uninstall", args = "install_args", description = "Unregister the Tasty extension from pi (pi remove) and delete its package directory", description_i18n_key = "pi.cli.sub.uninstall.description" },
     { name = "kill",     ipc_method = "pi.kill",      args = "kill_args",     description = "Close a child surface by child index", description_i18n_key = "pi.cli.sub.kill.description" },
     { name = "notify-done", internal = true, ipc_method = "pi.notify_done", args = "notify_done_args", description = "Internal: decide and write one line of the caller's notification log for a spawn/tell completion hook", description_i18n_key = "pi.cli.sub.notify-done.description" },
     { name = "hook",        internal = true, ipc_method = "pi.hook",        args = "hook_args",        stdin_json = true, description = "Internal: apply a state report from the pi extension to its terminal", description_i18n_key = "pi.cli.sub.hook.description" },

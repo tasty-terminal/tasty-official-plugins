@@ -259,6 +259,7 @@ impl Reply for DeferredReply {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
     Install,
+    Uninstall,
 }
 
 /// 끝난 pi 호출 하나의 결과.
@@ -357,6 +358,7 @@ impl Installer {
     fn run(&self, op: Op, params: &Value) -> Result<Value, IpcMethodError> {
         match op {
             Op::Install => self.install(params),
+            Op::Uninstall => self.uninstall(params),
         }
     }
 
@@ -365,7 +367,7 @@ impl Installer {
         let agent_dir = self.agent_dir(params)?;
         let exe = self.find_pi()?;
         self.scan(&data_dir, &package.dir)?;
-        let written = self.write_assets(&package.dir)?;
+        let written = self.write_assets(&package.dir, Fill::Differing)?;
         let env = child_env(agent_dir.as_deref());
         let installed = self.run_pi(
             &exe,
@@ -394,6 +396,111 @@ impl Installer {
             "written": written,
             "pi_stderr": lines(&installed.stderr),
         }))
+    }
+
+    fn uninstall(&self, params: &Value) -> Result<Value, IpcMethodError> {
+        let (data_dir, package) = self.package_paths()?;
+        let agent_dir = self.agent_dir(params)?;
+        let exe = self.find_pi()?;
+        let scan = self.scan(&data_dir, &package.dir)?;
+        // `pi list`는 있는 경로만 찍으므로 확인 전에 빠진 자산을 채운다. 고친 자산은 그대로 둔다.
+        let restored = self.write_assets(&package.dir, Fill::Missing)?;
+        // 처음 본 폴더를 열어 둔다. 지우기 직전에 같은 경로가 아직 이 폴더인지 본다.
+        let identity = same_file::Handle::from_path(&package.dir)
+            .map_err(|e| self.io_error("pi.install.inspect_failed", &package.dir, &e))?;
+        let env = child_env(agent_dir.as_deref());
+        let removed_out = self.run_pi(
+            &exe,
+            &["remove", package.text.as_str(), NO_APPROVE],
+            &data_dir,
+            &env,
+        )?;
+        let unregistered = match removed_out.exit {
+            Exit::Code(0) => true,
+            Exit::Code(1)
+                if removed_out
+                    .stderr
+                    .starts_with(&format!("No matching package found for {}", package.text)) =>
+            {
+                false
+            }
+            _ => return Err(self.pi_failed("pi remove", &removed_out)),
+        };
+        match self.list(&exe, &data_dir, &env, &package.text)? {
+            Listed::NotRegistered => {}
+            Listed::Registered => {
+                return Err(IpcMethodError::new(
+                    self.tr
+                        .t("pi.install.not_unregistered")
+                        .replace("{path}", &package.text)
+                        .replace("{stderr}", &head(&removed_out.stderr)),
+                ));
+            }
+        }
+        let same = std::fs::symlink_metadata(&package.dir)
+            .is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
+            && same_file::Handle::from_path(&package.dir).is_ok_and(|h| h == identity);
+        if !same {
+            return Err(self.refuse("pi.install.target_changed", &package.dir));
+        }
+        // 열어 둔 핸들이 폴더 지우기를 막지 않게 먼저 닫는다.
+        drop(identity);
+        let (removed, folder_removed) = self.delete_assets(&package.dir)?;
+        Ok(json!({
+            "agent_dir": agent_dir,
+            "agent_dir_source": if agent_dir.is_some() { "argument" } else { "pi" },
+            "path": package.text,
+            "unregistered": unregistered,
+            "restored": restored,
+            "removed": removed,
+            "kept": scan.kept,
+            "folder_removed": folder_removed,
+            "pi_stderr": lines(&removed_out.stderr),
+        }))
+    }
+
+    /// 자산을 이름으로 지운다: 진입점 먼저, 매니페스트 마지막. 폴더가 비면 폴더도 지운다.
+    fn delete_assets(&self, package: &Path) -> Result<(Vec<&'static str>, bool), IpcMethodError> {
+        let mut order = assets_in_write_order();
+        order.reverse();
+        let mut removed = Vec::new();
+        for (name, _) in order {
+            let path = package.join(name);
+            let result = match std::fs::symlink_metadata(&path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Ok(meta) if meta.is_file() => self.sys.remove_file(&path),
+                Ok(_) => Err(io::Error::from(io::ErrorKind::InvalidInput)),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = result {
+                return Err(self.cleanup_failed(package, &path, &e));
+            }
+            removed.push(name);
+        }
+        let empty = std::fs::read_dir(package)
+            .map_err(|e| self.cleanup_failed(package, package, &e))?
+            .next()
+            .is_none();
+        if empty {
+            std::fs::remove_dir(package).map_err(|e| self.cleanup_failed(package, package, &e))?;
+        }
+        Ok((removed, empty))
+    }
+
+    fn cleanup_failed(&self, package: &Path, path: &Path, e: &io::Error) -> IpcMethodError {
+        let left: Vec<String> = assets_in_write_order()
+            .iter()
+            .map(|(name, _)| package.join(name))
+            .filter(|p| std::fs::symlink_metadata(p).is_ok())
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        IpcMethodError::new(
+            self.tr
+                .t("pi.install.cleanup_failed")
+                .replace("{path}", &path.to_string_lossy())
+                .replace("{error}", &e.to_string())
+                .replace("{left}", &left.join(", ")),
+        )
     }
 
     /// 플러그인 데이터 폴더와 그 아래 패키지 폴더.
@@ -441,12 +548,15 @@ impl Installer {
     }
 
     /// 쓰기 전 검사. 플러그인 데이터 폴더와 패키지 폴더는 링크가 아닌 폴더이거나 없어야 하고, 패키지 폴더
-    /// 아래 어디에도 링크가 없어야 한다. 자산 이름은 있으면 일반 파일이어야 한다.
-    fn scan(&self, data_dir: &Path, package: &Path) -> Result<(), IpcMethodError> {
-        if !self.dir_or_absent(data_dir)? || !self.dir_or_absent(package)? {
-            return Ok(());
+    /// 아래 어디에도 링크가 없어야 한다. 자산 이름은 있으면 일반 파일이어야 한다. 패키지 폴더 바로 아래의
+    /// 자산이 아닌 이름을 모아 돌려준다.
+    fn scan(&self, data_dir: &Path, package: &Path) -> Result<Scan, IpcMethodError> {
+        let mut kept = Vec::new();
+        if self.dir_or_absent(data_dir)? && self.dir_or_absent(package)? {
+            self.walk(package, Some(&mut kept))?;
         }
-        self.walk(package, true)
+        kept.sort();
+        Ok(Scan { kept })
     }
 
     /// 링크가 아닌 폴더면 `true`, 진짜로 없으면 `false`. 링크·다른 종류·조회 실패는 거절이다.
@@ -460,7 +570,8 @@ impl Installer {
         }
     }
 
-    fn walk(&self, dir: &Path, top: bool) -> Result<(), IpcMethodError> {
+    /// `kept`는 패키지 폴더 바로 아래를 훑을 때만 있다.
+    fn walk(&self, dir: &Path, mut kept: Option<&mut Vec<String>>) -> Result<(), IpcMethodError> {
         let entries = std::fs::read_dir(dir)
             .map_err(|e| self.io_error("pi.install.inspect_failed", dir, &e))?;
         for entry in entries {
@@ -472,24 +583,40 @@ impl Installer {
             if kind.is_symlink() {
                 return Err(self.refuse("pi.install.link", &path));
             }
-            if top && is_asset(&entry.file_name()) && !kind.is_file() {
-                return Err(self.refuse("pi.install.unexpected_kind", &path));
+            if let Some(kept) = kept.as_deref_mut() {
+                let name = entry.file_name();
+                if !is_asset(&name) {
+                    kept.push(name.to_string_lossy().into_owned());
+                } else if !kind.is_file() {
+                    return Err(self.refuse("pi.install.unexpected_kind", &path));
+                }
             }
             if kind.is_dir() {
-                self.walk(&path, false)?;
+                self.walk(&path, None)?;
             }
         }
         Ok(())
     }
 
-    /// 자산을 쓰고 이번에 쓴 이름을 쓴 순서로 돌려준다. 바이트가 같은 자산은 건너뛴다.
-    fn write_assets(&self, package: &Path) -> Result<Vec<&'static str>, IpcMethodError> {
+    /// 자산을 쓰고 이번에 쓴 이름을 쓴 순서로 돌려준다. 바이트가 같은 자산은 건너뛰고, `Fill::Missing`이면
+    /// 이미 있는 자산도 건너뛴다.
+    fn write_assets(
+        &self,
+        package: &Path,
+        fill: Fill,
+    ) -> Result<Vec<&'static str>, IpcMethodError> {
         std::fs::create_dir_all(package)
             .map_err(|e| self.io_error("pi.install.write_failed", package, &e))?;
         let mut written = Vec::new();
         for (name, bytes) in assets_in_write_order() {
             let target = package.join(name);
-            if std::fs::read(&target).is_ok_and(|on_disk| on_disk == bytes.as_bytes()) {
+            let keep = match fill {
+                Fill::Differing => {
+                    std::fs::read(&target).is_ok_and(|on_disk| on_disk == bytes.as_bytes())
+                }
+                Fill::Missing => std::fs::symlink_metadata(&target).is_ok(),
+            };
+            if keep {
                 continue;
             }
             self.replace(package, name, &target, bytes.as_bytes())?;
@@ -630,6 +757,20 @@ impl Installer {
                 .replace("{error}", &e.to_string()),
         )
     }
+}
+
+/// 자산 쓰기의 범위.
+#[derive(Clone, Copy)]
+enum Fill {
+    /// 없거나 바이트가 다른 자산을 쓴다(install).
+    Differing,
+    /// 없는 자산만 쓴다(uninstall 전 채우기).
+    Missing,
+}
+
+/// 사전 검사 결과: 패키지 폴더 바로 아래의 자산이 아닌 이름(표시 이름, 바이트 순서).
+struct Scan {
+    kept: Vec<String>,
 }
 
 /// 패키지 폴더의 경로와 응답·pi 인자에 쓰는 문자열.

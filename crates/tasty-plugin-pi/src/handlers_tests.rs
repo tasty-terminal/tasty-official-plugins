@@ -244,12 +244,7 @@ fn a_host_error_keeps_its_code_and_the_sdk_message() {
 
 #[test]
 fn methods_of_later_versions_are_not_found() {
-    for method in [
-        "pi.uninstall",
-        "pi.parent",
-        "pi.result",
-        "terminal.children",
-    ] {
+    for method in ["pi.parent", "pi.result", "terminal.children"] {
         let host = Recorder::ok(json!({}));
         let err = run(method, json!({ "surface": 7, "child": 2 }), &host).expect_err(method);
         assert_eq!(err.code, -32601, "{method}");

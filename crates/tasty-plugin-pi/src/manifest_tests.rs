@@ -177,7 +177,7 @@ fn subcommands(manifest: &toml::Table) -> BTreeMap<String, SubDecl> {
 }
 
 /// 선언해야 하는 하위 명령 전체. 별칭이나 빠진 명령이 있으면 시험이 실패한다.
-const DECLARED: [&str; 10] = [
+const DECLARED: [&str; 11] = [
     "children",
     "hook",
     "install",
@@ -188,6 +188,7 @@ const DECLARED: [&str; 10] = [
     "spawn",
     "state",
     "tell",
+    "uninstall",
 ];
 
 #[test]
@@ -490,6 +491,15 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
         Expected {
             name: "install",
             ipc_method: "pi.install",
+            args: "install_args",
+            output: None,
+            internal: false,
+            stdin_json: false,
+            arguments: vec![("agent_dir", dir_flag("--agent-dir"))],
+        },
+        Expected {
+            name: "uninstall",
+            ipc_method: "pi.uninstall",
             args: "install_args",
             output: None,
             internal: false,

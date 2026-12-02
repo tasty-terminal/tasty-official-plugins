@@ -31,6 +31,8 @@ enum Step {
     Gate(mpsc::Receiver<()>, String),
     /// 끝났는지 물으면 패닉한다.
     Panic,
+    /// 실행될 때 이 일을 한 뒤 바로 끝난다: 할 일, 종료 코드, stdout, stderr.
+    Act(Box<dyn FnOnce() + Send>, i32, String, String),
 }
 
 /// pi 실행 하나의 기록.
@@ -54,6 +56,9 @@ struct Fake {
     /// 몇 번째 새 파일 쓰기(1부터)를 어떤 오류로 실패시킬지.
     fail_write: Option<(usize, io::ErrorKind)>,
     writes: Mutex<usize>,
+    /// 몇 번째 파일 지우기(1부터)를 어떤 오류로 실패시킬지.
+    fail_remove: Option<(usize, io::ErrorKind)>,
+    removes: Mutex<usize>,
 }
 
 impl Fake {
@@ -68,6 +73,8 @@ impl Fake {
             tokens: Mutex::new(VecDeque::new()),
             fail_write: None,
             writes: Mutex::new(0),
+            fail_remove: None,
+            removes: Mutex::new(0),
         }
     }
 
@@ -97,6 +104,7 @@ impl Running for FakeRunning {
             Step::Gate(rx, _) => Ok(rx.try_recv().ok().map(|()| Exit::Code(0))),
             Step::Panic => panic!("the fake pi panics"),
             Step::StartError(_) => unreachable!("a start error never runs"),
+            Step::Act(..) => unreachable!("an act ends when it starts"),
         }
     }
 
@@ -131,7 +139,7 @@ impl System for Fake {
             cwd: cwd.to_owned(),
             env: env.clone(),
         });
-        let step = self
+        let mut step = self
             .steps
             .lock()
             .unwrap()
@@ -139,6 +147,10 @@ impl System for Fake {
             .unwrap_or_else(|| panic!("unexpected pi call {args:?}"));
         if let Step::StartError(kind) = step {
             return Err(io::Error::from(kind));
+        }
+        if let Step::Act(act, code, out, err) = step {
+            act();
+            step = Step::Exit(code, out, err);
         }
         Ok(Box::new(FakeRunning {
             step,
@@ -166,6 +178,18 @@ impl System for Fake {
         match self.fail_write {
             Some((at, kind)) if at == n => Err(io::Error::from(kind)),
             _ => OsSystem.write_new(path, bytes),
+        }
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        let n = {
+            let mut removes = self.removes.lock().unwrap();
+            *removes += 1;
+            *removes
+        };
+        match self.fail_remove {
+            Some((at, kind)) if at == n => Err(io::Error::from(kind)),
+            _ => OsSystem.remove_file(path),
         }
     }
 
@@ -724,12 +748,32 @@ fn temp_names_are_new_each_call_and_a_user_file_with_that_name_is_left_alone() {
     let got = rig.install(json!({ "agent_dir": agent })).unwrap();
     assert_eq!(got, rig.install_reply(Some(&agent), &write_order(), &[]));
     // 이 호출의 임시 파일은 남지 않고, 같은 이름의 사용자 파일은 그대로다.
-    assert_eq!(snapshot(rig.root()), rig.with_package(before));
+    assert_eq!(snapshot(rig.root()), rig.with_package(before.clone()));
     assert_eq!(
         rig.fake.tokens.lock().unwrap().len(),
         0,
         "both names were tried"
     );
+    // uninstall은 그 이름을 자산으로 보지 않는다: 남기고 알린다.
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(uninstall_ok(&rig.package_text()));
+    let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(
+        got,
+        rig.uninstall_reply(
+            Some(&agent),
+            true,
+            &[],
+            &delete_order(),
+            &[".package.json.tasty-tmp-taken"],
+            false,
+            &[]
+        )
+    );
+    assert_eq!(snapshot(rig.root()), before);
 }
 
 #[test]
@@ -956,6 +1000,27 @@ fn a_pi_call_past_the_limit_is_killed_no_sooner_than_the_limit() {
             "{command} took {took:?}"
         );
     }
+    let rig = Rig::with(Fake::new(Vec::new()), limit);
+    let agent = rig.agent();
+    let installed = rig.installed();
+    rig.fake.steps.lock().unwrap().push_back(Step::Hang);
+    let started = Instant::now();
+    let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
+    let took = started.elapsed();
+    assert_eq!(
+        got,
+        (
+            -32000,
+            "pi remove did not finish within 0.3 seconds and was stopped. pi may already have changed its settings; run the same Tasty command again.".to_owned()
+        )
+    );
+    assert_eq!(rig.fake.killed(), 1, "pi remove");
+    assert!(took >= limit, "pi remove gave up after {took:?}");
+    assert!(
+        took <= limit + Duration::from_secs(5),
+        "pi remove took {took:?}"
+    );
+    assert_eq!(snapshot(rig.root()), installed, "nothing was deleted");
 }
 
 /// 미룬 답을 채널로 넘기는 기록기. 답하지 않고 버려지면 그 사실을 넘긴다.
@@ -1087,7 +1152,16 @@ fn a_second_package_command_while_one_runs_is_refused_at_once() {
                 .to_owned()
         )
     );
-    assert_eq!(rig.fake.calls().len(), 1, "the refused call ran no pi");
+    let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
+    assert_eq!(
+        got,
+        (
+            -32000,
+            "Another pi install or uninstall is still running. Try again when it finishes."
+                .to_owned()
+        )
+    );
+    assert_eq!(rig.fake.calls().len(), 1, "the refused calls ran no pi");
     go.send(()).unwrap();
     let answer = rx.recv_timeout(ANSWER).unwrap();
     assert_eq!(
@@ -1316,6 +1390,13 @@ fn install_never_touches_the_agent_directory() {
     let before = snapshot(&agent);
     rig.install(json!({ "agent_dir": agent })).unwrap();
     assert_eq!(snapshot(&agent), before);
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(uninstall_ok(&rig.package_text()));
+    rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(snapshot(&agent), before);
 }
 
 #[test]
@@ -1342,6 +1423,29 @@ fn the_route_sends_install_to_the_installer_and_other_methods_to_the_dispatch() 
     .unwrap();
     assert_eq!(got, rig.install_reply(Some(&agent), &write_order(), &[]));
     assert_eq!(host.calls(), Vec::new(), "no host call");
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(uninstall_ok(&rig.package_text()));
+    let got = crate::route(
+        "pi.uninstall",
+        &json!({ "agent_dir": agent }),
+        &host,
+        &tr,
+        &memory,
+        &rig.installer,
+        || None,
+    )
+    .unwrap();
+    assert_eq!(
+        got,
+        rig.uninstall_reply(Some(&agent), true, &[], &delete_order(), &[], true, &[])
+    );
+    assert_eq!(host.calls(), Vec::new(), "no host call");
+    let mut calls = rig.install_calls(Some(&agent));
+    calls.extend(rig.uninstall_calls(Some(&agent)));
+    assert_eq!(rig.fake.calls(), calls);
 
     let hook = json!({ "event": "turn-start", "surface": 7, "gen": "0123456789abcdef", "ord": 1 });
     let got = crate::route(
@@ -1365,5 +1469,516 @@ fn the_route_sends_install_to_the_installer_and_other_methods_to_the_dispatch() 
             json!({ "surface_id": 7, "key": "pi-gen" })
         )]
     );
-    assert_eq!(rig.fake.calls().len(), 2, "the hook ran no pi");
+    assert_eq!(rig.fake.calls().len(), 4, "the hook ran no pi");
+}
+
+/// 지우는 순서의 자산 이름: 쓰는 순서를 뒤집은 것(진입점 처음, 매니페스트 마지막).
+fn delete_order() -> Vec<&'static str> {
+    let mut out = write_order();
+    out.reverse();
+    out
+}
+
+fn uninstall_ok(package: &str) -> Vec<Step> {
+    vec![
+        Step::Exit(0, format!("Removed {package}\n"), String::new()),
+        Step::Exit(0, "No packages installed.\n".to_owned(), String::new()),
+    ]
+}
+
+/// 등록이 없다는 `pi remove`와 비어 있는 `pi list`.
+fn uninstall_absent(package: &str) -> Vec<Step> {
+    vec![
+        Step::Exit(
+            1,
+            String::new(),
+            format!("No matching package found for {package}\n"),
+        ),
+        Step::Exit(0, "No packages installed.\n".to_owned(), String::new()),
+    ]
+}
+
+impl Rig {
+    fn uninstall(&self, params: Value) -> Result<Value, IpcMethodError> {
+        self.installer.handle(Op::Uninstall, &params, || None)
+    }
+
+    fn uninstall_calls(&self, agent: Option<&Path>) -> Vec<Call> {
+        let mut calls = self.install_calls(agent);
+        calls[0].args[0] = "remove".to_owned();
+        calls
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn uninstall_reply(
+        &self,
+        agent: Option<&Path>,
+        unregistered: bool,
+        restored: &[&str],
+        removed: &[&str],
+        kept: &[&str],
+        folder_removed: bool,
+        stderr: &[&str],
+    ) -> Value {
+        json!({
+            "agent_dir": agent,
+            "agent_dir_source": if agent.is_some() { "argument" } else { "pi" },
+            "path": self.package_text(),
+            "unregistered": unregistered,
+            "restored": restored,
+            "removed": removed,
+            "kept": kept,
+            "folder_removed": folder_removed,
+            "pi_stderr": stderr,
+        })
+    }
+
+    /// 가짜 pi로 install을 마치고 그 뒤 스냅숏을 돌려준다.
+    fn installed(&self) -> BTreeMap<PathBuf, Node> {
+        self.fake
+            .steps
+            .lock()
+            .unwrap()
+            .extend(install_ok(&self.package_text()));
+        let agent = self.agent();
+        self.install(json!({ "agent_dir": agent })).unwrap();
+        snapshot(self.root())
+    }
+}
+
+/// 패키지 폴더의 자산만 뺀 스냅숏.
+fn without_assets(mut snap: BTreeMap<PathBuf, Node>) -> BTreeMap<PathBuf, Node> {
+    for name in write_order() {
+        snap.remove(&Path::new("data/pi-package").join(name));
+    }
+    snap
+}
+
+#[test]
+fn uninstall_runs_pi_remove_then_pi_list_and_deletes_the_entry_first() {
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    let before = snapshot(rig.root());
+    rig.installed();
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(uninstall_ok(&rig.package_text()));
+    let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(
+        got,
+        rig.uninstall_reply(Some(&agent), true, &[], &delete_order(), &[], true, &[])
+    );
+    assert_eq!(delete_order().first(), Some(&"index.ts"));
+    assert_eq!(delete_order().last(), Some(&"package.json"));
+    // 데이터 폴더만 남는다.
+    let mut want = before;
+    want.insert(PathBuf::from("data"), Node::Dir);
+    assert_eq!(snapshot(rig.root()), want);
+    let mut calls = rig.install_calls(Some(&agent));
+    calls.extend(rig.uninstall_calls(Some(&agent)));
+    assert_eq!(rig.fake.calls(), calls);
+}
+
+#[test]
+fn a_missing_registration_still_deletes_but_another_remove_failure_keeps_everything() {
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    let installed = rig.installed();
+    let p = rig.package_text();
+    rig.fake.steps.lock().unwrap().extend(uninstall_absent(&p));
+    let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(
+        got,
+        rig.uninstall_reply(
+            Some(&agent),
+            false,
+            &[],
+            &delete_order(),
+            &[],
+            true,
+            &[&format!("No matching package found for {p}")]
+        )
+    );
+    let mut want = without_assets(installed);
+    want.remove(Path::new("data/pi-package"));
+    assert_eq!(snapshot(rig.root()), want);
+
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    let installed = rig.installed();
+    let broken = "Warning (package command, global settings): Unexpected token / in JSON at position 4\nError: Unexpected token / in JSON at position 4";
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .push_back(Step::Exit(1, String::new(), format!("{broken}\n")));
+    let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
+    assert_eq!(
+        got,
+        (
+            -32000,
+            format!("pi remove failed (exit code 1). pi printed:\n{broken}")
+        )
+    );
+    assert_eq!(snapshot(rig.root()), installed);
+    let mut calls = rig.install_calls(Some(&agent));
+    calls.push(rig.uninstall_calls(Some(&agent)).remove(0));
+    assert_eq!(rig.fake.calls(), calls, "no list after a failed remove");
+}
+
+#[cfg(unix)]
+#[test]
+fn uninstall_refuses_links_and_unexpected_kinds_before_pi_and_deletes_nothing() {
+    for (case, build) in refusing_trees() {
+        let rig = Rig::new(Vec::new());
+        let agent = rig.agent();
+        let message = build(&rig);
+        let before = snapshot(rig.root());
+        let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
+        assert_eq!(got, (-32000, message), "{case}");
+        assert_eq!(rig.fake.calls(), Vec::new(), "{case}: no remove, no list");
+        assert_eq!(snapshot(rig.root()), before, "{case}");
+    }
+}
+
+#[test]
+fn uninstall_deletes_nothing_while_pi_list_still_shows_the_package_or_cannot_be_read() {
+    let warning =
+        "Warning (package command, global settings): Unexpected token / in JSON at position 4";
+    for still_listed in [true, false] {
+        let rig = Rig::new(Vec::new());
+        let agent = rig.agent();
+        let installed = rig.installed();
+        let p = rig.package_text();
+        let list = if still_listed {
+            Step::Exit(0, listed(&p), String::new())
+        } else {
+            Step::Exit(
+                0,
+                "No packages installed.\n".to_owned(),
+                format!("{warning}\n"),
+            )
+        };
+        {
+            let mut steps = rig.fake.steps.lock().unwrap();
+            steps.push_back(Step::Exit(
+                0,
+                format!("Removed {p}\n"),
+                "a remove note\n".to_owned(),
+            ));
+            steps.push_back(list);
+        }
+        let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
+        let message = if still_listed {
+            format!(
+                "pi remove finished, but pi list still shows {p}, so nothing was deleted. pi remove printed:\na remove note"
+            )
+        } else {
+            format!(
+                "Could not read the package state from pi list (exit code 0). pi list printed:\nNo packages installed.\n{warning}"
+            )
+        };
+        assert_eq!(got, (-32000, message), "still listed: {still_listed}");
+        assert_eq!(
+            snapshot(rig.root()),
+            installed,
+            "still listed: {still_listed}"
+        );
+    }
+}
+
+#[test]
+fn uninstall_fills_the_package_before_the_list_so_pi_can_see_its_path() {
+    for case in ["one asset missing", "no package folder", "no data folder"] {
+        let rig = Rig::new(Vec::new());
+        let agent = rig.agent();
+        let before = snapshot(rig.root());
+        let restored: Vec<&str> = match case {
+            "one asset missing" => {
+                rig.installed();
+                std::fs::remove_file(rig.package().join("index.ts")).unwrap();
+                assert!(!rig.package().join("index.ts").exists());
+                vec!["index.ts"]
+            }
+            "no package folder" => {
+                std::fs::create_dir_all(rig.data()).unwrap();
+                assert!(!rig.package().exists());
+                write_order()
+            }
+            _ => {
+                assert!(!rig.data().exists());
+                write_order()
+            }
+        };
+        let p = rig.package_text();
+        let seen = Arc::new(Mutex::new(None));
+        {
+            let seen = Arc::clone(&seen);
+            let package = rig.package();
+            let mut steps = rig.fake.steps.lock().unwrap();
+            steps.push_back(Step::Exit(0, format!("Removed {p}\n"), String::new()));
+            steps.push_back(Step::Act(
+                Box::new(move || {
+                    let present: Vec<bool> = write_order()
+                        .iter()
+                        .map(|n| package.join(n).is_file())
+                        .collect();
+                    *seen.lock().unwrap() = Some(present);
+                }),
+                0,
+                "No packages installed.\n".to_owned(),
+                String::new(),
+            ));
+        }
+        let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+        assert_eq!(
+            got,
+            rig.uninstall_reply(
+                Some(&agent),
+                true,
+                &restored,
+                &delete_order(),
+                &[],
+                true,
+                &[]
+            ),
+            "{case}"
+        );
+        assert_eq!(
+            *seen.lock().unwrap(),
+            Some(vec![true; write_order().len()]),
+            "{case}: every asset was there when pi list ran"
+        );
+        let mut want = before;
+        want.insert(PathBuf::from("data"), Node::Dir);
+        assert_eq!(snapshot(rig.root()), want, "{case}");
+    }
+}
+
+#[test]
+fn a_package_folder_replaced_during_remove_is_left_alone() {
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    rig.installed();
+    let p = rig.package_text();
+    let package = rig.package();
+    let moved = rig.data().join("moved-away");
+    {
+        let package = package.clone();
+        let moved = moved.clone();
+        let mut steps = rig.fake.steps.lock().unwrap();
+        steps.push_back(Step::Act(
+            Box::new(move || {
+                std::fs::rename(&package, &moved).unwrap();
+                std::fs::create_dir(&package).unwrap();
+                std::fs::write(package.join("index.ts"), "someone else's").unwrap();
+            }),
+            0,
+            format!("Removed {p}\n"),
+            String::new(),
+        ));
+        steps.push_back(Step::Exit(
+            0,
+            "No packages installed.\n".to_owned(),
+            String::new(),
+        ));
+    }
+    let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
+    assert_eq!(
+        got,
+        (
+            -32000,
+            format!(
+                "The package directory {p} changed while pi was unregistering it, so nothing was deleted. The registration was removed."
+            )
+        )
+    );
+    assert!(moved.is_dir(), "the folder was replaced during remove");
+    let mut want = BTreeMap::from([
+        (PathBuf::from("data/pi-package"), Node::Dir),
+        (
+            PathBuf::from("data/pi-package/index.ts"),
+            Node::File(b"someone else's".to_vec()),
+        ),
+    ]);
+    for name in write_order() {
+        want.insert(
+            Path::new("data/moved-away").join(name),
+            Node::File(asset_bytes(name)),
+        );
+    }
+    want.insert(PathBuf::from("data/moved-away"), Node::Dir);
+    want.insert(PathBuf::from("data"), Node::Dir);
+    want.insert(PathBuf::from("agent"), Node::Dir);
+    assert_eq!(snapshot(rig.root()), want);
+}
+
+#[test]
+fn a_failed_delete_names_what_is_left_and_the_same_command_finishes_it() {
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    let installed = rig.installed();
+    let Rig { dir, .. } = rig;
+    let mut fake = Fake::new(Vec::new());
+    fake.fail_remove = Some((1, io::ErrorKind::PermissionDenied));
+    let rig = Rig::in_dir(dir, fake, Duration::from_secs(30));
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(uninstall_ok(&rig.package_text()));
+    let left: Vec<String> = write_order()
+        .iter()
+        .map(|n| rig.package().join(n).display().to_string())
+        .collect();
+    let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
+    assert_eq!(
+        got,
+        (
+            -32000,
+            format!(
+                "The registration was removed, but {} could not be deleted: {}. Still present: {}. Run the same Tasty command again to finish.",
+                rig.package().join("index.ts").display(),
+                io::Error::from(io::ErrorKind::PermissionDenied),
+                left.join(", ")
+            )
+        )
+    );
+    assert_eq!(*rig.fake.removes.lock().unwrap(), 1, "the failure happened");
+    assert_eq!(snapshot(rig.root()), installed);
+
+    let Rig { dir, .. } = rig;
+    let rig = Rig::in_dir(dir, Fake::new(Vec::new()), Duration::from_secs(30));
+    let p = rig.package_text();
+    rig.fake.steps.lock().unwrap().extend(uninstall_absent(&p));
+    let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(
+        got,
+        rig.uninstall_reply(
+            Some(&agent),
+            false,
+            &[],
+            &delete_order(),
+            &[],
+            true,
+            &[&format!("No matching package found for {p}")]
+        )
+    );
+    let mut want = without_assets(installed);
+    want.remove(Path::new("data/pi-package"));
+    assert_eq!(snapshot(rig.root()), want);
+}
+
+#[test]
+fn unknown_names_in_the_package_folder_are_kept_and_listed() {
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    rig.installed();
+    std::fs::write(rig.package().join("notes.txt"), "mine").unwrap();
+    std::fs::create_dir_all(rig.package().join("sub")).unwrap();
+    std::fs::write(rig.package().join("sub").join("x"), "mine too").unwrap();
+    std::fs::write(rig.package().join(".index.ts.tasty-tmp-old"), "left over").unwrap();
+    let mut kept: Vec<String> = [".index.ts.tasty-tmp-old", "notes.txt", "sub"]
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let name = std::ffi::OsStr::from_bytes(b"bad-\xff");
+        std::fs::write(rig.package().join(name), "odd").unwrap();
+        assert!(rig.package().join(name).is_file());
+        kept.push("bad-\u{fffd}".to_owned());
+    }
+    kept.sort();
+    let before = snapshot(rig.root());
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(uninstall_ok(&rig.package_text()));
+    let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+    let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
+    assert_eq!(
+        got,
+        rig.uninstall_reply(Some(&agent), true, &[], &delete_order(), &kept, false, &[])
+    );
+    assert_eq!(snapshot(rig.root()), without_assets(before));
+}
+
+#[test]
+fn an_edited_asset_is_deleted_by_name() {
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    let before = snapshot(rig.root());
+    rig.installed();
+    std::fs::write(rig.package().join("index.ts"), "edited by the user").unwrap();
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(uninstall_ok(&rig.package_text()));
+    let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(
+        got,
+        rig.uninstall_reply(Some(&agent), true, &[], &delete_order(), &[], true, &[])
+    );
+    let mut want = before;
+    want.insert(PathBuf::from("data"), Node::Dir);
+    assert_eq!(snapshot(rig.root()), want);
+}
+
+#[test]
+fn without_pi_uninstall_changes_nothing() {
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    rig.installed();
+    let Rig { dir, .. } = rig;
+    let mut fake = Fake::new(Vec::new());
+    fake.executables = Some(BTreeSet::new());
+    let rig = Rig::in_dir(dir, fake, Duration::from_secs(30));
+    std::fs::remove_file(rig.package().join("index.ts")).unwrap();
+    let before = snapshot(rig.root());
+    let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
+    assert_eq!(
+        got,
+        (
+            -32000,
+            "pi was not found on the PATH of the Tasty plugin process. Install pi, or start Tasty with pi on its PATH.".to_owned()
+        )
+    );
+    assert_eq!(rig.fake.calls(), Vec::new());
+    assert_eq!(
+        snapshot(rig.root()),
+        before,
+        "not even the missing asset is written"
+    );
+}
+
+#[test]
+fn uninstall_without_a_package_or_a_registration_ends_where_it_started() {
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    let before = snapshot(rig.root());
+    let p = rig.package_text();
+    rig.fake.steps.lock().unwrap().extend(uninstall_absent(&p));
+    let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(
+        got,
+        rig.uninstall_reply(
+            Some(&agent),
+            false,
+            &write_order(),
+            &delete_order(),
+            &[],
+            true,
+            &[&format!("No matching package found for {p}")]
+        )
+    );
+    let mut want = before;
+    want.insert(PathBuf::from("data"), Node::Dir);
+    assert_eq!(snapshot(rig.root()), want);
+    assert_eq!(rig.fake.calls(), rig.uninstall_calls(Some(&agent)));
 }

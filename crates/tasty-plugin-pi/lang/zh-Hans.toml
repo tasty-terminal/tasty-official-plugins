@@ -2,7 +2,7 @@
 desc = "pi 编码代理 IPC 命名空间"
 
 [pi.cli]
-desc = "pi 编码代理集成（launch、spawn、tell、children、parent、state、install、kill）"
+desc = "pi 编码代理集成（launch、spawn、tell、children、parent、state、install、uninstall、kill）"
 
 [pi.cli.sub.launch]
 description = "在新工作区中启动 pi"
@@ -27,6 +27,9 @@ description = "按子实例索引关闭子 Surface"
 
 [pi.cli.sub.install]
 description = "向 pi 注册 Tasty 扩展（pi install）；文件保存在 Tasty 插件数据目录中。响应列出包目录、写入的文件和 pi 的消息"
+
+[pi.cli.sub.uninstall]
+description = "从 pi 取消注册 Tasty 扩展（pi remove）并删除其包目录"
 
 [pi.cli.arg.launch_args.workspace]
 help = "要创建的工作区名称（默认为 \"pi\"）"
@@ -192,6 +195,9 @@ pi_timeout = "{command} 未在 {seconds} 秒内结束，已被停止。pi 可能
 busy = "另一个 pi install 或 uninstall 仍在运行。请在其结束后重试。"
 not_registered = "pi install 已结束，但 pi list 中没有 {path}，因此包未注册。pi install 输出：\n{stderr}"
 verify_failed = "无法从 pi list 读取包状态（{exit}）。pi list 输出：\n{stdout}\n{stderr}"
+not_unregistered = "pi remove 已结束，但 pi list 中仍有 {path}，因此未删除任何内容。pi remove 输出：\n{stderr}"
+target_changed = "pi 取消注册期间包目录 {path} 发生了变化，因此未删除任何内容。注册已取消。"
+cleanup_failed = "注册已取消，但无法删除 {path}：{error}。仍然存在：{left}。再次运行同一 Tasty 命令即可完成。"
 exit_code = "退出码 {code}"
 exit_signal = "被信号停止"
 link = "{path} 是符号链接，因此不使用。"

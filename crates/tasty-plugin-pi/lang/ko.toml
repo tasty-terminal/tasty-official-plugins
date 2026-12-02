@@ -2,7 +2,7 @@
 desc = "pi 코딩 에이전트 IPC 네임스페이스"
 
 [pi.cli]
-desc = "pi 코딩 에이전트 연동(launch, spawn, tell, children, parent, state, install, kill)"
+desc = "pi 코딩 에이전트 연동(launch, spawn, tell, children, parent, state, install, uninstall, kill)"
 
 [pi.cli.sub.launch]
 description = "새 워크스페이스에서 pi 실행"
@@ -27,6 +27,9 @@ description = "자식 인덱스로 자식 서피스 닫기"
 
 [pi.cli.sub.install]
 description = "Tasty 확장을 pi에 등록(pi install). 파일은 Tasty 플러그인 데이터 폴더에 둔다. 응답에 패키지 폴더, 쓴 파일, pi 메시지가 나온다"
+
+[pi.cli.sub.uninstall]
+description = "pi에서 Tasty 확장 등록을 해제(pi remove)하고 패키지 폴더를 지운다"
 
 [pi.cli.arg.launch_args.workspace]
 help = "만들 워크스페이스 이름(기본값: \"pi\")"
@@ -192,6 +195,9 @@ pi_timeout = "{command}가 {seconds}초 안에 끝나지 않아 멈췄습니다.
 busy = "다른 pi install 또는 uninstall이 아직 진행 중입니다. 끝난 뒤 다시 시도하세요."
 not_registered = "pi install은 끝났지만 pi list에 {path}가 없어 패키지가 등록되지 않았습니다. pi install 출력:\n{stderr}"
 verify_failed = "pi list에서 패키지 상태를 읽지 못했습니다({exit}). pi list 출력:\n{stdout}\n{stderr}"
+not_unregistered = "pi remove는 끝났지만 pi list에 아직 {path}가 있어 아무것도 지우지 않았습니다. pi remove 출력:\n{stderr}"
+target_changed = "pi가 등록을 해제하는 동안 패키지 폴더 {path}가 바뀌어 아무것도 지우지 않았습니다. 등록은 해제됐습니다."
+cleanup_failed = "등록은 해제됐지만 {path}를 지우지 못했습니다: {error}. 남은 것: {left}. 같은 Tasty 명령을 다시 실행하면 마무리됩니다."
 exit_code = "종료 코드 {code}"
 exit_signal = "신호로 멈춤"
 link = "{path}는 심볼릭 링크라서 쓰지 않습니다."
