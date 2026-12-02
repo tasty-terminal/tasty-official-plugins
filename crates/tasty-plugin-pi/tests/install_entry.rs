@@ -357,16 +357,38 @@ fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     out
 }
 
-/// The `written` list of a first install: the manifest first, the entry last.
+/// The extension file names in the order of the list in `src/ext.rs`.
+fn ext_order() -> Vec<String> {
+    let source = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join("ext.rs"),
+    )
+    .unwrap();
+    source
+        .lines()
+        .filter_map(|line| {
+            let rest = line.trim_start().strip_prefix("(\"")?;
+            let (name, tail) = rest.split_once('"')?;
+            tail.contains("include_str!").then(|| name.to_owned())
+        })
+        .collect()
+}
+
+/// The `written` list of a first install: the manifest, the extension files other than the entry
+/// in their listed order, then the entry.
 fn first_written(package: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
-    let mut middle: Vec<String> = package
+    let order = ext_order();
+    let mut listed = order.clone();
+    listed.sort();
+    let on_disk: Vec<String> = package
         .keys()
-        .filter(|n| *n != "package.json" && *n != "index.ts")
+        .filter(|n| *n != "package.json")
         .cloned()
         .collect();
-    middle.sort();
+    assert_eq!(listed, on_disk, "the list names every file under src/ext");
     let mut out = vec!["package.json".to_owned()];
-    out.extend(middle);
+    out.extend(order.into_iter().filter(|n| n != "index.ts"));
     out.push("index.ts".to_owned());
     out
 }
@@ -374,13 +396,7 @@ fn first_written(package: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
 /// Checks the response's `written` against the files and returns it with `written` removed.
 fn split_written(mut result: Value, package: &BTreeMap<String, Vec<u8>>) -> Value {
     let written: Vec<String> = serde_json::from_value(result["written"].take()).unwrap();
-    assert_eq!(written.first().map(String::as_str), Some("package.json"));
-    assert_eq!(written.last().map(String::as_str), Some("index.ts"));
-    let mut sorted = written.clone();
-    sorted.sort();
-    let mut want = first_written(package);
-    want.sort();
-    assert_eq!(sorted, want, "every package file was written once");
+    assert_eq!(written, first_written(package), "every file once, in order");
     result.as_object_mut().unwrap().remove("written");
     result
 }
@@ -412,25 +428,18 @@ fn install_with_an_agent_dir_writes_the_package_and_passes_the_dir_to_pi() {
 
     // uninstall from the same plugin puts the data folder back as it was.
     let answer = conn.invoke(2, "pi.uninstall", json!({ "agent_dir": agent }));
+    // Deleted in the reverse of the write order: the entry first, the manifest last.
     let mut removed = first_written(&package);
     removed.reverse();
-    let mut result = answer["result"].clone();
-    let got_removed: Vec<String> = serde_json::from_value(result["removed"].take()).unwrap();
-    assert_eq!(got_removed.first().map(String::as_str), Some("index.ts"));
-    assert_eq!(got_removed.last().map(String::as_str), Some("package.json"));
-    let mut sorted = got_removed.clone();
-    sorted.sort();
-    removed.sort();
-    assert_eq!(sorted, removed);
-    result.as_object_mut().unwrap().remove("removed");
     assert_eq!(
-        result,
+        answer["result"],
         json!({
             "agent_dir": agent,
             "agent_dir_source": "argument",
             "path": rig.package_text(),
             "unregistered": true,
             "restored": [],
+            "removed": removed,
             "kept": [],
             "folder_removed": true,
             "pi_stderr": [],
