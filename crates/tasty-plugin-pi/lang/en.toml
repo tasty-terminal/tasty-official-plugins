@@ -2,7 +2,7 @@
 desc = "pi coding agent IPC namespace"
 
 [pi.cli]
-desc = "pi coding agent integration (launch, spawn, tell, children, parent, state, kill)"
+desc = "pi coding agent integration (launch, spawn, tell, children, parent, state, install, kill)"
 
 [pi.cli.sub.launch]
 description = "Launch pi in a new workspace"
@@ -24,6 +24,9 @@ description = "Query the status of one surface: idle, needs_input, active, stale
 
 [pi.cli.sub.kill]
 description = "Close a child surface by child index"
+
+[pi.cli.sub.install]
+description = "Register the Tasty extension with pi (pi install); its files are kept in the Tasty plugin data directory. The response names the package directory, the files written and pi's messages"
 
 [pi.cli.arg.launch_args.workspace]
 help = "Workspace name to create (defaults to \"pi\")"
@@ -130,6 +133,9 @@ help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID; without it, th
 [pi.cli.arg.kill_args.child]
 help = "Child index to close"
 
+[pi.cli.arg.install_args.agent_dir]
+help = "pi agent directory, passed to pi as PI_CODING_AGENT_DIR (without it, pi chooses as usual from the Tasty process environment)"
+
 [pi.params]
 missing = "Missing required '{key}' parameter"
 missing_target_surface = "Missing required 'surface' (or 'surface_id') parameter"
@@ -174,3 +180,22 @@ bad_event = "Invalid 'event' value: {raw}. Use session-start, turn-start, input-
 bad_ord = "Invalid 'ord' value: {raw}. Use an integer from 1 to 9223372036854775807."
 bad_reason = "Invalid 'reason' value: {raw}. Use one of: {allowed}."
 bad_bool = "Invalid '{key}' value: {raw}. Use true or false."
+
+[pi.install]
+no_data_dir = "The pi plugin has no data directory (the host did not set TASTY_PLUGIN_DATA_DIR), so the Tasty extension cannot be registered with pi or unregistered."
+bad_data_dir = "The plugin data directory {path} is not an absolute UTF-8 path."
+bad_agent_dir = "Invalid 'agent_dir' value: {raw}. Use the absolute path of an existing directory."
+pi_not_found = "pi was not found on the PATH of the Tasty plugin process. Install pi, or start Tasty with pi on its PATH."
+pi_start_failed = "Could not run {path}: {error}"
+pi_failed = "{command} failed ({exit}). pi printed:\n{stderr}"
+pi_timeout = "{command} did not finish within {seconds} seconds and was stopped. pi may already have changed its settings; run the same Tasty command again."
+busy = "Another pi install or uninstall is still running. Try again when it finishes."
+not_registered = "pi install finished, but pi list does not show {path}, so the package is not registered. pi install printed:\n{stderr}"
+verify_failed = "Could not read the package state from pi list ({exit}). pi list printed:\n{stdout}\n{stderr}"
+exit_code = "exit code {code}"
+exit_signal = "stopped by a signal"
+link = "Refusing to use {path}: it is a symbolic link."
+not_a_directory = "Refusing to use {path}: it is not a directory."
+unexpected_kind = "Refusing to use {path}: it is not a regular file."
+inspect_failed = "Could not inspect {path}: {error}"
+write_failed = "Could not write {path}: {error}"

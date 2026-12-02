@@ -1,13 +1,6 @@
-//! pi 확장 소스. pi가 확장으로 불러 들이면 상태를 `tasty pi hook`으로 보낸다.
+//! pi 확장 소스. pi가 확장으로 불러 들이면 상태를 `tasty pi hook`으로 보고하고, 자식 에이전트의 알림을 부모 pi 대화로 전달한다.
 
-/// 확장 폴더에 놓을 파일: (파일 이름, 내용). 시험 파일은 싣지 않는다.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the install command that writes these files is not part of the plugin yet"
-    )
-)]
+/// 패키지 폴더에 쓸 확장 파일: (파일 이름, 내용). 시험 파일은 싣지 않는다.
 pub(crate) const EXT_FILES: &[(&str, &str)] = &[
     ("index.ts", include_str!("ext/index.ts")),
     ("report.ts", include_str!("ext/report.ts")),

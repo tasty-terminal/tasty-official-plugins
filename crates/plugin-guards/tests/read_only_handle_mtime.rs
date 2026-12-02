@@ -41,6 +41,9 @@ const EXPECTED_MTIME_SITES: &[(&str, usize)] = &[
     // The entry point test moves another process's prompt file's mtime back through a write
     // handle (write(true)) to check that the sweep in its own temp dir leaves that file alone.
     ("crates/tasty-plugin-pi/src/gate_tests.rs", 1),
+    // The install tests move the package files' mtime back through a write handle (write(true))
+    // to check that an install with the same bytes does not write them again.
+    ("crates/tasty-plugin-pi/src/install_tests.rs", 1),
     // The prompt sweep test moves old prompt files' mtime back through a write handle
     // (write(true)) so that the sweep takes them as stale.
     ("crates/tasty-plugin-pi/src/start_tests.rs", 1),

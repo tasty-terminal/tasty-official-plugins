@@ -2,7 +2,7 @@
 desc = "pi 코딩 에이전트 IPC 네임스페이스"
 
 [pi.cli]
-desc = "pi 코딩 에이전트 연동(launch, spawn, tell, children, parent, state, kill)"
+desc = "pi 코딩 에이전트 연동(launch, spawn, tell, children, parent, state, install, kill)"
 
 [pi.cli.sub.launch]
 description = "새 워크스페이스에서 pi 실행"
@@ -24,6 +24,9 @@ description = "서피스 하나의 상태 조회: idle, needs_input, active, sta
 
 [pi.cli.sub.kill]
 description = "자식 인덱스로 자식 서피스 닫기"
+
+[pi.cli.sub.install]
+description = "Tasty 확장을 pi에 등록(pi install). 파일은 Tasty 플러그인 데이터 폴더에 둔다. 응답에 패키지 폴더, 쓴 파일, pi 메시지가 나온다"
 
 [pi.cli.arg.launch_args.workspace]
 help = "만들 워크스페이스 이름(기본값: \"pi\")"
@@ -130,6 +133,9 @@ help = "부모 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID, 없으면 
 [pi.cli.arg.kill_args.child]
 help = "닫을 자식 인덱스"
 
+[pi.cli.arg.install_args.agent_dir]
+help = "pi agent 폴더. pi에 PI_CODING_AGENT_DIR로 넘긴다(없으면 pi가 Tasty 프로세스 환경에서 평소대로 고른다)"
+
 [pi.params]
 missing = "필수 파라미터 '{key}'가 없습니다"
 missing_target_surface = "대상 파라미터 'surface' 또는 'surface_id'가 필요합니다"
@@ -174,3 +180,22 @@ bad_event = "'event' 값이 잘못되었습니다: {raw}. session-start, turn-st
 bad_ord = "'ord' 값이 잘못되었습니다: {raw}. 1부터 9223372036854775807까지의 정수를 쓰세요."
 bad_reason = "'reason' 값이 잘못되었습니다: {raw}. 다음 중 하나를 쓰세요: {allowed}."
 bad_bool = "'{key}' 값이 잘못되었습니다: {raw}. true 또는 false를 쓰세요."
+
+[pi.install]
+no_data_dir = "pi 플러그인에 데이터 폴더가 없어(호스트가 TASTY_PLUGIN_DATA_DIR을 넣지 않음) Tasty 확장을 pi에 등록하거나 해제할 수 없습니다."
+bad_data_dir = "플러그인 데이터 폴더 {path}가 UTF-8 절대 경로가 아닙니다."
+bad_agent_dir = "'agent_dir' 값이 잘못되었습니다: {raw}. 이미 있는 폴더의 절대 경로를 쓰세요."
+pi_not_found = "Tasty 플러그인 프로세스의 PATH에서 pi를 찾지 못했습니다. pi를 설치하거나, PATH에 pi가 있는 상태로 Tasty를 시작하세요."
+pi_start_failed = "{path}를 실행하지 못했습니다: {error}"
+pi_failed = "{command}가 실패했습니다({exit}). pi 출력:\n{stderr}"
+pi_timeout = "{command}가 {seconds}초 안에 끝나지 않아 멈췄습니다. pi가 설정을 이미 바꿨을 수 있습니다. 같은 Tasty 명령을 다시 실행하세요."
+busy = "다른 pi install 또는 uninstall이 아직 진행 중입니다. 끝난 뒤 다시 시도하세요."
+not_registered = "pi install은 끝났지만 pi list에 {path}가 없어 패키지가 등록되지 않았습니다. pi install 출력:\n{stderr}"
+verify_failed = "pi list에서 패키지 상태를 읽지 못했습니다({exit}). pi list 출력:\n{stdout}\n{stderr}"
+exit_code = "종료 코드 {code}"
+exit_signal = "신호로 멈춤"
+link = "{path}는 심볼릭 링크라서 쓰지 않습니다."
+not_a_directory = "{path}는 폴더가 아니라서 쓰지 않습니다."
+unexpected_kind = "{path}는 일반 파일이 아니라서 쓰지 않습니다."
+inspect_failed = "{path}를 확인하지 못했습니다: {error}"
+write_failed = "{path}에 쓰지 못했습니다: {error}"

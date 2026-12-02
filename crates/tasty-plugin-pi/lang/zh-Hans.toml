@@ -2,7 +2,7 @@
 desc = "pi 编码代理 IPC 命名空间"
 
 [pi.cli]
-desc = "pi 编码代理集成（launch、spawn、tell、children、parent、state、kill）"
+desc = "pi 编码代理集成（launch、spawn、tell、children、parent、state、install、kill）"
 
 [pi.cli.sub.launch]
 description = "在新工作区中启动 pi"
@@ -24,6 +24,9 @@ description = "查询单个 Surface 的状态：idle、needs_input、active、st
 
 [pi.cli.sub.kill]
 description = "按子实例索引关闭子 Surface"
+
+[pi.cli.sub.install]
+description = "向 pi 注册 Tasty 扩展（pi install）；文件保存在 Tasty 插件数据目录中。响应列出包目录、写入的文件和 pi 的消息"
 
 [pi.cli.arg.launch_args.workspace]
 help = "要创建的工作区名称（默认为 \"pi\"）"
@@ -130,6 +133,9 @@ help = "父 Surface ID（默认为调用方的 TASTY_SURFACE_ID；未设置时�
 [pi.cli.arg.kill_args.child]
 help = "要关闭的子实例索引"
 
+[pi.cli.arg.install_args.agent_dir]
+help = "pi agent 目录，以 PI_CODING_AGENT_DIR 传给 pi（省略时由 pi 照常从 Tasty 进程环境中选择）"
+
 [pi.params]
 missing = "缺少必需参数 '{key}'"
 missing_target_surface = "缺少必需参数 'surface'（或 'surface_id'）"
@@ -174,3 +180,22 @@ bad_event = "'event' 的值无效：{raw}。使用 session-start、turn-start、
 bad_ord = "'ord' 的值无效：{raw}。请使用 1 到 9223372036854775807 之间的整数。"
 bad_reason = "'reason' 的值无效：{raw}。请使用以下之一：{allowed}。"
 bad_bool = "'{key}' 的值无效：{raw}。请使用 true 或 false。"
+
+[pi.install]
+no_data_dir = "pi 插件没有数据目录（主机未设置 TASTY_PLUGIN_DATA_DIR），因此无法向 pi 注册或注销 Tasty 扩展。"
+bad_data_dir = "插件数据目录 {path} 不是 UTF-8 绝对路径。"
+bad_agent_dir = "'agent_dir' 的值无效：{raw}。请使用已存在目录的绝对路径。"
+pi_not_found = "在 Tasty 插件进程的 PATH 中找不到 pi。请安装 pi，或在 PATH 中有 pi 的环境下启动 Tasty。"
+pi_start_failed = "无法运行 {path}：{error}"
+pi_failed = "{command} 失败（{exit}）。pi 输出：\n{stderr}"
+pi_timeout = "{command} 未在 {seconds} 秒内结束，已被停止。pi 可能已经修改了设置；请再次运行同一个 Tasty 命令。"
+busy = "另一个 pi install 或 uninstall 仍在运行。请在其结束后重试。"
+not_registered = "pi install 已结束，但 pi list 中没有 {path}，因此包未注册。pi install 输出：\n{stderr}"
+verify_failed = "无法从 pi list 读取包状态（{exit}）。pi list 输出：\n{stdout}\n{stderr}"
+exit_code = "退出码 {code}"
+exit_signal = "被信号停止"
+link = "{path} 是符号链接，因此不使用。"
+not_a_directory = "{path} 不是目录，因此不使用。"
+unexpected_kind = "{path} 不是普通文件，因此不使用。"
+inspect_failed = "无法检查 {path}：{error}"
+write_failed = "无法写入 {path}：{error}"

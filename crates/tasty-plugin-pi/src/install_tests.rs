@@ -1,0 +1,1369 @@
+//! 설치기가 pi에 넘기는 실행 파일·인자·cwd·환경과 돌려주는 응답 전체, 시험 폴더의 파일 효과를 본다.
+//! pi는 가짜 실행기가 대신하고, 파일 효과는 시험 폴더 전체의 스냅숏으로 비교한다.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant, SystemTime};
+
+use serde_json::{Value, json};
+use tasty_plugin_sdk::{IpcMethodError, i18n::Translator};
+
+use crate::ext::EXT_FILES;
+use crate::install::{
+    ChildEnv, Exit, Installer, Listed, MANIFEST, Op, OsSystem, Platform, Reply, Running, System,
+    find_pi, read_list,
+};
+
+const FAKE_PI: &str = "/fake/bin/pi";
+
+/// 가짜 pi 한 번의 동작.
+enum Step {
+    /// 바로 끝난다: 종료 코드, stdout, stderr.
+    Exit(i32, String, String),
+    /// 실행 파일을 열지 못한다.
+    StartError(io::ErrorKind),
+    /// 끝나지 않는다.
+    Hang,
+    /// 신호를 받을 때까지 끝나지 않고, 받으면 종료 코드 0과 이 stdout으로 끝난다.
+    Gate(mpsc::Receiver<()>, String),
+    /// 끝났는지 물으면 패닉한다.
+    Panic,
+}
+
+/// pi 실행 하나의 기록.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Call {
+    exe: PathBuf,
+    args: Vec<String>,
+    cwd: PathBuf,
+    env: ChildEnv,
+}
+
+struct Fake {
+    vars: BTreeMap<&'static str, OsString>,
+    platform: Platform,
+    /// 실행할 수 있는 파일. `None`이면 실제 파일 시스템으로 본다.
+    executables: Option<BTreeSet<PathBuf>>,
+    steps: Mutex<VecDeque<Step>>,
+    calls: Mutex<Vec<Call>>,
+    killed: Arc<Mutex<usize>>,
+    tokens: Mutex<VecDeque<String>>,
+    /// 몇 번째 새 파일 쓰기(1부터)를 어떤 오류로 실패시킬지.
+    fail_write: Option<(usize, io::ErrorKind)>,
+    writes: Mutex<usize>,
+}
+
+impl Fake {
+    fn new(steps: Vec<Step>) -> Self {
+        Self {
+            vars: BTreeMap::from([("PATH", OsString::from("/fake/bin"))]),
+            platform: Platform::Unix,
+            executables: Some(BTreeSet::from([PathBuf::from(FAKE_PI)])),
+            steps: Mutex::new(steps.into()),
+            calls: Mutex::new(Vec::new()),
+            killed: Arc::new(Mutex::new(0)),
+            tokens: Mutex::new(VecDeque::new()),
+            fail_write: None,
+            writes: Mutex::new(0),
+        }
+    }
+
+    fn calls(&self) -> Vec<Call> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn killed(&self) -> usize {
+        *self.killed.lock().unwrap()
+    }
+
+    fn steps_left(&self) -> usize {
+        self.steps.lock().unwrap().len()
+    }
+}
+
+struct FakeRunning {
+    step: Step,
+    killed: Arc<Mutex<usize>>,
+}
+
+impl Running for FakeRunning {
+    fn try_wait(&mut self) -> io::Result<Option<Exit>> {
+        match &self.step {
+            Step::Exit(code, ..) => Ok(Some(Exit::Code(*code))),
+            Step::Hang => Ok(None),
+            Step::Gate(rx, _) => Ok(rx.try_recv().ok().map(|()| Exit::Code(0))),
+            Step::Panic => panic!("the fake pi panics"),
+            Step::StartError(_) => unreachable!("a start error never runs"),
+        }
+    }
+
+    fn kill(&mut self) {
+        *self.killed.lock().unwrap() += 1;
+    }
+
+    fn output(self: Box<Self>) -> (Vec<u8>, Vec<u8>) {
+        match self.step {
+            Step::Exit(_, out, err) => (out.into_bytes(), err.into_bytes()),
+            Step::Gate(_, out) => (out.into_bytes(), Vec::new()),
+            _ => (Vec::new(), Vec::new()),
+        }
+    }
+}
+
+impl System for Fake {
+    fn var(&self, key: &str) -> Option<OsString> {
+        self.vars.get(key).cloned()
+    }
+
+    fn spawn(
+        &self,
+        exe: &Path,
+        args: &[&str],
+        cwd: &Path,
+        env: &ChildEnv,
+    ) -> io::Result<Box<dyn Running>> {
+        self.calls.lock().unwrap().push(Call {
+            exe: exe.to_owned(),
+            args: args.iter().map(|a| (*a).to_owned()).collect(),
+            cwd: cwd.to_owned(),
+            env: env.clone(),
+        });
+        let step = self
+            .steps
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| panic!("unexpected pi call {args:?}"));
+        if let Step::StartError(kind) = step {
+            return Err(io::Error::from(kind));
+        }
+        Ok(Box::new(FakeRunning {
+            step,
+            killed: Arc::clone(&self.killed),
+        }))
+    }
+
+    fn platform(&self) -> Platform {
+        self.platform
+    }
+
+    fn is_executable(&self, path: &Path) -> bool {
+        match &self.executables {
+            Some(set) => set.contains(path),
+            None => OsSystem.is_executable(path),
+        }
+    }
+
+    fn write_new(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let n = {
+            let mut writes = self.writes.lock().unwrap();
+            *writes += 1;
+            *writes
+        };
+        match self.fail_write {
+            Some((at, kind)) if at == n => Err(io::Error::from(kind)),
+            _ => OsSystem.write_new(path, bytes),
+        }
+    }
+
+    fn token(&self) -> String {
+        self.tokens
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| OsSystem.token())
+    }
+
+    fn poll_interval(&self) -> Duration {
+        Duration::from_millis(5)
+    }
+}
+
+/// 시험 폴더 아래 항목 하나.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Node {
+    Dir,
+    File(Vec<u8>),
+    Link(PathBuf),
+}
+
+/// 시험 폴더 전체: 상대 경로 → 종류·바이트·링크 대상. 링크는 따라가지 않는다.
+fn snapshot(root: &Path) -> BTreeMap<PathBuf, Node> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Node>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let rel = path.strip_prefix(root).unwrap().to_owned();
+            let meta = std::fs::symlink_metadata(&path).unwrap();
+            if meta.file_type().is_symlink() {
+                out.insert(rel, Node::Link(std::fs::read_link(&path).unwrap()));
+            } else if meta.is_dir() {
+                out.insert(rel, Node::Dir);
+                walk(root, &path, out);
+            } else {
+                out.insert(rel, Node::File(std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(root, root, &mut out);
+    out
+}
+
+/// 공용 임시 폴더 아래 이 시험의 폴더. 상대 TMPDIR이면 아무것도 만들기 전에 실패한다.
+fn test_dir() -> tempfile::TempDir {
+    assert!(
+        std::env::temp_dir().is_absolute(),
+        "the temp dir must be absolute: {}",
+        std::env::temp_dir().display()
+    );
+    tempfile::tempdir().unwrap()
+}
+
+fn english() -> Translator {
+    Translator::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("lang"), "en")
+}
+
+/// 쓰는 순서의 자산 이름: 매니페스트, 진입점이 아닌 확장 파일(목록 순서), 진입점.
+fn write_order() -> Vec<&'static str> {
+    let mut out = vec!["package.json"];
+    out.extend(
+        EXT_FILES
+            .iter()
+            .map(|(n, _)| *n)
+            .filter(|n| *n != "index.ts"),
+    );
+    out.push("index.ts");
+    out
+}
+
+/// 자산 이름 → 바이트.
+fn asset_bytes(name: &str) -> Vec<u8> {
+    if name == "package.json" {
+        return MANIFEST.as_bytes().to_vec();
+    }
+    EXT_FILES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, text)| text.as_bytes().to_vec())
+        .unwrap_or_else(|| panic!("no asset {name}"))
+}
+
+/// 호스트 값을 지우고 색을 끄는 자식 환경. 인자가 있으면 agent dir을 더한다.
+fn expected_env(agent_dir: Option<&Path>) -> ChildEnv {
+    let mut set = vec![
+        ("NO_COLOR", OsString::from("1")),
+        ("FORCE_COLOR", OsString::from("0")),
+    ];
+    if let Some(dir) = agent_dir {
+        set.push(("PI_CODING_AGENT_DIR", dir.as_os_str().to_owned()));
+    }
+    ChildEnv {
+        remove: vec![
+            "TASTY_PLUGIN_ID",
+            "TASTY_PLUGIN_DIR",
+            "TASTY_PLUGIN_DATA_DIR",
+            "TASTY_PLUGIN_CONFIG_PATH",
+            "TASTY_PLUGIN_LOG_PATH",
+            "TASTY_HOST_IPC_PORT",
+            "TASTY_PLUGIN_TOKEN",
+            "TASTY_HOST_API_VERSION",
+            "TASTY_PLUGIN_HANDLE_ENDPOINT",
+        ],
+        set,
+    }
+}
+
+/// `pi list`가 사용자 범위에 패키지 하나를 찍은 출력.
+fn listed(package: &str) -> String {
+    format!("User packages:\n  ../plugin-data/com.tasty.pi/pi-package\n    {package}\n")
+}
+
+fn install_ok(package: &str) -> Vec<Step> {
+    vec![
+        Step::Exit(0, format!("Installed {package}\n"), String::new()),
+        Step::Exit(0, listed(package), String::new()),
+    ]
+}
+
+/// 시험 폴더, 가짜 pi, 설치기. 데이터 폴더는 시험 폴더 아래 `data`(처음에는 없음)다.
+struct Rig {
+    dir: tempfile::TempDir,
+    fake: Arc<Fake>,
+    installer: Arc<Installer>,
+}
+
+impl Rig {
+    fn new(steps: Vec<Step>) -> Self {
+        Self::with(Fake::new(steps), Duration::from_secs(30))
+    }
+
+    fn with(fake: Fake, limit: Duration) -> Self {
+        let dir = test_dir();
+        Self::in_dir(dir, fake, limit)
+    }
+
+    fn in_dir(dir: tempfile::TempDir, fake: Fake, limit: Duration) -> Self {
+        let fake = Arc::new(fake);
+        let installer = Arc::new(Installer::new(
+            Some(dir.path().join("data")),
+            english(),
+            Arc::clone(&fake) as Arc<dyn System>,
+            limit,
+        ));
+        Self {
+            dir,
+            fake,
+            installer,
+        }
+    }
+
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn data(&self) -> PathBuf {
+        self.root().join("data")
+    }
+
+    fn package(&self) -> PathBuf {
+        self.data().join("pi-package")
+    }
+
+    fn package_text(&self) -> String {
+        self.package().to_str().unwrap().to_owned()
+    }
+
+    /// 이미 있는 agent dir.
+    fn agent(&self) -> PathBuf {
+        let dir = self.root().join("agent");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn install(&self, params: Value) -> Result<Value, IpcMethodError> {
+        self.installer.handle(Op::Install, &params, || None)
+    }
+
+    /// 빈 시험 폴더에 패키지 폴더와 자산 전부를 더한 스냅숏.
+    fn with_package(&self, mut before: BTreeMap<PathBuf, Node>) -> BTreeMap<PathBuf, Node> {
+        before.insert(PathBuf::from("data"), Node::Dir);
+        before.insert(PathBuf::from("data/pi-package"), Node::Dir);
+        for name in write_order() {
+            before.insert(
+                Path::new("data/pi-package").join(name),
+                Node::File(asset_bytes(name)),
+            );
+        }
+        before
+    }
+
+    fn install_calls(&self, agent: Option<&Path>) -> Vec<Call> {
+        let env = expected_env(agent);
+        vec![
+            Call {
+                exe: PathBuf::from(FAKE_PI),
+                args: vec![
+                    "install".to_owned(),
+                    self.package_text(),
+                    "--no-approve".to_owned(),
+                ],
+                cwd: self.data(),
+                env: env.clone(),
+            },
+            Call {
+                exe: PathBuf::from(FAKE_PI),
+                args: vec!["list".to_owned(), "--no-approve".to_owned()],
+                cwd: self.data(),
+                env,
+            },
+        ]
+    }
+
+    fn install_reply(&self, agent: Option<&Path>, written: &[&str], stderr: &[&str]) -> Value {
+        json!({
+            "agent_dir": agent,
+            "agent_dir_source": if agent.is_some() { "argument" } else { "pi" },
+            "path": self.package_text(),
+            "written": written,
+            "pi_stderr": stderr,
+        })
+    }
+}
+
+fn err_parts(result: Result<Value, IpcMethodError>) -> (i32, String) {
+    let e = result.expect_err("an error");
+    (e.code, e.message)
+}
+
+/// 쓰기 핸들로 mtime을 과거로 옮긴다.
+fn set_old_mtime(path: &Path, when: SystemTime) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+}
+
+fn mtime(path: &Path) -> SystemTime {
+    std::fs::metadata(path).unwrap().modified().unwrap()
+}
+
+#[test]
+fn without_a_usable_data_directory_nothing_runs_and_nothing_is_written() {
+    let dir = test_dir();
+    let before = snapshot(dir.path());
+    let cases: Vec<(Option<PathBuf>, String)> = vec![
+        (
+            None,
+            "The pi plugin has no data directory (the host did not set TASTY_PLUGIN_DATA_DIR), so the Tasty extension cannot be registered with pi or unregistered.".to_owned(),
+        ),
+        (
+            Some(PathBuf::from("relative/data")),
+            "The plugin data directory relative/data is not an absolute UTF-8 path.".to_owned(),
+        ),
+    ];
+    #[cfg(unix)]
+    let cases = {
+        use std::os::unix::ffi::OsStrExt;
+        let mut cases = cases;
+        let bad = dir.path().join(std::ffi::OsStr::from_bytes(b"data-\xff"));
+        let shown = bad.to_string_lossy().into_owned();
+        cases.push((
+            Some(bad),
+            format!("The plugin data directory {shown} is not an absolute UTF-8 path."),
+        ));
+        cases
+    };
+    for (data_dir, message) in cases {
+        let fake = Arc::new(Fake::new(Vec::new()));
+        let installer = Arc::new(Installer::new(
+            data_dir.clone(),
+            english(),
+            Arc::clone(&fake) as Arc<dyn System>,
+            Duration::from_secs(30),
+        ));
+        let got = err_parts(installer.handle(Op::Install, &json!({}), || None));
+        assert_eq!(got, (-32000, message), "{data_dir:?}");
+        assert_eq!(fake.calls(), Vec::new(), "{data_dir:?}");
+        assert_eq!(snapshot(dir.path()), before, "{data_dir:?}");
+    }
+}
+
+#[test]
+fn a_bad_agent_dir_argument_is_refused_before_anything_runs() {
+    let rig = Rig::new(Vec::new());
+    let file = rig.root().join("a-file");
+    std::fs::write(&file, "x").unwrap();
+    let missing = rig.root().join("missing");
+    let before = snapshot(rig.root());
+    for raw in [
+        json!("relative/agent"),
+        json!(7),
+        json!(""),
+        json!(missing.to_str().unwrap()),
+        json!(file.to_str().unwrap()),
+    ] {
+        let got = err_parts(rig.install(json!({ "agent_dir": raw })));
+        assert_eq!(
+            got,
+            (
+                -32602,
+                format!(
+                    "invalid params: Invalid 'agent_dir' value: {raw}. Use the absolute path of an existing directory."
+                )
+            ),
+            "{raw}"
+        );
+    }
+    assert_eq!(rig.fake.calls(), Vec::new());
+    assert_eq!(snapshot(rig.root()), before);
+}
+
+#[test]
+fn install_runs_pi_install_then_pi_list_with_the_fixed_argv_cwd_and_environment() {
+    // 인자가 있으면 그 값이 자식 환경에 들어간다.
+    let rig = Rig::new(Vec::new());
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(install_ok(&rig.package_text()));
+    let agent = rig.agent();
+    let got = rig.install(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(got, rig.install_reply(Some(&agent), &write_order(), &[]));
+    assert_eq!(rig.fake.calls(), rig.install_calls(Some(&agent)));
+
+    // 인자가 없으면 agent dir을 넣지도 지우지도 않는다(플러그인 환경을 그대로 물려준다).
+    let rig = Rig::new(Vec::new());
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(install_ok(&rig.package_text()));
+    let got = rig.install(json!({})).unwrap();
+    assert_eq!(got, rig.install_reply(None, &write_order(), &[]));
+    let calls = rig.fake.calls();
+    assert_eq!(calls, rig.install_calls(None));
+    for call in calls {
+        assert!(
+            !call.env.remove.contains(&"PI_CODING_AGENT_DIR")
+                && call
+                    .env
+                    .set
+                    .iter()
+                    .all(|(k, _)| *k != "PI_CODING_AGENT_DIR"),
+            "{call:?}"
+        );
+    }
+}
+
+#[test]
+fn a_first_install_writes_the_manifest_and_every_extension_file_with_the_entry_last() {
+    let rig = Rig::new(Vec::new());
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(install_ok(&rig.package_text()));
+    let before = snapshot(rig.root());
+    assert!(!rig.data().exists(), "the data directory starts absent");
+    let agent = rig.agent();
+    let before = {
+        let mut b = before;
+        b.insert(PathBuf::from("agent"), Node::Dir);
+        b
+    };
+    let got = rig.install(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(got, rig.install_reply(Some(&agent), &write_order(), &[]));
+    assert_eq!(snapshot(rig.root()), rig.with_package(before));
+    assert_eq!(write_order().first(), Some(&"package.json"));
+    assert_eq!(write_order().last(), Some(&"index.ts"));
+}
+
+#[test]
+fn a_second_install_with_the_same_bytes_writes_nothing_and_still_registers() {
+    let rig = Rig::new(Vec::new());
+    let p = rig.package_text();
+    rig.fake.steps.lock().unwrap().extend(install_ok(&p));
+    rig.fake.steps.lock().unwrap().extend(install_ok(&p));
+    let agent = rig.agent();
+    rig.install(json!({ "agent_dir": agent })).unwrap();
+    let old = SystemTime::now() - Duration::from_secs(3600);
+    for name in write_order() {
+        set_old_mtime(&rig.package().join(name), old);
+        assert_eq!(mtime(&rig.package().join(name)), old, "{name} moved back");
+    }
+    let before = snapshot(rig.root());
+    let got = rig.install(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(got, rig.install_reply(Some(&agent), &[], &[]));
+    for name in write_order() {
+        assert_eq!(
+            mtime(&rig.package().join(name)),
+            old,
+            "{name} not rewritten"
+        );
+    }
+    assert_eq!(snapshot(rig.root()), before);
+    let mut calls = rig.install_calls(Some(&agent));
+    calls.extend(rig.install_calls(Some(&agent)));
+    assert_eq!(
+        rig.fake.calls(),
+        calls,
+        "pi runs again on the second install"
+    );
+}
+
+#[test]
+fn an_install_after_a_change_writes_only_the_changed_assets_and_keeps_unknown_files() {
+    let rig = Rig::new(Vec::new());
+    let p = rig.package_text();
+    rig.fake.steps.lock().unwrap().extend(install_ok(&p));
+    rig.fake.steps.lock().unwrap().extend(install_ok(&p));
+    let agent = rig.agent();
+    rig.install(json!({ "agent_dir": agent })).unwrap();
+    let edited = write_order()[1];
+    std::fs::write(rig.package().join(edited), "edited by the user").unwrap();
+    std::fs::remove_file(rig.package().join("package.json")).unwrap();
+    std::fs::write(rig.package().join("notes.txt"), "mine").unwrap();
+    assert!(!rig.package().join("package.json").exists());
+    let mut want = snapshot(rig.root());
+    let got = rig.install(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(
+        got,
+        rig.install_reply(Some(&agent), &["package.json", edited], &[])
+    );
+    for name in ["package.json", edited] {
+        want.insert(
+            Path::new("data/pi-package").join(name),
+            Node::File(asset_bytes(name)),
+        );
+    }
+    assert_eq!(snapshot(rig.root()), want);
+}
+
+/// 거절하는 트리 하나: 만들고, 만든 것이 실제로 거절 대상인지 확인한 뒤 기대 문구를 돌려준다.
+#[cfg(unix)]
+type Refusal = fn(&Rig) -> String;
+
+#[cfg(unix)]
+fn refusing_trees() -> Vec<(&'static str, Refusal)> {
+    use std::os::unix::fs::symlink;
+    fn user_dir(rig: &Rig) -> PathBuf {
+        let user = rig.root().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::write(user.join("keep.txt"), "user bytes").unwrap();
+        user
+    }
+    fn is_link(path: &Path) -> bool {
+        std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+    }
+    vec![
+        ("package dir is a link", |rig| {
+            std::fs::create_dir_all(rig.data()).unwrap();
+            symlink(user_dir(rig), rig.package()).unwrap();
+            assert!(is_link(&rig.package()));
+            format!(
+                "Refusing to use {}: it is a symbolic link.",
+                rig.package().display()
+            )
+        }),
+        ("package dir is a file", |rig| {
+            std::fs::create_dir_all(rig.data()).unwrap();
+            std::fs::write(rig.package(), "a file").unwrap();
+            assert!(rig.package().is_file());
+            format!(
+                "Refusing to use {}: it is not a directory.",
+                rig.package().display()
+            )
+        }),
+        ("data dir is a link", |rig| {
+            symlink(user_dir(rig), rig.data()).unwrap();
+            assert!(is_link(&rig.data()));
+            format!(
+                "Refusing to use {}: it is a symbolic link.",
+                rig.data().display()
+            )
+        }),
+        ("an asset is a link", |rig| {
+            std::fs::create_dir_all(rig.package()).unwrap();
+            let target = user_dir(rig).join("keep.txt");
+            symlink(target, rig.package().join("index.ts")).unwrap();
+            assert!(is_link(&rig.package().join("index.ts")));
+            format!(
+                "Refusing to use {}: it is a symbolic link.",
+                rig.package().join("index.ts").display()
+            )
+        }),
+        ("an unknown name is a link", |rig| {
+            std::fs::create_dir_all(rig.package()).unwrap();
+            symlink(user_dir(rig), rig.package().join("mine")).unwrap();
+            assert!(is_link(&rig.package().join("mine")));
+            format!(
+                "Refusing to use {}: it is a symbolic link.",
+                rig.package().join("mine").display()
+            )
+        }),
+        ("a link in a subfolder", |rig| {
+            let sub = rig.package().join("sub").join("deeper");
+            std::fs::create_dir_all(&sub).unwrap();
+            symlink(user_dir(rig), sub.join("away")).unwrap();
+            assert!(is_link(&sub.join("away")));
+            format!(
+                "Refusing to use {}: it is a symbolic link.",
+                sub.join("away").display()
+            )
+        }),
+        ("an asset name is a folder", |rig| {
+            std::fs::create_dir_all(rig.package().join("index.ts")).unwrap();
+            assert!(rig.package().join("index.ts").is_dir());
+            format!(
+                "Refusing to use {}: it is not a regular file.",
+                rig.package().join("index.ts").display()
+            )
+        }),
+    ]
+}
+
+#[cfg(unix)]
+#[test]
+fn install_refuses_links_and_unexpected_kinds_without_running_pi_or_writing() {
+    for (case, build) in refusing_trees() {
+        let rig = Rig::new(Vec::new());
+        let agent = rig.agent();
+        let message = build(&rig);
+        let before = snapshot(rig.root());
+        let got = err_parts(rig.install(json!({ "agent_dir": agent })));
+        assert_eq!(got, (-32000, message), "{case}");
+        assert_eq!(rig.fake.calls(), Vec::new(), "{case}");
+        assert_eq!(snapshot(rig.root()), before, "{case}");
+    }
+}
+
+#[test]
+fn temp_names_are_new_each_call_and_a_user_file_with_that_name_is_left_alone() {
+    let rig = Rig::new(Vec::new());
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(install_ok(&rig.package_text()));
+    rig.fake
+        .tokens
+        .lock()
+        .unwrap()
+        .extend(["taken".to_owned(), "fresh".to_owned()]);
+    std::fs::create_dir_all(rig.package()).unwrap();
+    let user = rig.package().join(".package.json.tasty-tmp-taken");
+    std::fs::write(&user, "a user file with the temp pattern").unwrap();
+    let agent = rig.agent();
+    let before = snapshot(rig.root());
+    let got = rig.install(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(got, rig.install_reply(Some(&agent), &write_order(), &[]));
+    // 이 호출의 임시 파일은 남지 않고, 같은 이름의 사용자 파일은 그대로다.
+    assert_eq!(snapshot(rig.root()), rig.with_package(before));
+    assert_eq!(
+        rig.fake.tokens.lock().unwrap().len(),
+        0,
+        "both names were tried"
+    );
+}
+
+#[test]
+fn a_failed_write_stops_before_pi_and_a_retry_writes_only_what_is_missing() {
+    let dir = test_dir();
+    let mut fake = Fake::new(Vec::new());
+    fake.fail_write = Some((2, io::ErrorKind::PermissionDenied));
+    let rig = Rig::in_dir(dir, fake, Duration::from_secs(30));
+    let agent = rig.agent();
+    let before = snapshot(rig.root());
+    let second = write_order()[1];
+    let got = err_parts(rig.install(json!({ "agent_dir": agent })));
+    assert_eq!(
+        got,
+        (
+            -32000,
+            format!(
+                "Could not write {}: {}",
+                rig.package().join(second).display(),
+                io::Error::from(io::ErrorKind::PermissionDenied)
+            )
+        )
+    );
+    assert_eq!(
+        rig.fake.calls(),
+        Vec::new(),
+        "no pi before every file is in place"
+    );
+    let mut want = before.clone();
+    want.insert(PathBuf::from("data"), Node::Dir);
+    want.insert(PathBuf::from("data/pi-package"), Node::Dir);
+    want.insert(
+        PathBuf::from("data/pi-package/package.json"),
+        Node::File(asset_bytes("package.json")),
+    );
+    assert_eq!(
+        snapshot(rig.root()),
+        want,
+        "only the first asset, no temp file"
+    );
+
+    let Rig { dir, .. } = rig;
+    let rig = Rig::in_dir(dir, Fake::new(Vec::new()), Duration::from_secs(30));
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(install_ok(&rig.package_text()));
+    let got = rig.install(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(
+        got,
+        rig.install_reply(Some(&agent), &write_order()[1..], &[])
+    );
+    assert_eq!(snapshot(rig.root()), rig.with_package(before));
+    assert_eq!(rig.fake.calls(), rig.install_calls(Some(&agent)));
+}
+
+#[cfg(unix)]
+#[test]
+fn pi_is_found_once_on_absolute_path_entries_and_used_for_every_call() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new(Vec::new());
+    let bin = |name: &str| {
+        let dir = rig.root().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    };
+    let noexec = bin("noexec");
+    std::fs::write(noexec.join("pi"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(noexec.join("pi"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    let folder = bin("folder");
+    std::fs::create_dir_all(folder.join("pi")).unwrap();
+    let good = bin("good");
+    std::fs::write(good.join("pi"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(good.join("pi"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let later = bin("later");
+    std::fs::write(later.join("pi"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(later.join("pi"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    // 상대 항목 `good`은 cwd 기준으로 찾지 않는다.
+    let path = std::env::join_paths([
+        PathBuf::new(),
+        PathBuf::from("good"),
+        noexec,
+        folder,
+        good.clone(),
+        later,
+    ])
+    .unwrap();
+    let mut fake = Fake::new(Vec::new());
+    fake.vars.insert("PATH", path);
+    fake.executables = None;
+    assert_eq!(find_pi(&fake), Some(good.join("pi")));
+
+    let Rig { dir, .. } = rig;
+    let rig = Rig::in_dir(dir, fake, Duration::from_secs(30));
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(install_ok(&rig.package_text()));
+    let agent = rig.agent();
+    rig.install(json!({ "agent_dir": agent })).unwrap();
+    let exes: Vec<PathBuf> = rig.fake.calls().into_iter().map(|c| c.exe).collect();
+    assert_eq!(exes, vec![good.join("pi"), good.join("pi")]);
+}
+
+#[test]
+fn on_windows_pathext_names_are_tried_in_order_on_absolute_entries() {
+    let mut fake = Fake::new(Vec::new());
+    fake.platform = Platform::Windows;
+    fake.vars
+        .insert("PATH", OsString::from(r"C:\tools;relative;;D:\pi"));
+    fake.vars.insert("PATHEXT", OsString::from(".EXE;.CMD"));
+    fake.executables = Some(BTreeSet::from([
+        PathBuf::from("relative").join("pi.EXE"),
+        PathBuf::from(r"D:\pi").join("pi.CMD"),
+        PathBuf::from(r"D:\pi").join("pi.BAT"),
+    ]));
+    assert_eq!(find_pi(&fake), Some(PathBuf::from(r"D:\pi").join("pi.CMD")));
+    // PATHEXT가 없으면 기본 확장자 목록을 쓴다.
+    fake.vars.remove("PATHEXT");
+    assert_eq!(find_pi(&fake), Some(PathBuf::from(r"D:\pi").join("pi.BAT")));
+}
+
+#[test]
+fn without_pi_on_the_path_nothing_is_written() {
+    let mut fake = Fake::new(Vec::new());
+    fake.executables = Some(BTreeSet::new());
+    let rig = Rig::with(fake, Duration::from_secs(30));
+    let agent = rig.agent();
+    let before = snapshot(rig.root());
+    let got = err_parts(rig.install(json!({ "agent_dir": agent })));
+    assert_eq!(
+        got,
+        (
+            -32000,
+            "pi was not found on the PATH of the Tasty plugin process. Install pi, or start Tasty with pi on its PATH.".to_owned()
+        )
+    );
+    assert_eq!(rig.fake.calls(), Vec::new());
+    assert_eq!(snapshot(rig.root()), before);
+}
+
+#[test]
+fn a_pi_that_cannot_start_is_reported_and_the_written_package_stays() {
+    let rig = Rig::new(vec![Step::StartError(io::ErrorKind::PermissionDenied)]);
+    let agent = rig.agent();
+    let before = snapshot(rig.root());
+    let got = err_parts(rig.install(json!({ "agent_dir": agent })));
+    assert_eq!(
+        got,
+        (
+            -32000,
+            format!(
+                "Could not run {FAKE_PI}: {}",
+                io::Error::from(io::ErrorKind::PermissionDenied)
+            )
+        )
+    );
+    assert_eq!(rig.fake.calls().len(), 1);
+    assert_eq!(snapshot(rig.root()), rig.with_package(before));
+}
+
+#[test]
+fn a_failing_pi_install_reports_its_exit_code_and_messages_and_skips_the_list() {
+    let rig = Rig::new(Vec::new());
+    let p = rig.package_text();
+    rig.fake.steps.lock().unwrap().push_back(Step::Exit(
+        1,
+        String::new(),
+        format!("Error: Path does not exist: {p}\n"),
+    ));
+    let agent = rig.agent();
+    let before = snapshot(rig.root());
+    let got = err_parts(rig.install(json!({ "agent_dir": agent })));
+    assert_eq!(
+        got,
+        (
+            -32000,
+            format!(
+                "pi install failed (exit code 1). pi printed:\nError: Path does not exist: {p}"
+            )
+        )
+    );
+    assert_eq!(
+        rig.fake.calls(),
+        rig.install_calls(Some(&agent))[..1].to_vec()
+    );
+    assert_eq!(
+        snapshot(rig.root()),
+        rig.with_package(before),
+        "the package stays"
+    );
+}
+
+#[test]
+fn a_pi_call_past_the_limit_is_killed_no_sooner_than_the_limit() {
+    let limit = Duration::from_millis(300);
+    for (steps, command) in [
+        (vec![Step::Hang], "pi install"),
+        (
+            vec![Step::Exit(0, String::new(), String::new()), Step::Hang],
+            "pi list",
+        ),
+    ] {
+        let rig = Rig::with(Fake::new(steps), limit);
+        let agent = rig.agent();
+        let started = Instant::now();
+        let got = err_parts(rig.install(json!({ "agent_dir": agent })));
+        let took = started.elapsed();
+        assert_eq!(
+            got,
+            (
+                -32000,
+                format!(
+                    "{command} did not finish within 0.3 seconds and was stopped. pi may already have changed its settings; run the same Tasty command again."
+                )
+            )
+        );
+        assert_eq!(rig.fake.killed(), 1, "{command}");
+        assert!(took >= limit, "{command} gave up after {took:?}");
+        assert!(
+            took <= limit + Duration::from_secs(5),
+            "{command} took {took:?}"
+        );
+    }
+}
+
+/// 미룬 답을 채널로 넘기는 기록기. 답하지 않고 버려지면 그 사실을 넘긴다.
+struct ChanReply {
+    tx: mpsc::Sender<Result<Value, IpcMethodError>>,
+    sent: bool,
+}
+
+impl ChanReply {
+    fn boxed(tx: &mpsc::Sender<Result<Value, IpcMethodError>>) -> Option<Box<dyn Reply>> {
+        Some(Box::new(Self {
+            tx: tx.clone(),
+            sent: false,
+        }))
+    }
+}
+
+impl Reply for ChanReply {
+    fn send(mut self: Box<Self>, result: Result<Value, IpcMethodError>) {
+        self.sent = true;
+        self.tx.send(result).unwrap();
+    }
+}
+
+impl Drop for ChanReply {
+    fn drop(&mut self) {
+        if !self.sent {
+            let dropped = self
+                .tx
+                .send(Err(IpcMethodError::new("dropped without an answer")));
+            drop(dropped);
+        }
+    }
+}
+
+const ANSWER: Duration = Duration::from_secs(10);
+
+#[test]
+fn a_deferred_install_answers_once_from_another_thread() {
+    let rig = Rig::new(Vec::new());
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(install_ok(&rig.package_text()));
+    let agent = rig.agent();
+    let (tx, rx) = mpsc::channel();
+    let returned = rig
+        .installer
+        .handle(Op::Install, &json!({ "agent_dir": agent }), || {
+            ChanReply::boxed(&tx)
+        });
+    drop(tx);
+    assert_eq!(
+        returned.unwrap(),
+        Value::Null,
+        "the worker's value is not the answer"
+    );
+    let answer = rx.recv_timeout(ANSWER).unwrap();
+    assert_eq!(
+        answer.unwrap(),
+        rig.install_reply(Some(&agent), &write_order(), &[])
+    );
+    assert_eq!(
+        rx.recv_timeout(ANSWER).unwrap_err(),
+        mpsc::RecvTimeoutError::Disconnected,
+        "exactly one answer"
+    );
+}
+
+#[test]
+fn a_deferred_install_that_dies_answers_with_an_error_and_frees_the_next_call() {
+    let rig = Rig::new(vec![Step::Panic]);
+    let agent = rig.agent();
+    let (tx, rx) = mpsc::channel();
+    rig.installer
+        .handle(Op::Install, &json!({ "agent_dir": agent }), || {
+            ChanReply::boxed(&tx)
+        })
+        .unwrap();
+    drop(tx);
+    let answer = rx.recv_timeout(ANSWER).unwrap();
+    assert_eq!(err_parts(answer).1, "dropped without an answer");
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(install_ok(&rig.package_text()));
+    let got = rig.install(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(got, rig.install_reply(Some(&agent), &[], &[]));
+}
+
+#[test]
+fn a_second_package_command_while_one_runs_is_refused_at_once() {
+    let rig = Rig::new(Vec::new());
+    let p = rig.package_text();
+    let (go, gate) = mpsc::channel();
+    {
+        let mut steps = rig.fake.steps.lock().unwrap();
+        steps.push_back(Step::Gate(gate, format!("Installed {p}\n")));
+        steps.push_back(Step::Exit(0, listed(&p), String::new()));
+    }
+    let agent = rig.agent();
+    let (tx, rx) = mpsc::channel();
+    rig.installer
+        .handle(Op::Install, &json!({ "agent_dir": agent }), || {
+            ChanReply::boxed(&tx)
+        })
+        .unwrap();
+    let deadline = Instant::now() + ANSWER;
+    while rig.fake.calls().is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "the first install did not start pi"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let started = Instant::now();
+    let got = err_parts(rig.install(json!({ "agent_dir": agent })));
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "refused without waiting"
+    );
+    assert_eq!(
+        got,
+        (
+            -32000,
+            "Another pi install or uninstall is still running. Try again when it finishes."
+                .to_owned()
+        )
+    );
+    assert_eq!(rig.fake.calls().len(), 1, "the refused call ran no pi");
+    go.send(()).unwrap();
+    let answer = rx.recv_timeout(ANSWER).unwrap();
+    assert_eq!(
+        answer.unwrap(),
+        rig.install_reply(Some(&agent), &write_order(), &[])
+    );
+    rig.fake.steps.lock().unwrap().extend(install_ok(&p));
+    assert_eq!(
+        rig.install(json!({ "agent_dir": agent })).unwrap(),
+        rig.install_reply(Some(&agent), &[], &[])
+    );
+    assert_eq!(rig.fake.steps_left(), 0);
+}
+
+#[test]
+fn the_list_reading_takes_only_a_path_line_of_the_user_section() {
+    let p = "/x/data/pi-package";
+    let u = Platform::Unix;
+    let cases: Vec<(String, Option<Listed>)> = vec![
+        (listed(p), Some(Listed::Registered)),
+        (
+            format!("User packages:\n  ../a (filtered)\n    {p}\n"),
+            Some(Listed::Registered),
+        ),
+        (
+            "User packages:\n  ../a\n    /x/data/./sub/../pi-package/\n".to_owned(),
+            Some(Listed::Registered),
+        ),
+        (
+            "User packages:\n  ../a\n    ../data/pi-package\n".to_owned(),
+            Some(Listed::Registered),
+        ),
+        (
+            format!(
+                "User packages:\n  npm:foo\n    /other\n\nProject packages:\n  ../p\n    {p}\n"
+            ),
+            Some(Listed::NotRegistered),
+        ),
+        (
+            format!("User packages:\n  {p}\n    /x/elsewhere\n"),
+            Some(Listed::NotRegistered),
+        ),
+        (
+            format!("User packages:\n  {p}\n"),
+            Some(Listed::NotRegistered),
+        ),
+        (
+            "No packages installed.\n".to_owned(),
+            Some(Listed::NotRegistered),
+        ),
+        (format!("    {p}\n"), None),
+        (format!("User packages:\n    {p}\n"), None),
+        (format!("Packages:\n  ../a\n    {p}\n"), None),
+        (format!("User packages:\n  ../a\n   {p}\n"), None),
+        ("Installed something\n".to_owned(), None),
+    ];
+    for (stdout, want) in cases {
+        assert_eq!(read_list(&stdout, p, "/x/cwd", u), want, "{stdout}");
+    }
+    let w = Platform::Windows;
+    assert_eq!(
+        read_list(
+            "User packages:\n  ..\\data\n    C:\\Data\\PI-Package\\\n",
+            r"c:\data\pi-package",
+            r"c:\base",
+            w
+        ),
+        Some(Listed::Registered)
+    );
+    assert_eq!(
+        read_list(
+            "User packages:\n  x\n    ..\\data\\pi-package\n",
+            r"C:\data\pi-package",
+            r"c:\base",
+            w
+        ),
+        Some(Listed::Registered)
+    );
+}
+
+#[test]
+fn install_trusts_only_a_list_it_can_read() {
+    let ansi = |p: &str| {
+        format!("\u{1b}[1mUser packages:\u{1b}[22m\n  ../src\n\u{1b}[2m    {p}\u{1b}[22m\n")
+    };
+    // 제어열은 떼고 읽는다.
+    let rig = Rig::new(Vec::new());
+    let p = rig.package_text();
+    {
+        let mut steps = rig.fake.steps.lock().unwrap();
+        steps.push_back(Step::Exit(0, format!("Installed {p}\n"), String::new()));
+        steps.push_back(Step::Exit(0, ansi(&p), String::new()));
+    }
+    let agent = rig.agent();
+    assert_eq!(
+        rig.install(json!({ "agent_dir": agent })).unwrap(),
+        rig.install_reply(Some(&agent), &write_order(), &[])
+    );
+
+    let warning =
+        "Warning (package command, global settings): Unexpected token / in JSON at position 4";
+    for (list, want) in [
+        (
+            Step::Exit(1, String::new(), "Error: boom\n".to_owned()),
+            "Could not read the package state from pi list (exit code 1). pi list printed:\n\nError: boom",
+        ),
+        (
+            Step::Exit(
+                0,
+                "No packages installed.\n".to_owned(),
+                format!("{warning}\n"),
+            ),
+            "",
+        ),
+        (
+            Step::Exit(
+                0,
+                "User packages:\n  ../a\n  surprise\n   odd\n".to_owned(),
+                String::new(),
+            ),
+            "Could not read the package state from pi list (exit code 0). pi list printed:\nUser packages:\n  ../a\n  surprise\n   odd\n",
+        ),
+    ] {
+        let rig = Rig::new(Vec::new());
+        let p = rig.package_text();
+        {
+            let mut steps = rig.fake.steps.lock().unwrap();
+            steps.push_back(Step::Exit(0, format!("Installed {p}\n"), String::new()));
+            steps.push_back(list);
+        }
+        let agent = rig.agent();
+        let want = if want.is_empty() {
+            format!(
+                "Could not read the package state from pi list (exit code 0). pi list printed:\nNo packages installed.\n{warning}"
+            )
+        } else {
+            want.to_owned()
+        };
+        assert_eq!(
+            err_parts(rig.install(json!({ "agent_dir": agent }))),
+            (-32000, want)
+        );
+        assert_eq!(rig.fake.calls(), rig.install_calls(Some(&agent)));
+    }
+}
+
+#[test]
+fn an_install_that_pi_did_not_save_is_not_a_success() {
+    let rig = Rig::new(Vec::new());
+    let p = rig.package_text();
+    let warning =
+        "Warning (package command, global settings): Unexpected token / in JSON at position 4";
+    {
+        let mut steps = rig.fake.steps.lock().unwrap();
+        steps.push_back(Step::Exit(
+            0,
+            format!("Installed {p}\n"),
+            format!("{warning}\n"),
+        ));
+        steps.push_back(Step::Exit(
+            0,
+            "No packages installed.\n".to_owned(),
+            String::new(),
+        ));
+    }
+    let agent = rig.agent();
+    assert_eq!(
+        err_parts(rig.install(json!({ "agent_dir": agent }))),
+        (
+            -32000,
+            format!(
+                "pi install finished, but pi list does not show {p}, so the package is not registered. pi install printed:\n{warning}"
+            )
+        )
+    );
+
+    // 등록이 보이면 성공이고 install의 stderr 줄을 응답에 싣는다.
+    let rig = Rig::new(Vec::new());
+    let p = rig.package_text();
+    {
+        let mut steps = rig.fake.steps.lock().unwrap();
+        steps.push_back(Step::Exit(
+            0,
+            format!("Installed {p}\n"),
+            "Warning: a project resource was skipped\n".to_owned(),
+        ));
+        steps.push_back(Step::Exit(0, listed(&p), String::new()));
+    }
+    let agent = rig.agent();
+    assert_eq!(
+        rig.install(json!({ "agent_dir": agent })).unwrap(),
+        rig.install_reply(
+            Some(&agent),
+            &write_order(),
+            &["Warning: a project resource was skipped"]
+        )
+    );
+}
+
+/// 사용자 파일이 든 agent dir.
+fn user_agent_dir(root: &Path) -> PathBuf {
+    let agent = root.join("agent");
+    for (rel, text) in [
+        ("settings.json", "{\n    \"packages\": [\"npm:other\"]\n}\n"),
+        ("auth.json", "{}"),
+        ("extensions/my.ts", "export default () => {}"),
+        ("extensions/index.ts", "export default () => {}"),
+        ("sessions/x.jsonl", "{}\n"),
+    ] {
+        let path = agent.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    agent
+}
+
+#[test]
+fn install_never_touches_the_agent_directory() {
+    let rig = Rig::new(Vec::new());
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(install_ok(&rig.package_text()));
+    let agent = user_agent_dir(rig.root());
+    let before = snapshot(&agent);
+    rig.install(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(snapshot(&agent), before);
+}
+
+#[test]
+fn the_route_sends_install_to_the_installer_and_other_methods_to_the_dispatch() {
+    let rig = Rig::new(Vec::new());
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(install_ok(&rig.package_text()));
+    let agent = rig.agent();
+    let host = crate::handlers_tests::Recorder::ok(json!({}));
+    let tr = english();
+    let memory = crate::hook::Memory::default();
+    let got = crate::route(
+        "pi.install",
+        &json!({ "agent_dir": agent }),
+        &host,
+        &tr,
+        &memory,
+        &rig.installer,
+        || None,
+    )
+    .unwrap();
+    assert_eq!(got, rig.install_reply(Some(&agent), &write_order(), &[]));
+    assert_eq!(host.calls(), Vec::new(), "no host call");
+
+    let hook = json!({ "event": "turn-start", "surface": 7, "gen": "0123456789abcdef", "ord": 1 });
+    let got = crate::route(
+        "pi.hook",
+        &hook,
+        &host,
+        &tr,
+        &memory,
+        &rig.installer,
+        || panic!("only package commands defer"),
+    )
+    .unwrap();
+    assert_eq!(
+        got,
+        json!({ "ignored": "stale_generation", "host_call_failures": 0 })
+    );
+    assert_eq!(
+        host.calls(),
+        vec![(
+            "surface.meta.get".to_owned(),
+            json!({ "surface_id": 7, "key": "pi-gen" })
+        )]
+    );
+    assert_eq!(rig.fake.calls().len(), 2, "the hook ran no pi");
+}

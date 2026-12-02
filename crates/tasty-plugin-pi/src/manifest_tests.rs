@@ -177,9 +177,10 @@ fn subcommands(manifest: &toml::Table) -> BTreeMap<String, SubDecl> {
 }
 
 /// 선언해야 하는 하위 명령 전체. 별칭이나 빠진 명령이 있으면 시험이 실패한다.
-const DECLARED: [&str; 9] = [
+const DECLARED: [&str; 10] = [
     "children",
     "hook",
+    "install",
     "kill",
     "launch",
     "notify-done",
@@ -484,6 +485,16 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
             internal: false,
             stdin_json: false,
             arguments: vec![surface()],
+        },
+        // 설치 대상 agent dir은 선택이고 기본값이 없다. 이미 있는 폴더만 CLI가 넘긴다.
+        Expected {
+            name: "install",
+            ipc_method: "pi.install",
+            args: "install_args",
+            output: None,
+            internal: false,
+            stdin_json: false,
+            arguments: vec![("agent_dir", dir_flag("--agent-dir"))],
         },
         Expected {
             name: "kill",

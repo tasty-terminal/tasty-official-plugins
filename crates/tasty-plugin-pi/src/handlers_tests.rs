@@ -245,7 +245,6 @@ fn a_host_error_keeps_its_code_and_the_sdk_message() {
 #[test]
 fn methods_of_later_versions_are_not_found() {
     for method in [
-        "pi.install",
         "pi.uninstall",
         "pi.parent",
         "pi.result",

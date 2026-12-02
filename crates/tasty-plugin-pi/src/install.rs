@@ -1,0 +1,838 @@
+//! pi 패키지로 Tasty 확장을 등록한다. 확장 파일과 pi 매니페스트를 플러그인 데이터 폴더 아래 패키지
+//! 폴더에 쓰고, pi 실행 파일에 `pi install`을 시킨 뒤 새 `pi list`로 저장된 상태를 확인한다.
+//! pi 설정 파일은 Tasty가 열지 않는다. 등록 항목은 pi가 자기 명령으로 쓴다.
+
+use std::ffi::OsString;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use tasty_plugin_sdk::{DeferredReply, IpcMethodError, i18n::Translator};
+
+use crate::ext::EXT_FILES;
+
+/// 플러그인 데이터 폴더 아래 패키지 폴더 이름.
+pub(crate) const PACKAGE_DIR: &str = "pi-package";
+/// pi 매니페스트 파일 이름.
+pub(crate) const MANIFEST_NAME: &str = "package.json";
+/// pi 매니페스트. 진입점을 파일로 적어 pi가 폴더가 아닌 파일 경로로 확장을 싣게 한다.
+pub(crate) const MANIFEST: &str =
+    "{\"name\": \"tasty-pi\", \"private\": true, \"pi\": {\"extensions\": [\"./index.ts\"]}}\n";
+/// 확장 진입점. 쓸 때는 마지막에 둔다.
+pub(crate) const ENTRY: &str = "index.ts";
+/// pi 호출 하나의 상한.
+pub(crate) const PI_CALL_LIMIT: Duration = Duration::from_secs(30);
+/// 오류 문구에 싣는 pi 출력 줄 수.
+const OUTPUT_LINES: usize = 20;
+/// 임시 이름이 기존 파일과 부딪힐 때 새 이름으로 다시 해 보는 횟수.
+const TEMP_TRIES: usize = 8;
+
+/// 호스트가 플러그인 프로세스에 넣는 값. pi와 그 확장에 넘기지 않는다.
+pub(crate) const HOST_ENV: [&str; 9] = [
+    "TASTY_PLUGIN_ID",
+    "TASTY_PLUGIN_DIR",
+    "TASTY_PLUGIN_DATA_DIR",
+    "TASTY_PLUGIN_CONFIG_PATH",
+    "TASTY_PLUGIN_LOG_PATH",
+    "TASTY_HOST_IPC_PORT",
+    "TASTY_PLUGIN_TOKEN",
+    "TASTY_HOST_API_VERSION",
+    "TASTY_PLUGIN_HANDLE_ENDPOINT",
+];
+
+/// pi 패키지 명령이 프로젝트 신뢰용 확장을 싣지 않게 하는 플래그.
+pub(crate) const NO_APPROVE: &str = "--no-approve";
+
+/// 경로 규칙을 고르는 플랫폼. 시험이 다른 플랫폼의 갈래를 볼 수 있게 값으로 받는다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Platform {
+    Unix,
+    Windows,
+}
+
+impl Platform {
+    pub(crate) const fn current() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Unix
+        }
+    }
+
+    const fn separator(self) -> char {
+        match self {
+            Self::Unix => '/',
+            Self::Windows => '\\',
+        }
+    }
+}
+
+/// 자식 pi 환경에서 지울 이름과 넣을 값. 나머지는 플러그인 환경을 그대로 물려준다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ChildEnv {
+    pub(crate) remove: Vec<&'static str>,
+    pub(crate) set: Vec<(&'static str, OsString)>,
+}
+
+/// 끝난 pi의 종료 상태.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Exit {
+    Code(i32),
+    Signal,
+}
+
+/// 실행 중인 pi 하나.
+pub(crate) trait Running: Send {
+    /// 끝났으면 종료 상태를 돌려준다. 기다리지 않는다.
+    fn try_wait(&mut self) -> io::Result<Option<Exit>>;
+    /// 끝내고 거둔다.
+    fn kill(&mut self);
+    /// 끝난 뒤 stdout·stderr 전체.
+    fn output(self: Box<Self>) -> (Vec<u8>, Vec<u8>);
+}
+
+/// 설치기가 밖과 닿는 자리. 시험은 이 trait의 가짜로 pi 실행과 쓰기 실패를 주입한다.
+pub(crate) trait System: Send + Sync {
+    /// 플러그인 프로세스 환경의 값.
+    fn var(&self, key: &str) -> Option<OsString>;
+
+    /// pi를 셸 없이 실행한다. stdin은 비우고 stdout·stderr를 받는다.
+    fn spawn(
+        &self,
+        exe: &Path,
+        args: &[&str],
+        cwd: &Path,
+        env: &ChildEnv,
+    ) -> io::Result<Box<dyn Running>>;
+
+    fn platform(&self) -> Platform {
+        Platform::current()
+    }
+
+    /// 실행할 수 있는 일반 파일인지. 링크는 따라간 대상으로 본다.
+    fn is_executable(&self, path: &Path) -> bool {
+        os_is_executable(path)
+    }
+
+    /// 없는 이름에만 새 파일을 만들어 쓴다. 이름이 이미 있으면 `AlreadyExists`이고 아무것도 만들지 않는다.
+    /// 만든 뒤 쓰기가 실패하면 만든 파일을 지우고 오류를 돌려준다.
+    fn write_new(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?;
+        let written = file.write_all(bytes).and_then(|()| file.sync_all());
+        if let Err(e) = written {
+            drop(file);
+            let removed = std::fs::remove_file(path);
+            drop(removed);
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        std::fs::rename(from, to)
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        std::fs::remove_file(path)
+    }
+
+    /// 임시 파일 이름의 고유 부분.
+    fn token(&self) -> String {
+        uuid::Uuid::new_v4().simple().to_string()
+    }
+
+    /// pi가 끝났는지 다시 볼 때까지 쉬는 시간.
+    fn poll_interval(&self) -> Duration {
+        Duration::from_millis(20)
+    }
+}
+
+#[cfg(unix)]
+fn os_is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn os_is_executable(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file())
+}
+
+/// 실제 프로세스와 파일 시스템.
+pub(crate) struct OsSystem;
+
+impl System for OsSystem {
+    fn var(&self, key: &str) -> Option<OsString> {
+        std::env::var_os(key)
+    }
+
+    fn spawn(
+        &self,
+        exe: &Path,
+        args: &[&str],
+        cwd: &Path,
+        env: &ChildEnv,
+    ) -> io::Result<Box<dyn Running>> {
+        let mut cmd = Command::new(exe);
+        cmd.args(args)
+            .current_dir(cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for key in &env.remove {
+            cmd.env_remove(key);
+        }
+        for (key, value) in &env.set {
+            cmd.env(key, value);
+        }
+        let mut child = cmd.spawn()?;
+        // 파이프가 차서 pi가 멈추지 않게 끝날 때까지 따로 읽는다.
+        let stdout = child.stdout.take().map(drain);
+        let stderr = child.stderr.take().map(drain);
+        Ok(Box::new(OsChild {
+            child,
+            stdout,
+            stderr,
+        }))
+    }
+}
+
+fn drain<R: Read + Send + 'static>(mut pipe: R) -> JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let read = pipe.read_to_end(&mut buf);
+        drop(read);
+        buf
+    })
+}
+
+struct OsChild {
+    child: Child,
+    stdout: Option<JoinHandle<Vec<u8>>>,
+    stderr: Option<JoinHandle<Vec<u8>>>,
+}
+
+impl Running for OsChild {
+    fn try_wait(&mut self) -> io::Result<Option<Exit>> {
+        Ok(self
+            .child
+            .try_wait()?
+            .map(|status| status.code().map_or(Exit::Signal, Exit::Code)))
+    }
+
+    fn kill(&mut self) {
+        let killed = self.child.kill();
+        drop(killed);
+        let reaped = self.child.wait();
+        drop(reaped);
+    }
+
+    fn output(mut self: Box<Self>) -> (Vec<u8>, Vec<u8>) {
+        let join =
+            |h: Option<JoinHandle<Vec<u8>>>| h.and_then(|h| h.join().ok()).unwrap_or_default();
+        (join(self.stdout.take()), join(self.stderr.take()))
+    }
+}
+
+/// 미룬 답을 보낼 곳. SDK의 지연 응답과 시험의 기록기가 구현한다.
+pub(crate) trait Reply: Send {
+    fn send(self: Box<Self>, result: Result<Value, IpcMethodError>);
+}
+
+impl Reply for DeferredReply {
+    fn send(self: Box<Self>, result: Result<Value, IpcMethodError>) {
+        if !DeferredReply::send(*self, result) {
+            tracing::warn!("the pi package reply did not reach the host");
+        }
+    }
+}
+
+/// 패키지 명령.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Op {
+    Install,
+}
+
+/// 끝난 pi 호출 하나의 결과.
+struct PiOutput {
+    exit: Exit,
+    stdout: String,
+    stderr: String,
+}
+
+/// `pi list`로 읽은 등록 상태.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Listed {
+    Registered,
+    NotRegistered,
+}
+
+/// 패키지 명령을 처리한다. 한 번에 하나만 처리한다.
+pub(crate) struct Installer {
+    data_dir: Option<PathBuf>,
+    tr: Translator,
+    sys: Arc<dyn System>,
+    limit: Duration,
+    busy: AtomicBool,
+}
+
+impl Default for Installer {
+    fn default() -> Self {
+        Self::new(
+            None,
+            Translator::default(),
+            Arc::new(OsSystem),
+            PI_CALL_LIMIT,
+        )
+    }
+}
+
+/// 처리가 끝나면 진행 표시를 푼다. 처리가 패닉으로 끝나도 푼다.
+struct BusyGuard(Arc<Installer>);
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::Release);
+    }
+}
+
+impl Installer {
+    pub(crate) fn new(
+        data_dir: Option<PathBuf>,
+        tr: Translator,
+        sys: Arc<dyn System>,
+        limit: Duration,
+    ) -> Self {
+        Self {
+            data_dir,
+            tr,
+            sys,
+            limit,
+            busy: AtomicBool::new(false),
+        }
+    }
+
+    /// 패키지 명령 하나를 받는다. 진행 중인 명령이 있으면 바로 거절한다. 답을 미룰 수 있으면 다른
+    /// 스레드에서 처리하고 미룬 답으로 보낸다(이때 돌려주는 값은 쓰이지 않는다). 미룰 수 없으면 여기서
+    /// 처리한다.
+    pub(crate) fn handle(
+        self: &Arc<Self>,
+        op: Op,
+        params: &Value,
+        defer: impl FnOnce() -> Option<Box<dyn Reply>>,
+    ) -> Result<Value, IpcMethodError> {
+        if self.busy.swap(true, Ordering::AcqRel) {
+            return Err(IpcMethodError::new(self.tr.t("pi.install.busy")));
+        }
+        let guard = BusyGuard(Arc::clone(self));
+        let Some(reply) = defer() else {
+            let result = self.run(op, params);
+            drop(guard);
+            return result;
+        };
+        let me = Arc::clone(self);
+        let params = params.clone();
+        let spawned = std::thread::Builder::new()
+            .name("pi-package".to_owned())
+            .spawn(move || {
+                let result = me.run(op, &params);
+                drop(guard);
+                reply.send(result);
+            });
+        // 스레드를 만들지 못하면 넘긴 값이 버려지며 진행 표시가 풀리고, SDK가 미룬 답을 오류로 보낸다.
+        if let Err(e) = spawned {
+            tracing::warn!("could not start the pi package thread: {e}");
+        }
+        Ok(Value::Null)
+    }
+
+    fn run(&self, op: Op, params: &Value) -> Result<Value, IpcMethodError> {
+        match op {
+            Op::Install => self.install(params),
+        }
+    }
+
+    fn install(&self, params: &Value) -> Result<Value, IpcMethodError> {
+        let (data_dir, package) = self.package_paths()?;
+        let agent_dir = self.agent_dir(params)?;
+        let exe = self.find_pi()?;
+        self.scan(&data_dir, &package.dir)?;
+        let written = self.write_assets(&package.dir)?;
+        let env = child_env(agent_dir.as_deref());
+        let installed = self.run_pi(
+            &exe,
+            &["install", package.text.as_str(), NO_APPROVE],
+            &data_dir,
+            &env,
+        )?;
+        if installed.exit != Exit::Code(0) {
+            return Err(self.pi_failed("pi install", &installed));
+        }
+        match self.list(&exe, &data_dir, &env, &package.text)? {
+            Listed::Registered => {}
+            Listed::NotRegistered => {
+                return Err(IpcMethodError::new(
+                    self.tr
+                        .t("pi.install.not_registered")
+                        .replace("{path}", &package.text)
+                        .replace("{stderr}", &head(&installed.stderr)),
+                ));
+            }
+        }
+        Ok(json!({
+            "agent_dir": agent_dir,
+            "agent_dir_source": if agent_dir.is_some() { "argument" } else { "pi" },
+            "path": package.text,
+            "written": written,
+            "pi_stderr": lines(&installed.stderr),
+        }))
+    }
+
+    /// 플러그인 데이터 폴더와 그 아래 패키지 폴더.
+    fn package_paths(&self) -> Result<(PathBuf, PackagePath), IpcMethodError> {
+        let Some(data_dir) = &self.data_dir else {
+            return Err(IpcMethodError::new(self.tr.t("pi.install.no_data_dir")));
+        };
+        let bad = || {
+            IpcMethodError::new(self.tr.t_replace(
+                "pi.install.bad_data_dir",
+                "{path}",
+                &data_dir.to_string_lossy(),
+            ))
+        };
+        if !data_dir.is_absolute() || data_dir.to_str().is_none() {
+            return Err(bad());
+        }
+        let dir = data_dir.join(PACKAGE_DIR);
+        let text = dir.to_str().ok_or_else(bad)?;
+        let text = tasty_utils::path::strip_verbatim_prefix(text);
+        Ok((data_dir.clone(), PackagePath { dir, text }))
+    }
+
+    /// 인자 `agent_dir`. 없으면 pi가 정한다. 있으면 이미 있는 폴더의 절대 경로여야 한다.
+    fn agent_dir(&self, params: &Value) -> Result<Option<String>, IpcMethodError> {
+        match params.get("agent_dir") {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(dir))
+                if Path::new(dir).is_absolute()
+                    && std::fs::metadata(dir).is_ok_and(|m| m.is_dir()) =>
+            {
+                Ok(Some(dir.clone()))
+            }
+            Some(other) => Err(IpcMethodError::invalid_params(&self.tr.t_replace(
+                "pi.install.bad_agent_dir",
+                "{raw}",
+                &other.to_string(),
+            ))),
+        }
+    }
+
+    fn find_pi(&self) -> Result<PathBuf, IpcMethodError> {
+        find_pi(self.sys.as_ref())
+            .ok_or_else(|| IpcMethodError::new(self.tr.t("pi.install.pi_not_found")))
+    }
+
+    /// 쓰기 전 검사. 플러그인 데이터 폴더와 패키지 폴더는 링크가 아닌 폴더이거나 없어야 하고, 패키지 폴더
+    /// 아래 어디에도 링크가 없어야 한다. 자산 이름은 있으면 일반 파일이어야 한다.
+    fn scan(&self, data_dir: &Path, package: &Path) -> Result<(), IpcMethodError> {
+        if !self.dir_or_absent(data_dir)? || !self.dir_or_absent(package)? {
+            return Ok(());
+        }
+        self.walk(package, true)
+    }
+
+    /// 링크가 아닌 폴더면 `true`, 진짜로 없으면 `false`. 링크·다른 종류·조회 실패는 거절이다.
+    fn dir_or_absent(&self, path: &Path) -> Result<bool, IpcMethodError> {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() => Err(self.refuse("pi.install.link", path)),
+            Ok(meta) if meta.is_dir() => Ok(true),
+            Ok(_) => Err(self.refuse("pi.install.not_a_directory", path)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(self.io_error("pi.install.inspect_failed", path, &e)),
+        }
+    }
+
+    fn walk(&self, dir: &Path, top: bool) -> Result<(), IpcMethodError> {
+        let entries = std::fs::read_dir(dir)
+            .map_err(|e| self.io_error("pi.install.inspect_failed", dir, &e))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| self.io_error("pi.install.inspect_failed", dir, &e))?;
+            let path = entry.path();
+            let kind = entry
+                .file_type()
+                .map_err(|e| self.io_error("pi.install.inspect_failed", &path, &e))?;
+            if kind.is_symlink() {
+                return Err(self.refuse("pi.install.link", &path));
+            }
+            if top && is_asset(&entry.file_name()) && !kind.is_file() {
+                return Err(self.refuse("pi.install.unexpected_kind", &path));
+            }
+            if kind.is_dir() {
+                self.walk(&path, false)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 자산을 쓰고 이번에 쓴 이름을 쓴 순서로 돌려준다. 바이트가 같은 자산은 건너뛴다.
+    fn write_assets(&self, package: &Path) -> Result<Vec<&'static str>, IpcMethodError> {
+        std::fs::create_dir_all(package)
+            .map_err(|e| self.io_error("pi.install.write_failed", package, &e))?;
+        let mut written = Vec::new();
+        for (name, bytes) in assets_in_write_order() {
+            let target = package.join(name);
+            if std::fs::read(&target).is_ok_and(|on_disk| on_disk == bytes.as_bytes()) {
+                continue;
+            }
+            self.replace(package, name, &target, bytes.as_bytes())?;
+            written.push(name);
+        }
+        Ok(written)
+    }
+
+    /// 같은 폴더의 새 임시 이름에 쓰고 이름 바꾸기로 덮는다. 실패하면 이 호출이 만든 임시 파일만 지운다.
+    fn replace(
+        &self,
+        package: &Path,
+        name: &str,
+        target: &Path,
+        bytes: &[u8],
+    ) -> Result<(), IpcMethodError> {
+        let mut last = io::Error::from(io::ErrorKind::AlreadyExists);
+        for _ in 0..TEMP_TRIES {
+            let temp = package.join(format!(".{name}.tasty-tmp-{}", self.sys.token()));
+            match self.sys.write_new(&temp, bytes) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    last = e;
+                    continue;
+                }
+                Err(e) => return Err(self.io_error("pi.install.write_failed", target, &e)),
+            }
+            return self.sys.rename(&temp, target).map_err(|e| {
+                let removed = self.sys.remove_file(&temp);
+                drop(removed);
+                self.io_error("pi.install.write_failed", target, &e)
+            });
+        }
+        Err(self.io_error("pi.install.write_failed", target, &last))
+    }
+
+    /// pi를 한 번 실행하고 끝나기를 상한까지 기다린다. 넘으면 끝낸다.
+    fn run_pi(
+        &self,
+        exe: &Path,
+        args: &[&str],
+        cwd: &Path,
+        env: &ChildEnv,
+    ) -> Result<PiOutput, IpcMethodError> {
+        let command = format!("pi {}", args.first().copied().unwrap_or_default());
+        let start_failed = |e: &io::Error| self.io_error("pi.install.pi_start_failed", exe, e);
+        let mut child = self
+            .sys
+            .spawn(exe, args, cwd, env)
+            .map_err(|e| start_failed(&e))?;
+        let started = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(exit)) => {
+                    let (stdout, stderr) = child.output();
+                    return Ok(PiOutput {
+                        exit,
+                        stdout: strip_ansi(&String::from_utf8_lossy(&stdout)),
+                        stderr: strip_ansi(&String::from_utf8_lossy(&stderr)),
+                    });
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    child.kill();
+                    return Err(start_failed(&e));
+                }
+            }
+            if started.elapsed() >= self.limit {
+                child.kill();
+                return Err(IpcMethodError::new(
+                    self.tr
+                        .t("pi.install.pi_timeout")
+                        .replace("{command}", &command)
+                        .replace("{seconds}", &self.limit.as_secs_f64().to_string()),
+                ));
+            }
+            std::thread::sleep(self.sys.poll_interval());
+        }
+    }
+
+    /// 새 `pi list`로 저장된 등록 상태를 읽는다. 출력을 알아보지 못하면 오류다.
+    fn list(
+        &self,
+        exe: &Path,
+        cwd: &Path,
+        env: &ChildEnv,
+        package: &str,
+    ) -> Result<Listed, IpcMethodError> {
+        let listed = self.run_pi(exe, &["list", NO_APPROVE], cwd, env)?;
+        let warned = listed
+            .stderr
+            .lines()
+            .any(|l| l.starts_with("Warning (package command,"));
+        let cwd = cwd.to_string_lossy();
+        let state = (listed.exit == Exit::Code(0) && !warned)
+            .then(|| read_list(&listed.stdout, package, &cwd, self.sys.platform()))
+            .flatten();
+        state.ok_or_else(|| {
+            IpcMethodError::new(
+                self.tr
+                    .t("pi.install.verify_failed")
+                    .replace("{exit}", &self.exit_text(listed.exit))
+                    .replace("{stdout}", &head(&listed.stdout))
+                    .replace("{stderr}", &head(&listed.stderr)),
+            )
+        })
+    }
+
+    fn pi_failed(&self, command: &str, out: &PiOutput) -> IpcMethodError {
+        IpcMethodError::new(
+            self.tr
+                .t("pi.install.pi_failed")
+                .replace("{command}", command)
+                .replace("{exit}", &self.exit_text(out.exit))
+                .replace("{stderr}", &head(&out.stderr)),
+        )
+    }
+
+    fn exit_text(&self, exit: Exit) -> String {
+        match exit {
+            Exit::Code(code) => {
+                self.tr
+                    .t_replace("pi.install.exit_code", "{code}", &code.to_string())
+            }
+            Exit::Signal => self.tr.t("pi.install.exit_signal").to_owned(),
+        }
+    }
+
+    fn refuse(&self, key: &str, path: &Path) -> IpcMethodError {
+        IpcMethodError::new(self.tr.t_replace(key, "{path}", &path.to_string_lossy()))
+    }
+
+    fn io_error(&self, key: &str, path: &Path, e: &io::Error) -> IpcMethodError {
+        IpcMethodError::new(
+            self.tr
+                .t(key)
+                .replace("{path}", &path.to_string_lossy())
+                .replace("{error}", &e.to_string()),
+        )
+    }
+}
+
+/// 패키지 폴더의 경로와 응답·pi 인자에 쓰는 문자열.
+struct PackagePath {
+    dir: PathBuf,
+    text: String,
+}
+
+/// 자산 이름: 매니페스트와 확장 파일.
+fn is_asset(name: &std::ffi::OsStr) -> bool {
+    name == MANIFEST_NAME || EXT_FILES.iter().any(|(n, _)| name == *n)
+}
+
+/// 쓰는 순서의 자산: 매니페스트, 진입점이 아닌 확장 파일, 진입점.
+pub(crate) fn assets_in_write_order() -> Vec<(&'static str, &'static str)> {
+    let mut out = vec![(MANIFEST_NAME, MANIFEST)];
+    out.extend(EXT_FILES.iter().copied().filter(|(n, _)| *n != ENTRY));
+    out.extend(EXT_FILES.iter().copied().filter(|(n, _)| *n == ENTRY));
+    out
+}
+
+/// 자식 pi 환경: 호스트 값을 지우고 색을 끄며, 인자가 있을 때만 agent dir을 넣는다.
+pub(crate) fn child_env(agent_dir: Option<&str>) -> ChildEnv {
+    let mut set = vec![
+        ("NO_COLOR", OsString::from("1")),
+        ("FORCE_COLOR", OsString::from("0")),
+    ];
+    if let Some(dir) = agent_dir {
+        set.push(("PI_CODING_AGENT_DIR", OsString::from(dir)));
+    }
+    ChildEnv {
+        remove: HOST_ENV.to_vec(),
+        set,
+    }
+}
+
+/// 플러그인 프로세스의 PATH에서 pi 실행 파일을 찾는다. 빈 항목과 상대 경로 항목은 건너뛴다.
+/// Windows는 PATHEXT의 확장자를 차례로 붙인다.
+pub(crate) fn find_pi(sys: &dyn System) -> Option<PathBuf> {
+    let platform = sys.platform();
+    let path = sys.var("PATH")?;
+    let dirs: Vec<PathBuf> = if platform == Platform::current() {
+        std::env::split_paths(&path).collect()
+    } else {
+        let sep = match platform {
+            Platform::Unix => ':',
+            Platform::Windows => ';',
+        };
+        path.to_string_lossy()
+            .split(sep)
+            .map(PathBuf::from)
+            .collect()
+    };
+    let names: Vec<String> = match platform {
+        Platform::Unix => vec!["pi".to_owned()],
+        Platform::Windows => sys
+            .var("PATHEXT")
+            .map(|e| e.to_string_lossy().into_owned())
+            .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".to_owned())
+            .split(';')
+            .filter(|e| !e.is_empty())
+            .map(|e| format!("pi{e}"))
+            .collect(),
+    };
+    dirs.iter()
+        .filter(|d| is_absolute(&d.to_string_lossy(), platform))
+        .flat_map(|d| names.iter().map(move |n| d.join(n)))
+        .find(|candidate| sys.is_executable(candidate))
+}
+
+fn is_absolute(path: &str, platform: Platform) -> bool {
+    match platform {
+        Platform::Unix => path.starts_with('/'),
+        Platform::Windows => {
+            let b = path.as_bytes();
+            path.starts_with(r"\\")
+                || (b.len() >= 3
+                    && b[0].is_ascii_alphabetic()
+                    && b[1] == b':'
+                    && (b[2] == b'\\' || b[2] == b'/'))
+        }
+    }
+}
+
+/// pi의 경로 비교 키: `base` 기준 절대 경로로 풀고 `.`·`..`를 정리한다. Windows는 소문자로 본다.
+/// 링크는 풀지 않는다.
+pub(crate) fn comparison_key(path: &str, base: &str, platform: Platform) -> String {
+    let sep = platform.separator();
+    let unify = |s: &str| match platform {
+        Platform::Unix => s.to_owned(),
+        Platform::Windows => s.replace('/', "\\"),
+    };
+    let full = if is_absolute(path, platform) {
+        unify(path)
+    } else {
+        format!("{}{sep}{}", unify(base), unify(path))
+    };
+    let (prefix, rest) = match platform {
+        Platform::Unix => ("/".to_owned(), full.trim_start_matches('/').to_owned()),
+        Platform::Windows if full.starts_with(r"\\") => {
+            (r"\\".to_owned(), full.trim_start_matches('\\').to_owned())
+        }
+        Platform::Windows => match (full.get(..2), full.get(2..)) {
+            (Some(drive), Some(rest)) => (format!("{drive}\\"), rest.to_owned()),
+            _ => (String::new(), full.clone()),
+        },
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in rest.split(sep) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    let key = format!("{prefix}{}", parts.join(&sep.to_string()));
+    match platform {
+        Platform::Unix => key,
+        Platform::Windows => key.to_lowercase(),
+    }
+}
+
+/// `pi list` 출력에서 `package`가 사용자 범위에 등록됐는지 읽는다. 알아보지 못하는 줄이 있으면 `None`.
+/// 상대 경로 줄은 pi의 cwd `base` 기준으로 푼다.
+pub(crate) fn read_list(
+    stdout: &str,
+    package: &str,
+    base: &str,
+    platform: Platform,
+) -> Option<Listed> {
+    #[derive(PartialEq)]
+    enum Section {
+        None,
+        User,
+        Project,
+    }
+    let target = comparison_key(package, base, platform);
+    let mut section = Section::None;
+    let mut entry = false;
+    let mut found = false;
+    for line in stdout.lines() {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let body = line.trim_start_matches(' ');
+        let indent = line.len() - body.len();
+        match (indent, line) {
+            (_, "") | (0, "No packages installed.") => {}
+            (0, "User packages:") => {
+                section = Section::User;
+                entry = false;
+            }
+            (0, "Project packages:") => {
+                section = Section::Project;
+                entry = false;
+            }
+            (2, _) if section != Section::None => entry = true,
+            (4, _) if entry => {
+                if section == Section::User && comparison_key(body, base, platform) == target {
+                    found = true;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(if found {
+        Listed::Registered
+    } else {
+        Listed::NotRegistered
+    })
+}
+
+/// 터미널 제어열(ESC로 시작하는 CSI)을 뗀다.
+pub(crate) fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        if chars.peek() == Some(&'[') {
+            chars.next();
+            for c in chars.by_ref() {
+                if ('\u{40}'..='\u{7e}').contains(&c) {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 비지 않은 줄 목록.
+fn lines(text: &str) -> Vec<&str> {
+    text.lines().filter(|l| !l.is_empty()).collect()
+}
+
+/// 오류 문구에 싣는 앞부분.
+fn head(text: &str) -> String {
+    lines(text)
+        .into_iter()
+        .take(OUTPUT_LINES)
+        .collect::<Vec<_>>()
+        .join("\n")
+}

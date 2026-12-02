@@ -2,7 +2,7 @@
 manifest_version = 1
 id = "com.tasty.pi"
 name = "pi"
-version = "0.1.18"
+version = "0.1.19"
 description = "pi coding agent integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -29,7 +29,7 @@ description_i18n_key = "pi.namespace.desc"
 [[contributes.cli]]
 name = "pi"
 help_group = "agents"
-description = "pi coding agent integration (launch, spawn, tell, children, parent, state, kill)"
+description = "pi coding agent integration (launch, spawn, tell, children, parent, state, install, kill)"
 description_i18n_key = "pi.cli.desc"
 subcommands = [
     { name = "launch",   ipc_method = "pi.launch",    args = "launch_args",   description = "Launch pi in a new workspace", description_i18n_key = "pi.cli.sub.launch.description" },
@@ -38,6 +38,7 @@ subcommands = [
     { name = "children", ipc_method = "pi.children",  args = "children_args", output = "child_table", description = "List the children of a parent surface", description_i18n_key = "pi.cli.sub.children.description" },
     { name = "parent",   ipc_method = "pi.parent_of", args = "parent_args",   description = "Return the parent surface ID of a child surface", description_i18n_key = "pi.cli.sub.parent.description" },
     { name = "state",    ipc_method = "pi.state",     args = "state_args",    description = "Query the status of one surface: idle, needs_input, active, stale (back at a shell), unknown (remote child disconnected), or exited", description_i18n_key = "pi.cli.sub.state.description" },
+    { name = "install",  ipc_method = "pi.install",  args = "install_args",  description = "Register the Tasty extension with pi (pi install); its files are kept in the Tasty plugin data directory. The response names the package directory, the files written and pi's messages", description_i18n_key = "pi.cli.sub.install.description" },
     { name = "kill",     ipc_method = "pi.kill",      args = "kill_args",     description = "Close a child surface by child index", description_i18n_key = "pi.cli.sub.kill.description" },
     { name = "notify-done", internal = true, ipc_method = "pi.notify_done", args = "notify_done_args", description = "Internal: decide and write one line of the caller's notification log for a spawn/tell completion hook", description_i18n_key = "pi.cli.sub.notify-done.description" },
     { name = "hook",        internal = true, ipc_method = "pi.hook",        args = "hook_args",        stdin_json = true, description = "Internal: apply a state report from the pi extension to its terminal", description_i18n_key = "pi.cli.sub.hook.description" },
@@ -97,6 +98,12 @@ flags = [
     { name = "reason",  type = "string", flag = "--reason",  required = false, stdin_field = "reason",     help = "Why the session started or ended (session-start, session-end)", help_i18n_key = "pi.cli.arg.hook_args.reason.help" },
     { name = "aborted", type = "string", flag = "--aborted", required = false, stdin_field = "aborted",    help = "Whether the turn was aborted: true or false (settled)", help_i18n_key = "pi.cli.arg.hook_args.aborted.help" },
     { name = "running", type = "string", flag = "--running", required = false, stdin_field = "running",    help = "Whether pi is still working when the dialog closes: true or false (input-done)", help_i18n_key = "pi.cli.arg.hook_args.running.help" },
+]
+
+# 설치 대상 pi agent dir. 없으면 pi가 정한다. 이미 있는 폴더만 받는다.
+[contributes.cli.arg_groups.install_args]
+flags = [
+    { name = "agent_dir", type = "string", flag = "--agent-dir", required = false, path_kind = "directory", help = "pi agent directory, passed to pi as PI_CODING_AGENT_DIR (without it, pi chooses as usual from the Tasty process environment)", help_i18n_key = "pi.cli.arg.install_args.agent_dir.help" },
 ]
 
 [contributes.cli.arg_groups.children_args]
