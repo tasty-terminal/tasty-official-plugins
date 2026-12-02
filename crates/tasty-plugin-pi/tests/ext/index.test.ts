@@ -606,7 +606,14 @@ test("a first read held back keeps the report order and quit still returns the r
   const spawner = new FakeSpawner();
   const pi = runtime(await load(), spawner);
   const gate = w.gate();
+  const gated = w.watch().snapshotter;
+  const ordAtRead: number[] = [];
+  w.watch().snapshotter = (path) => {
+    ordAtRead.push(slot().nextOrd);
+    return gated(path);
+  };
   pi.fire("session_start", { reason: "startup" }, TUI);
+  assert.deepEqual(ordAtRead, [2]);
   assert.equal(slot().nextOrd, 2);
   assert.equal(gate.started, 1);
   pi.fire("agent_start");
