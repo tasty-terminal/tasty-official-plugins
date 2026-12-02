@@ -452,7 +452,7 @@ launch·spawn·respawn·reboot는 다음 값을 helper에 전달한다. 새 세�
 | `--sandbox read-only\|workspace-write\|danger-full-access` | `-s` 샌드박스 모드 |
 | `--full-auto` | `--dangerously-bypass-approvals-and-sandbox` |
 
-full-auto와 approval 또는 sandbox를 함께 지정하면 invalid_params로 거절한다.
+`full_auto:true`와 approval 또는 sandbox를 함께 지정하면 invalid_params로 거절한다. `full_auto:false`·`null`은 주지 않은 것과 같다.
 우선순위는 호출별 옵션 → 플러그인 설정 → Codex 자체 설정이다.
 설정 키는 `default_approval_policy`와 `default_sandbox_mode`다.
 호출별 approval이 없으면 플러그인 설정을 사용한다. 이 설정도 없거나 inherit이면 `-a`를 붙이지 않아 Codex 자체 설정을 따른다.
@@ -469,11 +469,13 @@ full-auto와 approval 또는 sandbox를 함께 지정하면 invalid_params로 �
 설정 화면은 선택지에 없는 저장값을 첫 선택지(inherit)로 보인다. 이때 inherit를 다시 눌러도 저장되지 않으므로,
 다른 값(예: never)을 먼저 고른 뒤 inherit를 고른다.
 
-설정 `auto_bypass`(기본 꺼짐)를 켜면, 호출별 approval·sandbox·full-auto가 없는 launch·spawn·respawn·reboot에
+설정 `auto_bypass`(기본 꺼짐)를 켜면, 호출별 approval·sandbox가 없고 `full_auto:true`도 아닌 launch·spawn·respawn·reboot에
 `--dangerously-bypass-approvals-and-sandbox`를 붙인다. 이 플래그는 승인 요청을 묻지 않고 샌드박스도 쓰지 않는다.
-켜진 상태에서 승인이나 샌드박스 설정이 inherit이 아니면 붙이지 않고 invalid_params로 거절한다.
+토글 저장값은 `true`만 켜짐이고, 미설정·`null`·`false`는 꺼짐이다. 그 밖의 값(빈 문자열·문자열 `"true"` 등)은 타입 오류로 끝낸다.
+켜진 상태에서 승인·샌드박스 저장값을 정규화한 뒤 유효한 값(`never` 등)이 남아 있으면 붙이지 않고 invalid_params로 거절한다.
+미설정·inherit·`null`·빈 문자열은 남은 값이 아니므로 충돌이 아니다.
 무효한 승인·샌드박스 저장값의 오류가 이 충돌보다 먼저다. 호출별 approval이나 sandbox를 주면 토글을 읽지 않고,
-full-auto를 주면 설정이 충돌해도 bypass로 실행한다.
+`full_auto:true`를 주면 설정을 읽지 않고 bypass로 실행한다.
 토글은 새 호출의 정책만 바꾼다. 토글을 끈 뒤에도 그 전에 만든 세대의 탭 복원은 기록된 bypass를 다시 요청한다.
 reboot는 정책을 다시 정하므로 토글을 끈 뒤에는 토글 때문에 bypass가 붙지 않는다.
 
