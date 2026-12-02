@@ -527,7 +527,8 @@ pub(crate) fn send<H: HostCall>(
     }
 }
 
-/// 첫 `prompt-submit`: 제출 대기를 끝내고 기록 meta 를 지운다. 중복 판정용 메모리 기록은 남긴다.
+/// 첫 `prompt-submit`: 제출 대기를 끝내고 기록 meta 를 지운다. 중복 판정용 메모리 기록은 남긴다. 세션 id 가 없는
+/// 제출은 어느 세션의 것인지 알 수 없어 대기와 기록을 그대로 둔다.
 pub(crate) fn on_prompt_submit<H: HostCall>(
     state: &std::sync::Mutex<ClaudeState>,
     host: &H,
@@ -537,7 +538,7 @@ pub(crate) fn on_prompt_submit<H: HostCall>(
     let clear = {
         let mut st = lock_state(state);
         match st.first_prompts.get_mut(&surface_id) {
-            Some(run) if session.is_none_or(|s| s == run.session) => {
+            Some(run) if session.is_some_and(|s| s == run.session) => {
                 run.awaiting_submit = None;
                 std::mem::replace(&mut run.record_live, false)
             }

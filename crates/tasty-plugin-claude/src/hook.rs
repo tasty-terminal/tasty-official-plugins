@@ -5734,6 +5734,28 @@ mod tests {
         assert!(!rig.remembered());
     }
 
+    /// 세션 id 가 없는 제출은 어느 세션의 것인지 알 수 없어 제출 대기와 기록을 그대로 둔다. 만료 알림은 한 번 난다.
+    #[test]
+    fn a_submission_without_a_session_keeps_the_wait_and_the_record() {
+        let mut rig = HookRig::with_first_prompt("s-1", "mcp");
+        rig.start("s-1", "startup");
+        rig.run(json!({ "event": "prompt-submit", "surface": HookRig::SURFACE }));
+        assert_eq!(rig.record(), Some(handled("accepted")));
+        assert!(
+            lock_state(&rig.state).first_prompts[&HookRig::SURFACE]
+                .awaiting_submit
+                .is_some()
+        );
+        let before = rig.count("notification.create");
+        let texts = crate::first_prompt::Texts::load(&test_translator());
+        let later = std::time::Instant::now() + crate::first_prompt::SUBMIT_WAIT * 2;
+        assert_eq!(
+            crate::first_prompt::expire(&rig.state, &rig.host, &texts, later),
+            vec![HookRig::SURFACE]
+        );
+        assert_eq!(rig.count("notification.create"), before + 1);
+    }
+
     /// T16: SessionStart 없이 끝난 실행은 보내지 않고 기록을 지운다. 다른 세션의 종료는 기록을 남긴다.
     /// 접수 뒤 제출 없이 끝나면 기록·메모리를 지워 만료 알림이 없다.
     #[test]
