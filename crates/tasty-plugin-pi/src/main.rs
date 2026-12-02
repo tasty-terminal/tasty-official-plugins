@@ -4,6 +4,7 @@
 //! 메시지를 보내며(tell), 완료 알림 훅을 처리한다(notify-done). pi 확장의 상태 보고는 hook이 받는다.
 //! 자식 목록·부모·상태 조회와 자식 닫기는 호스트의 terminal.* IPC에 맡긴다.
 
+mod ext;
 mod handlers;
 mod hook;
 mod ids;
@@ -95,6 +96,8 @@ fn main() -> anyhow::Result<()> {
     })
 }
 
+#[cfg(test)]
+mod ext_tests;
 #[cfg(test)]
 mod gate_tests;
 #[cfg(test)]

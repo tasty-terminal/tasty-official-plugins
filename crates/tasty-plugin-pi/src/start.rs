@@ -25,6 +25,9 @@ pub(crate) const PROMPT_FILE_PREFIX: &str = "tasty-pi-prompt-";
 /// 세대를 적는 surface meta 키. 이후 hook 처리기가 이 값으로 낡은 실행을 거른다.
 pub(crate) const GENERATION_META_KEY: &str = "pi-gen";
 
+/// 실행 줄이 세대를 넣는 환경 변수. pi 확장이 이 값을 읽어 보고에 싣는다.
+pub(crate) const GENERATION_ENV: &str = "TASTY_PI_GEN";
+
 /// launch에서 workspace를 생략했을 때의 이름. 매니페스트 기본값으로 두지 않는다.
 const DEFAULT_WORKSPACE: &str = "pi";
 
@@ -348,7 +351,7 @@ pub(crate) fn handle_launch<H: HostCall, F: Fresh>(
     set_launch_prompt(host, memory, surface, &plan)?;
     let text = line::render(
         Token::Inherit,
-        &[("TASTY_PI_GEN", &plan.generation)],
+        &[(GENERATION_ENV, &plan.generation)],
         &plan.session_id,
         prompt_path.as_deref(),
     );
@@ -432,7 +435,7 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
         &[
             ("TASTY_SURFACE_ID", &child_text),
             ("TASTY_AGENT_ID", &agent_id),
-            ("TASTY_PI_GEN", &plan.generation),
+            (GENERATION_ENV, &plan.generation),
         ],
         &plan.session_id,
         prompt_path.as_deref(),

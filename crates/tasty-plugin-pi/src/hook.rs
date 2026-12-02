@@ -67,6 +67,12 @@ impl Event {
     }
 }
 
+/// 확장이 보내는 이벤트 이름. 확장 소스 대조 시험이 읽는다.
+#[cfg(test)]
+pub(crate) fn event_names() -> impl Iterator<Item = &'static str> {
+    Event::ALL.iter().map(|(name, _)| *name)
+}
+
 /// 이벤트마다 검사를 마친 입력.
 enum Report {
     SessionStart { session: String, startup: bool },
