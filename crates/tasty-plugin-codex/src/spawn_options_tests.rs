@@ -8,9 +8,12 @@ use tasty_plugin_agent_common::host_call::HostCall;
 struct Host(RefCell<Vec<(String, Value)>>);
 impl HostCall for Host {
     fn call(&self, method: &str, params: Value) -> Result<Value, tasty_plugin_sdk::PluginError> {
+        let toggle = params["storage_key"] == "auto_bypass";
         self.0.borrow_mut().push((method.into(), params));
         Ok(match method {
             "terminal.spawn" => json!({"child_surface_id":40,"child_index":1}),
+            // 토글은 bool 설정이라 저장값이 없으면 null 이다.
+            "settings.get_plugin_setting" if toggle => json!({"value":null}),
             "settings.get_plugin_setting" => json!({"value":"inherit"}),
             "terminal.children" => json!({"children":[]}),
             _ => json!({}),
