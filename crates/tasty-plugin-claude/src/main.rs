@@ -28,6 +28,7 @@ mod remote;
 mod retrack;
 mod session_options;
 mod session_start;
+mod settings_check;
 mod state;
 mod stop_pairing;
 mod task_turn;
@@ -80,6 +81,8 @@ struct ClaudePlugin {
     checklist_body: String,
     /// 사람이 읽는 IPC 에러/응답 문자열 번역용. `main()` 에서 1 회 로드해 재사용한다.
     translator: Translator,
+    /// 설정 검사기. 검사 스레드에 넘길 번역기를 따로 갖는다.
+    settings_check: Arc<settings_check::Checker>,
 }
 
 impl ClaudePlugin {
@@ -87,6 +90,7 @@ impl ClaudePlugin {
         plugin_data_dir: Option<PathBuf>,
         checklist_body: String,
         translator: Translator,
+        settings_check: settings_check::Checker,
     ) -> Self {
         let resume_texts = auto_resume::Texts {
             message: translator.t("claude.auto_resume.message").to_string(),
@@ -113,6 +117,7 @@ impl ClaudePlugin {
             plugin_data_dir,
             checklist_body,
             translator,
+            settings_check: Arc::new(settings_check),
         }
     }
 }
@@ -372,6 +377,13 @@ impl Plugin for ClaudePlugin {
                 &ctx.params,
                 &self.translator,
             ),
+            // 설치판 실행이 길어질 수 있으므로 답을 미뤄 다른 스레드에서 검사한다.
+            "claude.settings_check" => {
+                settings_check::handle(&self.settings_check, &ctx.host, &ctx.params, || {
+                    ctx.defer()
+                        .map(|reply| Box::new(reply) as Box<dyn settings_check::Reply>)
+                })
+            }
             other => Err(IpcMethodError::not_found(other)),
         }
     }
@@ -513,16 +525,20 @@ fn main() -> anyhow::Result<()> {
     // 데이터 경로가 없으면 None을 넘겨 저장 요청을 거부한다.
     let env = PluginEnv::load().ok();
     let plugin_data_dir = env.as_ref().and_then(|e| e.data_dir.clone());
-    // 환경을 읽지 못하면 번역 키를 그대로 반환한다.
-    let translator = env
-        .as_ref()
-        .map(Translator::from_plugin_env)
-        .unwrap_or_default();
+    // 환경을 읽지 못하면 번역 키를 그대로 반환한다. 번역기는 복제할 수 없어 설정 검사용을 따로 만든다.
+    let load_translator = || {
+        env.as_ref()
+            .map(Translator::from_plugin_env)
+            .unwrap_or_default()
+    };
+    let translator = load_translator();
+    let settings_check = settings_check::Checker::new(load_translator());
     // 기본 게이트 본문은 활성 언어로 한 번만 읽는다.
     let checklist_body = translator.t("claude.checklist.body").to_string();
     tasty_plugin_sdk::run(ClaudePlugin::new(
         plugin_data_dir,
         checklist_body,
         translator,
+        settings_check,
     ))
 }

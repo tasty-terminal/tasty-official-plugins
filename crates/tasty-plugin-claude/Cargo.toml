@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-claude"
-version = "0.3.29"
+version = "0.3.30"
 edition = "2024"
 license = "MIT"
 description = "External Tasty plugin: Claude Code CLI integration"
@@ -14,6 +14,8 @@ path = "src/main.rs"
 tasty-plugin-sdk.workspace = true
 tasty-plugin-agent-common.workspace = true
 tasty-utils.workspace = true
+# 설정 검사가 띄운 claude를 하위 프로세스까지 정리한다.
+tasty-reaper.workspace = true
 serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -22,6 +24,13 @@ regex = "1"
 directories = "6"
 shell-escape = "0.1"
 uuid = { version = "1", features = ["v4"] }
+# 설정 검사 임시 폴더 이름에 쓰는 OS 난수.
+getrandom = "0.3"
+
+[target.'cfg(unix)'.dependencies]
+# 설정 검사의 직접 자식이 끝났는지 회수하지 않고 본다(waitid WNOWAIT). 회수는 그룹 정리가 한다.
+# unsafe 없이 부르려고 rustix의 안전한 waitid를 쓴다.
+rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
 
 [dev-dependencies]
 # 언어별 시험의 대상 목록을 내장 언어 정본에서 얻는다.

@@ -605,3 +605,25 @@ help = "要监视的子 Claude Surface（必填）"
 
 [claude.cli.arg.idle_check_args.caller_surface]
 help = "接收 idle 行的通知日志所属 Surface（默认为调用方的 TASTY_SURFACE_ID）"
+
+[claude.settings_check]
+bad_proposed = "'proposed' 必须是设置键和值的 JSON 对象"
+claude_not_found = "在插件进程的 PATH 中找不到 claude：{error}"
+isolation_failed = "无法隔离已安装 claude 的检查：{error}"
+deadline_exceeded = "检查时间在尝试此值之前已用完"
+unreadable = "无法读取 {key}：{error}"
+invalid = "{key} 保存了 Claude Code 不接受的值。设置界面会把未知值显示为第一个选项，再次选择该选项不会保存。请先选择其他值，再选择想要的值。"
+rejected = "插件进程找到的 claude（{path}）拒绝了它：{line}。PATH 找到其他 claude 的终端结果可能不同。"
+accepted = "插件进程找到的 claude（{path}）接受了它。PATH 找到其他 claude 的终端结果可能不同。"
+unchecked = "无法用已安装的 claude 确认：{reason}"
+no_option = "插件进程找到的 claude（{path}）的 --help 输出中没有 {flag} 选项。PATH 找到其他 claude 的终端结果可能不同。"
+control_failed = "已安装的 claude 没有以权限模式错误拒绝对照值 {value}，因此无法信任它对保存值的回答：{reason}"
+
+[claude.cli.sub.settings-check]
+description = "在不修改设置的情况下检查 default_permission_mode 设置。以 JSON 输出该项的状态、插件进程找到的 claude 是否接受，以及能否保存。--proposed 检查保存给定设置 JSON 对象之后的状态。"
+
+[claude.cli.arg.settings_check_args.proposed]
+help = "按已保存来检查的设置键和值的 JSON 对象（例如 '{\"default_permission_mode\":\"plan\"}'）"
+
+[claude.cli.arg.settings_check_args.skip_installed]
+help = "不运行已安装的 claude，只检查本插件接受的值"

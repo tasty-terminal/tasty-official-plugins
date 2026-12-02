@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.claude"
 name = "Claude Code"
-version = "0.3.29"
+version = "0.3.30"
 description = "Claude Code CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -111,6 +111,7 @@ subcommands = [
     { name = "reboot",    ipc_method = "claude.reboot",    args = "reboot_args",    description = "Restart the Claude instance in a surface and resume the same session (delayed kill + claude -r). Call this as the LAST action of a turn — anything after the delay is cut off.", description_i18n_key = "claude.cli.sub.reboot.description" },
     # 자식에게 프로필을 적용한다. --child가 필요하며 해당 자식의 reboot 경로를 사용한다.
     { name = "child-profile", ipc_method = "claude.child_profile", args = "child_profile_args", description = "Attach a persistent Claude session profile to a CHILD instance (resolves --child to its surface, then runs the same sequence as 'claude reboot --profile' on it). Unlike reboot, this does NOT cut off the caller's turn — only the child restarts. The restart itself writes no line; the caller surface gets one line when the child next finishes a turn it started, one line each time it waits for input, and one line when it exits.", description_i18n_key = "claude.cli.sub.child-profile.description" },
+    { name = "settings-check", ipc_method = "claude.settings_check", args = "settings_check_args", description = "Check the default_permission_mode setting without changing it. Prints JSON: the item's status, whether the claude found from the plugin process accepts it, and whether saving would be allowed. --proposed checks the state after saving the given JSON object of settings.", description_i18n_key = "claude.cli.sub.settings-check.description" },
     { name = "install",   ipc_method = "claude.install",   args = "no_args",        description = "Install or update Tasty hooks and the managed Claude notification mod; preserve existing user hooks and plugin paths. The response includes installed and updated hook events and mod_updated.", description_i18n_key = "claude.cli.sub.install.description" },
     { name = "uninstall", ipc_method = "claude.uninstall", args = "no_args",        description = "Remove Tasty hooks and the managed notification mod path/assets, preserving other user settings.", description_i18n_key = "claude.cli.sub.uninstall.description" },
     { name = "hook", internal = true, ipc_method = "claude.hook",      args = "hook_args",      stdin_json = true, description = "Claude Code hook integration. Reads JSON payload from stdin (session_id, cwd, prompt_id, message, notification_type, error, agent_id, background_tasks, tool_name, tool_response, prompt, source, reason, last_assistant_message) when invoked by Claude Code's hook system.", description_i18n_key = "claude.cli.sub.hook.description" },
@@ -361,6 +362,12 @@ flags = [
 [contributes.cli.arg_groups.gate_name_args]
 positional = [
     { name = "name", type = "string", required = true, help = "Registered gate short name", help_i18n_key = "claude.cli.arg.gate_name_args.name.help" },
+]
+
+[contributes.cli.arg_groups.settings_check_args]
+flags = [
+    { name = "proposed",       type = "string", flag = "--proposed",       required = false, help = "JSON object of setting keys and values to check as if saved, e.g. '{\"default_permission_mode\":\"plan\"}'", help_i18n_key = "claude.cli.arg.settings_check_args.proposed.help" },
+    { name = "skip_installed", type = "bool",   flag = "--skip-installed", required = false, help = "Skip running the installed claude; check only the values this plugin accepts", help_i18n_key = "claude.cli.arg.settings_check_args.skip_installed.help" },
 ]
 
 [contributes.cli.arg_groups.no_args]

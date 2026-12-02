@@ -604,3 +604,25 @@ help = "감시할 자식 Claude 서피스(필수)"
 
 [claude.cli.arg.idle_check_args.caller_surface]
 help = "idle 줄을 받을 알림 로그의 서피스(기본값: 호출자의 TASTY_SURFACE_ID)"
+
+[claude.settings_check]
+bad_proposed = "'proposed'는 설정 키와 값의 JSON 객체여야 합니다"
+claude_not_found = "플러그인 프로세스의 PATH에서 claude를 찾지 못했습니다: {error}"
+isolation_failed = "설치된 claude 검사를 격리하지 못했습니다: {error}"
+deadline_exceeded = "이 값을 확인하기 전에 검사 시간이 끝났습니다"
+unreadable = "{key}을 읽지 못했습니다: {error}"
+invalid = "{key}에 Claude Code가 받지 않는 값이 저장되어 있습니다. 설정 화면은 알 수 없는 값을 첫 선택지로 보이고, 그 선택지를 다시 골라도 저장되지 않습니다. 다른 값을 먼저 고른 뒤 원하는 값을 고르세요."
+rejected = "플러그인 프로세스에서 찾은 claude({path})가 거절했습니다: {line}. PATH가 다른 claude를 찾는 터미널에서는 결과가 다를 수 있습니다."
+accepted = "플러그인 프로세스에서 찾은 claude({path})가 받았습니다. PATH가 다른 claude를 찾는 터미널에서는 결과가 다를 수 있습니다."
+unchecked = "설치된 claude로 확인하지 못했습니다: {reason}"
+no_option = "플러그인 프로세스에서 찾은 claude({path})의 --help 출력에 {flag} 옵션이 없습니다. PATH가 다른 claude를 찾는 터미널에서는 결과가 다를 수 있습니다."
+control_failed = "설치된 claude가 대조값 {value}을 권한 모드 오류로 거절하지 않아 저장값에 대한 답을 믿을 수 없습니다: {reason}"
+
+[claude.cli.sub.settings-check]
+description = "default_permission_mode 설정을 바꾸지 않고 검사합니다. 항목 상태, 플러그인 프로세스에서 찾은 claude가 받는지, 저장해도 되는지를 JSON으로 출력합니다. --proposed는 주어진 설정 JSON 객체를 저장한 뒤의 상태를 검사합니다."
+
+[claude.cli.arg.settings_check_args.proposed]
+help = "저장한 것처럼 검사할 설정 키와 값의 JSON 객체(예: '{\"default_permission_mode\":\"plan\"}')"
+
+[claude.cli.arg.settings_check_args.skip_installed]
+help = "설치된 claude를 실행하지 않고 이 플러그인이 받는 값만 검사합니다"

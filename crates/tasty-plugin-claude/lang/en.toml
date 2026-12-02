@@ -634,3 +634,25 @@ help = "Child Claude surface to watch (required)"
 
 [claude.cli.arg.idle_check_args.caller_surface]
 help = "Surface whose notification log gets the idle line (defaults to caller's TASTY_SURFACE_ID)"
+
+[claude.settings_check]
+bad_proposed = "'proposed' must be a JSON object of setting keys and values"
+claude_not_found = "claude was not found from the plugin process PATH: {error}"
+isolation_failed = "could not isolate the installed claude check: {error}"
+deadline_exceeded = "the check ran out of time before this value was tried"
+unreadable = "{key} could not be read: {error}"
+invalid = "{key} has a value Claude Code does not accept. The settings screen shows an unknown value as the first choice, and picking that choice again does not save it: pick another value first, then the one you want."
+rejected = "the claude found from the plugin process ({path}) rejected it: {line}. A terminal whose PATH finds another claude may differ."
+accepted = "accepted by the claude found from the plugin process ({path}). A terminal whose PATH finds another claude may differ."
+unchecked = "could not check with the installed claude: {reason}"
+no_option = "the --help output of the claude found from the plugin process ({path}) lists no {flag} option. A terminal whose PATH finds another claude may differ."
+control_failed = "the installed claude did not refuse the control value {value} with a permission mode error, so its answer for the saved value cannot be trusted: {reason}"
+
+[claude.cli.sub.settings-check]
+description = "Check the default_permission_mode setting without changing it. Prints JSON: the item's status, whether the claude found from the plugin process accepts it, and whether saving would be allowed. --proposed checks the state after saving the given JSON object of settings."
+
+[claude.cli.arg.settings_check_args.proposed]
+help = "JSON object of setting keys and values to check as if saved, e.g. '{\"default_permission_mode\":\"plan\"}'"
+
+[claude.cli.arg.settings_check_args.skip_installed]
+help = "Skip running the installed claude; check only the values this plugin accepts"

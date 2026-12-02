@@ -2327,16 +2327,19 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-claude"
-version = "0.3.29"
+version = "0.3.30"
 dependencies = [
  "anyhow",
  "directories",
+ "getrandom 0.3.4",
  "regex",
+ "rustix",
  "serde_json",
  "shell-escape",
  "tasty-i18n",
  "tasty-plugin-agent-common",
  "tasty-plugin-sdk",
+ "tasty-reaper",
  "tasty-test-support",
  "tasty-utils",
  "tempfile",

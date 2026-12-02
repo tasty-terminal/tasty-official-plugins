@@ -604,3 +604,25 @@ help = "監視する子Claudeサーフェス（必須）"
 
 [claude.cli.arg.idle_check_args.caller_surface]
 help = "idle 行を受け取る通知ログのサーフェス（既定値：呼び出し元のTASTY_SURFACE_ID）"
+
+[claude.settings_check]
+bad_proposed = "'proposed' は設定キーと値の JSON オブジェクトである必要があります"
+claude_not_found = "プラグインプロセスの PATH で claude が見つかりませんでした: {error}"
+isolation_failed = "インストール済み claude の検査を隔離できませんでした: {error}"
+deadline_exceeded = "この値を確認する前に検査の時間が尽きました"
+unreadable = "{key} を読み取れませんでした: {error}"
+invalid = "{key} に Claude Code が受け付けない値が保存されています。設定画面は不明な値を最初の選択肢として表示し、その選択肢を選び直しても保存されません。先に別の値を選んでから目的の値を選んでください。"
+rejected = "プラグインプロセスで見つけた claude（{path}）が拒否しました: {line}。PATH が別の claude を見つける端末では結果が異なる場合があります。"
+accepted = "プラグインプロセスで見つけた claude（{path}）が受け付けました。PATH が別の claude を見つける端末では結果が異なる場合があります。"
+unchecked = "インストール済みの claude で確認できませんでした: {reason}"
+no_option = "プラグインプロセスで見つけた claude（{path}）の --help 出力に {flag} オプションがありません。PATH が別の claude を見つける端末では結果が異なる場合があります。"
+control_failed = "インストール済みの claude が対照値 {value} を権限モードのエラーで拒否しなかったため、保存値への応答を信頼できません: {reason}"
+
+[claude.cli.sub.settings-check]
+description = "default_permission_mode の設定を変更せずに検査します。項目の状態、プラグインプロセスで見つけた claude が受け付けるか、保存してよいかを JSON で出力します。--proposed は指定した設定 JSON オブジェクトを保存した後の状態を検査します。"
+
+[claude.cli.arg.settings_check_args.proposed]
+help = "保存したものとして検査する設定キーと値の JSON オブジェクト（例: '{\"default_permission_mode\":\"plan\"}'）"
+
+[claude.cli.arg.settings_check_args.skip_installed]
+help = "インストール済みの claude を実行せず、このプラグインが受け付ける値だけを検査します"
