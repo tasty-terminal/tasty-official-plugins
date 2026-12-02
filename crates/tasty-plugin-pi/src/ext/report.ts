@@ -143,13 +143,31 @@ export function hookArgs(slot: Slot, event: string, ord: number): string[] {
   return ["pi", "hook", event, "--surface", slot.surface, "--gen", slot.gen, "--ord", String(ord)];
 }
 
-// Whether this instance may report now. When no instance owns the slot, the first open
-// instance whose handler runs takes it, if it was made after the last release: copies of a
-// runtime whose owner has shut down never take the slot back. A closed instance never does.
-export function claim(slot: Slot, self: Instance): boolean {
+// The part of a process-wide slot that the ownership rule reads: the report slot and the
+// parent watcher slot each have one.
+export interface Owned {
+  on: boolean;
+  owner: Instance | undefined;
+  releases: number;
+}
+
+// Whether this instance may act for the slot now. When no instance owns the slot, the first
+// open instance whose handler runs takes it, if it was made after the last release: copies
+// of a runtime whose owner has shut down never take the slot back. A closed instance never
+// does.
+export function claim(slot: Owned, self: Instance): boolean {
   if (!slot.on || self.closed) return false;
   if (slot.owner === undefined && self.epoch === slot.releases) slot.owner = self;
   return slot.owner === self;
+}
+
+// Gives the slot back if this instance owns it, and counts the release. Returns whether it
+// did.
+export function release(slot: Owned, self: Instance): boolean {
+  if (slot.owner !== self) return false;
+  slot.owner = undefined;
+  slot.releases += 1;
+  return true;
 }
 
 // Queues one report. `fields` builds the standard input object; if it throws, the report
@@ -182,10 +200,7 @@ export function shutdown(slot: Slot, self: Instance, reason: string): Promise<vo
   const owner = claim(slot, self);
   if (owner) send(slot, self, HOOK_EVENTS.session_shutdown, () => ({ [STDIN_KEYS.reason]: reason }));
   self.closed = true;
-  if (owner) {
-    slot.owner = undefined;
-    slot.releases += 1;
-  }
+  if (owner) release(slot, self);
   return owner && reason === "quit" ? quitWait(slot) : undefined;
 }
 
