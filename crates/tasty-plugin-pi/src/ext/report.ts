@@ -56,9 +56,12 @@ export interface ChildLike {
 export type Env = Record<string, string | undefined>;
 export type Spawner = (program: string, args: string[], env: Env) => ChildLike;
 
-// One factory call. A closed instance never reports again.
+// One factory call. A closed instance never reports again. `epoch` is the slot's release
+// count when the factory ran: copies of a runtime made before its owner shut down keep an
+// older one.
 export interface Instance {
   closed: boolean;
+  epoch: number;
 }
 
 interface Job {
@@ -80,6 +83,7 @@ export interface Slot {
   jobs: Set<Job>;
   counts: Counts;
   owner: Instance | undefined;
+  releases: number;
   spawner: Spawner;
   reportTimeoutMs: number;
   quitDeadlineMs: number;
@@ -126,6 +130,7 @@ export function slotOf(env: Env = process.env): Slot {
       stdinErrors: 0,
     },
     owner: undefined,
+    releases: 0,
     spawner: spawnCli,
     reportTimeoutMs: REPORT_TIMEOUT_MS,
     quitDeadlineMs: QUIT_DEADLINE_MS,
@@ -167,15 +172,21 @@ export function send(slot: Slot, self: Instance, event: string, fields: () => Re
 }
 
 // Handles session_shutdown of one instance. Every instance closes; only the owner queues
-// session-end and then gives the slot back, so another copy shutting down in the same
-// runtime does not take it. For quit the owner returns a promise that settles when the
-// queue is empty or at the quit deadline, whichever comes first.
+// session-end and then gives the slot back. When no instance owns the slot, as when
+// session_shutdown is the first handler of a runtime, an instance made after the last
+// release takes it; another copy of the runtime that just gave the slot back does not.
+// For quit the owner returns a promise that settles when the queue is empty or at the
+// quit deadline, whichever comes first.
 export function shutdown(slot: Slot, self: Instance, reason: string): Promise<void> | undefined {
   if (self.closed) return undefined;
+  if (slot.owner === undefined && self.epoch === slot.releases) claim(slot, self);
   const owner = slot.on && slot.owner === self;
   if (owner) send(slot, self, HOOK_EVENTS.session_shutdown, () => ({ [STDIN_KEYS.reason]: reason }));
   self.closed = true;
-  if (owner) slot.owner = undefined;
+  if (owner) {
+    slot.owner = undefined;
+    slot.releases += 1;
+  }
   return owner && reason === "quit" ? quitWait(slot) : undefined;
 }
 

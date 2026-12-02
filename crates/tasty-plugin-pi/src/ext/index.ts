@@ -6,7 +6,7 @@ import { HOOK_EVENTS, STDIN_KEYS, send, shutdown, slotOf } from "./report.ts";
 export default function tastyReport(pi: ExtensionAPI): void {
   const slot = slotOf();
   if (!slot.on) return;
-  const self: Instance = { closed: false };
+  const self: Instance = { closed: false, epoch: slot.releases };
 
   pi.on("session_start", (event, ctx) => {
     send(slot, self, HOOK_EVENTS.session_start, () => ({
