@@ -12,4 +12,5 @@ pub(crate) const EXT_FILES: &[(&str, &str)] = &[
     ("index.ts", include_str!("ext/index.ts")),
     ("report.ts", include_str!("ext/report.ts")),
     ("reader.ts", include_str!("ext/reader.ts")),
+    ("messages.ts", include_str!("ext/messages.ts")),
 ];

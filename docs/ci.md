@@ -230,7 +230,8 @@ the index.
   match `tasty_i18n::BUILTIN_CODES`.
 - `pi_watcher_notify_mod`: the log reader of the pi extension's parent watcher
   (`retention`, `batch`, `position` and the two read limits) is the Claude mod's,
-  character for character.
+  character for character, and its two heading lists hold the Claude mod's texts in
+  every language of `tasty_i18n::BUILTIN_CODES`.
 - `plugin_locale_literals`: the shipped code of the plugins with a manifest holds no
   string literal with Hangul, kana, or CJK ideographs. Test-only code, comment lines, and
   diagnostic calls are left out.

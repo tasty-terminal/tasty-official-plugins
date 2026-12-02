@@ -1,6 +1,10 @@
 //! Compares the pi extension's parent watcher with the Claude notify mod. Both read the
 //! same notify log that Tasty writes, so the pi copy of the log reader must stay the
-//! Claude mod's reader, character for character.
+//! Claude mod's reader, character for character, and the pi headings must be the Claude
+//! mod's texts in every built-in language. The TypeScript cannot call the Rust
+//! translator, and a language missing there falls back to English.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 const MOD_DIR: &str = "crates/tasty-plugin-claude/src/notify_mod/claude";
 const PI_EXT_DIR: &str = "crates/tasty-plugin-pi/src/ext";
@@ -27,6 +31,96 @@ fn item(source: &str, opening: &str) -> String {
         .find("\n}\n")
         .unwrap_or_else(|| panic!("end of `{opening}` not found"));
     rest[..end + 2].to_string()
+}
+
+/// Entries of the object literal that `opening` starts, one `key: "text",` per line.
+/// Any other form fails instead of being skipped.
+fn object_entries(source: &str, opening: &str) -> BTreeMap<String, String> {
+    let start = source
+        .find(opening)
+        .unwrap_or_else(|| panic!("`{opening}` not found"));
+    let body = &source[start + opening.len()..];
+    let end = body
+        .find("};")
+        .unwrap_or_else(|| panic!("end of `{opening}` not found"));
+    let entries: BTreeMap<String, String> = body[..end]
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let (key, value) = line
+                .split_once(':')
+                .unwrap_or_else(|| panic!("cannot read a line in `{opening}`: {line}"));
+            let value = value
+                .trim()
+                .strip_suffix(',')
+                .unwrap_or_else(|| panic!("cannot read a value in `{opening}`: {line}"));
+            let text = ['"', '\'']
+                .iter()
+                .find_map(|q| value.strip_prefix(*q).and_then(|v| v.strip_suffix(*q)))
+                .unwrap_or_else(|| panic!("cannot read a value in `{opening}`: {line}"));
+            (key.trim_matches(['\'', '"']).to_string(), text.to_string())
+        })
+        .collect();
+    assert!(!entries.is_empty(), "`{opening}` has no entries");
+    entries
+}
+
+fn builtin() -> BTreeSet<String> {
+    tasty_i18n::BUILTIN_CODES
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect()
+}
+
+const HEADING_OBJECTS: [&str; 2] = ["const messages = {", "const queueMessages = {"];
+
+#[test]
+fn pi_watcher_headings_cover_every_builtin_language() {
+    let file = format!("{PI_EXT_DIR}/messages.ts");
+    let source = read(&file);
+    for opening in HEADING_OBJECTS {
+        let keys: BTreeSet<String> = object_entries(&source, opening).into_keys().collect();
+        let want = builtin();
+        assert_eq!(
+            keys,
+            want,
+            "`{opening}` in {file} differs from BUILTIN_CODES. A missing language shows English without notice.\nmissing: {:?}\nextra: {:?}",
+            want.difference(&keys).collect::<Vec<_>>(),
+            keys.difference(&want).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn pi_watcher_headings_match_the_claude_mod() {
+    let pi = read(&format!("{PI_EXT_DIR}/messages.ts"));
+    let claude = read(&format!("{MOD_DIR}/hooks/messages.ts"));
+    for opening in HEADING_OBJECTS {
+        assert_eq!(
+            object_entries(&pi, opening),
+            object_entries(&claude, opening),
+            "`{opening}`: the pi headings differ from the Claude mod's"
+        );
+    }
+}
+
+#[test]
+fn the_entry_reader_takes_both_quotes_and_colons_in_the_text() {
+    let source = "const other = {\n  xx: 'no',\n};\nconst messages = {\n  en: 'a: b',\n  \"zh-Hans\": \"c's\",\n};\n";
+    assert_eq!(
+        object_entries(source, "const messages = {"),
+        BTreeMap::from([
+            ("en".to_string(), "a: b".to_string()),
+            ("zh-Hans".to_string(), "c's".to_string()),
+        ])
+    );
+}
+
+#[test]
+#[should_panic(expected = "cannot read a value")]
+fn an_entry_without_a_quoted_text_fails_instead_of_being_skipped() {
+    object_entries("const m = {\n  en: base,\n};\n", "const m = {");
 }
 
 const READER_ITEMS: [&str; 5] = [
