@@ -425,13 +425,8 @@ fn run_installed(
     tr: &Translator,
 ) -> InstalledStage {
     let mut stage = run_stages(installed, state, limits, tr);
-    let late = installed.now() > limits.deadline;
-    if late
-        && !stage
-            .diagnostics
-            .iter()
-            .any(|d| d.code == "deadline_exceeded")
-    {
+    if installed.now() > limits.deadline {
+        // 단계 중에 이미 기한 진단을 만들었어도 그 앞에서 얻은 판 번호와 대조 결과는 버린다.
         let detail = tr.t("codex.settings_check.deadline_exceeded").to_string();
         for (i, item) in stage.items.iter_mut().enumerate() {
             if state.probe_args(i).is_some() {
@@ -441,10 +436,16 @@ fn run_installed(
         if let Some((_, version)) = &mut stage.codex {
             *version = None;
         }
-        stage.diagnostics.push(Diagnostic {
-            code: "deadline_exceeded",
-            detail,
-        });
+        if !stage
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "deadline_exceeded")
+        {
+            stage.diagnostics.push(Diagnostic {
+                code: "deadline_exceeded",
+                detail,
+            });
+        }
     }
     stage
 }

@@ -101,6 +101,8 @@ struct Fake {
     /// 기동·임시 폴더 지우기에 드는 가짜 시간.
     spawn_cost: Duration,
     remove_cost: Duration,
+    /// 이 인자로 기동할 때만 더 드는 가짜 시간.
+    slow_spawn: Option<(Vec<&'static str>, Duration)>,
     /// 자식 대기에 준 상한.
     waits: Rc<RefCell<Vec<Duration>>>,
 }
@@ -124,6 +126,7 @@ impl Fake {
             step: Duration::from_millis(10),
             spawn_cost: Duration::ZERO,
             remove_cost: Duration::ZERO,
+            slow_spawn: None,
             waits: Rc::default(),
         }
     }
@@ -189,6 +192,11 @@ impl Installed for Fake {
 
     fn spawn(&mut self, command: &ProbeCommand) -> Result<Box<dyn ProbeChild>, SpawnError> {
         self.clock.set(self.clock.get() + self.spawn_cost);
+        if let Some((args, cost)) = &self.slow_spawn
+            && *args == command.args
+        {
+            self.clock.set(self.clock.get() + *cost);
+        }
         self.spawned.borrow_mut().push(command.clone());
         self.events
             .borrow_mut()
@@ -1131,6 +1139,59 @@ fn cleanup_past_the_deadline_discards_the_results() {
     let out = run(&[(APPROVAL, Some(json!("never")))], json!({}), &mut fake);
     assert_eq!(item(&out, APPROVAL)["installed"], "accepted", "{out}");
     assert_eq!(out["complete"], true, "{out}");
+}
+
+/// 판 번호와 앞선 거절을 얻은 뒤 다음 기동이 기한을 넘기면, 단계가 이미 기한 진단을 만들었어도
+/// 얻은 결과를 모두 버린다.
+#[test]
+fn a_start_past_the_deadline_discards_the_results_already_obtained() {
+    let never = "error: invalid value 'never' for '--ask-for-approval <APPROVAL_POLICY>'\n";
+    let stored = [
+        (APPROVAL, Some(json!("never"))),
+        (SANDBOX, Some(json!("read-only"))),
+    ];
+    let answers: &[(&[&'static str], Answer)] =
+        &[(&["-a", "never", "--help"], Answer::Exit(2, "", never))];
+
+    // 대조: 기한 안이면 판 번호와 거절이 응답에 남는다.
+    let mut fake = Fake::new(answers);
+    let out = run(&stored, json!({}), &mut fake);
+    assert_eq!(out["codex"]["version"], "codex-cli 0.167.1", "{out}");
+    assert_eq!(item(&out, APPROVAL)["installed"], "rejected_value", "{out}");
+    assert_eq!(out["runnable"], false, "{out}");
+
+    let mut fake = Fake::new(answers);
+    fake.slow_spawn = Some((vec!["-s", "read-only", "--help"], Duration::from_secs(60)));
+    let out = run(&stored, json!({}), &mut fake);
+    assert_eq!(
+        fake.args().len(),
+        3,
+        "the version and approval runs finish first: {out}"
+    );
+    assert_eq!(
+        fake.events.borrow().last().map(String::as_str),
+        Some("remove")
+    );
+    assert_eq!(out["codex"]["version"], Value::Null, "{out}");
+    assert_eq!(item(&out, APPROVAL)["installed"], "unchecked", "{out}");
+    assert_eq!(item(&out, SANDBOX)["installed"], "unchecked", "{out}");
+    assert_eq!(out["runnable"], true, "{out}");
+    assert_eq!(
+        (&out["complete"], &out["ok"], &out["save_allowed"]),
+        (&json!(false), &json!(false), &json!(false))
+    );
+    let codes = blocker_codes(&out);
+    assert!(
+        !codes.iter().any(|(c, _)| c == "rejected_by_installed"),
+        "{out}"
+    );
+    let deadline = out["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "deadline_exceeded")
+        .count();
+    assert_eq!(deadline, 1, "{out}");
 }
 
 /// 판 번호는 `숫자.숫자`로 시작하는 낱말이어야 한다. 숫자만 든 다른 문장은 판 번호가 아니다.
