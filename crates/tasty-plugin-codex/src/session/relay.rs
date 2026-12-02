@@ -635,6 +635,24 @@ fn is_permission_choice(params: &Value) -> bool {
     .any(|key| params.get(*key).is_some_and(|value| !value.is_null()))
 }
 
+/// Config keys of a thread request that carry a permission choice, matched by exact name.
+/// Checked against codex-cli 0.167.1 (`--strict-config` and the app-server config schema).
+const PERMISSION_CONFIG_KEYS: &[&str] = &[
+    "approval_policy",
+    "approvals_reviewer",
+    "sandbox_mode",
+    "default_permissions",
+    "permissions",
+    "sandbox_workspace_write",
+];
+
+/// Whether the `config` object of a thread request holds a non-null permission key.
+fn is_permission_config(config: &serde_json::Map<String, Value>) -> bool {
+    PERMISSION_CONFIG_KEYS
+        .iter()
+        .any(|key| config.get(*key).is_some_and(|value| !value.is_null()))
+}
+
 /// Puts the launch policy into a thread request and returns the settings the reply must show.
 /// Before the user picks permissions in the TUI, its approval and sandbox values are defaults
 /// and are replaced. After a choice, present values are kept and only missing ones are filled.
@@ -644,19 +662,7 @@ fn apply_settings(
     chosen: bool,
 ) -> ResumeSettings {
     let config = params.get("config").and_then(Value::as_object);
-    let permission_config = config.is_some_and(|config| {
-        [
-            "approval_policy",
-            "approvals_reviewer",
-            "sandbox_mode",
-            "default_permissions",
-            "permissions",
-            "network",
-            "sandbox_workspace_write",
-        ]
-        .iter()
-        .any(|key| config.get(*key).is_some_and(|value| !value.is_null()))
-    });
+    let permission_config = config.is_some_and(is_permission_config);
     let model_config =
         config.is_some_and(|config| config.get("model").is_some_and(|value| !value.is_null()));
     for (key, value) in defaults.params("").as_object().into_iter().flatten() {

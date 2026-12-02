@@ -1423,3 +1423,46 @@ fn without_a_launch_policy_the_relay_adds_none_and_a_recorded_one_is_carried() {
     );
     assert_eq!(seen[0], helper);
 }
+
+fn launch_bypass() -> ResumeSettings {
+    ResumeSettings {
+        approval: Some("never".into()),
+        sandbox: Some("danger-full-access".into()),
+        model: None,
+        effort: None,
+    }
+}
+
+/// Applies the launch bypass to a request whose config is `config` and returns the approval and
+/// sandbox the request ends up with.
+fn policy_after(config: Value) -> (Option<String>, Option<String>) {
+    let mut params = json!({ "config": config }).as_object().unwrap().clone();
+    apply_settings(&mut params, &launch_bypass(), false);
+    let string = |key: &str| params.get(key).and_then(Value::as_str).map(str::to_owned);
+    (string("approvalPolicy"), string("sandbox"))
+}
+
+#[test]
+fn only_permission_keys_the_installed_codex_knows_keep_the_launch_policy_out() {
+    let launched = (Some("never".into()), Some("danger-full-access".into()));
+    // codex-cli 0.167.1 rejects a top-level network key, so it is not a permission choice.
+    for config in [
+        json!({"network": true}),
+        json!({"network": {"enabled": true}}),
+        // Dotted keys are not matched, and a dotted key alone leaves the sandbox read-only.
+        json!({"sandbox_workspace_write.network_access": true}),
+        json!({"sandbox_workspace_write.bogus_xyz": true}),
+        json!({"permissions.p.network.enabled": true}),
+        // Null values are not a choice.
+        json!({"sandbox_mode": null}),
+        json!({"sandbox_workspace_write.network_access": null}),
+    ] {
+        assert_eq!(policy_after(config.clone()), launched, "{config}");
+    }
+    for config in [
+        json!({"sandbox_workspace_write": {"network_access": true}}),
+        json!({"default_permissions": "p", "permissions.p.network.enabled": true}),
+    ] {
+        assert_eq!(policy_after(config.clone()), (None, None), "{config}");
+    }
+}
