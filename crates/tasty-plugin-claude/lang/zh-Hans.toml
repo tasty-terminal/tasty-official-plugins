@@ -225,7 +225,7 @@ description = "安装或更新 Tasty 钩子和受管理的 Claude 通知模组�
 description = "移除 Tasty 钩子以及受管理的通知模组路径和资源，保留其他用户设置。"
 
 [claude.cli.sub.hook]
-description = "Claude Code 钩子集成。由 Claude Code 钩子系统调用时，从 stdin 读取 JSON 载荷（session_id, cwd, prompt_id, message, notification_type, error, agent_id, background_tasks, tool_name, tool_response, prompt, source, reason, last_assistant_message）。同时防御性读取 waiting_on_background_work，尽管官方钩子文档和实际观测的载荷均未包含该字段。"
+description = "Claude Code 钩子集成。由 Claude Code 钩子系统调用时，从 stdin 读取 JSON 载荷（session_id, cwd, prompt_id, message, notification_type, error, agent_id, background_tasks, tool_name, tool_response, prompt, source, reason, last_assistant_message）。"
 
 [claude.cli.sub.checklist-hook]
 description = "Stop 钩子的 Gate 判定。从 stdin 读取 JSON 载荷（session_id, prompt_id, stop_hook_active, last_assistant_message）；--gate 选择用于判定的已注册 Gate（默认：continue-checklist）。"
@@ -499,9 +499,6 @@ help = "钩子在子智能体内触发时的子智能体 ID（主线程中无此
 
 [claude.cli.arg.hook_args.background_tasks]
 help = "仍附加到会话的后台任务，以 JSON 数组表示。在 Stop 钩子中从 stdin JSON 的 'background_tasks' 自动填充。若 stop 中存在状态不表示已结束的项（已结束状态为 completed, failed, cancelled, canceled, killed, stopped, error, done；状态未知或缺失视为未结束），则仅表示主响应结束，后台工作仍在继续，因此子实例保持活跃而不转为空闲。"
-
-[claude.cli.arg.hook_args.waiting_on_background_work]
-help = "会话是否在等待后台工作完成（\"true\"/\"false\"）。官方钩子文档（于 2026-09-28 核查）和已观测的 Claude Code 2.1.283 载荷中均无此字段；若收到，则从 stdin JSON 的 'waiting_on_background_work' 防御性读取，存在此值时使用它代替 --background-tasks 进行判定。"
 
 [claude.cli.arg.hook_args.tool_name]
 help = "background-start 事件中运行的工具。在 PostToolUse 中从 stdin JSON 的 'tool_name' 自动填充。Bash 和 Agent (Task) 可以启动后台工作。"

@@ -224,7 +224,7 @@ description = "Tasty フックと Claude 完了通知 mod をインストール�
 description = "Tasty フックと管理対象の完了通知 mod パス・ファイルを削除し、他のユーザー設定を保持します。"
 
 [claude.cli.sub.hook]
-description = "Claude Codeフック連携。Claude Codeのフックシステムから呼び出されるとstdinからJSONペイロード（session_id、cwd、prompt_id、message、notification_type、error、agent_id、background_tasks、tool_name、tool_response、prompt、source、reason、last_assistant_message）を読み取ります。公式 hooks ドキュメントと実測 payload にはありませんが、waiting_on_background_work も防御的に読み取ります。"
+description = "Claude Codeフック連携。Claude Codeのフックシステムから呼び出されるとstdinからJSONペイロード（session_id、cwd、prompt_id、message、notification_type、error、agent_id、background_tasks、tool_name、tool_response、prompt、source、reason、last_assistant_message）を読み取ります。"
 
 [claude.cli.sub.checklist-hook]
 description = "Stopフックゲートの判定。stdinからJSON（session_id、prompt_id、stop_hook_active、last_assistant_message）を読み取ります。--gateで判定する登録ゲートを選択（既定値：continue-checklist）。"
@@ -498,9 +498,6 @@ help = "フックがサブエージェント内で発火したときのサブエ
 
 [claude.cli.arg.hook_args.background_tasks]
 help = "セッションに残っているバックグラウンドタスクの一覧（JSON 配列）。Stop フックで stdin JSON の 'background_tasks' から自動的に設定される。終了を表さない status の項目（終了値は completed、failed、cancelled、canceled、killed、stopped、error、done で、未知の値や status のない項目も未終了として数える）がある stop はメイン応答が終わっただけでバックグラウンド作業は続くため、子を idle にせず active のままにする。"
-
-[claude.cli.arg.hook_args.waiting_on_background_work]
-help = "セッションがバックグラウンド作業の完了を待っているかどうか（\"true\"/\"false\"）。公式 hooks ドキュメント（2026-09-28 確認）と Claude Code 2.1.283 の実測 payload にはないが、届いた場合は stdin JSON の 'waiting_on_background_work' から防御的に設定される。値があれば --background-tasks の代わりにこの値で判定する。"
 
 [claude.cli.arg.hook_args.tool_name]
 help = "background-start イベントで実行されたツール。PostToolUse の stdin JSON 'tool_name' から自動で埋めます。Bash と Agent（Task）がバックグラウンド作業を起動できます。"

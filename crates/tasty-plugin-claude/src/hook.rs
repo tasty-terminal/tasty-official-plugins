@@ -550,7 +550,7 @@ fn stop_that_does_not_end_the_turn<H: HostCallSink>(
         tracing::info!(
             "claude hook stop s{surface_id}: waiting on background work ({pending}) — main turn continues, stays active"
         );
-        let watch = crate::task_watch::TaskWatch::from_stop(params, &monitors);
+        let watch = crate::task_watch::TaskWatch::from_items(params, &items, &monitors);
         let kinds = crate::monitor_tasks::wait_kinds(&items, &monitors);
         let calls = background_wait_calls(tail, surface_id, now_ms, kinds, watch);
         // 게이트는 대기 Stop 도 판정한다. 그 판정이 다음 Stop 과 섞이지 않도록 이 Stop 과 짝짓는다.
@@ -603,31 +603,28 @@ fn stop_that_does_not_end_the_turn<H: HostCallSink>(
 }
 
 /// Stop 이 백그라운드 작업을 기다리면 그 요약, 기록한 Monitor, 끝나지 않은 `background_tasks` 항목을 돌려준다.
-/// 남은 항목이 모두 Monitor 면 `None` 이다. Monitor 만 남기고 턴을 끝낸 자식은 쉬는 것으로 보고 일반 턴 종료로
-/// 처리한다. `waiting_on_background_work` 가 참이어도 목록이 그렇게 보이면 목록을 따르고, 목록이 없으면 종류를 알 수
-/// 없으므로 대기다.
+/// 남은 항목이 모두 Monitor 면 `None` 이다. Monitor 만 남기고 턴을 끝낸 자식은 쉬는 것으로 보고 대기로 보지 않는다.
+/// `background_tasks` 는 여기서 한 번만 해석하고, 그 항목을 요약·Monitor 판정·정지 감시에 함께 쓴다.
 fn background_wait<H: HostCallSink>(
     host: &H,
     surface_id: u32,
     params: &Value,
 ) -> Option<(String, crate::monitor_tasks::MonitorIds, Vec<Value>)> {
-    let pending = background_work_pending(params)?;
-    let monitors = crate::monitor_tasks::recorded(host, surface_id);
     let items = params
         .get("background_tasks")
-        .and_then(pending_background_tasks);
-    if let Some(items) = &items
-        && crate::monitor_tasks::only_monitors(
-            items.iter().map(crate::monitor_tasks::item_id_kind),
-            &monitors,
-        )
-    {
+        .and_then(pending_background_tasks)?;
+    let pending = pending_summary(&items)?;
+    let monitors = crate::monitor_tasks::recorded(host, surface_id);
+    if crate::monitor_tasks::only_monitors(
+        items.iter().map(crate::monitor_tasks::item_id_kind),
+        &monitors,
+    ) {
         tracing::info!(
-            "claude hook stop s{surface_id}: only monitors left ({pending}) — the turn ends"
+            "claude hook stop s{surface_id}: only monitors left ({pending}) — not waiting on background work"
         );
         return None;
     }
-    Some((pending, monitors, items.unwrap_or_default()))
+    Some((pending, monitors, items))
 }
 
 /// 대기를 `active` 로 보고하고 정지 감시가 대기 기준과 문구를 쓰도록 기록하는 호출.
@@ -739,44 +736,22 @@ pub(crate) fn is_subagent_stop_failure(event: &str, agent_id: Option<&str>) -> b
     event == "stop-failure" && agent_id.is_some_and(|a| !a.is_empty())
 }
 
-/// Stop payload 가 아직 끝나지 않은 백그라운드 작업을 보고하면 그 요약을 돌려준다.
-///
-/// `waiting_on_background_work` 가 있으면 그 값을 따른다. 없으면 `background_tasks` 에서
-/// 끝을 뜻하는 `status`([`FINISHED_TASK_STATUSES`])가 아닌 항목을 센다. 항목의 종류(subagent·shell 등)는
-/// 가리지 않는다.
-/// 두 필드가 모두 없거나 해석할 수 없으면 `None` 이며, 이전처럼 Stop 을 턴 종료로 처리한다.
-/// 두 필드는 CLI 가 stdin JSON 값을 그대로 넘기므로 JSON 값이고, 직접 플래그로 주면 문자열이다.
-pub(crate) fn background_work_pending(params: &Value) -> Option<String> {
-    if let Some(waiting) = params
-        .get("waiting_on_background_work")
-        .and_then(read_waiting_flag)
-    {
-        return waiting.then(|| "waiting_on_background_work".to_string());
-    }
-    let pending = pending_background_task_types(params.get("background_tasks")?)?;
-    (!pending.is_empty()).then(|| {
-        format!(
-            "{} background task(s): {}",
-            pending.len(),
-            pending.join(",")
-        )
-    })
+/// Stop payload 가 아직 끝나지 않은 백그라운드 작업을 보고하면 그 요약을 돌려준다(Monitor 판정 전).
+/// 판정 경로는 [`background_wait`] 이고, 이 함수는 시험이 같은 해석과 요약을 보는 데 쓴다.
+#[cfg(test)]
+fn background_work_pending(params: &Value) -> Option<String> {
+    pending_summary(&pending_background_tasks(params.get("background_tasks")?)?)
 }
 
-/// `waiting_on_background_work` 값을 읽는다. 해석할 수 없으면 `None` 이며 background_tasks 로 넘어간다.
-fn read_waiting_flag(value: &Value) -> Option<bool> {
-    let flag = match value {
-        Value::Bool(b) => Some(*b),
-        Value::String(s) if s == "true" => Some(true),
-        Value::String(s) if s == "false" => Some(false),
-        _ => None,
-    };
-    if flag.is_none() {
-        tracing::warn!(
-            "claude hook: unreadable waiting_on_background_work {value} — falling back to background_tasks"
-        );
-    }
-    flag
+/// 끝나지 않은 `background_tasks` 항목의 요약. 항목의 종류(subagent·shell 등)는 가리지 않는다. 항목이 없으면 `None` 이다.
+///
+/// 대기 판정은 `background_tasks` 만 본다. `waiting_on_background_work` 는 Claude Code 2.1.283 실측 payload,
+/// 공식 hooks 문서(2026-09-28 확인), claude 2.1.334 설치판 어디에도 없어 읽지 않는다.
+fn pending_summary(items: &[Value]) -> Option<String> {
+    (!items.is_empty()).then(|| {
+        let kinds: Vec<String> = items.iter().map(crate::monitor_tasks::task_kind).collect();
+        format!("{} background task(s): {}", kinds.len(), kinds.join(","))
+    })
 }
 
 /// 끝난 작업을 뜻하는 `status` 값. 대소문자는 가리지 않는다.
@@ -804,17 +779,9 @@ pub(crate) fn is_finished_task(task: &Value) -> bool {
     })
 }
 
-/// `background_tasks` 에서 끝나지 않은 항목의 종류를 모은다. 배열이 아니면 `None` 이다.
-fn pending_background_task_types(value: &Value) -> Option<Vec<String>> {
-    Some(
-        pending_background_tasks(value)?
-            .iter()
-            .map(crate::monitor_tasks::task_kind)
-            .collect(),
-    )
-}
-
-/// `background_tasks` 에서 끝나지 않은 항목을 모은다. 배열이 아니면 `None` 이다.
+/// `background_tasks` 에서 끝을 뜻하는 `status`([`FINISHED_TASK_STATUSES`])가 아닌 항목을 모은다.
+/// 해석할 수 없거나 배열이 아니면 `None` 이며 대기로 보지 않는다. CLI 가 stdin JSON 값을 그대로 넘기면
+/// JSON 배열이고, 직접 플래그로 주면 문자열이다.
 fn pending_background_tasks(value: &Value) -> Option<Vec<Value>> {
     let parsed;
     let tasks = match value {
@@ -822,7 +789,7 @@ fn pending_background_tasks(value: &Value) -> Option<Vec<Value>> {
             parsed = serde_json::from_str::<Value>(raw)
                 .inspect_err(|e| {
                     tracing::warn!(
-                        "claude hook: background_tasks is not JSON ({e}) — treating the stop as a turn end"
+                        "claude hook: background_tasks is not JSON ({e}) — not waiting on background work"
                     )
                 })
                 .ok()?;
@@ -832,7 +799,7 @@ fn pending_background_tasks(value: &Value) -> Option<Vec<Value>> {
     };
     let Some(items) = tasks.as_array() else {
         tracing::warn!(
-            "claude hook: background_tasks is not an array — treating the stop as a turn end"
+            "claude hook: background_tasks is not an array — not waiting on background work"
         );
         return None;
     };
@@ -2380,15 +2347,17 @@ mod tests {
         );
     }
 
+    /// claude 2.1.334 까지 Stop payload 에 없는 `waiting_on_background_work` 는 판정에 쓰지 않는다.
+    /// 대기 여부는 `background_tasks` 만으로 정한다.
     #[test]
-    fn waiting_on_background_work_decides_when_present() {
+    fn the_waiting_on_background_work_key_does_not_decide() {
         let both =
             json!({ "waiting_on_background_work": false, "background_tasks": running_subagent() });
-        assert_eq!(background_work_pending(&both), None);
+        assert!(background_work_pending(&both).is_some());
         let waiting = json!({ "waiting_on_background_work": true, "background_tasks": [] });
-        assert!(background_work_pending(&waiting).is_some());
+        assert_eq!(background_work_pending(&waiting), None);
         let as_text = json!({ "waiting_on_background_work": "true" });
-        assert!(background_work_pending(&as_text).is_some());
+        assert_eq!(background_work_pending(&as_text), None);
     }
 
     /// 백그라운드 작업을 기다리는 Stop 은 턴 종료가 아니다. idle·완료 알림·화면 알림을 만들지 않고,
@@ -2863,25 +2832,15 @@ mod tests {
         assert!(rig.is_waiting());
     }
 
-    /// `waiting_on_background_work` 가 참이어도 목록이 있고 모두 Monitor 면 목록을 따른다. 목록이 없거나 비었으면
-    /// 종류를 알 수 없으므로 대기다.
+    /// Stop 처리 전체에서도 `waiting_on_background_work` 는 판정에 쓰지 않는다. 키만 참이면 대기가 아니고,
+    /// 거짓이어도 실행 중인 셸이 있으면 대기다.
     #[test]
-    fn the_waiting_flag_waits_unless_a_list_shows_only_monitors() {
-        let monitor = json!([{ "id": "m1", "type": "monitor", "status": "running" }]);
+    fn the_waiting_key_is_ignored_by_the_stop() {
+        let shell = json!([{ "id": "b1", "type": "shell", "status": "running" }]);
         let cases = [
-            (json!(true), None, true),
-            (json!("true"), None, true),
-            (json!(true), Some(json!([])), true),
-            (json!(true), Some(monitor.clone()), false),
-            (json!("true"), Some(monitor.clone()), false),
-            (
-                json!(true),
-                Some(
-                    json!([{ "id": "m1", "type": "monitor", "status": "running" }, { "id": "b1", "type": "shell", "status": "running" }]),
-                ),
-                true,
-            ),
-            (json!(false), Some(monitor), false),
+            (json!(true), None, false),
+            (json!("true"), None, false),
+            (json!(false), Some(shell), true),
         ];
         for (flag, list, waits) in cases {
             let mut rig = HookRig::new();

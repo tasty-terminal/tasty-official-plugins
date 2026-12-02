@@ -343,7 +343,7 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 
 > **기존 사용자는 `tasty claude install` 재실행이 필요하다.** 명령 문자열은 사용자의 `settings.json` 에 이미 기록돼 있어, plugin 을 업데이트해도 옛 문자열 그대로다. 재실행하면 marker(`tasty claude hook <token>`) 가 일치하는 기존 entry 를 찾아 **제자리 갱신**하므로 entry 가 중복되지 않는다. 새로 넣은 항목이 없어도 기존 entry 의 matcher 나 명령이 현재 값과 다르면 파일을 다시 쓰며, 응답의 `installed` 에 새로 넣은 이벤트, `updated` 에 갱신한 이벤트를 적는다. 바뀐 것이 없으면 파일을 쓰지 않는다.
 
-`session_id`/`prompt_id`/`message`/`notification_type`/`error`/`agent_id`/`background_tasks`/`tool_name`/`tool_response`/`prompt`/`source`/`reason`/`last_assistant_message` 같은 이벤트별 가변 데이터는 명령 인자가 아니라 **stdin JSON**으로 들어온다 — 매니페스트 `hook` cli 항목이 `stdin_json = true`를 선언하고, `--session`/`--prompt-id`/`--message`/`--notification-type`/`--error`/`--agent-id`/`--background-tasks`/`--waiting-on-background-work`/`--tool-name`/`--tool-response`/`--prompt`/`--source`/`--reason`/`--last-assistant-message` 플래그가 각각 `stdin_field`로 stdin JSON에서 자동 채워진다. 공식 hooks 문서와 실측 payload에는 없지만 `waiting_on_background_work`도 `--waiting-on-background-work`로 방어적으로 읽는다. `--background-tasks`·`--tool-response`와 이 인자는 문자열로 선언해 stdin의 배열·객체·bool 값을 그대로 넘긴다(Claude Code가 hook 실행 시 stdin으로 JSON payload를 준다). POSIX 셸 구문 1종만 발행한다 — [codex](../codex/index.md)처럼 Windows PowerShell 분기는 없다.
+`session_id`/`prompt_id`/`message`/`notification_type`/`error`/`agent_id`/`background_tasks`/`tool_name`/`tool_response`/`prompt`/`source`/`reason`/`last_assistant_message` 같은 이벤트별 가변 데이터는 명령 인자가 아니라 **stdin JSON**으로 들어온다 — 매니페스트 `hook` cli 항목이 `stdin_json = true`를 선언하고, `--session`/`--prompt-id`/`--message`/`--notification-type`/`--error`/`--agent-id`/`--background-tasks`/`--tool-name`/`--tool-response`/`--prompt`/`--source`/`--reason`/`--last-assistant-message` 플래그가 각각 `stdin_field`로 stdin JSON에서 자동 채워진다. `--background-tasks`·`--tool-response`는 문자열로 선언해 stdin의 배열·객체 값을 그대로 넘긴다(Claude Code가 hook 실행 시 stdin으로 JSON payload를 준다). POSIX 셸 구문 1종만 발행한다 — [codex](../codex/index.md)처럼 Windows PowerShell 분기는 없다.
 
 | Claude Code 이벤트 | matcher | tasty hook token | `terminal.set_state` | `surface.fire_hook` | surface meta | `surface.completion` kind |
 |---|---|---|---|---|---|---|
@@ -458,12 +458,13 @@ Meta를 먼저 쓴 뒤 이벤트를 보내며 새 턴(`prompt-submit`/`session-s
 **백그라운드 작업을 기다리는 Stop은 턴 종료가 아니다.** Claude Code는 백그라운드
 서브에이전트나 `run_in_background` 셸이 실행 중이어도 메인 응답을 끝내고 `Stop`을 보낸다.
 작업이 끝나면 `<task-notification>`으로 시작하는 prompt의 `UserPromptSubmit`으로 새 턴을 열고,
-그 턴의 `Stop`이 실제 종료가 된다. 그래서 `stop` 훅은 stdin의 `waiting_on_background_work`가
-있으면 그 값으로, 없으면 `background_tasks`에 끝나지 않은 항목이 있는지로 대기 여부를 판정한다.
+그 턴의 `Stop`이 실제 종료가 된다. 그래서 `stop` 훅은 stdin의 `background_tasks`에 끝나지 않은 항목이
+있는지로 대기 여부를 판정한다.
 끝난 항목은 `status`가 `completed`·`failed`·`cancelled`·`canceled`·`killed`·`stopped`·`error`·`done` 중 하나(대소문자 무관)인 항목이며, 그 밖의 값이나 `status`가 없는
-항목은 끝나지 않은 것으로 센다. 끝나지 않은 항목이 하나 이상이고 모두 Monitor(아래 "Monitor 기록")면 대기가 아니라 일반 턴 종료다. Monitor만 남기고 턴을 끝낸 자식은 쉬는 것으로 보기 때문이다. `waiting_on_background_work`가 참이어도 `background_tasks`가 있고 모두 Monitor면 목록을 따르고, 목록이 없거나 비었으면 종류를 알 수 없으므로 대기다. Monitor와 셸·서브에이전트가 섞이면 대기다. 대기 Stop이면 상태를
+항목은 끝나지 않은 것으로 센다. 끝나지 않은 항목이 하나 이상이고 모두 Monitor(아래 "Monitor 기록")면 대기가 아니다. Monitor만 남기고 턴을 끝낸 자식은 쉬는 것으로 보기 때문이다. Monitor와 셸·서브에이전트가 섞이면 대기다. 대기 Stop이면 상태를
 `active`로만 보고하고 `claude-idle`·`surface.completion`·telemetry `wall_time_ms`·자동 재개의
-성공 처리를 하지 않는다. 두 필드가 없거나 해석할 수 없으면 이전처럼 턴 종료로 처리한다.
+성공 처리를 하지 않는다. `background_tasks`가 없거나 해석할 수 없거나 배열이 아니면 대기가 아니다.
+대기가 아닌 Stop은 Stop 게이트가 붙은 세션이면 판정이 모일 때까지 `active`로 두고(아래 "Stop 게이트와 idle"), 그 밖에는 턴 종료로 처리한다.
 대기 Stop은 surface meta `claude-background-wait`에 대기 시작 시각(`since_ms`, Unix ms)·끝나지 않은 작업 수(`tasks`)·
 작업 종류(`types`)·Monitor를 뺀 작업 종류(`notice_types`)·정지 알림 여부(`notified`)·출력 파일 단서(`watch`: `session`·`cwd`·작업 `id`와 이름)를 JSON으로 남긴다. 같은 대기에서 이어진 대기 Stop은 시작 시각과 알림 여부를 유지한다.
 정지 알림을 보내면 `notified`를 `true`로 다시 쓴다. 대기가 아닌 `Stop`·대기가 아닌 `StopFailure`(백그라운드 작업이 남지 않았거나 모두 Monitor)·
@@ -473,7 +474,8 @@ Claude Code 2.1.283 실측 payload에는 `background_tasks`(항목 `id`·`type`�
 (2026-09-28 확인)의 `background_tasks` 항목 필드도 실측과 같은 모양이다. 문서는 `status`를 값 목록 없이
 "Current task status"로만 설명하고 `waiting_on_background_work`는 다루지 않는다. 문서는 항목을 진행 중인(in-flight)
 작업이라 하고 진행 중인 작업이 없으면 배열이 비어 있다고 설명하므로, 끝을 뜻하는 값이 아니면 모르는 값도
-대기로 본다. Tasty는 문서에 없는 `waiting_on_background_work`도 방어적으로 읽는다.
+대기로 본다. claude 2.1.334 설치판에도 `waiting_on_background_work`는 없고, Stop 입력 스키마는 대기 중인 작업을 `background_tasks`로 설명한다.
+그래서 Tasty는 `waiting_on_background_work`를 읽지 않는다.
 끝나지 않는 백그라운드 명령(개발 서버 등)을 남긴 채 턴을 끝내면 그 자식은 idle이 되지 않는다.
 판정 근거와 재검토 조건은 [에이전트 상태와 완료 전달](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/child-terminal/index.md)에 있다.
 
@@ -692,7 +694,7 @@ API 오류에서 실제 이벤트를 받은 실험까지 완료한 것은 아니
 되살린 기록은 meta의 알림 여부와 출력 파일 단서를 이어받는다. 그래서 재시작 전에 알린 대기는 다시 알리지 않고, 출력 파일 감시도 이어 간다.
 이때 부모 로그 문구는 "looks stuck" 대신 대기 사실만 적는다.
 영어 줄은 `[warning] surface <N>: waiting on background work (<종류>) for <분> min, with no output meanwhile`이다.
-종류는 `claude-background-wait`의 `notice_types`(없는 옛 meta는 `types`)이며, 비어 있으면 판정에 쓴 `waiting_on_background_work`를 적는다.
+종류는 `claude-background-wait`의 `notice_types`(없는 옛 meta는 `types`)이며, 비어 있으면 `waiting_on_background_work`를 적는다. 지금 판은 종류가 있는 대기만 기록하므로, 종류가 빈 대기는 `waiting_on_background_work`로 대기를 판정하던 옛 판이 남긴 meta를 재시작 뒤 되살린 경우다.
 분은 `since_ms`부터 지난 시간을 버림한 값이다. 끝나지 않는 백그라운드 명령을 남긴 자식은 idle이 되지 않으므로, 이 알림이 부모가 받는 신호다. Monitor만 남긴 자식은 idle이 되어 완료 줄을 받는다.
 
 같은 정적 구간에서는 한 번만 알리고 surface별로 최소 5분 간격을 둔다. 출력이 바뀌면 정적 구간을 다시 측정한다. 재그리기 출력은 정적 구간을 끝내지 않는다(위 "재그리기 출력"). 새 턴 신호도 중복 기록과 정적 측정을 초기화하지만 5분 쿨다운은 유지한다. 긴 추론이나 입력 대기와 실제 멈춤은 구분하지 못할 수 있다.

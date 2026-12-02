@@ -502,6 +502,8 @@ pub(crate) fn stop_failure_notice<H: HostCall>(
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
+    // 종류가 없으면 `waiting_on_background_work` 를 적는다. 지금 판은 종류가 있는 대기만 기록하므로 호스트 meta 호출이
+    // 실패해 옛 판의 빈 종류 meta 가 남았거나, `types` 가 없거나 비거나 문자열이 아닌 meta 를 만난 경우다.
     let detail = if types.is_empty() {
         "waiting_on_background_work".to_string()
     } else {
@@ -543,7 +545,7 @@ pub(crate) fn background_wait_message(
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    // 종류가 없으면 대기 판정에 쓴 필드 이름을 적는다.
+    // 종류가 없으면 `waiting_on_background_work` 를 적는다. 옛 판이 그 키로 판정해 남긴 빈 종류 meta 를 재시작 뒤 되살린 경우다.
     let detail = if types.is_empty() {
         "waiting_on_background_work".to_string()
     } else {
@@ -857,6 +859,26 @@ mod tests {
             meta: vec![(crate::hook::STOP_FAILURE_META_KEY, "overloaded".to_string())],
         };
         assert_eq!(stop_failure_notice(&tr, &ended, 5), None);
+    }
+
+    /// 옛 판이 `waiting_on_background_work` 로 판정해 남긴 빈 종류 대기 meta 를 읽으면 그 이름을 적는다.
+    #[test]
+    fn a_stop_failure_notice_for_an_old_wait_without_types_names_the_old_key() {
+        let host = StateHost {
+            state: "active",
+            meta: vec![
+                (crate::hook::STOP_FAILURE_META_KEY, "overloaded".to_string()),
+                (
+                    crate::hook::BACKGROUND_WAIT_META_KEY,
+                    r#"{"since_ms":1,"tasks":0,"types":[]}"#.to_string(),
+                ),
+            ],
+        };
+        let line = stop_failure_notice(&tr(), &host, 5).expect("대기 중");
+        assert!(
+            line.contains("overloaded") && line.contains("waiting_on_background_work"),
+            "{line}"
+        );
     }
 }
 

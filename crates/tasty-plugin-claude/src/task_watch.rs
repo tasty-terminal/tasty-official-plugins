@@ -38,21 +38,15 @@ pub(crate) struct TaskWatch {
 }
 
 impl TaskWatch {
-    /// 대기 Stop 의 payload 에서 끝나지 않은 작업을 모은다. Monitor 는 조용한 것이 정상이라 뺀다.
+    /// 대기 Stop 이 해석한 끝나지 않은 `background_tasks` 항목으로 만든다. Monitor 는 조용한 것이 정상이라 뺀다.
     /// 세션·cwd·작업이 없으면 `None` 이다.
-    pub fn from_stop(params: &Value, monitors: &crate::monitor_tasks::MonitorIds) -> Option<Self> {
-        let parsed;
-        let list = match params.get("background_tasks")? {
-            Value::String(raw) => {
-                parsed = serde_json::from_str::<Value>(raw).ok()?;
-                &parsed
-            }
-            other => other,
-        };
-        let tasks = list
-            .as_array()?
+    pub fn from_items(
+        params: &Value,
+        items: &[Value],
+        monitors: &crate::monitor_tasks::MonitorIds,
+    ) -> Option<Self> {
+        let tasks = items
             .iter()
-            .filter(|t| !crate::hook::is_finished_task(t))
             .filter(|t| !crate::monitor_tasks::is_monitor_item(t, monitors))
             .filter_map(|t| {
                 let id = t.get("id").and_then(Value::as_str)?.to_string();
@@ -362,7 +356,15 @@ mod tests {
                 {"id":"done1","type":"shell","status":"completed","description":"x"}
             ]
         });
-        let w = TaskWatch::from_stop(&params, &Default::default()).expect("작업 있음");
+        // 대기 Stop 은 끝난 항목을 뺀 목록을 넘긴다.
+        let items: Vec<Value> = params["background_tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|t| !crate::hook::is_finished_task(t))
+            .cloned()
+            .collect();
+        let w = TaskWatch::from_items(&params, &items, &Default::default()).expect("작업 있음");
         assert_eq!(w.session_id, "s-1");
         let got: Vec<_> = w
             .tasks
@@ -377,15 +379,13 @@ mod tests {
             ]
         );
         assert_eq!(
-            TaskWatch::from_stop(
-                &json!({"session":"s","background_tasks":[]}),
-                &Default::default()
-            ),
+            TaskWatch::from_items(&json!({"session":"s"}), &[], &Default::default()),
             None
         );
         assert_eq!(
-            TaskWatch::from_stop(
-                &json!({"cwd":"/w","background_tasks":[{"id":"b"}]}),
+            TaskWatch::from_items(
+                &json!({"cwd":"/w"}),
+                &[json!({"id":"b"})],
                 &Default::default()
             ),
             None

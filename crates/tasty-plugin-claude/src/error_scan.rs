@@ -287,8 +287,9 @@ impl BackgroundWait {
     }
 
     /// 기다리는 작업이 모두 Monitor 인가. Monitor 는 조용한 것이 정상이라 이 대기에는 정지 알림을 보내지 않는다.
-    /// 종류를 모르는 대기(`waiting_on_background_work` 만 있음)는 해당하지 않는다. 지금은 Monitor 만 남은 Stop·
-    /// StopFailure 가 대기가 아니라 턴 종료이므로, 이런 대기는 그 규칙 전에 기록돼 surface meta 에서 복원된 것뿐이다.
+    /// 종류를 모르는 대기는 해당하지 않는다. 지금 판은 종류가 있는 대기만 기록하므로, 종류가 빈 대기는
+    /// `waiting_on_background_work` 로 대기를 판정하던 옛 판이 남겨 surface meta 에서 복원된 것뿐이다.
+    /// Monitor 만 남은 Stop·StopFailure 도 지금은 대기가 아니라 턴 종료이므로, 그런 대기도 그 규칙 전의 기록이다.
     /// 옮기지 않고 다음 Stop 까지 알리지 않는다.
     fn monitors_only(&self) -> bool {
         !self.kinds.all.is_empty() && self.kinds.noticed.is_empty()
@@ -1332,7 +1333,7 @@ impl StallWording {
     }
 }
 
-/// 대기 알림에 적는 작업 종류. 종류를 모르면 대기 판정에 쓴 필드 이름이다.
+/// 대기 알림에 적는 작업 종류. 종류가 빈 대기(옛 판이 `waiting_on_background_work` 로 판정해 남긴 기록)는 그 이름이다.
 fn wait_label(kinds: &WaitKinds) -> String {
     if kinds.noticed.is_empty() {
         "waiting_on_background_work".to_string()
@@ -2590,6 +2591,37 @@ mod tests {
         assert!(s.is_waiting_on_background_work(1));
         s.scan_one_at(&host, 1, t0 + STALL_QUIET_BACKGROUND_WAIT);
         assert_eq!(host.stalled_count(), 1, "대기 기준에 도달하면 한 번 알린다");
+    }
+
+    /// 옛 판이 `waiting_on_background_work` 로 판정해 남긴 빈 종류 대기 meta 도 되살려 대기 기준으로 한 번 알린다.
+    /// 알림 종류는 그 이름이고, 다시 저장한 meta 는 빈 종류를 유지한 채 알린 것으로 남아 다음 복원에서 다시 알리지 않는다.
+    #[test]
+    fn an_old_wait_without_types_is_restored_and_noticed_once() {
+        let mut host = ScanHost::new("❯ \n", "active");
+        host.wait_meta = Some(r#"{"since_ms":1000,"tasks":0,"types":[]}"#.to_string());
+        let mut s = scanner_with_notice(60);
+        let t0 = Instant::now();
+        s.scan_one_at(&host, 1, t0);
+        s.scan_one_at(&host, 1, t0 + Duration::from_secs(61));
+        assert_eq!(host.stalled_count(), 0, "일반 기준에서는 알리지 않는다");
+        assert!(s.is_waiting_on_background_work(1));
+        assert_eq!(
+            wait_label(&s.background_wait[&1].kinds),
+            "waiting_on_background_work"
+        );
+        s.scan_one_at(&host, 1, t0 + STALL_QUIET_BACKGROUND_WAIT);
+        assert_eq!(host.stalled_count(), 1, "대기 기준에 도달하면 한 번 알린다");
+        let saved: serde_json::Value = host
+            .meta_sets
+            .borrow()
+            .iter()
+            .rev()
+            .find(|(k, _)| k == crate::hook::BACKGROUND_WAIT_META_KEY)
+            .and_then(|(_, v)| serde_json::from_str(v).ok())
+            .expect("대기 meta 를 다시 저장한다");
+        assert_eq!(saved["types"], json!([]));
+        assert_eq!(saved["notice_types"], json!([]));
+        assert_eq!(saved["notified"], json!(true));
     }
 
     /// 화면 기준 정지 알림은 meta 에 시각을 남긴다. 플러그인이 다시 시작돼 그 시각을 되살리면, 새 출력이 없는 한
