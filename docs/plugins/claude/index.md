@@ -802,6 +802,7 @@ surface 전체 선언은 작업 종료나 대기가 아닌 Stop으로 끝나지 
 ## 인터페이스
 
 - **AI Agent / 사용자**: `tasty claude launch|spawn|tell|idle-check|quiet|broadcast|kill|respawn|children|parent|codex-returns|remote-results|hook|checklist-hook|checklist-enable|checklist-disable|checklist-status|profile-register|profile-unregister|profile-list|profile-show|profile-current|gate-register|gate-unregister|gate-list|gate-show …`.
+- `spawn --prompt <프롬프트>`·`respawn --prompt <프롬프트>`: 프롬프트는 임시 파일에 써서 Claude의 첫 프롬프트 위치 인자로 `--` 뒤에 넘긴다(`claude [--settings …] [--permission-mode …] -- "$(cat '<파일>')"`). 셸의 명령 치환이 끝 줄바꿈을 지운다. `-x`처럼 옵션으로 해석될 수 있는 프롬프트는 `--prompt=-x`처럼 등호로 붙여 준다.
 - `launch --task <작업>`: 작업은 Claude의 첫 프롬프트 위치 인자로 `--` 뒤에 넘긴다(`claude [--settings …] [--permission-mode …] -- '<작업>'`). `-x`처럼 옵션으로 해석될 수 있는 작업은 `--task=-x`처럼 등호로 붙여 준다. 작업 텍스트가 Claude 서브커맨드 이름과 정확히 같으면 Claude가 대화 대신 그 서브커맨드로 실행할 수 있다.
 - surface/페인 생성 자체는 [work-area](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/work-area/index.md) 도메인을 사용.
 

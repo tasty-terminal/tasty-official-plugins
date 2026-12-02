@@ -1009,7 +1009,8 @@ fn record_launch_prompt<H: HostCall>(host: &H, surface_id: u32, with_prompt: boo
 /// 다른 플러그인의 프롬프트 파일과 구분할 접두어. 저장·정리 규칙은 공용 헬퍼를 사용한다.
 const PROMPT_FILE_PREFIX: &str = "tasty-prompt-";
 /// 프롬프트를 임시 파일에 쓰고 POSIX 셸의 cat 치환으로 전달할 명령을 만든다.
-/// 파일 쓰기 실패도 기록 후 명령 생성을 계속한다. settings·권한 모드는 본문 앞에 둔다.
+/// 파일 쓰기 실패도 기록 후 명령 생성을 계속한다. settings·권한 모드는 본문 앞에 두고, 본문은 `--` 뒤에 둔다.
+/// `--`가 있어야 `-`로 시작하는 프롬프트를 Claude가 옵션으로 읽지 않는다.
 /// 자식이 읽었는지 확인할 수 없어 즉시 삭제하지 않고 다음 생성 때 TTL로 정리한다.
 /// 공용 write는 Unix에서 새 파일에 0600 모드를 지정한다.
 fn claude_launch_command_with_prompt(
@@ -1034,7 +1035,7 @@ fn claude_launch_command_with_prompt(
         None => String::new(),
     };
     format!(
-        "{agent_prefix}claude {settings_flag}{mode_flag}\"$(cat '{}')\"\r",
+        "{agent_prefix}claude {settings_flag}{mode_flag}-- \"$(cat '{}')\"\r",
         prompt_path.display()
     )
 }
@@ -1706,19 +1707,45 @@ mod tests {
         );
     }
 
+    /// 프롬프트 파일 경로. 조립 결과 전체를 비교할 때 쓴다.
+    fn prompt_path(surface_id: u32) -> String {
+        prompt_file::path_for(&std::env::temp_dir(), PROMPT_FILE_PREFIX, surface_id)
+            .display()
+            .to_string()
+    }
+
     #[test]
     fn claude_launch_command_with_prompt_puts_mode_before_the_positional_prompt() {
         let out = claude_launch_command_with_prompt(
             3,
             "TASTY_SURFACE_ID=3 ",
-            "hello",
+            "-x y",
             None,
             Some("dontAsk"),
         );
-        assert!(
-            out.starts_with("TASTY_SURFACE_ID=3 claude --permission-mode dontAsk \"$(cat '"),
-            "got {out}"
+        assert_eq!(
+            out,
+            format!(
+                "TASTY_SURFACE_ID=3 claude --permission-mode dontAsk -- \"$(cat '{}')\"\r",
+                prompt_path(3)
+            )
         );
+    }
+
+    /// `-`로 시작하는 프롬프트도 `--` 뒤 위치 인자로 넘기고, 파일에는 원문을 쓴다.
+    #[test]
+    fn claude_launch_command_with_prompt_puts_a_dash_prompt_after_the_separator() {
+        for (surface, prompt) in [(940_004u32, "-x"), (940_005, "--task x")] {
+            let out = claude_launch_command_with_prompt(surface, "", prompt, None, None);
+            assert_eq!(
+                out,
+                format!("claude -- \"$(cat '{}')\"\r", prompt_path(surface))
+            );
+            assert_eq!(
+                std::fs::read_to_string(prompt_path(surface)).unwrap(),
+                prompt
+            );
+        }
     }
 
     #[test]
@@ -1842,12 +1869,15 @@ mod tests {
 
     #[test]
     fn claude_launch_command_with_prompt_no_profile_unchanged() {
-        let out = claude_launch_command_with_prompt(1, "TASTY_SURFACE_ID=1 ", "hello", None, None);
-        assert!(
-            out.starts_with("TASTY_SURFACE_ID=1 claude \"$(cat '"),
-            "got {out}"
+        let out =
+            claude_launch_command_with_prompt(1, "TASTY_SURFACE_ID=1 ", "hello there", None, None);
+        assert_eq!(
+            out,
+            format!(
+                "TASTY_SURFACE_ID=1 claude -- \"$(cat '{}')\"\r",
+                prompt_path(1)
+            )
         );
-        assert!(!out.contains("--settings"), "got {out}");
     }
 
     #[test]
@@ -1855,15 +1885,16 @@ mod tests {
         let out = claude_launch_command_with_prompt(
             2,
             "TASTY_SURFACE_ID=2 ",
-            "hello",
+            "fix the bug",
             Some("/home/user/profile.json"),
             None,
         );
-        assert!(
-            out.starts_with(&format!(
-                "TASTY_SURFACE_ID=2 claude --settings {PROFILE_ARG} \"$(cat '"
-            )),
-            "got {out}"
+        assert_eq!(
+            out,
+            format!(
+                "TASTY_SURFACE_ID=2 claude --settings {PROFILE_ARG} -- \"$(cat '{}')\"\r",
+                prompt_path(2)
+            )
         );
     }
 

@@ -13,6 +13,8 @@ fn tr() -> Translator {
 struct Host {
     calls: Mutex<Vec<(String, Value)>>,
     meta: Mutex<HashMap<(u32, String), String>>,
+    /// 자식 surface 번호를 이 값만큼 옮긴다. 시험마다 다르게 두면 프롬프트 파일 경로가 겹치지 않는다.
+    child_offset: u32,
 }
 
 impl HostCall for Host {
@@ -23,7 +25,7 @@ impl HostCall for Host {
         let key = params["key"].as_str().unwrap_or("").to_string();
         match method {
             "terminal.spawn" => Ok(
-                json!({"child_surface_id": 100 + calls.iter().filter(|(m, _)| m == method).count(), "index": 0}),
+                json!({"child_surface_id": 100 + self.child_offset as usize + calls.iter().filter(|(m, _)| m == method).count(), "index": 0}),
             ),
             "surface.meta.set" => {
                 self.meta
@@ -169,7 +171,7 @@ fn run_mock_child_commands(host: &Host, dir: &Path, commands: &[String]) -> Vec<
             .unwrap();
         assert!(output.status.success(), "{:?}", output);
         let mut args = serde_json::from_slice::<Vec<String>>(&output.stdout).unwrap();
-        assert_cli_session_owner(host, 101 + argv.len() as u32, &mut args);
+        assert_cli_session_owner(host, 101 + host.child_offset + argv.len() as u32, &mut args);
         argv.push(args);
     }
     argv
@@ -256,6 +258,7 @@ fn isolated_mock_cli_receives_independent_child_argv_profiles_and_omission() {
             profile.to_str().unwrap(),
             "--permission-mode",
             "plan",
+            "--",
             "literal $HOME ; `false` 'quoted'"
         ]
     );
@@ -270,6 +273,41 @@ fn isolated_mock_cli_receives_independent_child_argv_profiles_and_omission() {
         "mock_cli child argv: {}",
         serde_json::to_string(&argv).unwrap()
     );
+}
+
+/// A prompt that starts with `-` stays one positional argument after `--`, every flag stays before it,
+/// and the shell drops the trailing newline the way it does for any prompt.
+#[cfg(unix)]
+#[test]
+fn dash_and_newline_prompts_reach_the_mock_cli_after_the_separator() {
+    let dir = tempfile::tempdir().unwrap();
+    let executable = dir.path().join("claude");
+    tasty_test_support::write_executable(
+        &executable,
+        "#!/usr/bin/python3\nimport json,sys\nprint(json.dumps(sys.argv[1:]))\n",
+    )
+    .unwrap();
+    let host = Host {
+        child_offset: 1000,
+        ..Host::default()
+    };
+    let prompts = ["-x", "--task x", "mcp\n", "hi\n"];
+    for prompt in prompts {
+        spawn(&host, json!({"prompt": prompt, "permission_mode": "plan"})).unwrap();
+    }
+    let commands: Vec<_> = host
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "surface.send")
+        .map(|(_, p)| p["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(commands.len(), prompts.len());
+    let argv = run_mock_child_commands(&host, dir.path(), &commands);
+    for (args, expected) in argv.iter().zip(["-x", "--task x", "mcp", "hi"]) {
+        assert_eq!(args, &vec!["--permission-mode", "plan", "--", expected]);
+    }
 }
 
 /// POSIX shells need the brackets quoted; Git Bash on Windows reads the same rule.
