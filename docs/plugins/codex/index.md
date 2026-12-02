@@ -129,9 +129,14 @@ helper는 그 터미널의 cwd와 환경에서 다음 순서로 실행한다.
    이 연결은 TUI가 끝날 때까지 열어 두고 서버가 보내는 메시지를 계속 읽어 버린다(아래 "재개 정책").
 5. 상태를 `ready`로 기록한다. 재개였다면 서버가 확인한 thread를 `resumed`로 함께 기록한다.
    `ready`는 서버 준비와 재개 확인까지의 뜻이며 TUI가 계속 실행된다는 보장은 아니다.
-6. `codex [resume] --remote <주소> -c check_for_update_on_startup=false <정책 인자> [thread] [프롬프트]`로
-   TUI를 붙인다. 재개 TUI에는 정책·모델 인자를 넘기지 않는다. `--dangerously-bypass-hook-trust`는
-   전달하지 않는다.
+6. 아래 명령으로 TUI를 붙인다. 새 세션은
+   `codex --remote <주소> [--remote-auth-token-env TASTY_CODEX_REMOTE_TOKEN] -c check_for_update_on_startup=false <정책·모델 인자> [-- <프롬프트>]`,
+   재개는
+   `codex resume --remote <주소> [--remote-auth-token-env TASTY_CODEX_REMOTE_TOKEN] -c check_for_update_on_startup=false <thread> [-- <프롬프트>]`다.
+   프롬프트는 `-`로 시작하거나 서브커맨드 이름과 같아도 프롬프트로 읽히도록 `--` 뒤에 둔다. 토큰 옵션이
+   붙는 경우와 인자 순서는 `session/helper.rs`의 `tui_command_with`가 정본이고, 시험
+   `a_new_tui_passes_the_prompt_after_the_separator`가 고정한다. 재개 TUI에는 정책·모델 인자를 넘기지
+   않는다. `--dangerously-bypass-hook-trust`는 전달하지 않는다.
 7. TUI가 끝나면 `exited`를 기록하고 서버를 종료한 뒤 TUI의 종료 코드로 끝난다. 서버가 끝나면
    4의 연결도 닫힌다.
 
