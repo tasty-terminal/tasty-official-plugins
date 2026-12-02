@@ -59,6 +59,11 @@ pub(crate) trait ProbeChild {
     fn stop(&mut self) -> Option<i32>;
     /// 모은 stdout·stderr.
     fn output(&mut self) -> (String, String);
+    /// 시험이 실제 자식의 회수 여부를 보려고 쓰는 PID.
+    #[cfg(test)]
+    fn pid(&self) -> Option<u32> {
+        None
+    }
 }
 
 /// 격리한 검사 실행 하나.
@@ -957,6 +962,7 @@ mod real {
                 job,
                 rx,
                 outputs: [None, None],
+                #[cfg(not(unix))]
                 exited: None,
             }))
         }
@@ -977,8 +983,36 @@ mod real {
         job: tasty_reaper::JobObject,
         rx: mpsc::Receiver<(usize, Vec<u8>)>,
         outputs: [Option<Vec<u8>>; 2],
-        /// `wait`가 본 직접 자식의 종료 상태.
+        /// `wait`가 본 직접 자식의 종료 상태. Windows만 쓴다(핸들을 쥐고 있어 회수해도 된다).
+        #[cfg(not(unix))]
         exited: Option<std::process::ExitStatus>,
+    }
+
+    impl Running {
+        /// 직접 자식이 끝났는지 본다. Unix는 회수하지 않는다. 좀비가 PID와 그룹 ID를 붙잡고 있어야
+        /// 그 뒤의 그룹 신호가 다른 프로세스 그룹에 가지 않는다. 회수는 그룹 신호 뒤에 stop이 한다.
+        #[cfg(unix)]
+        fn exited(&mut self) -> std::io::Result<bool> {
+            use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+            let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+            loop {
+                match waitid(WaitId::Pid(Pid::from_child(&self.child)), options) {
+                    // 끝난 자식이 없으면 None이다.
+                    Ok(status) => return Ok(status.is_some()),
+                    Err(e) if e == rustix::io::Errno::INTR => continue,
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+
+        #[cfg(not(unix))]
+        fn exited(&mut self) -> std::io::Result<bool> {
+            let status = self.child.try_wait()?;
+            if status.is_some() {
+                self.exited = status;
+            }
+            Ok(status.is_some())
+        }
     }
 
     impl ProbeChild for Running {
@@ -994,13 +1028,10 @@ mod real {
                 }
             }
             loop {
-                match self.child.try_wait() {
-                    Ok(Some(status)) => {
-                        self.exited = Some(status);
-                        return true;
-                    }
-                    Ok(None) if Instant::now() < deadline => std::thread::sleep(EXIT_POLL),
-                    Ok(None) => return false,
+                match self.exited() {
+                    Ok(true) => return true,
+                    Ok(false) if Instant::now() < deadline => std::thread::sleep(EXIT_POLL),
+                    Ok(false) => return false,
                     Err(e) => {
                         tracing::warn!("codex settings check: wait: {e}");
                         return false;
@@ -1014,16 +1045,25 @@ mod real {
             if let Err(e) = self.job.terminate() {
                 tracing::warn!("codex settings check: job terminate: {e}");
             }
-            // 직접 자식이 이미 끝났어도 그룹(Windows는 Job)에 남은 하위 프로세스를 끝낸다.
+            // 직접 자식이 이미 끝났어도 그룹(Windows는 Job)에 남은 하위 프로세스를 끝낸다. Unix는
+            // 끝난 직접 자식을 이때 처음 회수하므로 돌려받는 상태가 그 자식의 실제 종료 상태다.
             let ended = tasty_reaper::terminate_process_group(&mut self.child, STOP_GRACE);
-            match (self.exited, ended) {
-                (Some(status), _) => status.code(),
-                (None, Ok(status)) => status.code(),
-                (None, Err(e)) => {
+            #[cfg(not(unix))]
+            if let Some(status) = self.exited {
+                return status.code();
+            }
+            match ended {
+                Ok(status) => status.code(),
+                Err(e) => {
                     tracing::warn!("codex settings check: stop: {e}");
                     None
                 }
             }
+        }
+
+        #[cfg(test)]
+        fn pid(&self) -> Option<u32> {
+            Some(self.child.id())
         }
 
         fn output(&mut self) -> (String, String) {

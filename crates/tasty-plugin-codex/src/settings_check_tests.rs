@@ -670,6 +670,29 @@ fn a_wrapper_that_closes_its_output_before_exiting_keeps_its_exit_code() {
     }
 }
 
+/// 직접 자식의 종료는 회수하지 않고 본다. 그룹 신호를 보낼 때까지 좀비가 그 PID와 그룹 ID를
+/// 붙잡고, 회수는 정리가 하며 그때 실제 종료 코드를 얻는다.
+#[cfg(unix)]
+#[test]
+fn the_direct_child_is_left_unreaped_until_the_group_is_stopped() {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    // 끝났지만 아직 회수하지 않은 자식이면 true, 회수됐으면(ECHILD) false.
+    let unreaped = |pid: Pid| {
+        let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        matches!(waitid(WaitId::Pid(pid), options), Ok(Some(_)))
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = super::real::spawn_shell("exit 4", dir.path());
+    let pid = child
+        .pid()
+        .and_then(|id| Pid::from_raw(i32::try_from(id).ok()?))
+        .unwrap();
+    assert!(child.wait(Duration::from_secs(5)));
+    assert!(unreaped(pid), "wait reaped the direct child");
+    assert_eq!(child.stop(), Some(4));
+    assert!(!unreaped(pid), "stop left the direct child unreaped");
+}
+
 /// S4: 제안값은 저장값과 합친 뒤의 상태로 판정하고, 이번 변경이 만든 오류만 저장을 막는다.
 #[test]
 fn proposals_are_judged_on_the_state_after_saving() {

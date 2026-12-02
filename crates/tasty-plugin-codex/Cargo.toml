@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-codex"
-version = "0.3.40"
+version = "0.3.41"
 edition = "2024"
 license = "MIT"
 description = "External Tasty plugin: codex CLI integration"
@@ -26,6 +26,11 @@ anyhow = "1"
 getrandom = "0.3"
 # 완료 키의 claim 파일 이름과 수신자 색인 이름.
 sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+# 설정 검사의 직접 자식이 끝났는지 회수하지 않고 본다(waitid WNOWAIT). 회수는 그룹 정리가 한다.
+# unsafe 없이 부르려고 rustix의 안전한 waitid를 쓴다.
+rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
 
 [dev-dependencies]
 # 언어별 시험의 대상 목록을 내장 언어 정본에서 얻는다.
