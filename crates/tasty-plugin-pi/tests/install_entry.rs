@@ -656,6 +656,9 @@ fn a_held_install_lets_a_hook_answer_and_refuses_a_second_install() {
     if let Err(e) = wait_gone(pid.trim(), WAIT) {
         panic!("the released pi install did not end: {e}");
     }
+    // It has ended, so the folder's cleanup must not wait for or stop a later process that gets
+    // the same id.
+    std::fs::remove_file(rig.fake("held")).unwrap();
     let package = rig.expected_package();
     assert_eq!(
         split_written(answer["result"].clone(), &package),
