@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import type { TestContext } from "node:test";
 import { after, afterEach, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -47,7 +47,9 @@ function outside(): string[] {
     return found;
   };
   assert.ok(root);
-  return [...list(join(root.dir, "home"), 8), ...list(join(root.dir, "tmp"), 0).filter((path) => !path.includes("tasty-pi-sdk-"))];
+  // Only the session folders `host()` makes in the temp dir are left out, by their own name.
+  const temp = list(join(root.dir, "tmp"), 0).filter((path) => !basename(path).startsWith("tasty-pi-sdk-"));
+  return [...list(join(root.dir, "home"), 8), ...temp];
 }
 
 before(async () => {
