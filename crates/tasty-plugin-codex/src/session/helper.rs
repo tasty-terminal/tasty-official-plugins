@@ -488,7 +488,8 @@ fn tui_command_with(
         cmd.arg(thread);
     }
     if let Some(p) = prompt.filter(|p| !p.is_empty()) {
-        cmd.arg(p);
+        // `--` 뒤에 두어야 `-`로 시작하는 텍스트나 서브커맨드 이름도 프롬프트로 읽힌다.
+        cmd.args(["--", p]);
     }
     cmd
 }
@@ -1113,6 +1114,7 @@ mod tests {
                 "-c",
                 "check_for_update_on_startup=false",
                 "01a12f74-dab9-7a00-8000-0123456789ab",
+                "--",
                 "go"
             ]),
             "재개 TUI에는 정책 재정의를 넘기지 않는다(0.154 remote resume이 거부한다)"
@@ -1143,6 +1145,101 @@ mod tests {
             !argv.iter().any(|a| a == "t"),
             "token은 인자로 넘기지 않는다"
         );
+    }
+
+    fn argv_of(cmd: &Command) -> Vec<String> {
+        cmd.get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// 새 세션 프롬프트는 `--` 바로 뒤의 마지막 인자다. 근거: codex-cli 0.167.1에서 `--` 없이
+    /// 넘긴 `-x`·`--task x`는 파싱 거절, `--help`는 도움말, `doctor`·`resume`은 서브커맨드로
+    /// 읽혔고, `--` 뒤에서는 모두 프롬프트로 파싱됐다(계획 175026 관측 B·C·D행). 모델·effort가
+    /// 있는 argv도 같다(3.3 관측).
+    #[test]
+    fn a_new_tui_passes_the_prompt_after_the_separator() {
+        let fixed = s(&[
+            "--remote",
+            "ws://127.0.0.1:1",
+            "-c",
+            "check_for_update_on_startup=false",
+        ]);
+        let args = parse_args(&[]).unwrap();
+        for prompt in [
+            "-x", "--task x", "--help", "doctor", "resume", "--", "fix\n",
+        ] {
+            let argv = argv_of(&tui_command("ws://127.0.0.1:1", None, &args, Some(prompt)));
+            let mut want = fixed.clone();
+            want.extend(s(&["--", prompt]));
+            assert_eq!(argv, want, "prompt {prompt:?}");
+        }
+        assert_eq!(
+            argv_of(&tui_command("ws://127.0.0.1:1", None, &args, Some(""))),
+            fixed,
+            "빈 프롬프트에는 구분자도 붙지 않는다"
+        );
+
+        let policy = parse_args(&s(&["--", "-a", "never"])).unwrap();
+        let mut want = fixed.clone();
+        want.extend(s(&["-a", "never", "--", "-x"]));
+        assert_eq!(
+            argv_of(&tui_command("ws://127.0.0.1:1", None, &policy, Some("-x"))),
+            want,
+            "정책 인자는 구분자 앞에 온다"
+        );
+
+        let model = parse_args(&s(&[
+            "--",
+            "-a",
+            "never",
+            "-m",
+            "gpt-5.1-codex",
+            "-c",
+            "model_reasoning_effort=high",
+        ]))
+        .unwrap();
+        assert_eq!(
+            argv_of(&tui_command("ws://127.0.0.1:1", None, &model, Some("-x"))),
+            s(&[
+                "--remote",
+                "ws://127.0.0.1:1",
+                "--remote-auth-token-env",
+                REMOTE_TOKEN_ENV,
+                "-c",
+                "check_for_update_on_startup=false",
+                "-a",
+                "never",
+                "-m",
+                "gpt-5.1-codex",
+                "-c",
+                "model_reasoning_effort=high",
+                "--",
+                "-x"
+            ]),
+            "토큰 옵션·모델·effort도 구분자 앞에 온다"
+        );
+    }
+
+    /// 프롬프트 파일의 원문이 바이트 그대로 `--` 뒤의 마지막 인자가 된다.
+    #[test]
+    fn the_prompt_file_text_reaches_the_tui_argv_verbatim() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("prompt");
+        let text = "-x doctor\n둘째 줄\n";
+        tasty_plugin_agent_common::prompt_file::write(&file, text).unwrap();
+        let args = parse_args(&s(&["--prompt-file", file.to_str().unwrap()])).unwrap();
+        let prompt = read_prompt(&args, &|_, _| {}).unwrap();
+        assert_eq!(prompt.as_deref(), Some(text));
+        assert!(!file.exists(), "읽은 프롬프트 파일은 지운다");
+        let argv = argv_of(&tui_command(
+            "ws://127.0.0.1:1",
+            None,
+            &args,
+            prompt.as_deref(),
+        ));
+        assert_eq!(argv.last().unwrap().as_bytes(), text.as_bytes());
+        assert_eq!(argv[argv.len() - 2], "--");
     }
 
     /// 정책 인자가 없으면 새 세션 TUI 인자는 접속과 업데이트 확인 끄기뿐이다.
