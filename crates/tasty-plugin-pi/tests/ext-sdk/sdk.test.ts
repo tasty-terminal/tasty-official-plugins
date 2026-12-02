@@ -374,39 +374,68 @@ test("S5: a session bound in print mode gets nothing", async () => {
   assert.deepEqual(notices(h.runtime.session), []);
 });
 
-test("S6: a queued notification across an abort and a new session (recorded)", async (t: TestContext) => {
-  const held = heldTool();
-  const h = await host({ tools: [held.tool] });
-  await waitFor("arming", () => h.watch().armed);
-  h.faux.setResponses([reply(h, ai.fauxToolCall("probe", {}), "toolUse"), reply(h, "next")]);
-  void h.runtime.session.prompt("go");
-  await waitFor("the tool call", held.started);
-  appendFileSync(h.log, "[info] surface 9: done\n");
-  await waitFor("the delivery", () => h.watch().seq === 1);
-  const old = h.runtime.session;
-  const record: Record<string, unknown> = { queuedBeforeAbort: old.agent.hasQueuedMessages() };
-  await old.abort();
-  await waitFor("idle", () => old.isIdle);
-  record.queuedAfterAbort = old.agent.hasQueuedMessages();
-  record.oldSessionNotices = notices(old).length;
-  await h.runtime.newSession();
-  const fresh = h.runtime.session;
-  assert.notEqual(fresh, old);
-  assert.equal(fresh.model.provider, "faux");
-  assert.equal(fresh.extensionRunner.hasHandlers("session_start"), true);
-  await waitFor("arming in the new session", () => h.watch().armed);
-  record.queuedInNewSession = fresh.agent.hasQueuedMessages();
-  record.newSessionNoticesAfterReplace = notices(fresh).length;
-  const settled = h.settled();
-  void fresh.prompt("next");
-  await waitFor("the next run", () => h.settled() === settled + 1);
-  record.nextRequestEndsWith = h.requests[h.requests.length - 1].last;
-  record.nextRequestHasNotice = h.requests[h.requests.length - 1].all.includes(heading(undefined));
-  record.newSessionNotices = notices(fresh).length;
-  record.cursorNext = h.watch().cursor?.next;
-  record.seq = h.watch().seq;
-  t.diagnostic(`S6 record: ${JSON.stringify(record)}`);
-});
+// A notification queued during a tool call when the session is replaced: once after an abort
+// with the run idle, and once while the run goes on. Real pi loses the queued message in both:
+// neither the new session's request nor its entries hold it.
+for (const [name, abortFirst] of [
+  ["after an abort", true],
+  ["while the run goes on", false],
+] as const) {
+  test(`S6: a queued notification is lost when the session is replaced ${name}`, async (t: TestContext) => {
+    const held = heldTool();
+    const h = await host({ tools: [held.tool] });
+    await waitFor("arming", () => h.watch().armed);
+    h.faux.setResponses([reply(h, ai.fauxToolCall("probe", {}), "toolUse"), reply(h, "next")]);
+    void h.runtime.session.prompt("go");
+    await waitFor("the tool call", held.started);
+    appendFileSync(h.log, "[info] surface 9: done\n");
+    await waitFor("the delivery", () => h.watch().seq === 1);
+    const old = h.runtime.session;
+    const record: Record<string, unknown> = { queuedBeforeReplace: old.agent.hasQueuedMessages() };
+    if (abortFirst) {
+      await old.abort();
+      await waitFor("idle", () => old.isIdle);
+      record.queuedAfterAbort = old.agent.hasQueuedMessages();
+    } else {
+      record.idleBeforeReplace = old.isIdle;
+    }
+    await h.runtime.newSession();
+    record.oldSessionNotices = notices(old).length;
+    record.oldIdleAfterReplace = old.isIdle;
+    const fresh = h.runtime.session;
+    assert.notEqual(fresh, old);
+    assert.equal(fresh.model.provider, "faux");
+    assert.equal(fresh.extensionRunner.hasHandlers("session_start"), true);
+    await waitFor("arming in the new session", () => h.watch().armed);
+    record.queuedInNewSession = fresh.agent.hasQueuedMessages();
+    record.newSessionNoticesAfterReplace = notices(fresh).length;
+    const settled = h.settled();
+    void fresh.prompt("next");
+    await waitFor("the next run", () => h.settled() === settled + 1);
+    await pause(100);
+    record.requestsAfterReplace = h.requests.length - 1;
+    record.nextRequestEndsWith = h.requests[h.requests.length - 1].last;
+    record.nextRequestHasNotice = h.requests[h.requests.length - 1].all.includes(heading(undefined));
+    record.newSessionNotices = notices(fresh).length;
+    record.cursorNext = h.watch().cursor?.next;
+    record.seq = h.watch().seq;
+    t.diagnostic(`S6 record: ${JSON.stringify(record)}`);
+    assert.deepEqual(record, {
+      queuedBeforeReplace: true,
+      ...(abortFirst ? { queuedAfterAbort: true } : { idleBeforeReplace: false }),
+      oldSessionNotices: 0,
+      oldIdleAfterReplace: true,
+      queuedInNewSession: false,
+      newSessionNoticesAfterReplace: 0,
+      requestsAfterReplace: 1,
+      nextRequestEndsWith: "next",
+      nextRequestHasNotice: false,
+      newSessionNotices: 0,
+      cursorNext: 23,
+      seq: 1,
+    });
+  });
+}
 
 interface CallRecord {
   phase: string;
