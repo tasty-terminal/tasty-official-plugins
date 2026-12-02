@@ -921,37 +921,47 @@ mod tests {
 
     const SESSION: &str = "0e5cbdf4-32a1-4c4e-9f00-000000000001";
 
-    /// reboot 앞부분이 부르는 호스트 호출을 기록한다.
-    struct RebootHost {
+    /// reboot 앞부분이 부르는 호스트 호출을 기록한다. 공통 처리기가 스레드에 넘길 수 있도록 기록을
+    /// 공유한다. 재시작 절차는 돌리지 않고 맡겨진 사실만 남긴다.
+    #[derive(Clone)]
+    struct RecordingHost {
         names_meta: Option<&'static str>,
         path_meta: Option<String>,
         stored_mode: &'static str,
-        calls: std::cell::RefCell<Vec<(String, Value)>>,
+        calls: Arc<Mutex<Vec<(String, Value)>>>,
     }
 
-    impl RebootHost {
+    impl RecordingHost {
         fn new(stored_mode: &'static str) -> Self {
             Self {
                 names_meta: None,
                 path_meta: None,
                 stored_mode,
-                calls: std::cell::RefCell::new(Vec::new()),
+                calls: Arc::default(),
             }
         }
 
         fn methods(&self) -> Vec<String> {
-            self.calls.borrow().iter().map(|(m, _)| m.clone()).collect()
+            self.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(m, _)| m.clone())
+                .collect()
         }
     }
 
-    impl HostCall for RebootHost {
+    impl HostCall for RecordingHost {
         fn call(
             &self,
             method: &str,
             params: Value,
         ) -> Result<Value, tasty_plugin_sdk::PluginError> {
             let key = params["key"].as_str().unwrap_or("").to_string();
-            self.calls.borrow_mut().push((method.to_string(), params));
+            self.calls
+                .lock()
+                .unwrap()
+                .push((method.to_string(), params));
             Ok(match (method, key.as_str()) {
                 ("surface.meta.get", "claude-session-id") => json!({ "value": SESSION }),
                 ("surface.meta.get", PROFILE_NAMES_META_KEY) => json!({ "value": self.names_meta }),
@@ -959,13 +969,25 @@ mod tests {
                 ("surface.meta.get", _) => json!({ "value": null }),
                 ("settings.get_plugin_setting", _) => json!({ "value": self.stored_mode }),
                 ("surface.foreground_process", _) => json!({ "name": "node" }),
+                ("terminal.children", _) => {
+                    json!({ "children": [{ "index": 0, "surface_id": 4 }] })
+                }
                 _ => json!({}),
             })
         }
     }
 
+    impl super::RebootHost for RecordingHost {
+        fn run_sequence(&self, sequence: Sequence) {
+            self.calls.lock().unwrap().push((
+                "run_sequence".to_string(),
+                json!({ "surface_id": sequence.surface_id }),
+            ));
+        }
+    }
+
     /// 상태를 바꾸는 호출이 없어야 한다.
-    fn assert_no_state_change(host: &RebootHost, what: &str) {
+    fn assert_no_state_change(host: &RecordingHost, what: &str) {
         let methods = host.methods();
         let changes = [
             "surface.meta.set",
@@ -1004,7 +1026,7 @@ mod tests {
                 "plan",
             ),
         ] {
-            let host = RebootHost::new(stored);
+            let host = RecordingHost::new(stored);
             let err = prepare_reboot(&host, 4, &params, data, &tr)
                 .err()
                 .unwrap_or_else(|| panic!("{what}: expected an error"));
@@ -1023,6 +1045,50 @@ mod tests {
         }
     }
 
+    /// child-profile: 무효 저장값이면 공통 처리기에서 끝나 완료 훅을 걸지 않고, inflight와 부착
+    /// 상태도 그대로다. 같은 호출에 유효 저장값을 주면 훅을 걸고 부착을 바꾸므로 관찰 대상이 실제로
+    /// 움직임을 대조한다.
+    #[test]
+    fn a_failing_child_profile_registers_no_hook_and_leaves_no_inflight() {
+        let tr = test_translator();
+        let dir = tempfile::tempdir().unwrap();
+        let data = Some(dir.path());
+        let plain = dir.path().join("plain.json");
+        std::fs::write(&plain, r#"{"hooks":{}}"#).unwrap();
+        crate::profile::register(data, "probe", &plain).unwrap();
+        let params = json!({ "surface_id": 1, "child_index": 0, "profile": "probe" });
+        for (stored, fails) in [("yolo", true), ("plan", false)] {
+            let before = crate::profile_attach::AttachRecord::Path("/old/profile.json".into());
+            crate::profile_attach::store(data, SESSION, &before);
+            let inflight = Arc::new(Mutex::new(HashSet::new()));
+            let host = RecordingHost::new(stored);
+            let result =
+                crate::handlers::handle_child_profile(&inflight, &host, &params, data, &tr);
+            let methods = host.methods();
+            let hooks = methods.iter().filter(|m| m.starts_with("hook.")).count();
+            if fails {
+                let err = result.err().expect("an unknown stored mode fails");
+                assert!(
+                    err.message.contains("default_permission_mode"),
+                    "{}",
+                    err.message
+                );
+                assert_eq!(hooks, 0, "{methods:?}");
+                assert_no_state_change(&host, "child-profile");
+                assert!(!methods.iter().any(|m| m == "run_sequence"), "{methods:?}");
+                assert!(inflight.lock().unwrap().is_empty());
+                assert_eq!(crate::profile_attach::load(data, SESSION), Some(before));
+            } else {
+                assert!(result.is_ok(), "{:?}", result.err().map(|e| e.message));
+                assert!(hooks > 0, "{methods:?}");
+                assert_eq!(
+                    crate::profile_attach::load(data, SESSION),
+                    Some(crate::profile_attach::AttachRecord::Names("probe".into()))
+                );
+            }
+        }
+    }
+
     /// 승계는 지금도 부착 상태를 바꾸지 않는다. 이름 메타데이터를 다시 해석하며 `generated/` 병합
     /// 파일을 쓰는 것만 예외로 남는다. 잘못된 승계 프로필은 메타데이터 조회 뒤, 권한 검사 전에 끝난다.
     #[test]
@@ -1035,7 +1101,7 @@ mod tests {
         crate::profile::register(data, "probe", &plain).unwrap();
         let generated = dir.path().join("profiles/generated/probe.json");
 
-        let mut host = RebootHost::new("yolo");
+        let mut host = RecordingHost::new("yolo");
         host.names_meta = Some("probe");
         prepare_reboot(&host, 4, &json!({}), data, &tr)
             .err()
@@ -1044,7 +1110,7 @@ mod tests {
         assert!(generated.is_file(), "the merged file is rewritten");
         assert_eq!(crate::profile_attach::load(data, SESSION), None);
 
-        let mut host = RebootHost::new("plan");
+        let mut host = RecordingHost::new("plan");
         host.names_meta = Some("nosuch");
         let err = prepare_reboot(&host, 4, &json!({}), data, &tr)
             .err()
@@ -1060,7 +1126,7 @@ mod tests {
             host.methods()
         );
 
-        let mut host = RebootHost::new("plan");
+        let mut host = RecordingHost::new("plan");
         host.path_meta = Some(plain.to_string_lossy().into_owned());
         let prepared = prepare_reboot(&host, 4, &json!({}), data, &tr).unwrap();
         assert_no_state_change(&host, "inherited path");
@@ -1078,7 +1144,7 @@ mod tests {
     fn applying_the_change_writes_the_meta_and_the_record() {
         let dir = tempfile::tempdir().unwrap();
         let data = Some(dir.path());
-        let host = RebootHost::new("plan");
+        let host = RecordingHost::new("plan");
         apply_profile_change(
             &host,
             4,
@@ -1086,7 +1152,7 @@ mod tests {
             &ProfileOption::AttachNames("probe".into()),
             data,
         );
-        let calls = host.calls.borrow().clone();
+        let calls = host.calls.lock().unwrap().clone();
         assert_eq!(
             calls,
             vec![

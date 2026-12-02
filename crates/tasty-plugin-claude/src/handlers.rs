@@ -2458,8 +2458,9 @@ mod tests {
         panic!("{sig}: unbalanced body");
     }
 
-    /// respawn·spawn은 권한 검사를 반환 경로 준비와 자식 생성보다 먼저 한다. respawn은 실제
-    /// 호스트 핸들을 받으므로 소스의 호출 순서로 본다.
+    /// respawn·spawn은 권한 검사를 반환 경로 준비와 자식 생성보다 먼저 한다. 호출 순서는 소스로,
+    /// respawn의 실제 처리 결과는 `an_unknown_stored_mode_stops_the_respawn_before_the_child_is_made`가
+    /// 기록 호스트로 본다.
     #[test]
     fn respawn_and_spawn_check_the_permission_mode_before_making_the_child() {
         let src = std::fs::read_to_string(
@@ -2484,6 +2485,101 @@ mod tests {
                     check < at,
                     "{sig}: the permission check must come before {call}"
                 );
+            }
+        }
+    }
+
+    /// Codex 부모 호출에 권한 기본 설정을 더한 기록 호스트. 나머지는 `CodexParentHost`가 답한다.
+    struct StoredModeParentHost {
+        stored: &'static str,
+        inner: CodexParentHost,
+    }
+
+    impl StoredModeParentHost {
+        fn methods(&self) -> Vec<String> {
+            self.inner
+                .seen
+                .borrow()
+                .iter()
+                .map(|(m, _)| m.clone())
+                .collect()
+        }
+    }
+
+    impl HostCall for StoredModeParentHost {
+        fn call(
+            &self,
+            method: &str,
+            params: Value,
+        ) -> Result<Value, tasty_plugin_sdk::PluginError> {
+            if method == "settings.get_plugin_setting" {
+                self.inner
+                    .seen
+                    .borrow_mut()
+                    .push((method.to_string(), params));
+                return Ok(json!({ "value": self.stored }));
+            }
+            self.inner.call(method, params)
+        }
+    }
+
+    /// respawn: 무효 저장값이면 자식 생성·부모 등록·반환 경로 준비를 하지 않는다. 같은 Codex 부모
+    /// 호출에 유효 저장값을 주면 자식을 만들고 경로를 저장하므로 관찰 대상이 실제로 움직임을 대조한다.
+    #[test]
+    fn an_unknown_stored_mode_stops_the_respawn_before_the_child_is_made() {
+        let tr = test_translator();
+        let scanner = Arc::new(Mutex::new(ErrorScanner::new()));
+        let refusal = "default_permission_mode is set to 'yolo'";
+
+        let host = ModeHost::new(Ok(Some(json!("yolo"))));
+        let err = handle_respawn(
+            &scanner,
+            &Returns::new(None),
+            &host,
+            &json!({ "surface_id": 1, "child_index": 0 }),
+            None,
+            &tr,
+        )
+        .unwrap_err();
+        assert!(err.message.contains(refusal), "{}", err.message);
+        assert_eq!(host.calls(), vec!["settings.get_plugin_setting"]);
+
+        for (stored, stops) in [("yolo", true), ("plan", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let returns = Returns::new(Some(dir.path()));
+            let host = StoredModeParentHost {
+                stored,
+                inner: CodexParentHost::external(vec![55]),
+            };
+            let result = handle_respawn(
+                &scanner,
+                &returns,
+                &host,
+                &codex_call(json!({ "child_index": 0 })),
+                None,
+                &tr,
+            );
+            let methods = host.methods();
+            let routes = dir.path().join("codex-return/routes.json");
+            if stops {
+                let err = result
+                    .err()
+                    .expect("an unknown stored mode stops the respawn");
+                assert!(err.message.contains(refusal), "{}", err.message);
+                assert!(
+                    methods
+                        .iter()
+                        .all(|m| m == "codex.parent" || m == "settings.get_plugin_setting"),
+                    "{methods:?}"
+                );
+                assert!(!routes.exists(), "{}", routes.display());
+            } else {
+                assert!(result.is_ok(), "{:?}", result.err().map(|e| e.message));
+                assert!(
+                    methods.iter().any(|m| m == "terminal.respawn"),
+                    "{methods:?}"
+                );
+                assert!(routes.is_file(), "{}", routes.display());
             }
         }
     }
