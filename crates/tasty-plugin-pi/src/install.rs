@@ -146,6 +146,11 @@ pub(crate) trait System: Send + Sync {
         std::fs::remove_file(path)
     }
 
+    /// 링크를 따라가지 않고 항목을 조회한다.
+    fn symlink_metadata(&self, path: &Path) -> io::Result<std::fs::Metadata> {
+        std::fs::symlink_metadata(path)
+    }
+
     /// 임시 파일 이름의 고유 부분.
     fn token(&self) -> String {
         uuid::Uuid::new_v4().simple().to_string()
@@ -545,7 +550,7 @@ impl Installer {
         let mut unknown = Vec::new();
         for (name, _) in assets_in_write_order() {
             let asset = package.join(name);
-            match std::fs::symlink_metadata(&asset) {
+            match self.sys.symlink_metadata(&asset) {
                 Ok(_) => left.push(asset.to_string_lossy().into_owned()),
                 Err(lookup) if lookup.kind() == io::ErrorKind::NotFound => {}
                 Err(_) => unknown.push(asset.to_string_lossy().into_owned()),

@@ -72,6 +72,10 @@ struct Fake {
     fail_remove: Option<(usize, io::ErrorKind)>,
     /// 지우기를 실패시킬 때 그 직전에 할 일.
     on_fail_remove: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// 켜져 있으면 항목 조회가 모두 `PermissionDenied`로 실패한다.
+    lookups_fail: Arc<std::sync::atomic::AtomicBool>,
+    /// 실패시킨 항목 조회 수.
+    failed_lookups: Mutex<usize>,
     removes: Mutex<usize>,
 }
 
@@ -95,6 +99,8 @@ impl Fake {
             writes: Mutex::new(0),
             fail_remove: None,
             on_fail_remove: Mutex::new(None),
+            lookups_fail: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            failed_lookups: Mutex::new(0),
             removes: Mutex::new(0),
         }
     }
@@ -242,6 +248,14 @@ impl System for Fake {
             }
             _ => OsSystem.remove_file(path),
         }
+    }
+
+    fn symlink_metadata(&self, path: &Path) -> io::Result<std::fs::Metadata> {
+        if self.lookups_fail.load(std::sync::atomic::Ordering::SeqCst) {
+            count(&self.failed_lookups);
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        OsSystem.symlink_metadata(path)
     }
 
     fn token(&self) -> String {
@@ -2324,14 +2338,6 @@ fn a_failed_delete_names_what_is_left_and_the_same_command_finishes_it() {
     assert_eq!(snapshot(rig.root()), want);
 }
 
-/// 폴더의 권한 비트를 바꾼다.
-#[cfg(unix)]
-fn set_mode(dir: &Path, mode: u32) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
-}
-
-#[cfg(unix)]
 #[test]
 fn a_delete_failing_after_one_file_is_gone_tells_left_from_unchecked_and_a_rerun_finishes() {
     for lose_lookup in [false, true] {
@@ -2344,9 +2350,11 @@ fn a_delete_failing_after_one_file_is_gone_tells_left_from_unchecked_and_a_rerun
         let rig = Rig::in_dir(dir, fake, Duration::from_secs(30));
         let package = rig.package();
         if lose_lookup {
-            let package = package.clone();
-            *rig.fake.on_fail_remove.lock().unwrap() =
-                Some(Box::new(move || set_mode(&package, 0o600)));
+            // 지우기가 실패하는 순간부터 항목 조회가 실패한다.
+            let fail = Arc::clone(&rig.fake.lookups_fail);
+            *rig.fake.on_fail_remove.lock().unwrap() = Some(Box::new(move || {
+                fail.store(true, std::sync::atomic::Ordering::SeqCst);
+            }));
         }
         rig.fake
             .steps
@@ -2354,13 +2362,9 @@ fn a_delete_failing_after_one_file_is_gone_tells_left_from_unchecked_and_a_rerun
             .unwrap()
             .extend(uninstall_ok(&rig.package_text()));
         let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
-        if lose_lookup {
-            assert!(
-                std::fs::symlink_metadata(package.join("package.json")).is_err(),
-                "the folder can no longer be searched"
-            );
-            set_mode(&package, 0o755);
-        }
+        let failed_lookups = *rig.fake.failed_lookups.lock().unwrap();
+        let want_failed = if lose_lookup { write_order().len() } else { 0 };
+        assert_eq!(failed_lookups, want_failed, "lookup lost: {lose_lookup}");
         let failed = delete_order()[1];
         let rest: Vec<String> = write_order()
             .iter()
