@@ -2622,6 +2622,23 @@ mod tests {
         assert_eq!(saved["types"], json!([]));
         assert_eq!(saved["notice_types"], json!([]));
         assert_eq!(saved["notified"], json!(true));
+        // 정지 훅으로 실행된 `notify-error` 가 다시 저장한 meta 를 읽어 부모에게 남기는 줄도 대기 문구다.
+        let saved_raw = serde_json::to_string(&saved).expect("meta 직렬화");
+        host.wait_meta = Some(saved_raw);
+        crate::notice::test_log::take();
+        let m = std::sync::Mutex::new(s);
+        notify_error(&m, &host, 4);
+        let lines: Vec<String> = crate::notice::test_log::take()
+            .into_iter()
+            .filter(|(c, _)| *c == 4)
+            .map(|(_, l)| l)
+            .collect();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains("waiting on background work (waiting_on_background_work)"),
+            "{}",
+            lines[0]
+        );
     }
 
     /// 화면 기준 정지 알림은 meta 에 시각을 남긴다. 플러그인이 다시 시작돼 그 시각을 되살리면, 새 출력이 없는 한
