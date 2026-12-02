@@ -11,7 +11,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -66,8 +66,21 @@ pub(crate) fn handle_reboot(
     reboot_surface(inflight, host, surface_id, params, data_dir, tr)
 }
 
+/// 재시작에 필요한 검사와 조회를 모두 마친 결과. 아직 아무 상태도 바꾸지 않았다.
+pub(crate) struct Prepared {
+    delay_secs: u64,
+    extra_prompt: Option<String>,
+    action: ProfileOption,
+    session_id: String,
+    profile_file: Option<String>,
+    command: String,
+    baseline: String,
+}
+
 /// reboot과 child-profile이 대상 터미널을 정한 뒤 사용하는 공통 처리기.
 /// 같은 inflight 집합으로 대상별 중복 실행을 거부한다.
+/// 오류로 끝나는 호출은 프로필 메타데이터와 부착 기록을 바꾸지 않는다. 쓰기는 거절할 수 있는 모든
+/// 검사와 스레드 기동이 끝난 뒤, 스레드가 Ctrl+C 절차를 시작하기 전에 한다.
 pub(crate) fn reboot_surface(
     inflight: &Arc<Mutex<HashSet<u32>>>,
     host: &HostHandle,
@@ -76,10 +89,98 @@ pub(crate) fn reboot_surface(
     data_dir: Option<&Path>,
     tr: &Translator,
 ) -> Result<Value, IpcMethodError> {
+    let prepared = prepare_reboot(host, surface_id, params, data_dir, tr)?;
+
+    {
+        let mut set = inflight.lock().map_err(|e| {
+            IpcMethodError::new(tr.t_fmt("claude.reboot.lock_poisoned", &e.to_string()))
+        })?;
+        if !set.insert(surface_id) {
+            return Err(IpcMethodError::new(tr.t_fmt(
+                "claude.reboot.already_in_progress",
+                &surface_id.to_string(),
+            )));
+        }
+    }
+
+    // 스레드에 번역기를 빌려줄 수 없으므로 해석한 문자열을 넘긴다.
+    let notice_base = tr.t("claude.reboot.notice").to_string();
+
+    let Prepared {
+        delay_secs,
+        extra_prompt,
+        action,
+        session_id,
+        profile_file,
+        command,
+        baseline,
+    } = prepared;
+    // 스레드는 프로필 쓰기가 끝났다는 신호를 받은 뒤에만 종료 절차를 시작한다.
+    let (start_tx, start_rx) = mpsc::channel::<()>();
+    let thread_host = host.clone();
+    let thread_inflight = inflight.clone();
+    let spawned = thread::Builder::new()
+        .name(format!("claude-reboot-s{surface_id}"))
+        .spawn(move || {
+            if start_rx.recv().is_ok() {
+                run_reboot_sequence(
+                    &thread_host,
+                    surface_id,
+                    delay_secs,
+                    &baseline,
+                    &command,
+                    extra_prompt.as_deref(),
+                    profile_file.as_deref(),
+                    &notice_base,
+                );
+            } else {
+                tracing::warn!("claude reboot s{surface_id}: start signal dropped; not rebooting");
+            }
+            tasty_utils::poison::recover_mutex(
+                thread_inflight.lock(),
+                INFLIGHT_WHAT,
+                &INFLIGHT_POISON_REPORTED,
+            )
+            .remove(&surface_id);
+        });
+    if let Err(e) = spawned {
+        tasty_utils::poison::recover_mutex(
+            inflight.lock(),
+            INFLIGHT_WHAT,
+            &INFLIGHT_POISON_REPORTED,
+        )
+        .remove(&surface_id);
+        return Err(IpcMethodError::new(
+            tr.t_fmt("claude.reboot.spawn_thread_failed", &e.to_string()),
+        ));
+    }
+
+    apply_profile_change(host, surface_id, &session_id, &action, data_dir);
+    if start_tx.send(()).is_err() {
+        tracing::warn!("claude reboot s{surface_id}: reboot thread ended before the start signal");
+    }
+
+    Ok(json!({
+        "surface_id": surface_id,
+        "session_id": session_id,
+        "reboot_in_secs": delay_secs,
+    }))
+}
+
+/// 재시작 전의 검사와 조회. 거절할 수 있는 검사는 모두 여기 있고, 상태를 바꾸는 호출은 없다.
+/// 예외: 이름 프로필(부착하는 이름·승계하는 이름 메타데이터)은 해석하면서 `generated/` 병합 파일을
+/// 다시 쓴다.
+pub(crate) fn prepare_reboot<H: HostCall>(
+    host: &H,
+    surface_id: u32,
+    params: &Value,
+    data_dir: Option<&Path>,
+    tr: &Translator,
+) -> Result<Prepared, IpcMethodError> {
     let (delay_secs, extra_prompt) = parse_options(params);
-    // 잘못된 프로필은 호스트 조회·메타데이터 변경·Ctrl+C 전송 전에 거부한다.
-    // preflight_profile_runs_before_any_host_roundtrip이 이 호출 순서를 검사한다.
-    let (profile_action, preresolved) = preflight_profile(params, data_dir, tr)?;
+    // 명시한 프로필 인자는 이 함수의 첫 호스트 호출 전에 거부한다. 승계하는 프로필은 메타데이터를
+    // 읽은 뒤 검증한다. preflight_profile_runs_before_any_host_roundtrip이 이 순서를 검사한다.
+    let (action, preresolved) = preflight_profile(params, data_dir, tr)?;
 
     // 요청 시점 캡처 (session-end 가 meta 를 지우기 전).
     let session_id = fetch_session_id(host, surface_id, tr)?;
@@ -98,15 +199,8 @@ pub(crate) fn reboot_surface(
     }
 
     // 승계할 프로필도 검증에 실패하면 종료 절차를 시작하지 않는다.
-    let profile_file = resolve_and_apply_profile(
-        host,
-        surface_id,
-        &session_id,
-        &profile_action,
-        preresolved,
-        data_dir,
-        tr,
-    )?;
+    let profile_file =
+        resolve_profile_for_reboot(host, surface_id, &action, preresolved, data_dir, tr)?;
 
     // 이번 호출의 승인 정책은 restore.command에 저장하지 않는다.
     // docs/plugins/claude/index.md#승인-정책---permission-mode 참고.
@@ -128,60 +222,15 @@ pub(crate) fn reboot_surface(
         )));
     };
 
-    {
-        let mut set = inflight.lock().map_err(|e| {
-            IpcMethodError::new(tr.t_fmt("claude.reboot.lock_poisoned", &e.to_string()))
-        })?;
-        if !set.insert(surface_id) {
-            return Err(IpcMethodError::new(tr.t_fmt(
-                "claude.reboot.already_in_progress",
-                &surface_id.to_string(),
-            )));
-        }
-    }
-
-    // 스레드에 번역기를 빌려줄 수 없으므로 해석한 문자열을 넘긴다.
-    let notice_base = tr.t("claude.reboot.notice").to_string();
-
-    let thread_host = host.clone();
-    let thread_inflight = inflight.clone();
-    let spawned = thread::Builder::new()
-        .name(format!("claude-reboot-s{surface_id}"))
-        .spawn(move || {
-            run_reboot_sequence(
-                &thread_host,
-                surface_id,
-                delay_secs,
-                &baseline,
-                &command,
-                extra_prompt.as_deref(),
-                profile_file.as_deref(),
-                &notice_base,
-            );
-            tasty_utils::poison::recover_mutex(
-                thread_inflight.lock(),
-                INFLIGHT_WHAT,
-                &INFLIGHT_POISON_REPORTED,
-            )
-            .remove(&surface_id);
-        });
-    if let Err(e) = spawned {
-        tasty_utils::poison::recover_mutex(
-            inflight.lock(),
-            INFLIGHT_WHAT,
-            &INFLIGHT_POISON_REPORTED,
-        )
-        .remove(&surface_id);
-        return Err(IpcMethodError::new(
-            tr.t_fmt("claude.reboot.spawn_thread_failed", &e.to_string()),
-        ));
-    }
-
-    Ok(json!({
-        "surface_id": surface_id,
-        "session_id": session_id,
-        "reboot_in_secs": delay_secs,
-    }))
+    Ok(Prepared {
+        delay_secs,
+        extra_prompt,
+        action,
+        session_id,
+        profile_file,
+        command,
+        baseline,
+    })
 }
 
 /// `--profile-file` / `--profile` / `--clear-profile` 로 요청된 부착 상태 변경.
@@ -247,22 +296,21 @@ pub(crate) fn preflight_profile(
     Ok((action, candidate))
 }
 
-/// 이번 재시작에 사용할 프로필 경로를 정하고 부착 기록을 갱신한다.
+/// 이번 재시작에 사용할 프로필 경로를 정한다. 메타데이터와 부착 기록은 바꾸지 않는다.
 /// 명시한 프로필은 preflight에서 검증했다. 승계하는 프로필은 여기서 검증한다.
-/// 이름 메타데이터가 있으면 다시 해석하고, 없으면 경로 메타데이터를 읽는다.
-/// 검증이 끝난 뒤에만 메타데이터 쓰기를 시도한다.
-fn resolve_and_apply_profile(
-    host: &HostHandle,
+/// 이름 메타데이터가 있으면 다시 해석하고(`generated/` 병합 파일을 다시 쓴다), 없으면 경로
+/// 메타데이터를 읽는다.
+fn resolve_profile_for_reboot<H: HostCall>(
+    host: &H,
     surface_id: u32,
-    session_id: &str,
     action: &ProfileOption,
     preresolved: Option<String>,
     data_dir: Option<&Path>,
     tr: &Translator,
 ) -> Result<Option<String>, IpcMethodError> {
-    let candidate = match action {
-        ProfileOption::Clear => None,
-        ProfileOption::AttachPath(_) | ProfileOption::AttachNames(_) => preresolved,
+    match action {
+        ProfileOption::Clear => Ok(None),
+        ProfileOption::AttachPath(_) | ProfileOption::AttachNames(_) => Ok(preresolved),
         ProfileOption::Keep => {
             let candidate = match fetch_profile_names_meta(host, surface_id) {
                 Some(names) => Some(resolve_names_to_path(data_dir, &names, tr)?),
@@ -271,11 +319,20 @@ fn resolve_and_apply_profile(
             if let Some(path) = &candidate {
                 validate_profile_file(path, tr)?;
             }
-            candidate
+            Ok(candidate)
         }
-    };
+    }
+}
 
-    // 메타데이터와 복원용 파일에 같은 변경을 적용한다. 각각의 쓰기는 실패할 수 있다.
+/// 요청한 부착 변경을 메타데이터와 복원용 파일에 적용한다. 각각의 쓰기는 실패할 수 있고, 실패는
+/// 로그로만 남긴다.
+fn apply_profile_change<H: HostCall>(
+    host: &H,
+    surface_id: u32,
+    session_id: &str,
+    action: &ProfileOption,
+    data_dir: Option<&Path>,
+) {
     match action {
         ProfileOption::AttachPath(path) => {
             set_profile_meta(host, surface_id, path);
@@ -292,8 +349,6 @@ fn resolve_and_apply_profile(
         ProfileOption::Keep => {}
     }
     apply_record_update(data_dir, session_id, &record_update_for(action));
-
-    Ok(candidate)
 }
 
 /// 메타데이터 변경에 대응하는 복원용 기록 변경.
@@ -364,7 +419,7 @@ fn fetch_profile_meta<H: HostCall>(host: &H, surface_id: u32) -> Option<String> 
     .filter(|s| !s.is_empty())
 }
 
-fn set_profile_meta(host: &HostHandle, surface_id: u32, path: &str) {
+fn set_profile_meta<H: HostCall>(host: &H, surface_id: u32, path: &str) {
     if let Err(e) = host.call(
         "surface.meta.set",
         json!({ "surface_id": surface_id, "key": PROFILE_META_KEY, "value": path }),
@@ -373,7 +428,7 @@ fn set_profile_meta(host: &HostHandle, surface_id: u32, path: &str) {
     }
 }
 
-fn unset_profile_meta(host: &HostHandle, surface_id: u32) {
+fn unset_profile_meta<H: HostCall>(host: &H, surface_id: u32) {
     if let Err(e) = host.call(
         "surface.meta.unset",
         json!({ "surface_id": surface_id, "key": PROFILE_META_KEY }),
@@ -392,7 +447,7 @@ fn fetch_profile_names_meta<H: HostCall>(host: &H, surface_id: u32) -> Option<St
     .filter(|s| !s.is_empty())
 }
 
-fn set_profile_names_meta(host: &HostHandle, surface_id: u32, names: &str) {
+fn set_profile_names_meta<H: HostCall>(host: &H, surface_id: u32, names: &str) {
     if let Err(e) = host.call(
         "surface.meta.set",
         json!({ "surface_id": surface_id, "key": PROFILE_NAMES_META_KEY, "value": names }),
@@ -401,7 +456,7 @@ fn set_profile_names_meta(host: &HostHandle, surface_id: u32, names: &str) {
     }
 }
 
-fn unset_profile_names_meta(host: &HostHandle, surface_id: u32) {
+fn unset_profile_names_meta<H: HostCall>(host: &H, surface_id: u32) {
     if let Err(e) = host.call(
         "surface.meta.unset",
         json!({ "surface_id": surface_id, "key": PROFILE_NAMES_META_KEY }),
@@ -427,8 +482,8 @@ pub(crate) fn attached_profile_summary<H: HostCall>(host: &H, surface_id: u32) -
 }
 
 /// 세션 ID 메타데이터를 읽는다. 조회에 실패하거나 값이 없으면 오류를 반환한다.
-fn fetch_session_id(
-    host: &HostHandle,
+fn fetch_session_id<H: HostCall>(
+    host: &H,
     surface_id: u32,
     tr: &Translator,
 ) -> Result<String, IpcMethodError> {
@@ -682,7 +737,7 @@ fn try_deliver_notice_once(
 }
 
 /// `surface.foreground_process` 1회 조회. 실패/이름 없음 → None.
-fn query_foreground(host: &HostHandle, surface_id: u32) -> Option<String> {
+fn query_foreground<H: HostCall>(host: &H, surface_id: u32) -> Option<String> {
     let resp = host
         .call(
             "surface.foreground_process",
@@ -725,46 +780,311 @@ mod tests {
         Translator::load(&lang_dir, "en")
     }
 
-    /// 잘못된 프로필이 첫 호스트 조회 전에 거부되는지 호출 순서를 검사한다.
-    /// 이 시험은 실행 결과가 아니라 소스의 두 호출 위치를 비교한다.
-    #[test]
-    fn preflight_profile_runs_before_any_host_roundtrip() {
+    /// 시그니처로 찾은 함수의 본문. 중괄호 균형으로 자른다(들여쓰기·rustfmt 스타일에 안 기댄다).
+    fn fn_body(sig: &str) -> String {
         let src = std::fs::read_to_string(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/reboot.rs"),
         )
         .expect("자기 소스를 못 읽었다")
         .replace("\r\n", "\n");
-        let sig = "pub(crate) fn reboot_surface(";
         let at = src
             .find(sig)
-            .expect("`reboot_surface` 가 없다 — 이름이 바뀌었다");
-        // 중괄호 균형으로 본문을 자른다(들여쓰기·rustfmt 스타일에 안 기댄다).
+            .unwrap_or_else(|| panic!("`{sig}` 가 없다 — 이름이 바뀌었다"));
         let open = src[at..].find('{').expect("본문 여는 괄호가 없다") + at;
         let mut depth = 0usize;
-        let mut end = None;
         for (i, c) in src[open..].char_indices() {
             match c {
                 '{' => depth += 1,
                 '}' => {
                     depth -= 1;
                     if depth == 0 {
-                        end = Some(open + i);
-                        break;
+                        return src[open..open + i].to_string();
                     }
                 }
                 _ => {}
             }
         }
-        let body = &src[open..end.expect("본문 닫는 괄호를 못 찾았다")];
-        let pre = body
-            .find("preflight_profile(params")
-            .expect("`reboot_surface` 가 `preflight_profile` 을 부르지 않는다 — 검증이 사라졌다");
-        let host_call = body
-            .find("fetch_session_id(host")
-            .expect("`reboot_surface` 에서 첫 host 왕복(`fetch_session_id`)을 못 찾았다");
+        panic!("`{sig}` 본문 닫는 괄호를 못 찾았다");
+    }
+
+    /// `needles`가 본문에 이 순서로 나오는지 본다.
+    fn assert_in_order(body: &str, what: &str, needles: &[&str]) {
+        let mut last = 0usize;
+        for needle in needles {
+            let at = body
+                .find(needle)
+                .unwrap_or_else(|| panic!("{what}: `{needle}` 가 없다"));
+            assert!(at >= last, "{what}: `{needle}` 의 순서가 바뀌었다");
+            last = at;
+        }
+    }
+
+    /// 명시한 잘못된 프로필이 reboot 공통 경로의 첫 호스트 조회 전에 거부되는지 호출 순서를 검사한다.
+    /// 이 시험은 실행 결과가 아니라 소스의 호출 위치를 비교한다. 분배 단계의 attach 가드와
+    /// child-profile의 자식 조회는 이 함수 밖이다.
+    #[test]
+    fn preflight_profile_runs_before_any_host_roundtrip() {
+        let body = fn_body("pub(crate) fn prepare_reboot<");
+        assert_in_order(
+            &body,
+            "prepare_reboot",
+            &["preflight_profile(params", "fetch_session_id(host"],
+        );
+        let reboot = fn_body("pub(crate) fn reboot_surface(");
+        let first_host_use = reboot.find("host").expect("reboot_surface uses host");
+        let prepare = reboot
+            .find("prepare_reboot(host")
+            .expect("prepare_reboot call");
+        assert_eq!(
+            first_host_use, prepare,
+            "prepare_reboot 앞에 호스트 호출이 있다"
+        );
+    }
+
+    /// 권한 검사는 프로필 쓰기보다 앞이고, 쓰기는 스레드 기동 뒤·시작 신호 앞이다. 검사 함수들은
+    /// 메타데이터와 부착 기록을 쓰지 않는다. child-profile은 공통 경로가 성공한 뒤에만 완료 훅을 건다.
+    #[test]
+    fn profile_state_is_written_only_after_every_check() {
+        let prepare = fn_body("pub(crate) fn prepare_reboot<");
+        assert_in_order(
+            &prepare,
+            "prepare_reboot",
+            &[
+                "resolve_profile_for_reboot(",
+                "resolve_permission_mode(",
+                "session_options::load(",
+                "query_foreground(",
+            ],
+        );
+        for (sig, body) in [
+            ("prepare_reboot", prepare.as_str()),
+            (
+                "resolve_profile_for_reboot",
+                &fn_body("fn resolve_profile_for_reboot<"),
+            ),
+        ] {
+            for write in [
+                "apply_profile_change(",
+                "set_profile",
+                "unset_profile",
+                "apply_record_update(",
+                "profile_attach::",
+            ] {
+                assert!(!body.contains(write), "{sig} must not write: {write}");
+            }
+        }
+        let reboot = fn_body("pub(crate) fn reboot_surface(");
+        assert_in_order(
+            &reboot,
+            "reboot_surface",
+            &[
+                "prepare_reboot(host",
+                "set.insert(surface_id)",
+                "start_rx.recv()",
+                "run_reboot_sequence(",
+                "if let Err(e) = spawned",
+                "apply_profile_change(host",
+                "start_tx.send(())",
+            ],
+        );
+        let handlers = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/handlers.rs"),
+        )
+        .unwrap();
+        let at = handlers
+            .find("pub(crate) fn handle_child_profile(")
+            .unwrap();
+        let child = &handlers[at..];
+        let reboot_call = child
+            .find("reboot_surface(inflight, host, child_surface_id, params, data_dir, tr)?;")
+            .expect("child-profile ends on a reboot error");
+        let hooks = child.find("register_notify_hooks(").unwrap();
+        assert!(reboot_call < hooks);
+    }
+
+    const SESSION: &str = "0e5cbdf4-32a1-4c4e-9f00-000000000001";
+
+    /// reboot 앞부분이 부르는 호스트 호출을 기록한다.
+    struct RebootHost {
+        names_meta: Option<&'static str>,
+        path_meta: Option<String>,
+        stored_mode: &'static str,
+        calls: std::cell::RefCell<Vec<(String, Value)>>,
+    }
+
+    impl RebootHost {
+        fn new(stored_mode: &'static str) -> Self {
+            Self {
+                names_meta: None,
+                path_meta: None,
+                stored_mode,
+                calls: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+
+        fn methods(&self) -> Vec<String> {
+            self.calls.borrow().iter().map(|(m, _)| m.clone()).collect()
+        }
+    }
+
+    impl HostCall for RebootHost {
+        fn call(
+            &self,
+            method: &str,
+            params: Value,
+        ) -> Result<Value, tasty_plugin_sdk::PluginError> {
+            let key = params["key"].as_str().unwrap_or("").to_string();
+            self.calls.borrow_mut().push((method.to_string(), params));
+            Ok(match (method, key.as_str()) {
+                ("surface.meta.get", "claude-session-id") => json!({ "value": SESSION }),
+                ("surface.meta.get", PROFILE_NAMES_META_KEY) => json!({ "value": self.names_meta }),
+                ("surface.meta.get", PROFILE_META_KEY) => json!({ "value": self.path_meta }),
+                ("settings.get_plugin_setting", _) => json!({ "value": self.stored_mode }),
+                ("surface.foreground_process", _) => json!({ "name": "node" }),
+                _ => json!({}),
+            })
+        }
+    }
+
+    /// 상태를 바꾸는 호출이 없어야 한다.
+    fn assert_no_state_change(host: &RebootHost, what: &str) {
+        let methods = host.methods();
+        let changes = [
+            "surface.meta.set",
+            "surface.meta.unset",
+            "surface.send_combo",
+        ];
+        for m in &methods {
+            assert!(!changes.contains(&m.as_str()), "{what}: {m} in {methods:?}");
+        }
+    }
+
+    /// 프로필 부착을 바꾸는 reboot도 무효 저장값이나 충돌로 끝나면 메타데이터와 부착 기록을 바꾸지
+    /// 않는다.
+    #[test]
+    fn a_failing_reboot_leaves_the_profile_state_as_it_was() {
+        let tr = test_translator();
+        let dir = tempfile::tempdir().unwrap();
+        let data = Some(dir.path());
+        let plain = dir.path().join("plain.json");
+        std::fs::write(&plain, r#"{"hooks":{}}"#).unwrap();
+        let sets_mode = dir.path().join("mode.json");
+        std::fs::write(&sets_mode, r#"{"permissions":{"defaultMode":"plan"}}"#).unwrap();
+        crate::profile::register(data, "probe", &plain).unwrap();
+        let before = crate::profile_attach::AttachRecord::Path("/old/profile.json".into());
+        crate::profile_attach::store(data, SESSION, &before);
+
+        let plain = plain.to_string_lossy().into_owned();
+        let sets_mode = sets_mode.to_string_lossy().into_owned();
+        for (what, params, stored) in [
+            ("attach names", json!({ "profile": "probe" }), "yolo"),
+            ("attach path", json!({ "profile_file": plain }), "yolo"),
+            ("clear", json!({ "clear_profile": true }), "yolo"),
+            (
+                "explicit mode against the profile",
+                json!({ "profile_file": sets_mode, "permission_mode": "plan" }),
+                "plan",
+            ),
+        ] {
+            let host = RebootHost::new(stored);
+            let err = prepare_reboot(&host, 4, &params, data, &tr)
+                .err()
+                .unwrap_or_else(|| panic!("{what}: expected an error"));
+            assert!(
+                err.message.contains("default_permission_mode")
+                    || err.message.contains("defaultMode"),
+                "{what}: {}",
+                err.message
+            );
+            assert_no_state_change(&host, what);
+            assert_eq!(
+                crate::profile_attach::load(data, SESSION),
+                Some(before.clone()),
+                "{what}"
+            );
+        }
+    }
+
+    /// 승계는 지금도 부착 상태를 바꾸지 않는다. 이름 메타데이터를 다시 해석하며 `generated/` 병합
+    /// 파일을 쓰는 것만 예외로 남는다. 잘못된 승계 프로필은 메타데이터 조회 뒤, 권한 검사 전에 끝난다.
+    #[test]
+    fn an_inherited_profile_is_resolved_without_changing_the_attachment() {
+        let tr = test_translator();
+        let dir = tempfile::tempdir().unwrap();
+        let data = Some(dir.path());
+        let plain = dir.path().join("plain.json");
+        std::fs::write(&plain, r#"{"hooks":{}}"#).unwrap();
+        crate::profile::register(data, "probe", &plain).unwrap();
+        let generated = dir.path().join("profiles/generated/probe.json");
+
+        let mut host = RebootHost::new("yolo");
+        host.names_meta = Some("probe");
+        prepare_reboot(&host, 4, &json!({}), data, &tr)
+            .err()
+            .unwrap();
+        assert_no_state_change(&host, "inherited names");
+        assert!(generated.is_file(), "the merged file is rewritten");
+        assert_eq!(crate::profile_attach::load(data, SESSION), None);
+
+        let mut host = RebootHost::new("plan");
+        host.names_meta = Some("nosuch");
+        let err = prepare_reboot(&host, 4, &json!({}), data, &tr)
+            .err()
+            .unwrap();
+        assert!(err.message.contains("nosuch"), "{}", err.message);
+        assert_no_state_change(&host, "broken inherited names");
         assert!(
-            pre < host_call,
-            "프로필 사전 검증은 첫 호스트 조회보다 앞에 있어야 한다: preflight {pre}, host {host_call}"
+            !host
+                .methods()
+                .iter()
+                .any(|m| m == "settings.get_plugin_setting"),
+            "{:?}",
+            host.methods()
+        );
+
+        let mut host = RebootHost::new("plan");
+        host.path_meta = Some(plain.to_string_lossy().into_owned());
+        let prepared = prepare_reboot(&host, 4, &json!({}), data, &tr).unwrap();
+        assert_no_state_change(&host, "inherited path");
+        assert_eq!(prepared.action, ProfileOption::Keep);
+        assert!(
+            prepared.command.contains("--permission-mode plan"),
+            "{}",
+            prepared.command
+        );
+        assert_eq!(prepared.baseline, "node");
+    }
+
+    /// 성공한 준비 뒤의 쓰기는 요청한 부착 변경을 메타데이터와 부착 기록에 반영한다.
+    #[test]
+    fn applying_the_change_writes_the_meta_and_the_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = Some(dir.path());
+        let host = RebootHost::new("plan");
+        apply_profile_change(
+            &host,
+            4,
+            SESSION,
+            &ProfileOption::AttachNames("probe".into()),
+            data,
+        );
+        let calls = host.calls.borrow().clone();
+        assert_eq!(
+            calls,
+            vec![
+                (
+                    "surface.meta.set".to_string(),
+                    json!({ "surface_id": 4, "key": PROFILE_NAMES_META_KEY, "value": "probe" })
+                ),
+                (
+                    "surface.meta.unset".to_string(),
+                    json!({ "surface_id": 4, "key": PROFILE_META_KEY })
+                ),
+            ]
+        );
+        assert_eq!(
+            crate::profile_attach::load(data, SESSION),
+            Some(crate::profile_attach::AttachRecord::Names("probe".into()))
         );
     }
 
