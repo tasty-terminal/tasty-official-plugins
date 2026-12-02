@@ -2622,6 +2622,7 @@ fn a_delete_failure_with_no_file_left_names_no_list_and_a_rerun_finishes() {
 }
 
 /// 파일 시스템이 UTF-8이 아닌 이름을 거절할 때 내는 EILSEQ의 번호. 이 시험을 돌리는 시스템의 값만 둔다.
+/// 범위는 CI·릴리스 대상인 Linux(x64·ARM64)와 macOS이고, unix 밖(Windows)에는 이 경우가 없다.
 #[cfg(unix)]
 const EILSEQ: Option<i32> = if cfg!(target_vendor = "apple") {
     Some(92)
@@ -2656,7 +2657,17 @@ fn unknown_names_in_the_package_folder_are_kept_and_listed() {
             }
             // UTF-8이 아닌 이름을 받지 않는 파일 시스템(APFS 등)에서는 이 이름만 빼고 본다.
             Err(e) if EILSEQ.is_some() && e.raw_os_error() == EILSEQ => {
-                assert!(std::fs::symlink_metadata(&odd).is_err(), "{e}");
+                let names = std::fs::read_dir(rig.package())
+                    .and_then(|entries| {
+                        entries
+                            .map(|entry| entry.map(|entry| entry.file_name()))
+                            .collect::<io::Result<Vec<_>>>()
+                    })
+                    .unwrap();
+                assert!(
+                    !names.iter().any(|n| n.as_bytes() == b"bad-\xff"),
+                    "{e}: {names:?}"
+                );
             }
             Err(e) => panic!("could not make the name bad-\\xff: {e}"),
         }
