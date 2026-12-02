@@ -719,9 +719,9 @@ pub(crate) use crate::notifications::{
 };
 
 /// 새 워크스페이스에 Claude를 실행하고 독립 surface로 오류 감시에 등록한다.
-pub(crate) fn handle_launch(
+pub(crate) fn handle_launch<H: HostCall>(
     scanner: &Arc<Mutex<ErrorScanner>>,
-    host: &HostHandle,
+    host: &H,
     params: &Value,
     data_dir: Option<&Path>,
     tr: &Translator,
@@ -765,6 +765,8 @@ pub(crate) fn handle_launch(
         .map(|v| v as u32);
 
     if let Some(sid) = surface_id {
+        // SessionStart 가 이 표시를 읽어야 하므로 명령보다 먼저 기록한다.
+        record_launch_prompt(host, sid, task.is_some());
         let cmd = build_launch_command(
             task.as_deref(),
             profile_file.as_deref(),
@@ -1513,6 +1515,131 @@ mod tests {
             "claude -- mcp"
         );
         assert_eq!(build_launch_command(Some(""), None, None), "claude -- ''");
+    }
+
+    /// launch 가 부르는 호스트 호출을 순서대로 기록한다. 표지 기록만 실패시킬 수 있다.
+    struct LaunchHost {
+        calls: std::cell::RefCell<Vec<(String, Value)>>,
+        fail_launch_mark: bool,
+    }
+
+    impl LaunchHost {
+        fn new(fail_launch_mark: bool) -> Self {
+            Self {
+                calls: std::cell::RefCell::new(Vec::new()),
+                fail_launch_mark,
+            }
+        }
+    }
+
+    impl HostCall for LaunchHost {
+        fn call(
+            &self,
+            method: &str,
+            params: Value,
+        ) -> Result<Value, tasty_plugin_sdk::PluginError> {
+            let is_mark = method.starts_with("surface.meta.")
+                && params["key"] == crate::session_start::LAUNCH_PROMPT_META_KEY;
+            self.calls.borrow_mut().push((method.to_string(), params));
+            if is_mark && self.fail_launch_mark {
+                return Err(tasty_plugin_sdk::PluginError::HostCall {
+                    method: method.to_string(),
+                    message: "meta write refused".to_string(),
+                    code: None,
+                });
+            }
+            match method {
+                "workspace.create" => Ok(json!({ "id": 5, "surface_id": 9 })),
+                _ => Ok(json!({})),
+            }
+        }
+    }
+
+    fn launch_calls(params: Value, fail_launch_mark: bool) -> (Value, Vec<(String, Value)>) {
+        let host = LaunchHost::new(fail_launch_mark);
+        let scanner = Arc::new(Mutex::new(ErrorScanner::new()));
+        let out = handle_launch(&scanner, &host, &params, None, &test_translator()).unwrap();
+        (out, host.calls.into_inner())
+    }
+
+    /// 표지 기록과 명령 이외의 호출: 권한 기본값 조회, 워크스페이스 생성, 전송 뒤의 감시·settings 기록.
+    fn expected_launch_calls(mark: (&str, Value), text: &str) -> Vec<(String, Value)> {
+        vec![
+            (
+                "settings.get_plugin_setting".to_string(),
+                json!({ "storage_key": "default_permission_mode" }),
+            ),
+            (
+                "workspace.create".to_string(),
+                json!({ "type": "terminal", "name": "claude" }),
+            ),
+            (mark.0.to_string(), mark.1),
+            (
+                "surface.send".to_string(),
+                json!({ "surface_id": 9, "text": text }),
+            ),
+            (
+                "surface.meta.set".to_string(),
+                json!({ "surface_id": 9, "key": "claude-scan-target", "value": "top-level" }),
+            ),
+            (
+                "surface.meta.unset".to_string(),
+                json!({ "surface_id": 9, "key": "claude-settings-file" }),
+            ),
+            (
+                "surface.meta.unset".to_string(),
+                json!({ "surface_id": 9, "key": "claude-settings-session" }),
+            ),
+        ]
+    }
+
+    #[test]
+    fn launch_with_a_task_marks_the_prompt_before_sending_the_command() {
+        let (_, calls) = launch_calls(json!({ "task": "fix" }), false);
+        assert_eq!(
+            calls,
+            expected_launch_calls(
+                (
+                    "surface.meta.set",
+                    json!({ "surface_id": 9, "key": "claude-launch-prompt", "value": "1" }),
+                ),
+                "claude -- fix\r",
+            )
+        );
+    }
+
+    #[test]
+    fn launch_without_a_task_clears_the_prompt_mark() {
+        let (_, calls) = launch_calls(json!({}), false);
+        assert_eq!(
+            calls,
+            expected_launch_calls(
+                (
+                    "surface.meta.unset",
+                    json!({ "surface_id": 9, "key": "claude-launch-prompt" }),
+                ),
+                "claude\r",
+            )
+        );
+    }
+
+    #[test]
+    fn launch_still_sends_the_command_when_the_prompt_mark_fails() {
+        let (out, calls) = launch_calls(json!({ "task": "fix" }), true);
+        assert_eq!(
+            calls,
+            expected_launch_calls(
+                (
+                    "surface.meta.set",
+                    json!({ "surface_id": 9, "key": "claude-launch-prompt", "value": "1" }),
+                ),
+                "claude -- fix\r",
+            )
+        );
+        assert_eq!(
+            out,
+            json!({ "workspace_id": 5, "workspace_name": "claude", "surface_id": 9 })
+        );
     }
 
     /// 권한 기본 설정만 반환하는 시험용 호스트.

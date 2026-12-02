@@ -2318,7 +2318,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-claude"
-version = "0.3.17"
+version = "0.3.18"
 dependencies = [
  "anyhow",
  "directories",
