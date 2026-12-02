@@ -2735,12 +2735,11 @@ fn a_name_that_differs_from_a_package_file_only_in_case_is_refused_by_install_an
         let agent = rig.agent();
         let twin = rig.package().join(name);
         if case == "a folder beside the package" {
+            // 설치된 파일을 먼저 지우므로, 대소문자를 가리지 않는 볼륨에서도 폴더가 따로 생긴다.
             rig.installed();
+            std::fs::remove_file(rig.package().join(asset)).unwrap();
             std::fs::create_dir(&twin).unwrap();
-            assert!(
-                twin.is_dir() && rig.package().join(asset).is_file(),
-                "{case}"
-            );
+            assert!(twin.is_dir(), "{case}");
         } else {
             std::fs::create_dir_all(rig.package()).unwrap();
             std::fs::write(&twin, "mine").unwrap();
@@ -2758,6 +2757,15 @@ fn a_name_that_differs_from_a_package_file_only_in_case_is_refused_by_install_an
         assert_eq!(got, (-32000, message), "{case}: uninstall");
         assert_eq!(rig.fake.calls(), calls, "{case}: no pi call");
         assert_eq!(snapshot(rig.root()), before, "{case}");
+        assert!(
+            twin.is_dir() == (case == "a folder beside the package"),
+            "{case}"
+        );
+        if case == "a folder beside the package" {
+            for other in write_order().into_iter().filter(|n| *n != asset) {
+                assert!(rig.package().join(other).is_file(), "{case}: {other}");
+            }
+        }
     }
 
     // 대소문자가 같은 이름이 아니면 남기는 이름이다.
