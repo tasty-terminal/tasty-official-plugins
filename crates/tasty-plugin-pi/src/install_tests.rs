@@ -2011,6 +2011,61 @@ fn a_package_folder_replaced_before_the_restore_is_left_alone() {
     assert_eq!(snapshot(rig.root()), want);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_data_folder_turned_into_a_link_during_remove_is_left_alone() {
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    let installed = rig.installed();
+    let p = rig.package_text();
+    let data = rig.data();
+    let moved = rig.root().join("data-moved");
+    {
+        let data = data.clone();
+        let moved = moved.clone();
+        let mut steps = rig.fake.steps.lock().unwrap();
+        steps.push_back(Step::Act(
+            Box::new(move || {
+                std::fs::rename(&data, &moved).unwrap();
+                std::os::unix::fs::symlink(&moved, &data).unwrap();
+            }),
+            0,
+            format!("Removed {p}\n"),
+            String::new(),
+        ));
+        steps.push_back(Step::Exit(
+            0,
+            "No packages installed.\n".to_owned(),
+            String::new(),
+        ));
+    }
+    let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
+    assert_eq!(
+        got,
+        (
+            -32000,
+            format!(
+                "The package directory {p} changed while pi was unregistering it, so nothing was deleted. The registration was removed."
+            )
+        )
+    );
+    assert_eq!(
+        rig.fake.calls()[2..].to_vec(),
+        rig.uninstall_calls(Some(&agent)),
+        "remove and list after the install"
+    );
+    let mut want: BTreeMap<PathBuf, Node> = installed
+        .into_iter()
+        .map(|(rel, node)| match rel.strip_prefix("data") {
+            Ok(rest) => (Path::new("data-moved").join(rest), node),
+            Err(_) => (rel, node),
+        })
+        .collect();
+    want.insert(PathBuf::from("data-moved"), Node::Dir);
+    want.insert(PathBuf::from("data"), Node::Link(moved));
+    assert_eq!(snapshot(rig.root()), want);
+}
+
 #[test]
 fn a_failed_delete_names_what_is_left_and_the_same_command_finishes_it() {
     let rig = Rig::new(Vec::new());

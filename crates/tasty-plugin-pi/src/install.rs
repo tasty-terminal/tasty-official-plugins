@@ -483,8 +483,12 @@ impl Installer {
                 ));
             }
         }
-        let same = std::fs::symlink_metadata(&package.dir)
-            .is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
+        // 데이터 폴더가 링크로 바뀌면 패키지 폴더 경로가 같은 폴더로 풀려도 링크를 거쳐 지우게 되므로 둘 다 본다.
+        let plain_dir = |p: &Path| {
+            std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
+        };
+        let same = plain_dir(&data_dir)
+            && plain_dir(&package.dir)
             && same_file::Handle::from_path(&package.dir).is_ok_and(|h| h == identity);
         if !same {
             return Err(self.refuse("pi.install.target_changed", &package.dir));
