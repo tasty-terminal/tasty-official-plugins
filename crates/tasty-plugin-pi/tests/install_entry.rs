@@ -38,7 +38,8 @@ struct Rig {
 }
 
 /// A held fake pi is let go and waited for, and stopped by its process id if it does not end, so
-/// a test that fails while pi install is held leaves no process behind.
+/// a test that fails while pi install is held leaves no process behind. When its end cannot be
+/// seen, the test fails, or, if it is already failing, the cleanup failure is written to stderr.
 impl Drop for Rig {
     fn drop(&mut self) {
         let Ok(pid) = std::fs::read_to_string(self.fake("held")) else {
@@ -46,34 +47,69 @@ impl Drop for Rig {
         };
         let pid = pid.trim().to_owned();
         let released = std::fs::write(self.fake("go"), "");
-        drop(released);
-        if gone_within(&pid, WAIT) {
+        let Err(waited) = wait_gone(&pid, WAIT) else {
             return;
+        };
+        let Err(stopped) = stop(&pid) else {
+            return;
+        };
+        let message = format!(
+            "the held fake pi {pid} was not cleaned up: letting it go gave {released:?}; {waited}; {stopped}"
+        );
+        if std::thread::panicking() {
+            eprintln!("{message}");
+        } else {
+            panic!("{message}");
         }
-        let killed = Command::new("kill").args(["-KILL", &pid]).status();
-        drop(killed);
-        gone_within(&pid, WAIT);
     }
 }
 
-/// Whether process `pid` has ended (or is only left to be reaped) within `wait`.
-fn gone_within(pid: &str, wait: Duration) -> bool {
+/// Whether process `pid` still runs, by ps. A zombie counts as ended. When ps cannot run or
+/// reports an error, that is an error, not an ended process.
+fn running(pid: &str) -> Result<bool, String> {
+    let out = Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .map_err(|e| format!("could not run ps: {e}"))?;
+    let stat = String::from_utf8_lossy(&out.stdout);
+    let stat = stat.trim();
+    match out.status.code() {
+        Some(0) if !stat.is_empty() => Ok(!stat.starts_with('Z')),
+        // ps prints nothing and exits with 1 when no process matches.
+        Some(1) if stat.is_empty() && out.stderr.is_empty() => Ok(false),
+        _ => Err(format!(
+            "ps -p {pid} failed: {}, stdout {stat:?}, stderr {:?}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+    }
+}
+
+/// Waits up to `wait` for process `pid` to end.
+fn wait_gone(pid: &str, wait: Duration) -> Result<(), String> {
     let deadline = Instant::now() + wait;
     loop {
-        let state = Command::new("ps").args(["-o", "stat=", "-p", pid]).output();
-        let running = state.is_ok_and(|out| {
-            let stat = String::from_utf8_lossy(&out.stdout);
-            let stat = stat.trim();
-            !stat.is_empty() && !stat.starts_with('Z')
-        });
-        if !running {
-            return true;
+        if !running(pid)? {
+            return Ok(());
         }
         if Instant::now() >= deadline {
-            return false;
+            return Err(format!("process {pid} still runs after {wait:?}"));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Stops process `pid` by its id and checks that it ended.
+fn stop(pid: &str) -> Result<(), String> {
+    let killed = match Command::new("kill").args(["-KILL", pid]).output() {
+        Ok(out) => format!(
+            "{} {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ),
+        Err(e) => format!("could not run kill: {e}"),
+    };
+    wait_gone(pid, WAIT).map_err(|e| format!("kill -KILL {pid} gave {killed}, and then {e}"))
 }
 
 impl Rig {
@@ -617,10 +653,9 @@ fn a_held_install_lets_a_hook_answer_and_refuses_a_second_install() {
     std::fs::write(rig.fake("go"), "").unwrap();
     let answer = conn.response(1);
     let pid = std::fs::read_to_string(rig.fake("held")).unwrap();
-    assert!(
-        gone_within(pid.trim(), WAIT),
-        "the released pi install ended"
-    );
+    if let Err(e) = wait_gone(pid.trim(), WAIT) {
+        panic!("the released pi install did not end: {e}");
+    }
     let package = rig.expected_package();
     assert_eq!(
         split_written(answer["result"].clone(), &package),
