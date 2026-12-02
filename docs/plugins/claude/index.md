@@ -131,7 +131,7 @@ attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식�
 [짝 핸들러 호환 경계](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/paired-agent-handlers.md)를 따른다. 완료 알림은
 [completion-log](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)에 기록하며 caller PTY에 메시지를 입력하지 않는다.
 
-- **cli `claude`** (`tasty claude …`) — 서브커맨드: `launch`(새 워크스페이스에서 실행) · `spawn`(자식 인스턴스, 페인 분할) · `children`/`parent`(관계 조회) · `tell`/`broadcast`(메시지 전송) · `kill`/`respawn` · `reboot`(같은 세션 resume 재시작, 아래) · `child-profile`(자식에게 지속 프로필 부착, 아래) · `hook`(Claude Code 훅 통합, 아래 "Claude Code 훅 통합" 절) · `checklist-hook`(`continue-checklist` 세션 프로필 전용 `Stop` 훅, 아래 "continue-checklist 세션 프로필" 절) · `checklist-enable`/`checklist-disable`/`checklist-status`(게이트별 마커 파일을 켜고 끄고 조회 — `--gate` 생략 시 `continue-checklist`, 같은 절) · `quiet`(무출력 알림 선언, 아래 "무출력 알림 선언" 절) · `notify-done`(내부용: spawn/tell 완료 훅 하나를 판정해 caller 로그에 한 줄을 쓰고 자기 이벤트의 훅을 같은 무장으로 다시 등록, 위 "부모 알림 줄이 생기는 경우") · `notify-quiet-release`(내부용: 끝난 선언의 묶음 전달, 아래) · `profile-register`/`profile-unregister`/`profile-list`/`profile-show`/`profile-current`(Claude 세션 프로필 레지스트리, 아래 "Claude 세션 프로필 레지스트리" 절).
+- **cli `claude`** (`tasty claude …`) — 서브커맨드: `launch`(새 워크스페이스에서 실행) · `spawn`(자식 인스턴스, 페인 분할) · `children`/`parent`(관계 조회) · `tell`/`broadcast`(메시지 전송) · `kill`/`respawn` · `reboot`(같은 세션 resume 재시작, 아래) · `child-profile`(자식에게 지속 프로필 부착, 아래) · `hook`(Claude Code 훅 통합, 아래 "Claude Code 훅 통합" 절) · `checklist-hook`(`continue-checklist` 세션 프로필 전용 `Stop` 훅, 아래 "continue-checklist 세션 프로필" 절) · `checklist-enable`/`checklist-disable`/`checklist-status`(게이트별 마커 파일을 켜고 끄고 조회 — `--gate` 생략 시 `continue-checklist`, 같은 절) · `quiet`(무출력 알림 선언, 아래 "무출력 알림 선언" 절) · `settings-check`(권한 모드 설정 검사, 아래 "승인 정책" 절의 "설정 검사") · `notify-done`(내부용: spawn/tell 완료 훅 하나를 판정해 caller 로그에 한 줄을 쓰고 자기 이벤트의 훅을 같은 무장으로 다시 등록, 위 "부모 알림 줄이 생기는 경우") · `notify-quiet-release`(내부용: 끝난 선언의 묶음 전달, 아래) · `profile-register`/`profile-unregister`/`profile-list`/`profile-show`/`profile-current`(Claude 세션 프로필 레지스트리, 아래 "Claude 세션 프로필 레지스트리" 절).
 - `spawn`/`tell`은 필요한 호스트 호출의 응답을 받은 뒤 반환하며 자식 작업 완료까지 기다리지는 않는다. `claude-idle`/`needs-input`/`process-exit` once 훅을 이벤트마다 다른 명령으로 등록한다. 같은 부모·대상의 완료 훅 그룹(명령 앞부분 `tasty claude notify-done --caller-surface <부모> --target-surface <대상> --command `)이 이미 있으면 먼저 지우고 등록하므로, tell을 반복하거나 spawn 뒤 tell해도 부모마다 그룹은 하나이고 한 번의 턴 종료에 완료 줄은 한 줄이다. 다른 부모의 그룹은 그대로 둔다. 어떤 줄을 쓰고 언제 다시 등록하는지는 위 "부모 알림 줄이 생기는 경우"에 있다. Surface 존재는 프로세스 생존과 같지 않으며, 등록·호출·로그 기록 실패나 재등록 사이의 이벤트까지 전달한다고 보장하지 않는다.
 - **ipc_namespace `claude`** — 위 동작에 대응하는 IPC API.
 - 실제 Claude 프로세스는 터미널 surface 안에서 돌고(`terminal.spawn`), 플러그인은 그 생명주기·관계를 관리한다.
@@ -139,6 +139,7 @@ attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식�
   Claude 는 스스로 자기 TUI 를 껐다 켤 수 없으므로 에이전트가 이 명령을 자기 surface 에 호출한다(설정/훅/버전 변경 반영용).
   요청 처리 중 세션·프로필 정보를 확인한 뒤 재시작 작업을 예약하고 응답한다. `--delay`(기본 5s) 후 Ctrl+C를 0.5s 간격으로 4회 보내고 전경 이름이 Claude에서 바뀌었는지 확인한다. 바뀌면 `claude -r <session_id>`를 전송하며 프로필이 있으면 `--settings "<경로>"`를 붙인다. Claude 복귀를 확인한 뒤 안내 문구와 별도 Enter를 보낸다. 전경 이름과 화면 확인은 휴리스틱이며, 조회와 입력 사이의 상태 변화까지 막는 원자적 제출은 아니다.
   전경이 계속 Claude로 보이면 resume 명령을 보내지 않고, 복귀를 확인하지 못하면 안내 문구를 보내지 않는다. 같은 surface의 중복 reboot는 거절한다.
+  요청 처리 중의 확인(프로필·권한 모드·세션 옵션·전경 조회·중복 reboot)이 하나라도 오류로 끝나면 surface의 프로필 meta와 부착 기록(`profiles/attachments/`)을 바꾸지 않는다. 프로필 변경은 모든 확인과 재시작 작업 예약이 끝난 뒤에 쓴다(`prepare_reboot`·`apply_profile_change`, 시험 `profile_state_is_written_only_after_every_check`·`a_failing_reboot_leaves_the_profile_state_as_it_was`). 예외로, 이름 프로필(부착하는 이름과 승계하는 이름 meta)은 확인 중에 `generated/` 병합 파일을 다시 쓴다.
   **턴의 마지막 행동으로 호출할 것** — delay 이후 진행 중이던 턴은 잘린다.
   - **`claude-session-id` meta 가 비어 reboot 가 실패하는 경우**: `no active claude session on surface {id} (claude-session-id meta not set …)` 에러는 hook 미설치가 아니어도 발생할 수 있다 — session-start hook 이 이 meta 를 못 심은 것이 원인.
     조용히 실패할 수 있는 지점이 최소 3곳: ① `install.rs`의 등록 커맨드가 `if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook … || true; fi` 라 `TASTY_SURFACE_ID` 미설정 시 tasty 바이너리 자체가 실행되지 않음(로그 불가), ② `hook.rs`의 `apply_hook` session-start 분기가 stdin JSON 에 `session_id` 가 없으면 meta 기록을 건너뜀(`tracing::warn!`으로 로그, `tasty plugin logs com.tasty.claude --follow` 또는 `~/.tasty/plugins-logs/com.tasty.claude.log` 에서 확인), ③ `dynamic/stdin.rs`의 `read_stdin_json` 이 TTY/파싱 실패로 `None` 을 반환(hook 은 CLI 프로세스라 tracing 이 **stderr 로만** 나간다 — 공유 로그 파일에는 남지 않는다, [CLI 크레이트 내부 구조 — 세 갈래 대칭](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/cli-structure.md).
@@ -150,7 +151,7 @@ attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식�
   중복 가드도 reboot 과 같은 set 을 쓴다 — 같은 자식에 `reboot` 과 이 명령이 겹치면 뒤엣것이 "이미 진행 중" 으로 거부된다.
   - **`reboot` 과 다른 점 1 — 턴이 잘리지 않는다.** `reboot` 의 "턴의 마지막 행동으로 호출할 것" 경고는 **호출자 자신이 재기동될 때**의 제약이다. 이 명령은 자식만 재기동시키므로 **부모의 턴은 잘리지 않는다** — 호출 후 계속 작업해도 된다.
   - **상태 알림**: `spawn`/`tell`과 같은 완료 훅을 caller에 등록한다. 재기동 자체(세션 종료·입력 대기로 시작)는 활동이 아니므로 줄을 남기지 않고, 자식이 다음에 시작한 턴의 끝·입력 대기·종료를 알린다. `reboot` 자체는 이 알림을 등록하지 않는다. 실제 전달은 훅 실행과 로그 기록의 성공 여부에 달려 있다.
-  - **`--child` 는 필수다.** 자기 자신에게 붙이는 것은 `reboot --profile` 의 몫이라 창구를 겹치지 않게 한다. 없는 index 를 주면 사용 가능한 index 목록과 함께 즉시 에러이며, **아무 자식도 죽지 않는다** — 프로필 인자 검증(상호배타 · 미등록 이름 · JSON 파싱)도 전부 Ctrl+C 시퀀스 시작 **이전**에 끝난다.
+  - **`--child` 는 필수다.** 자기 자신에게 붙이는 것은 `reboot --profile` 의 몫이라 창구를 겹치지 않게 한다. 없는 index 를 주면 사용 가능한 index 목록과 함께 즉시 에러이며, **아무 자식도 죽지 않는다** — 프로필 인자 검증(상호배타 · 미등록 이름 · JSON 파싱)도 전부 Ctrl+C 시퀀스 시작 **이전**에 끝난다. 명시한 프로필 인자는 reboot 공통 경로의 다른 호스트 조회보다 먼저 검사하지만, 그 앞에 자식 조회(`terminal.children`, reboot는 attach 가드의 `terminal.parent`)가 있다. 승계하는 프로필은 meta 조회 뒤, 상태를 바꾸기 전에 검사한다(시험 `preflight_profile_runs_before_any_host_roundtrip`). 오류로 끝나면 위 `reboot`처럼 자식의 프로필 meta와 부착 기록을 바꾸지 않고 완료 알림 훅도 등록하지 않는다.
   - **`spawn`/`respawn`/`launch` 의 `--profile` 과의 차이**: 그쪽은 그 기동 명령 **1회에만** `--settings` 를 싣고 meta 를 건드리지 않는다 — 자식이 한 번이라도 `reboot` 하면 프로필이 빠진다. 지속 부착이 필요하면 이 명령을 쓴다.
 
 - **Claude 세션 프로필**([용어 정의](https://github.com/tasty-terminal/tasty/blob/develop/docs/concepts/ubiquitous-language.md)): 이 플러그인은 `reboot`/`spawn`/`respawn`/`launch`의 기동 명령에 프로필을 전달한다. 아래 두 지정 방법은 함께 사용할 수 없다.
@@ -216,7 +217,7 @@ attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식�
 
 `launch`, `spawn`, `respawn`, `reboot`, `child-profile`은 `permission_mode`를 받아
 Claude 기동 명령의 `--permission-mode`로 전달한다. 허용 값은 `acceptEdits`, `auto`,
-`bypassPermissions`, `manual`, `dontAsk`, `plan`이며 다른 값은 거절한다.
+`bypassPermissions`, `manual`, `dontAsk`, `plan`이다. 정본은 상수 `VALID_PERMISSION_MODES`(`crates/tasty-plugin-claude/src/handlers.rs`)다.
 이 플러그인은 값의 의미를 다시 정의하지 않는다.
 
 우선순위는 호출별 인자 → `default_permission_mode` 설정 → 플래그 미부착이다.
@@ -228,6 +229,58 @@ Claude 기동 명령의 `--permission-mode`로 전달한다. 허용 값은 `acce
 `permissions.allow`와 `deny` 목록은 모드와 함께 사용할 수 있다.
 `reboot`와 `child-profile`의 모드는 해당 재시작에만 적용하고 `restore.command`에 넣지 않는다.
 Codex와 옵션을 억지로 맞추지 않으며, 각각의 기본값은 해당 플러그인 문서를 따른다.
+
+호출별 값과 저장값은 따로 판정한다(`call_permission_mode`·`normalize_stored_mode`·`stored_permission_mode`,
+경계값 시험 `call_permission_mode_boundaries`·`stored_permission_mode_boundaries`).
+
+- 호출별 값이 `null`이거나 빈 문자열이면 주지 않은 것으로 본다. 문자열이 아니거나 허용 값 밖이면 invalid_params로 거절한다.
+  호출별 `inherit`도 허용 값이 아니라 거절한다. 호출별 값이 유효하면 저장값을 읽지 않는다.
+- 호출별 값이 없으면 `default_permission_mode`를 읽는다. 저장값이 없거나 `null`·빈 문자열·`inherit`이면 미설정이다.
+  저장값이 허용 값이나 `inherit`이 아니면(예: 이전 판에서 고른, 지금은 없는 값) 무시하지 않고
+  설정 키·저장값·허용 값을 담은 invalid_params로 끝낸다. 설정을 읽지 못하면 그 원인을 담은 오류로 끝낸다.
+- 오류 시점: launch·spawn·respawn은 워크스페이스·자식 surface·반환 바인딩을 만들기 전에 오류로 끝난다
+  (시험 `an_unknown_stored_mode_stops_the_launch_before_the_workspace_is_made`·`a_local_spawn_with_an_unknown_stored_mode_makes_no_child`).
+  예외로, 이름 프로필(`--profile`)을 준 호출은 이 검사 전에 `generated/` 병합 파일을 다시 쓴다. reboot·child-profile은 위 각 항목을 따른다.
+- 다른 Tasty의 attach mirror로 보내는 spawn은 호출별 값만 넘기고, 설정은 실행하는 쪽(서버) Tasty의 플러그인 설정을 쓴다.
+  서버 쪽 오류는 자식 surface·반환 바인딩을 만들기 전에 나고, 보낸 쪽은 그 코드와 메시지를 그대로 돌려준다
+  (시험 `an_unknown_stored_mode_on_the_server_refuses_the_remote_spawn`). 보낸 쪽은 부모가 있으면 서버에 보내기 전에
+  반환 경로 토큰을 기록하고(그때 오래된 항목도 정리한다), 서버가 거절해도 그 기록을 거두지 않는다.
+- 설정 화면은 선택지에 없는 저장값을 첫 선택지(`inherit`)로 보인다. 이때 `inherit`를 다시 눌러도 저장되지 않으므로,
+  다른 값(예: `plan`)을 먼저 고른 뒤 `inherit`를 고른다.
+
+**설정 검사** (`tasty claude settings-check [--proposed <JSON 객체>] [--skip-installed]`, IPC `claude.settings_check`) —
+`default_permission_mode`를 바꾸지 않고 검사해 JSON으로 출력한다(응답 `format: "draft-1"`). 응답 필드와 저장 판단은
+[Codex 설정 검사](../codex/index.md)와 같은 이름·같은 뜻이다. 다른 점은 실행 파일 객체가 `claude`
+(`{path, version, resolved_in: "plugin_process"}`)이고 항목이 `default_permission_mode` 하나라는 것이다.
+설정 조회 외의 호스트 호출은 하지 않는다. 검사는 플러그인의 별도 스레드에서 돌고 끝나면 답한다.
+
+- 상수 단계: 실행 경로와 같은 `normalize_stored_mode`로 `status`를 낸다. `ok`(미설정 포함)·`invalid`·`unreadable`이다.
+  claude에는 서로 충돌하는 설정 키가 없어 `conflict`는 나오지 않는다.
+- 설치판 단계: 값이 허용 값일 때 플러그인 프로세스의 PATH로 찾은 claude를 네 번 실행한다. `--version`(판 번호),
+  `--help`(옵션 줄 `--permission-mode` 확인, 없으면 `rejected_flag`), 대조값 `--permission-mode <CONTROL_VALUE> --help`
+  (권한 모드 파싱 오류로 거절되는지 확인, 아니면 `unchecked`), `--permission-mode <값> --help`(받으면 `accepted`,
+  파싱 오류면 `rejected_value`). 앞 단계가 확인하지 못하면 뒤 단계를 하지 않고 `unchecked`다. `--help`와 함께면 모르는 옵션도
+  rc 0이라, 옵션 줄과 대조값으로 같은 실행 파일이 값을 실제로 검사하는지 먼저 본다. 거절 판정은 `classify`·`help_lists_option`이
+  정본이다(시험 `an_accepted_value_runs_the_four_probes_in_order`·`help_without_the_option_rejects_the_flag`·
+  `only_the_parse_error_for_the_value_counts_as_a_rejection`·`every_unfinished_probe_leaves_the_value_unchecked`). 모델을 부르지 않는다.
+  값이 미설정·무효·조회 실패면 `--version`만 실행하고 항목은 `not_applicable`이다.
+- 격리: 검사 자식은 새 임시 폴더 아래로 `CLAUDE_CONFIG_DIR`·`HOME`·`XDG_CONFIG_HOME`·`XDG_CACHE_HOME`·`XDG_DATA_HOME`·
+  `XDG_STATE_HOME`(Windows는 `USERPROFILE`도)을 덮어쓰고 그 폴더를 작업 폴더로 쓴다(`isolated_envs`). 호스트가 플러그인 프로세스에
+  넣는 IPC 변수(`HOST_ENV`)는 지운다. 그 밖의 환경은 플러그인 프로세스에서 그대로 물려받으며, 이 키로 정해지지 않는 위치를 Claude Code가
+  읽는 것은 막지 않는다. 실행 한 번은 10초, 호출 전체는 60초까지이고 단계마다 남은 시간을 다시 잰다. 실행마다 프로세스 그룹
+  (Windows는 Job) 종료를 시도한 뒤 임시 폴더를 지운다. 그룹 종료 실패는 로그에만 남고, 폴더를 지우지 못한 것은 `diagnostics`의
+  `cleanup_failed`로만 알린다(시험 `every_run_is_isolated_and_cleaned_before_the_folder_is_removed`·
+  `the_real_command_drops_the_host_ipc_variables`·`the_whole_process_group_is_ended_after_every_run`).
+- 측정(Claude Code 2.1.334, Linux): 허용 값 6개는 rc 0, 대조값과 `inherit`는 rc 1과
+  `error: option '--permission-mode <mode>' argument '<값>' is invalid. …` 줄로 거절됐다. 위 격리로 `--permission-mode plan --help`를
+  실행했을 때 임시 폴더 안에 파일이 생기지 않았고, 원래 홈의 Claude Code 설정 경로는 수정 시각이 바뀌지 않았으며,
+  파일 접근 기록(strace)에서 원래 홈 아래 접근은 claude 자신의 설치 경로 하나뿐이었다. 다른 판과 다른 OS는 확인하지 않았다.
+- 이 검사의 claude는 터미널에서 실행되는 claude와 다를 수 있다. 실행 경로는 claude를 PTY 셸이 찾는데, (1) 본체는 PTY 셸의 PATH 앞에
+  Tasty 실행 파일 폴더를 붙이고, (2) 상대 PATH 항목은 검사에서 플러그인 설치 폴더 기준, PTY에서 surface 작업 폴더 기준으로 풀리며,
+  (3) 셸 시작 파일의 PATH 변경·alias·function은 검사에 들지 않고, (4) PTY가 지우는 상속 환경 변수(매니페스트
+  `[contributes.strip_inherited_env]`)를 검사는 지우지 않는다. 같은 PATH 차이는 런처가 찾는 하위 실행 파일(`#!/usr/bin/env node`의
+  `node`)에도 미친다.
+- 본체 설정 화면은 아직 이 검사를 부르지 않는다. 저장 전에 검사하거나 결과를 화면에 알리는 것은 본체 쪽 일이다.
 
 ### Stop-훅 게이트 레지스트리
 
@@ -801,7 +854,7 @@ surface 전체 선언은 작업 종료나 대기가 아닌 Stop으로 끝나지 
 
 ## 인터페이스
 
-- **AI Agent / 사용자**: `tasty claude launch|spawn|tell|idle-check|quiet|broadcast|kill|respawn|children|parent|codex-returns|remote-results|hook|checklist-hook|checklist-enable|checklist-disable|checklist-status|profile-register|profile-unregister|profile-list|profile-show|profile-current|gate-register|gate-unregister|gate-list|gate-show …`.
+- **AI Agent / 사용자**: `tasty claude launch|spawn|tell|idle-check|quiet|broadcast|kill|respawn|children|parent|codex-returns|remote-results|hook|checklist-hook|checklist-enable|checklist-disable|checklist-status|profile-register|profile-unregister|profile-list|profile-show|profile-current|gate-register|gate-unregister|gate-list|gate-show|settings-check …`.
 - `spawn --prompt <프롬프트>`·`respawn --prompt <프롬프트>`: 끝 줄바꿈을 지운 프롬프트가 짧은 한 단어(판정 함수 `first_prompt_route`, 시험 `first_prompt_route_cases`)이면 실행 줄에 넣지 않는다. claude를 프롬프트 없이 `--session-id <id>`로 띄우고, 그 실행의 첫 SessionStart(`startup`) 뒤 Tasty 입력(`terminal.tell`)으로 한 번 보낸다. Claude는 이런 단어를 `--` 뒤여도 서브커맨드로 읽을 수 있어서다. 그 밖의 프롬프트는 임시 파일에 써서 Claude의 첫 프롬프트 위치 인자로 `--` 뒤에 넘긴다(`claude [--settings …] [--permission-mode …] -- "$(cat '<파일>')"`). 셸의 명령 치환이 끝 줄바꿈을 지운다. `-x`처럼 옵션으로 해석될 수 있는 프롬프트는 `--prompt=-x`처럼 등호로 붙여 준다.
 - `launch --task <작업>`: spawn과 같은 규칙이다. 작업 텍스트를 줄바꿈까지 그대로 판정한다. 짧은 한 단어 작업은 `claude --session-id <id>`로 띄운 뒤 첫 SessionStart 뒤에 보내고, 그 밖의 작업은 Claude의 첫 프롬프트 위치 인자로 `--` 뒤에 넘긴다(`claude [--settings …] [--permission-mode …] -- '<작업>'`). `-x`처럼 옵션으로 해석될 수 있는 작업은 `--task=-x`처럼 등호로 붙여 준다. 첫 프롬프트 기록을 남기지 못하면 claude를 띄우지 않고 만든 surface와 `warning`을 돌려준다.
 - 짧은 한 단어 첫 프롬프트의 예외와 주의:
