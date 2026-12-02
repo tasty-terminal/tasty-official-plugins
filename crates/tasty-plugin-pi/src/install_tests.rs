@@ -2621,6 +2621,16 @@ fn a_delete_failure_with_no_file_left_names_no_list_and_a_rerun_finishes() {
     assert_eq!(snapshot(rig.root()), after);
 }
 
+/// 파일 시스템이 UTF-8이 아닌 이름을 거절할 때 내는 EILSEQ의 번호. 이 시험을 돌리는 시스템의 값만 둔다.
+#[cfg(unix)]
+const EILSEQ: Option<i32> = if cfg!(target_vendor = "apple") {
+    Some(92)
+} else if cfg!(any(target_os = "linux", target_os = "android")) {
+    Some(84)
+} else {
+    None
+};
+
 #[test]
 fn unknown_names_in_the_package_folder_are_kept_and_listed() {
     let rig = Rig::new(Vec::new());
@@ -2638,9 +2648,18 @@ fn unknown_names_in_the_package_folder_are_kept_and_listed() {
     {
         use std::os::unix::ffi::OsStrExt;
         let name = std::ffi::OsStr::from_bytes(b"bad-\xff");
-        std::fs::write(rig.package().join(name), "odd").unwrap();
-        assert!(rig.package().join(name).is_file());
-        kept.push("bad-\u{fffd}".to_owned());
+        let odd = rig.package().join(name);
+        match std::fs::write(&odd, "odd") {
+            Ok(()) => {
+                assert!(odd.is_file());
+                kept.push("bad-\u{fffd}".to_owned());
+            }
+            // UTF-8이 아닌 이름을 받지 않는 파일 시스템(APFS 등)에서는 이 이름만 빼고 본다.
+            Err(e) if EILSEQ.is_some() && e.raw_os_error() == EILSEQ => {
+                assert!(std::fs::symlink_metadata(&odd).is_err(), "{e}");
+            }
+            Err(e) => panic!("could not make the name bad-\\xff: {e}"),
+        }
     }
     kept.sort();
     let before = snapshot(rig.root());
