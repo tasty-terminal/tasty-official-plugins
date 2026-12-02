@@ -139,7 +139,7 @@ attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식�
   Claude 는 스스로 자기 TUI 를 껐다 켤 수 없으므로 에이전트가 이 명령을 자기 surface 에 호출한다(설정/훅/버전 변경 반영용).
   요청 처리 중 세션·프로필 정보를 확인한 뒤 재시작 작업을 예약하고 응답한다. `--delay`(기본 5s) 후 Ctrl+C를 0.5s 간격으로 4회 보내고 전경 이름이 Claude에서 바뀌었는지 확인한다. 바뀌면 `claude -r <session_id>`를 전송하며 프로필이 있으면 `--settings "<경로>"`를 붙인다. Claude 복귀를 확인한 뒤 안내 문구와 별도 Enter를 보낸다. 전경 이름과 화면 확인은 휴리스틱이며, 조회와 입력 사이의 상태 변화까지 막는 원자적 제출은 아니다.
   전경이 계속 Claude로 보이면 resume 명령을 보내지 않고, 복귀를 확인하지 못하면 안내 문구를 보내지 않는다. 같은 surface의 중복 reboot는 거절한다.
-  요청 처리 중의 확인(프로필·권한 모드·세션 옵션·전경 조회·중복 reboot)이 하나라도 오류로 끝나면 surface의 프로필 meta와 부착 기록(`profiles/attachments/`)을 바꾸지 않는다. 프로필 변경은 모든 확인과 재시작 작업 예약이 끝난 뒤에 쓴다(`prepare_reboot`·`apply_profile_change`, 시험 `profile_state_is_written_only_after_every_check`·`a_failing_reboot_leaves_the_profile_state_as_it_was`). 예외로, 이름 프로필(부착하는 이름과 승계하는 이름 meta)은 확인 중에 `generated/` 병합 파일을 다시 쓴다.
+  요청 처리 중의 확인(프로필·권한 모드·세션 옵션·전경 조회·중복 reboot)이 하나라도 오류로 끝나면 surface의 프로필 meta와 부착 기록(`profiles/attachments/`)을 바꾸지 않는다. 프로필 변경은 모든 확인과 재시작 작업 예약이 끝난 뒤에 쓴다(`prepare_reboot`·`apply_profile_change`, 시험 `profile_state_is_written_only_after_every_check`·`a_failing_reboot_leaves_the_profile_state_as_it_was`·`a_failing_child_profile_registers_no_hook_and_leaves_no_inflight`). 예외로, 이름 프로필(부착하는 이름과 승계하는 이름 meta)은 확인 중에 `generated/` 병합 파일을 다시 쓴다.
   **턴의 마지막 행동으로 호출할 것** — delay 이후 진행 중이던 턴은 잘린다.
   - **`claude-session-id` meta 가 비어 reboot 가 실패하는 경우**: `no active claude session on surface {id} (claude-session-id meta not set …)` 에러는 hook 미설치가 아니어도 발생할 수 있다 — session-start hook 이 이 meta 를 못 심은 것이 원인.
     조용히 실패할 수 있는 지점이 최소 3곳: ① `install.rs`의 등록 커맨드가 `if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook … || true; fi` 라 `TASTY_SURFACE_ID` 미설정 시 tasty 바이너리 자체가 실행되지 않음(로그 불가), ② `hook.rs`의 `apply_hook` session-start 분기가 stdin JSON 에 `session_id` 가 없으면 meta 기록을 건너뜀(`tracing::warn!`으로 로그, `tasty plugin logs com.tasty.claude --follow` 또는 `~/.tasty/plugins-logs/com.tasty.claude.log` 에서 확인), ③ `dynamic/stdin.rs`의 `read_stdin_json` 이 TTY/파싱 실패로 `None` 을 반환(hook 은 CLI 프로세스라 tracing 이 **stderr 로만** 나간다 — 공유 로그 파일에는 남지 않는다, [CLI 크레이트 내부 구조 — 세 갈래 대칭](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/cli-structure.md).
@@ -239,7 +239,8 @@ Codex와 옵션을 억지로 맞추지 않으며, 각각의 기본값은 해당 
   저장값이 허용 값이나 `inherit`이 아니면(예: 이전 판에서 고른, 지금은 없는 값) 무시하지 않고
   설정 키·저장값·허용 값을 담은 invalid_params로 끝낸다. 설정을 읽지 못하면 그 원인을 담은 오류로 끝낸다.
 - 오류 시점: launch·spawn·respawn은 워크스페이스·자식 surface·반환 바인딩을 만들기 전에 오류로 끝난다
-  (시험 `an_unknown_stored_mode_stops_the_launch_before_the_workspace_is_made`·`a_local_spawn_with_an_unknown_stored_mode_makes_no_child`).
+  (시험 `an_unknown_stored_mode_stops_the_launch_before_the_workspace_is_made`·`a_local_spawn_with_an_unknown_stored_mode_makes_no_child`·
+  `an_unknown_stored_mode_stops_the_respawn_before_the_child_is_made`).
   예외로, 이름 프로필(`--profile`)을 준 호출은 이 검사 전에 `generated/` 병합 파일을 다시 쓴다. reboot·child-profile은 위 각 항목을 따른다.
 - 다른 Tasty의 attach mirror로 보내는 spawn은 호출별 값만 넘기고, 설정은 실행하는 쪽(서버) Tasty의 플러그인 설정을 쓴다.
   서버 쪽 오류는 자식 surface·반환 바인딩을 만들기 전에 나고, 보낸 쪽은 그 코드와 메시지를 그대로 돌려준다
@@ -252,25 +253,28 @@ Codex와 옵션을 억지로 맞추지 않으며, 각각의 기본값은 해당 
 `default_permission_mode`를 바꾸지 않고 검사해 JSON으로 출력한다(응답 `format: "draft-1"`). 응답 필드와 저장 판단은
 [Codex 설정 검사](../codex/index.md)와 같은 이름·같은 뜻이다. 다른 점은 실행 파일 객체가 `claude`
 (`{path, version, resolved_in: "plugin_process"}`)이고 항목이 `default_permission_mode` 하나라는 것이다.
-설정 조회 외의 호스트 호출은 하지 않는다. 검사는 플러그인의 별도 스레드에서 돌고 끝나면 답한다.
+설정 조회 외의 호스트 호출은 하지 않는다. 호스트가 답을 미루게 해 주면 검사는 별도 스레드에서 돌고 끝나면 답하며,
+그렇지 않으면 그 자리에서 검사하고 답한다(`handle_with`, 시험 `a_deferred_check_answers_with_the_same_response`).
 
 - 상수 단계: 실행 경로와 같은 `normalize_stored_mode`로 `status`를 낸다. `ok`(미설정 포함)·`invalid`·`unreadable`이다.
   claude에는 서로 충돌하는 설정 키가 없어 `conflict`는 나오지 않는다.
-- 설치판 단계: 값이 허용 값일 때 플러그인 프로세스의 PATH로 찾은 claude를 네 번 실행한다. `--version`(판 번호),
-  `--help`(옵션 줄 `--permission-mode` 확인, 없으면 `rejected_flag`), 대조값 `--permission-mode <CONTROL_VALUE> --help`
-  (권한 모드 파싱 오류로 거절되는지 확인, 아니면 `unchecked`), `--permission-mode <값> --help`(받으면 `accepted`,
-  파싱 오류면 `rejected_value`). 앞 단계가 확인하지 못하면 뒤 단계를 하지 않고 `unchecked`다. `--help`와 함께면 모르는 옵션도
-  rc 0이라, 옵션 줄과 대조값으로 같은 실행 파일이 값을 실제로 검사하는지 먼저 본다. 거절 판정은 `classify`·`help_lists_option`이
-  정본이다(시험 `an_accepted_value_runs_the_four_probes_in_order`·`help_without_the_option_rejects_the_flag`·
-  `only_the_parse_error_for_the_value_counts_as_a_rejection`·`every_unfinished_probe_leaves_the_value_unchecked`). 모델을 부르지 않는다.
-  값이 미설정·무효·조회 실패면 `--version`만 실행하고 항목은 `not_applicable`이다.
+- 설치판 단계: 값이 허용 값일 때 플러그인 프로세스의 PATH로 찾은 claude를 `--version`, `--help`, 대조값
+  `--permission-mode <CONTROL_VALUE> --help`, 저장값 `--permission-mode <값> --help` 순서로 실행한다. `--help`와 함께면 모르는
+  옵션도 rc 0이라, 옵션 줄과 대조값으로 같은 실행 파일이 값을 실제로 검사하는지 먼저 본다. 판 번호를 얻지 못한 것은 진단
+  (`version_failed`)으로 남고 값 대조는 계속한다. 어느 단계까지 실행하는지와 결과(`accepted`·`rejected_value`·`rejected_flag`·
+  `unchecked`)를 정하는 조건은 `run_stages`·`classify`·`help_lists_option`이 정본이다(시험
+  `an_accepted_value_runs_the_four_probes_in_order`·`help_without_the_option_rejects_the_flag`·
+  `only_the_parse_error_for_the_value_counts_as_a_rejection`·`every_unfinished_probe_leaves_the_value_unchecked`·
+  `diagnostics_block_saving_except_a_failed_cleanup`). 모델을 부르지 않는다. 값이 미설정·무효·조회 실패면 `--version`만 실행하고
+  항목은 `not_applicable`이다.
 - 격리: 검사 자식은 새 임시 폴더 아래로 `CLAUDE_CONFIG_DIR`·`HOME`·`XDG_CONFIG_HOME`·`XDG_CACHE_HOME`·`XDG_DATA_HOME`·
   `XDG_STATE_HOME`(Windows는 `USERPROFILE`도)을 덮어쓰고 그 폴더를 작업 폴더로 쓴다(`isolated_envs`). 호스트가 플러그인 프로세스에
   넣는 IPC 변수(`HOST_ENV`)는 지운다. 그 밖의 환경은 플러그인 프로세스에서 그대로 물려받으며, 이 키로 정해지지 않는 위치를 Claude Code가
   읽는 것은 막지 않는다. 실행 한 번은 10초, 호출 전체는 60초까지이고 단계마다 남은 시간을 다시 잰다. 실행마다 프로세스 그룹
   (Windows는 Job) 종료를 시도한 뒤 임시 폴더를 지운다. 그룹 종료 실패는 로그에만 남고, 폴더를 지우지 못한 것은 `diagnostics`의
   `cleanup_failed`로만 알린다(시험 `every_run_is_isolated_and_cleaned_before_the_folder_is_removed`·
-  `the_real_command_drops_the_host_ipc_variables`·`the_whole_process_group_is_ended_after_every_run`).
+  `the_real_command_drops_the_host_ipc_variables`·`a_real_probe_child_does_not_see_the_host_token`·
+  `the_whole_process_group_is_ended_after_every_run`).
 - 측정(Claude Code 2.1.334, Linux): 허용 값 6개는 rc 0, 대조값과 `inherit`는 rc 1과
   `error: option '--permission-mode <mode>' argument '<값>' is invalid. …` 줄로 거절됐다. 위 격리로 `--permission-mode plan --help`를
   실행했을 때 임시 폴더 안에 파일이 생기지 않았고, 원래 홈의 Claude Code 설정 경로는 수정 시각이 바뀌지 않았으며,
