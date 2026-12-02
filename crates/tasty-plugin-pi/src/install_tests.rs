@@ -55,10 +55,18 @@ struct Fake {
     calls: Mutex<Vec<Call>>,
     killed: Arc<Mutex<usize>>,
     tokens: Mutex<VecDeque<String>>,
-    /// 몇 번째 새 파일 쓰기(1부터)를 어떤 오류로 실패시킬지.
-    fail_write: Option<(usize, io::ErrorKind)>,
-    /// 첫 새 파일 쓰기 직전에 할 일.
+    /// 몇 번째 새 파일 만들기(1부터)를 만들기 전에 어떤 오류로 실패시킬지.
+    fail_create: Option<(usize, io::ErrorKind)>,
+    /// 첫 새 파일 만들기 직전에 할 일.
     before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// 이번에 만든 새 파일.
+    created: Mutex<Vec<PathBuf>>,
+    /// 몇 번째 채우기(1부터)를 바이트 절반만 쓴 뒤 어떤 오류로 실패시킬지.
+    fail_fill: Option<(usize, io::ErrorKind)>,
+    fills: Mutex<usize>,
+    /// 몇 번째 이름 바꾸기(1부터)를 어떤 오류로 실패시킬지.
+    fail_rename: Option<(usize, io::ErrorKind)>,
+    renames: Mutex<usize>,
     writes: Mutex<usize>,
     /// 몇 번째 파일 지우기(1부터)를 어떤 오류로 실패시킬지.
     fail_remove: Option<(usize, io::ErrorKind)>,
@@ -77,8 +85,13 @@ impl Fake {
             calls: Mutex::new(Vec::new()),
             killed: Arc::new(Mutex::new(0)),
             tokens: Mutex::new(VecDeque::new()),
-            fail_write: None,
+            fail_create: None,
             before_write: Mutex::new(None),
+            created: Mutex::new(Vec::new()),
+            fail_fill: None,
+            fills: Mutex::new(0),
+            fail_rename: None,
+            renames: Mutex::new(0),
             writes: Mutex::new(0),
             fail_remove: None,
             on_fail_remove: Mutex::new(None),
@@ -182,28 +195,43 @@ impl System for Fake {
         }
     }
 
-    fn write_new(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fn create_new(&self, path: &Path) -> io::Result<std::fs::File> {
         let act = self.before_write.lock().unwrap().take();
         if let Some(act) = act {
             act();
         }
-        let n = {
-            let mut writes = self.writes.lock().unwrap();
-            *writes += 1;
-            *writes
-        };
-        match self.fail_write {
+        let n = count(&self.writes);
+        if let Some((at, kind)) = self.fail_create
+            && at == n
+        {
+            return Err(io::Error::from(kind));
+        }
+        let file = OsSystem.create_new(path)?;
+        self.created.lock().unwrap().push(path.to_owned());
+        Ok(file)
+    }
+
+    fn fill(&self, file: &mut std::fs::File, bytes: &[u8]) -> io::Result<()> {
+        let n = count(&self.fills);
+        match self.fail_fill {
+            Some((at, kind)) if at == n => {
+                OsSystem.fill(file, &bytes[..bytes.len() / 2])?;
+                Err(io::Error::from(kind))
+            }
+            _ => OsSystem.fill(file, bytes),
+        }
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let n = count(&self.renames);
+        match self.fail_rename {
             Some((at, kind)) if at == n => Err(io::Error::from(kind)),
-            _ => OsSystem.write_new(path, bytes),
+            _ => OsSystem.rename(from, to),
         }
     }
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
-        let n = {
-            let mut removes = self.removes.lock().unwrap();
-            *removes += 1;
-            *removes
-        };
+        let n = count(&self.removes);
         match self.fail_remove {
             Some((at, kind)) if at == n => {
                 let act = self.on_fail_remove.lock().unwrap().take();
@@ -227,6 +255,13 @@ impl System for Fake {
     fn poll_interval(&self) -> Duration {
         Duration::from_millis(5)
     }
+}
+
+/// 횟수를 하나 올리고 올린 값(1부터)을 돌려준다.
+fn count(counter: &Mutex<usize>) -> usize {
+    let mut n = counter.lock().unwrap();
+    *n += 1;
+    *n
 }
 
 /// 시험 폴더 아래 항목 하나.
@@ -815,7 +850,7 @@ fn temp_names_are_new_each_call_and_a_user_file_with_that_name_is_left_alone() {
 fn a_failed_write_stops_before_pi_and_a_retry_writes_only_what_is_missing() {
     let dir = test_dir();
     let mut fake = Fake::new(Vec::new());
-    fake.fail_write = Some((2, io::ErrorKind::PermissionDenied));
+    fake.fail_create = Some((2, io::ErrorKind::PermissionDenied));
     let rig = Rig::in_dir(dir, fake, Duration::from_secs(30));
     let agent = rig.agent();
     let before = snapshot(rig.root());
@@ -864,6 +899,68 @@ fn a_failed_write_stops_before_pi_and_a_retry_writes_only_what_is_missing() {
     );
     assert_eq!(snapshot(rig.root()), rig.with_package(before));
     assert_eq!(rig.fake.calls(), rig.install_calls(Some(&agent)));
+}
+
+#[test]
+fn a_write_failing_after_the_temp_file_exists_removes_only_that_temp_file() {
+    for failing in ["fill", "rename"] {
+        let dir = test_dir();
+        let mut fake = Fake::new(Vec::new());
+        match failing {
+            "fill" => fake.fail_fill = Some((2, io::ErrorKind::StorageFull)),
+            _ => fake.fail_rename = Some((2, io::ErrorKind::PermissionDenied)),
+        }
+        let kind = fake.fail_fill.or(fake.fail_rename).unwrap().1;
+        let rig = Rig::in_dir(dir, fake, Duration::from_secs(30));
+        let agent = rig.agent();
+        let second = write_order()[1];
+        std::fs::create_dir_all(rig.package()).unwrap();
+        // 다른 실행이 남긴 같은 꼴의 임시 파일과 사용자 파일은 이 호출의 것이 아니다.
+        let stale = rig.package().join(format!(".{second}.tasty-tmp-stale"));
+        std::fs::write(&stale, "left by another run").unwrap();
+        std::fs::write(rig.package().join("notes.txt"), "mine").unwrap();
+        let before = snapshot(rig.root());
+        let got = err_parts(rig.install(json!({ "agent_dir": agent })));
+        assert_eq!(
+            got,
+            (
+                -32000,
+                format!(
+                    "Could not write {}: {}",
+                    rig.package().join(second).display(),
+                    io::Error::from(kind)
+                )
+            ),
+            "{failing}"
+        );
+        let created = rig.fake.created.lock().unwrap().clone();
+        assert_eq!(created.len(), 2, "{failing}: {created:?}");
+        let mine = &created[1];
+        assert_eq!(mine.parent(), Some(rig.package().as_path()), "{failing}");
+        assert!(
+            mine.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with(&format!(".{second}.tasty-tmp-")),
+            "{failing}: {mine:?}"
+        );
+        assert_ne!(mine, &stale, "{failing}");
+        assert_eq!(*rig.fake.fills.lock().unwrap(), 2, "{failing}");
+        let renames = if failing == "fill" { 1 } else { 2 };
+        assert_eq!(*rig.fake.renames.lock().unwrap(), renames, "{failing}");
+        assert_eq!(rig.fake.calls(), Vec::new(), "{failing}: no pi");
+        let mut want = before;
+        want.insert(
+            PathBuf::from("data/pi-package/package.json"),
+            Node::File(asset_bytes("package.json")),
+        );
+        assert_eq!(
+            snapshot(rig.root()),
+            want,
+            "{failing}: only this call's temp file is gone"
+        );
+    }
 }
 
 #[cfg(unix)]

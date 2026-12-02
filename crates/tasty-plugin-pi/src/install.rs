@@ -120,21 +120,18 @@ pub(crate) trait System: Send + Sync {
         os_is_executable(path)
     }
 
-    /// 없는 이름에만 새 파일을 만들어 쓴다. 이름이 이미 있으면 `AlreadyExists`이고 아무것도 만들지 않는다.
-    /// 만든 뒤 쓰기가 실패하면 만든 파일을 지우고 오류를 돌려준다.
-    fn write_new(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        let mut file = std::fs::OpenOptions::new()
+    /// 없는 이름에만 새 파일을 만든다. 이름이 이미 있으면 `AlreadyExists`이고 아무것도 만들지 않는다.
+    fn create_new(&self, path: &Path) -> io::Result<std::fs::File> {
+        std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(path)?;
-        let written = file.write_all(bytes).and_then(|()| file.sync_all());
-        if let Err(e) = written {
-            drop(file);
-            let removed = std::fs::remove_file(path);
-            drop(removed);
-            return Err(e);
-        }
-        Ok(())
+            .open(path)
+    }
+
+    /// 만든 파일에 바이트를 쓰고 디스크에 내린다.
+    fn fill(&self, file: &mut std::fs::File, bytes: &[u8]) -> io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
@@ -707,19 +704,24 @@ impl Installer {
         let mut last = io::Error::from(io::ErrorKind::AlreadyExists);
         for _ in 0..TEMP_TRIES {
             let temp = package.join(format!(".{name}.tasty-tmp-{}", self.sys.token()));
-            match self.sys.write_new(&temp, bytes) {
-                Ok(()) => {}
+            let mut file = match self.sys.create_new(&temp) {
+                Ok(file) => file,
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                     last = e;
                     continue;
                 }
                 Err(e) => return Err(self.io_error("pi.install.write_failed", target, &e)),
-            }
-            return self.sys.rename(&temp, target).map_err(|e| {
-                let removed = self.sys.remove_file(&temp);
-                drop(removed);
-                self.io_error("pi.install.write_failed", target, &e)
-            });
+            };
+            let filled = self.sys.fill(&mut file, bytes);
+            drop(file);
+            // 여기부터는 이 호출이 만든 임시 파일이 있다. 실패하면 그 파일만 지운다.
+            return filled
+                .and_then(|()| self.sys.rename(&temp, target))
+                .map_err(|e| {
+                    let removed = self.sys.remove_file(&temp);
+                    drop(removed);
+                    self.io_error("pi.install.write_failed", target, &e)
+                });
         }
         Err(self.io_error("pi.install.write_failed", target, &last))
     }
