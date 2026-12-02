@@ -1,5 +1,6 @@
 //! Runs the built plugin against a test host, the way Tasty starts it, with a fake `pi` script as
-//! the only `pi` on the plugin's PATH. The fake records what each call received and keeps a
+//! the only `pi` on the plugin's PATH. That PATH holds only folders the test made, so no other `pi`
+//! can be found, and the fake calls the tools it needs by absolute path. The fake records what each call received and keeps a
 //! registration file, so `pi.install` and `pi.uninstall` go through the real entry point, the real
 //! process spawning and the real package directory without touching a real pi or the user's files.
 #![cfg(unix)]
@@ -95,22 +96,22 @@ case "$1" in
 install)
   if [ -f '{fake}/hold' ]; then
     printf 'held\n' > '{fake}/held'
-    while [ ! -f '{fake}/go' ]; do sleep 0.02; done
+    while [ ! -f '{fake}/go' ]; do /bin/sleep 0.02; done
   fi
   printf '%s\n' "$2" > "$state"
   printf 'Installed %s\n' "$2"
   ;;
 list)
   if [ -f "$state" ]; then
-    p=$(cat "$state")
+    p=$(/bin/cat "$state")
     printf 'User packages:\n  %s\n    %s\n' "$p" "$p"
   else
     printf 'No packages installed.\n'
   fi
   ;;
 remove)
-  if [ -f "$state" ] && [ "$(cat "$state")" = "$2" ]; then
-    rm "$state"
+  if [ -f "$state" ] && [ "$(/bin/cat "$state")" = "$2" ]; then
+    /bin/rm "$state"
     printf 'Removed %s\n' "$2"
   else
     printf 'No matching package found for %s\n' "$2" >&2
@@ -171,7 +172,7 @@ esac
             }
         }
         let bin = if with_pi { "bin" } else { "empty-bin" };
-        let path = format!("{}:/usr/bin:/bin", self.root().join(bin).display());
+        let path = self.root().join(bin);
         cmd.env("TASTY_PLUGIN_ID", "com.tasty.pi")
             .env("TASTY_HOST_IPC_PORT", port.to_string())
             .env("TASTY_PLUGIN_TOKEN", "test-token")
@@ -455,7 +456,6 @@ fn without_an_argument_pi_gets_the_agent_dir_of_the_plugin_environment_unchanged
 #[test]
 fn without_pi_on_the_path_install_fails_and_writes_nothing() {
     let rig = Rig::new();
-    assert!(!Path::new("/usr/bin/pi").exists() && !Path::new("/bin/pi").exists());
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
     let mut conn = rig.start(&listener, false, None);
     let before = snapshot(rig.root());
