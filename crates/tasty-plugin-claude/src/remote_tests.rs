@@ -1706,3 +1706,123 @@ fn the_client_appends_a_commit_failure_to_the_server_warning() {
     assert_eq!(&lines[..2], ["server hooks", "first prompt"]);
     assert!(lines[2].contains("commit gone"), "{warning}");
 }
+
+/// 서버 host 에 권한 모드 저장값을 더한다.
+fn server_host_with_mode(stored: &'static str) -> Host {
+    let base = server_host("pending");
+    Host::new(move |method, params| match method {
+        "settings.get_plugin_setting" => Ok(json!({ "value": stored })),
+        _ => (base.answer)(method, params),
+    })
+}
+
+/// 서버 저장값만 무효: 서버는 자식·반환 바인딩을 만들기 전에 거절하고, client 는 그 코드와 문구를 그대로
+/// 돌려주며 훅·commit 을 하지 않는다.
+#[test]
+fn an_unknown_stored_mode_on_the_server_refuses_the_remote_spawn() {
+    let (d, returns) = store();
+    let server = server_host_with_mode("yolo");
+    let cwd = d.path().to_string_lossy().into_owned();
+    let params = origin_params(json!({ "prompt": "p", "cwd": cwd, RETURN_ROUTE_KEY: ROUTE_A }));
+    let refusal =
+        crate::handlers::handle_spawn(&scanner(), &returns, &server, &params, None, &tr())
+            .unwrap_err();
+    assert_eq!(refusal.code, -32602);
+    assert!(
+        refusal
+            .message
+            .contains("default_permission_mode is set to 'yolo'"),
+        "{}",
+        refusal.message
+    );
+    assert!(
+        !server
+            .methods()
+            .iter()
+            .any(|m| m == "terminal.spawn" || m.starts_with("surface.")),
+        "{:?}",
+        server.methods()
+    );
+    assert!(returns.pending().unwrap().is_empty());
+
+    let base = client_host(true, spawned);
+    let message = refusal.message.clone();
+    let client = Host::new(move |method, params| match method {
+        "attach.agent_call" => fail(-32602, &message),
+        _ => (base.answer)(method, params),
+    });
+    let (_c, client_returns) = store();
+    let err = crate::handlers::handle_spawn(
+        &scanner(),
+        &client_returns,
+        &client,
+        &spawn_params(json!({})),
+        None,
+        &tr(),
+    )
+    .unwrap_err();
+    assert_eq!((err.code, err.message), (refusal.code, refusal.message));
+    let methods = client.methods();
+    let forbidden = [
+        "hook.set",
+        "attach.agent_commit",
+        "terminal.spawn",
+        "settings.get_plugin_setting",
+    ];
+    assert!(
+        !methods.iter().any(|m| forbidden.contains(&m.as_str())),
+        "{methods:?}"
+    );
+}
+
+/// client 저장값은 원격 자식에 쓰이지 않는다. client 는 저장값을 읽지 않고 서버로 보낸다.
+#[test]
+fn an_unknown_stored_mode_on_the_client_does_not_touch_the_remote_spawn() {
+    let (_d, returns) = store();
+    let base = client_host(true, spawned);
+    let client = Host::new(move |method, params| match method {
+        "settings.get_plugin_setting" => Ok(json!({ "value": "yolo" })),
+        _ => (base.answer)(method, params),
+    });
+    crate::handlers::handle_spawn(
+        &scanner(),
+        &returns,
+        &client,
+        &spawn_params(json!({})),
+        None,
+        &tr(),
+    )
+    .unwrap();
+    assert!(
+        !client
+            .methods()
+            .iter()
+            .any(|m| m == "settings.get_plugin_setting"),
+        "{:?}",
+        client.methods()
+    );
+    assert_eq!(client.params_of("attach.agent_call").len(), 1);
+}
+
+/// 명시한 유효값은 서버의 무효 저장값을 읽지 않고 그 값으로 실행한다.
+#[test]
+fn an_explicit_mode_runs_the_remote_spawn_past_an_unknown_server_setting() {
+    let (_d, returns) = store();
+    let server = server_host_with_mode("yolo");
+    let params = origin_params(json!({ "prompt": "p", "permission_mode": "plan" }));
+    crate::handlers::handle_spawn(&scanner(), &returns, &server, &params, None, &tr()).unwrap();
+    let methods = server.methods();
+    assert!(methods.iter().any(|m| m == "terminal.spawn"), "{methods:?}");
+    assert!(
+        !methods.iter().any(|m| m == "settings.get_plugin_setting"),
+        "{methods:?}"
+    );
+    assert!(
+        server
+            .seen
+            .borrow()
+            .iter()
+            .any(|(_, p)| p.to_string().contains("--permission-mode plan")),
+        "the child command carries the explicit mode"
+    );
+}
