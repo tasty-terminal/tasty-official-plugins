@@ -735,9 +735,11 @@ pub(crate) fn handle_launch<H: HostCall>(
         .get("directory")
         .and_then(|v| v.as_str())
         .map(String::from);
+    // 빈 작업은 작업이 없는 실행과 같게 다룬다. claude 에 빈 프롬프트를 넘기지 않고 표지도 남기지 않는다.
     let task = params
         .get("task")
         .and_then(|v| v.as_str())
+        .filter(|t| !t.is_empty())
         .map(String::from);
     let profile_file = resolve_profile_file_param(data_dir, params, tr)?;
     let permission_mode = resolve_permission_mode(host, params, profile_file.as_deref(), tr)?;
@@ -792,6 +794,7 @@ pub(crate) fn handle_launch<H: HostCall>(
 
 /// settings 경로·권한 모드를 붙이고, 작업은 그 뒤에 `--`와 함께 Claude의 첫 프롬프트 위치 인자로
 /// 넣은 실행 명령을 만든다. `--`가 있어야 `-`로 시작하는 작업을 Claude가 옵션으로 읽지 않는다.
+/// 빈 작업은 작업이 없는 것과 같은 명령이 된다.
 pub(crate) fn build_launch_command(
     task: Option<&str>,
     profile_file: Option<&str>,
@@ -805,7 +808,7 @@ pub(crate) fn build_launch_command(
         ));
     }
     cmd.push_str(&permission_mode_flag(permission_mode));
-    if let Some(t) = task {
+    if let Some(t) = task.filter(|t| !t.is_empty()) {
         let escaped = crate::session_options::posix_single_quote(t);
         cmd.push_str(&format!(" -- {escaped}"));
     }
@@ -1514,7 +1517,15 @@ mod tests {
             build_launch_command(Some("mcp"), None, None),
             "claude -- mcp"
         );
-        assert_eq!(build_launch_command(Some(""), None, None), "claude -- ''");
+    }
+
+    #[test]
+    fn build_launch_command_with_an_empty_task_matches_no_task() {
+        assert_eq!(build_launch_command(Some(""), None, None), "claude");
+        assert_eq!(
+            build_launch_command(Some(""), Some("/home/user/profile.json"), Some("plan")),
+            format!("claude --settings {PROFILE_ARG} --permission-mode plan")
+        );
     }
 
     /// launch 가 부르는 호스트 호출을 순서대로 기록한다. 표지 기록만 실패시킬 수 있다.
@@ -1611,6 +1622,21 @@ mod tests {
     #[test]
     fn launch_without_a_task_clears_the_prompt_mark() {
         let (_, calls) = launch_calls(json!({}), false);
+        assert_eq!(
+            calls,
+            expected_launch_calls(
+                (
+                    "surface.meta.unset",
+                    json!({ "surface_id": 9, "key": "claude-launch-prompt" }),
+                ),
+                "claude\r",
+            )
+        );
+    }
+
+    #[test]
+    fn launch_with_an_empty_task_clears_the_prompt_mark() {
+        let (_, calls) = launch_calls(json!({ "task": "" }), false);
         assert_eq!(
             calls,
             expected_launch_calls(
