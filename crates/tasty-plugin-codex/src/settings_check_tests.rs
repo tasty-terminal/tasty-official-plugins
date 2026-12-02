@@ -98,6 +98,11 @@ struct Fake {
     clock: Rc<Cell<Duration>>,
     /// 실행마다 흐르는 가짜 시간.
     step: Duration,
+    /// 기동·임시 폴더 지우기에 드는 가짜 시간.
+    spawn_cost: Duration,
+    remove_cost: Duration,
+    /// 자식 대기에 준 상한.
+    waits: Rc<RefCell<Vec<Duration>>>,
 }
 
 impl Fake {
@@ -117,6 +122,9 @@ impl Fake {
             base: Instant::now(),
             clock: Rc::default(),
             step: Duration::from_millis(10),
+            spawn_cost: Duration::ZERO,
+            remove_cost: Duration::ZERO,
+            waits: Rc::default(),
         }
     }
 
@@ -134,10 +142,12 @@ struct FakeChild {
     events: Rc<RefCell<Vec<String>>>,
     clock: Rc<Cell<Duration>>,
     step: Duration,
+    waits: Rc<RefCell<Vec<Duration>>>,
 }
 
 impl ProbeChild for FakeChild {
-    fn wait(&mut self, _limit: Duration) -> bool {
+    fn wait(&mut self, limit: Duration) -> bool {
+        self.waits.borrow_mut().push(limit);
         self.clock.set(self.clock.get() + self.step);
         !matches!(self.answer, Answer::Timeout)
     }
@@ -178,6 +188,7 @@ impl Installed for Fake {
     }
 
     fn spawn(&mut self, command: &ProbeCommand) -> Result<Box<dyn ProbeChild>, SpawnError> {
+        self.clock.set(self.clock.get() + self.spawn_cost);
         self.spawned.borrow_mut().push(command.clone());
         self.events
             .borrow_mut()
@@ -200,11 +211,13 @@ impl Installed for Fake {
                 events: self.events.clone(),
                 clock: self.clock.clone(),
                 step: self.step,
+                waits: self.waits.clone(),
             })),
         }
     }
 
     fn remove_dir(&mut self, dir: &Path) -> std::io::Result<()> {
+        self.clock.set(self.clock.get() + self.remove_cost);
         self.events.borrow_mut().push("remove".into());
         if self.fail_remove {
             return Err(std::io::Error::other("busy"));
@@ -1045,4 +1058,69 @@ fn a_toggle_of_the_wrong_type_names_the_expected_type() {
             assert!(detail.contains(TOGGLE), "{lang}: {detail}");
         }
     }
+}
+
+/// 기동이 느리면 대기에는 기동 뒤 다시 잰 남은 시간만 주고, 남은 시간이 없으면 기다리지 않는다.
+#[test]
+fn a_slow_start_leaves_only_the_time_left_for_the_wait() {
+    let mut fake = Fake::new(&[]);
+    fake.spawn_cost = Duration::from_secs(50);
+    let out = run(&[(APPROVAL, Some(json!("never")))], json!({}), &mut fake);
+    // 기동 뒤 남은 시간은 60 - 50 - 정리 몫 5 = 5초라 실행 상한 10초보다 짧다.
+    assert_eq!(
+        fake.waits.borrow().first(),
+        Some(&Duration::from_secs(5)),
+        "{out}"
+    );
+    // 둘째 기동 뒤에는 남은 시간이 없어 기다리지 않고 정리한다.
+    assert_eq!(fake.waits.borrow().len(), 1, "{out}");
+    assert_eq!(fake.args().len(), 2, "{out}");
+    let events = fake.events.borrow().clone();
+    assert_eq!(
+        events.iter().filter(|e| *e == "stop").count(),
+        2,
+        "{events:?}"
+    );
+    assert_eq!(
+        events.last().map(String::as_str),
+        Some("remove"),
+        "{events:?}"
+    );
+    assert_eq!(item(&out, APPROVAL)["installed"], "unchecked", "{out}");
+    assert_eq!(out["complete"], false);
+    assert_eq!(out["save_allowed"], false);
+    assert!(
+        blocker_codes(&out).contains(&("deadline_exceeded".into(), Value::Null)),
+        "{out}"
+    );
+}
+
+/// 마지막 정리가 기한을 넘기면 얻은 결과를 쓰지 않고 실패로 돌려준다.
+#[test]
+fn cleanup_past_the_deadline_discards_the_results() {
+    for stored in [vec![], vec![(APPROVAL, Some(json!("never")))]] {
+        let mut fake = Fake::new(&[]);
+        fake.remove_cost = Duration::from_secs(61);
+        let out = run(&stored, json!({}), &mut fake);
+        assert_eq!(
+            fake.events.borrow().last().map(String::as_str),
+            Some("remove")
+        );
+        assert_eq!(out["codex"]["version"], Value::Null, "{out}");
+        assert_eq!(out["complete"], false, "{out}");
+        assert_eq!(out["ok"], false);
+        assert_eq!(out["save_allowed"], false);
+        assert!(
+            blocker_codes(&out).contains(&("deadline_exceeded".into(), Value::Null)),
+            "{out}"
+        );
+        if !stored.is_empty() {
+            assert_eq!(item(&out, APPROVAL)["installed"], "unchecked", "{out}");
+        }
+    }
+    // 대조: 기한 안에 끝난 같은 검사는 결과를 쓴다.
+    let mut fake = Fake::new(&[]);
+    let out = run(&[(APPROVAL, Some(json!("never")))], json!({}), &mut fake);
+    assert_eq!(item(&out, APPROVAL)["installed"], "accepted", "{out}");
+    assert_eq!(out["complete"], true, "{out}");
 }

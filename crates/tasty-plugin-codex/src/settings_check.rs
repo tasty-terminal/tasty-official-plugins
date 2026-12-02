@@ -403,7 +403,40 @@ pub(crate) fn isolated_envs(root: &Path) -> Vec<(String, PathBuf)> {
     envs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
+/// 설치판 단계. 동기 호출 하나(탐색·기동·회수·삭제)가 막히는 것은 중간에 끊지 못하므로, 마지막
+/// 정리까지 마친 뒤 기한을 넘겼으면 얻은 결과를 쓰지 않고 `deadline_exceeded`로 돌려준다.
 fn run_installed(
+    installed: &mut dyn Installed,
+    state: &State,
+    limits: Limits,
+    tr: &Translator,
+) -> InstalledStage {
+    let mut stage = run_stages(installed, state, limits, tr);
+    let late = installed.now() > limits.deadline;
+    if late
+        && !stage
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "deadline_exceeded")
+    {
+        let detail = tr.t("codex.settings_check.deadline_exceeded").to_string();
+        for (i, item) in stage.items.iter_mut().enumerate() {
+            if state.probe_args(i).is_some() {
+                *item = InstalledResult::Unchecked(detail.clone());
+            }
+        }
+        if let Some((_, version)) = &mut stage.codex {
+            *version = None;
+        }
+        stage.diagnostics.push(Diagnostic {
+            code: "deadline_exceeded",
+            detail,
+        });
+    }
+    stage
+}
+
+fn run_stages(
     installed: &mut dyn Installed,
     state: &State,
     limits: Limits,
@@ -484,30 +517,34 @@ fn run_installed(
     runs.extend((0..3).filter_map(|i| state.probe_args(i).map(|a| (Some(i), a))));
     let mut deadline_hit = false;
     for (item, args) in runs {
-        let left = limits
-            .deadline
-            .checked_duration_since(installed.now())
-            .and_then(|d| d.checked_sub(limits.reserve))
-            .filter(|d| !d.is_zero());
-        let Some(left) = left else {
+        if time_left(&*installed).is_none() {
             deadline_hit = true;
             break;
-        };
+        }
         let command = ProbeCommand {
             args: args.clone(),
             envs: envs.clone(),
             cwd: root.clone(),
         };
-        let outcome = installed.spawn(&command).map(|mut child| {
-            let finished = child.wait(left.min(limits.run));
-            let rc = child.stop();
-            if finished {
-                let (stdout, stderr) = child.output();
-                Ran::Exited { rc, stdout, stderr }
-            } else {
-                Ran::TimedOut
+        let outcome = match installed.spawn(&command) {
+            Ok(mut child) => {
+                // 기동에 걸린 시간을 빼고 다시 잰 남은 시간만 기다린다.
+                let Some(left) = time_left(&*installed) else {
+                    child.stop();
+                    deadline_hit = true;
+                    break;
+                };
+                let finished = child.wait(left.min(limits.run));
+                let rc = child.stop();
+                Ok(if finished {
+                    let (stdout, stderr) = child.output();
+                    Ran::Exited { rc, stdout, stderr }
+                } else {
+                    Ran::TimedOut
+                })
             }
-        });
+            Err(e) => Err(e),
+        };
         match (item, outcome) {
             (
                 None,

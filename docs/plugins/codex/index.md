@@ -487,9 +487,11 @@ first-run 단계나 사용자가 부르는 용도다. 설정 조회 외의 호�
   토글 항목의 `status`가 `ok`이고 토글이 켜졌으면(충돌·무효면 실행하지 않는다) `codex --dangerously-bypass-approvals-and-sandbox --help`를 실행해 파서가 받는지 본다(`installed`:
   `accepted`·`rejected_value`·`rejected_flag`·`unchecked`·`skipped`·`not_applicable`). 모델을 부르지 않는다.
   검사 자식은 새 임시 폴더 아래의 `CODEX_HOME`·`HOME`·`XDG_*`·작업 폴더로 돌고, 끝날 때마다 프로세스 그룹(Windows는 Job)
-  전체를 끝낸 뒤 임시 폴더를 지운다. 실행 한 번은 10초 안에 끝난다. 설정 조회부터 설치판 탐색·실행·자식 회수·임시 폴더
-  삭제까지 호출 전체는 60초 안에 끝난다(`--skip-installed`도 같다). 시간이 모자라면 남은 조회·실행을 하지 않고
-  `diagnostics`에 `deadline_exceeded`를 적는다.
+  전체를 끝낸 뒤 임시 폴더를 지운다. 실행 한 번은 10초까지 기다린다. 호출 전체의 기한은 60초이고, 설정 조회부터 설치판 탐색·
+  임시 폴더 만들기·기동·대기·자식 회수·임시 폴더 삭제까지 단계마다 남은 시간을 다시 잰다(`--skip-installed`도 같다).
+  시간이 모자라면 남은 조회·실행을 하지 않는다. 탐색·기동·삭제 같은 호출 하나가 오래 걸리는 것은 중간에 끊지 못하므로,
+  마지막 정리까지 마친 뒤 기한을 넘겼으면 얻은 결과를 쓰지 않고 실패로 돌려준다. 어느 경우든 `diagnostics`에
+  `deadline_exceeded`를 적고 `complete:false`·`save_allowed:false`다.
 - 이 codex는 플러그인 프로세스의 PATH로 찾은 것이다(응답 `codex.resolved_in: "plugin_process"`). helper는 같은 함수를
   자식 터미널의 PATH로 부르므로, 셸 시작 파일이나 셸 안에서 PATH를 바꾸면 터미널의 codex가 다를 수 있다.
 - `blocking`: 그 항목 때문에 실행이 오류로 끝나거나(상수 단계) 그 설치판이 값을 거절한다. `runnable`은 `blocking` 항목이
