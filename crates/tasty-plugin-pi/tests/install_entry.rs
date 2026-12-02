@@ -77,9 +77,9 @@ impl Rig {
         self.root().join("fake").join(name)
     }
 
-    /// A pi that records its argv, cwd, agent dir and whether it got the plugin token, answers
-    /// install, list and remove in the 1.7.0 format, and holds install while `fake/hold` exists
-    /// until `fake/go` appears.
+    /// A pi that records its argv, cwd, whether its stdin is at end of input, and the Tasty, color
+    /// and agent dir variables it got, answers install, list and remove in the 1.7.0 format, and
+    /// holds install while `fake/hold` exists until `fake/go` appears.
     fn write_fake_pi(&self) {
         let fake = self.root().join("fake");
         let fake = fake.to_str().unwrap();
@@ -90,8 +90,12 @@ state='{fake}/registered'
 printf 'argv:' >> "$rec"
 for a in "$@"; do printf ' [%s]' "$a" >> "$rec"; done
 printf '\ncwd: %s\n' "$(pwd)" >> "$rec"
-if [ -n "${{PI_CODING_AGENT_DIR+x}}" ]; then printf 'agent: %s\n' "$PI_CODING_AGENT_DIR" >> "$rec"; else printf 'agent: unset\n' >> "$rec"; fi
-if [ -n "${{TASTY_PLUGIN_TOKEN+x}}" ]; then printf 'token: set\n' >> "$rec"; else printf 'token: unset\n' >> "$rec"; fi
+if IFS= read -r line; then printf 'stdin: open\n' >> "$rec"; else printf 'stdin: eof\n' >> "$rec"; fi
+/usr/bin/env | LC_ALL=C /usr/bin/sort | while IFS= read -r kv; do
+  case "$kv" in
+  TASTY_*|NO_COLOR=*|FORCE_COLOR=*|PI_CODING_AGENT_DIR=*|PI_TEST_INHERITED=*) printf 'env: %s\n' "$kv" >> "$rec" ;;
+  esac
+done
 case "$1" in
 install)
   if [ -f '{fake}/hold' ]; then
@@ -131,18 +135,19 @@ esac
         std::fs::read_to_string(self.fake("record")).unwrap_or_default()
     }
 
-    /// The record block of one call with the given agent dir line.
+    /// The record block of one call: an empty stdin, no host values but the locale, color off,
+    /// the agent dir only when given, and the plugin's other variables passed on.
     fn call(&self, args: &[&str], agent: Option<&Path>) -> String {
         let mut out = String::from("argv:");
         for a in args {
             out.push_str(&format!(" [{a}]"));
         }
         out.push_str(&format!("\ncwd: {}\n", self.data().display()));
-        match agent {
-            Some(dir) => out.push_str(&format!("agent: {}\n", dir.display())),
-            None => out.push_str("agent: unset\n"),
+        out.push_str("stdin: eof\nenv: FORCE_COLOR=0\nenv: NO_COLOR=1\n");
+        if let Some(dir) = agent {
+            out.push_str(&format!("env: PI_CODING_AGENT_DIR={}\n", dir.display()));
         }
-        out.push_str("token: unset\n");
+        out.push_str("env: PI_TEST_INHERITED=kept\nenv: TASTY_LOCALE=en\n");
         out
     }
 
@@ -166,7 +171,15 @@ esac
         for (key, _) in std::env::vars_os() {
             let name = key.to_string_lossy();
             if name.starts_with("TASTY_")
-                || ["PI_CODING_AGENT_DIR", "HOME", "USERPROFILE", "PATH"].contains(&name.as_ref())
+                || [
+                    "PI_CODING_AGENT_DIR",
+                    "HOME",
+                    "USERPROFILE",
+                    "PATH",
+                    "NO_COLOR",
+                    "FORCE_COLOR",
+                ]
+                .contains(&name.as_ref())
             {
                 cmd.env_remove(key);
             }
@@ -183,13 +196,22 @@ esac
             .env("HOME", self.root().join("home"))
             .env("USERPROFILE", self.root().join("home"))
             .env("PATH", path)
-            .stdin(Stdio::null())
+            .env("FORCE_COLOR", "1")
+            .env("PI_TEST_INHERITED", "kept")
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         if let Some(dir) = agent_env {
             cmd.env("PI_CODING_AGENT_DIR", dir);
         }
-        let plugin = Plugin(cmd.spawn().expect("start the plugin"));
+        let mut child = cmd.spawn().expect("start the plugin");
+        // Input the host leaves open on the plugin's stdin. pi must not get it.
+        let mut input = child.stdin.take().expect("the plugin's stdin");
+        input
+            .write_all("host input\n".repeat(64).as_bytes())
+            .expect("write to the plugin's stdin");
+        child.stdin = Some(input);
+        let plugin = Plugin(child);
         let mut stream = accept(listener);
         let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
         read_json(&mut reader);
