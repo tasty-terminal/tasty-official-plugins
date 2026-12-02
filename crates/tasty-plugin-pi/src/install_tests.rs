@@ -727,6 +727,18 @@ fn install_refuses_links_and_unexpected_kinds_without_running_pi_or_writing() {
     }
 }
 
+/// 실제 실행의 임시 이름 조각은 부를 때마다 새 값이다. 다른 시험은 가짜 조각을 쓴다.
+#[test]
+fn the_real_temp_name_part_is_new_each_time() {
+    let first = OsSystem.token();
+    let second = OsSystem.token();
+    assert_ne!(first, second);
+    for part in [&first, &second] {
+        assert_eq!(part.len(), 32, "{part}");
+        assert!(part.chars().all(|c| c.is_ascii_hexdigit()), "{part}");
+    }
+}
+
 #[test]
 fn temp_names_are_new_each_call_and_a_user_file_with_that_name_is_left_alone() {
     let rig = Rig::new(Vec::new());
