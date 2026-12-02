@@ -68,13 +68,13 @@ pub(crate) fn handle_open(
     }))
 }
 
-/// 터미널에 보낼 helper 명령(제출 문자 포함).
 /// codex 실행 파일을 이 프로세스의 PATH·cwd로 찾는다. helper가 자식 터미널에서 서버·TUI를
 /// 띄울 때와 설정 검사가 설치판을 찾을 때 같은 함수를 쓴다.
 pub(crate) fn codex_execution() -> std::io::Result<tasty_utils::execution::ExecutionContext> {
     tasty_utils::execution::ExecutionContext::capture("codex")
 }
 
+/// 터미널에 보낼 helper 명령(제출 문자 포함).
 pub(crate) fn submit_line(
     resume: Option<&str>,
     prompt_file: Option<&Path>,
