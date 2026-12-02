@@ -1047,8 +1047,8 @@ pub(crate) enum NotificationEffect {
     Unchanged,
 }
 
-/// Claude Code `Notification` 의 `notification_type` 별 효과. 공식 hooks 문서의
-/// Notification matcher 값 목록을 모두 적는다. `docs/plugins/claude/index.md` 의
+/// Claude Code `Notification` 의 `notification_type` 별 효과. 공식 hooks 문서의 Notification matcher 값과
+/// claude 2.1.334 설치판의 유형 목록을 적는다. `docs/plugins/claude/index.md` 의
 /// "Notification 유형별 상태" 표가 같은 목록이며 테스트가 두 목록을 비교한다.
 pub(crate) const NOTIFICATION_EFFECTS: &[(&str, NotificationEffect)] = &[
     ("permission_prompt", NotificationEffect::NeedsInput),
@@ -1058,6 +1058,9 @@ pub(crate) const NOTIFICATION_EFFECTS: &[(&str, NotificationEffect)] = &[
     // agent view 의 다른 백그라운드 세션 대기나 auto mode 의 classifier 요금 안내(약 6초 무입력)일 수도 있지만
     // payload 로 teammate 설정 질문과 구분할 수 없어 이 세션의 대기로 본다.
     ("agent_needs_input", NotificationEffect::NeedsInput),
+    // worker 의 권한 요청 대화상자를 팀 리더 surface 에 띄우도록 요청한 뒤 보낸다. 요청 묶음을 처리하기 시작할 때
+    // 리더가 응답 생성 중(`isLoading`)이면 보내지 않는다(2.1.334). 승인 뒤 상태를 되돌리는 훅은 없다.
+    ("worker_permission_prompt", NotificationEffect::NeedsInput),
     ("quota_auto_resume_fired", NotificationEffect::Active),
     // 턴이 끝난 지 약 60초 뒤의 재알림이다. 턴 종료는 Stop 이 이미 기록했다.
     ("idle_prompt", NotificationEffect::Unchanged),
@@ -1067,6 +1070,19 @@ pub(crate) const NOTIFICATION_EFFECTS: &[(&str, NotificationEffect)] = &[
     ("elicitation_complete", NotificationEffect::Unchanged),
     ("elicitation_response", NotificationEffect::Unchanged),
     ("quota_auto_resume_disabled", NotificationEffect::Unchanged),
+    // 아래 여섯 값과 `worker_permission_prompt` 는 claude 2.1.334 설치판의 유형 목록에서 더했다.
+    // 모델이 보내는 자유 문구 알림이다. 사용자가 자리에 없을 때만 나가며 입력 대기를 뜻하지 않는다.
+    ("push_notification", NotificationEffect::Unchanged),
+    // 발화 조건 미확인. 입력 대기 근거가 없어 모르는 유형일 때와 같은 효과로 둔다.
+    ("computer_use_enter", NotificationEffect::Unchanged),
+    // computer use 를 마쳤다는 턴 도중의 정보 알림이다.
+    ("computer_use_exit", NotificationEffect::Unchanged),
+    // 발화 조건 미확인. 입력 대기 근거가 없어 모르는 유형일 때와 같은 효과로 둔다.
+    ("model_refusal_fallback", NotificationEffect::Unchanged),
+    // 로그인은 성공했고 자격 증명 저장만 실패했다는 경고다.
+    ("auth_storage_failure", NotificationEffect::Unchanged),
+    // 다른 Claude Code 플러그인이 정한 임의 문구라 입력 대기인지 payload 로 알 수 없다.
+    ("plugin_notification", NotificationEffect::Unchanged),
 ];
 
 /// `notification_type` 의 효과를 정한다. 필드가 없으면 유형이 생기기 전 버전과 같이 입력 대기로 본다.
@@ -3632,6 +3648,7 @@ mod tests {
             "elicitation_url_dialog",
             "quota_auto_resume_stale",
             "agent_needs_input",
+            "worker_permission_prompt",
         ] {
             assert_eq!(
                 notification_calls(ty),
@@ -3664,6 +3681,12 @@ mod tests {
             "elicitation_complete",
             "elicitation_response",
             "quota_auto_resume_disabled",
+            "push_notification",
+            "computer_use_enter",
+            "computer_use_exit",
+            "model_refusal_fallback",
+            "auth_storage_failure",
+            "plugin_notification",
             "future_type",
         ] {
             assert_eq!(notification_calls(ty), Vec::new(), "{ty}");
@@ -3683,6 +3706,65 @@ mod tests {
         assert!(!is_new_turn_event("notification"));
     }
 
+    /// 팀 리더 세션이 받는 worker 의 권한 요청 알림은 입력 대기다(claude 2.1.334).
+    #[test]
+    fn worker_permission_prompt_is_a_known_notification_type() {
+        assert!(
+            NOTIFICATION_EFFECTS
+                .iter()
+                .any(|(name, _)| *name == "worker_permission_prompt")
+        );
+        assert_eq!(
+            notification_effect(1, Some("worker_permission_prompt")),
+            NotificationEffect::NeedsInput
+        );
+    }
+
+    fn worker_permission_notification(rig: &mut HookRig) {
+        rig.run(json!({
+            "event": "notification",
+            "surface": HookRig::SURFACE,
+            "session": "s-worker",
+            "notification_type": "worker_permission_prompt",
+        }));
+    }
+
+    /// 질문 대기 표지가 없으면 worker 권한 요청은 상태·`needs-input` 훅·화면 알림을 모두 보낸다.
+    #[test]
+    fn a_worker_permission_prompt_without_a_question_reports_needs_input() {
+        let mut rig = HookRig::new();
+        worker_permission_notification(&mut rig);
+        assert_eq!(rig.host.states(), vec!["needs_input"]);
+        assert!(rig.host.fired().contains(&"needs-input".to_string()));
+        assert!(
+            rig.host
+                .methods()
+                .contains(&"surface.completion".to_string())
+        );
+    }
+
+    /// 질문 대기 표지가 켜진 동안 온 worker 권한 요청은 상태만 `needs_input` 으로 두고
+    /// `needs-input` 훅과 화면 알림을 다시 보내지 않는다(`permission_prompt` 와 같은 규칙).
+    #[test]
+    fn a_worker_permission_prompt_during_a_question_only_sets_the_state() {
+        let mut rig = HookRig::new();
+        rig.run(json!({
+            "event": "pre-tool-use",
+            "surface": HookRig::SURFACE,
+            "session": "s-worker",
+            "tool_name": "AskUserQuestion",
+        }));
+        rig.host.seen.borrow_mut().clear();
+        worker_permission_notification(&mut rig);
+        assert_eq!(rig.host.states(), vec!["needs_input"]);
+        assert!(!rig.host.fired().contains(&"needs-input".to_string()));
+        assert!(
+            !rig.host
+                .methods()
+                .contains(&"surface.completion".to_string())
+        );
+    }
+
     #[test]
     fn every_listed_notification_type_is_covered_by_the_tests() {
         let tested = [
@@ -3698,6 +3780,13 @@ mod tests {
             "elicitation_response",
             "quota_auto_resume_disabled",
             "quota_auto_resume_fired",
+            "worker_permission_prompt",
+            "push_notification",
+            "computer_use_enter",
+            "computer_use_exit",
+            "model_refusal_fallback",
+            "auth_storage_failure",
+            "plugin_notification",
         ];
         let listed: std::collections::BTreeSet<&str> =
             NOTIFICATION_EFFECTS.iter().map(|(name, _)| *name).collect();

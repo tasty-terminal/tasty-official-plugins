@@ -351,7 +351,7 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 | `SubagentStop` | `""`(전체) | `subagent-stop` | — (로그만) | — | — | — |
 | `StopFailure` | `""`(전체) | `stop-failure` | `idle`. 단 대기 StopFailure(메인 턴이 띄운 백그라운드 작업이 남아 있고 그 작업이 모두 Monitor는 아닌 경우, 아래)는 `active`. 남은 작업이 모두 Monitor면 대기가 아니라 `idle` | `claude-idle` + `claude-stop-failure`(대기 StopFailure는 `claude-stop-failure`만) | `claude-last-stop-failure` = stdin `error`(없으면 `unknown`) **set**. `claude-background-wait` **unset**. 대기 StopFailure는 `claude-background-wait`를 **unset** 대신 **set**한다 | `completion`(대기 StopFailure는 없음) |
 | `SessionEnd` | `""`(전체) | `session-end` | `idle` | `claude-idle` | `claude-session-id`·`restore.command`·`claude-last-stop-failure`·`claude-background-wait` **unset**. stdin `reason`이 `clear`·`resume`이 아니고(값이 없을 때 포함) 이 세션이 `claude-settings-session`과 같으면 `claude-settings-file`·`claude-settings-session`도 **unset** (프로필 meta 2키는 건드리지 않는다. 프로필 **부착 기록**에는 종료 표시만 하고 유예 뒤 회수 — 아래 "복원을 건너 프로필이 유지되는 방식") | `completion` |
-| `Notification` | `""`(전체) | `notification` | `notification_type`별(아래 "Notification 유형별 상태"). `needs_input`·`active`·변경 없음 | `needs-input`(`needs_input` 유형만) | — | `needs_input`(`needs_input` 유형만) |
+| `Notification` | `""`(전체) | `notification` | `notification_type`별(아래 "Notification 유형별 상태"). `needs_input`·`active`·변경 없음 | `needs-input`(`needs_input` 유형만. 질문 대기 표지가 켜진 동안은 없음, 아래) | — | `needs_input`(`needs_input` 유형만. 질문 대기 표지가 켜진 동안은 없음, 아래) |
 | `UserPromptSubmit` | `""`(전체) | `prompt-submit` | `active` | — | `claude-last-stop-failure`·`claude-background-wait` **unset** | — |
 | `SessionStart` | `""`(전체) | `session-start` | stdin `source`가 `startup`·`resume`·`clear`·`fork`이면 `idle`(입력 대기 화면). 단 그 surface에 `claude-launch-prompt` meta가 있으면 `active`로 보고한다. 이 표지는 플러그인이 첫 프롬프트를 실어 claude를 실행했다는 기록일 뿐이고, 표지로 claude가 첫 턴을 실제로 시작했는지는 알 수 없다. 값이 없거나 모르는 값이면 `active`. idle 이어도 턴이 끝난 것이 아니므로 `claude-idle`·화면 알림·telemetry 는 없다. `compact`(대화 압축 뒤의 시작)는 상태를 바꾸지 않는다. 압축은 턴 도중에도, 턴이 끝나 쉬는 중에도 일어나고(Claude Code의 idle compaction, 화면에 "Compacted while idle, before the prompt cache expired") 같은 세션이 이어진다. 쉬는 중의 압축 뒤에는 Stop 이 오지 않으므로 `active`로 바꾸면 끝난 자식이 계속 `active`·`stale`로 남는다. 그래서 턴 도중이면 `prompt-submit`의 `active`가, 쉬는 중이면 Stop 의 `idle`이 그대로 남는다. 새 턴 처리(보류 Stop 확정·백그라운드 작업 기록 정리·자동 재개 예약 취소와 연속 시도 수 초기화·wall_time 시작·정지 관측 초기화)도 하지 않는다 | — | `claude-last-stop-failure`·`claude-background-wait` **unset**(`compact`는 제외). `claude-launch-prompt`가 있으면 **unset**(이 SessionStart가 표지를 소비한다). 표지는 launch가 비어 있지 않은 작업을 실어 실행할 때, spawn·respawn이 `prompt` 값을 실어 실행할 때(빈 문자열도 값으로 본다) **set**하고, 작업이나 `prompt` 없이 실행하면(launch의 빈 작업 포함) **unset**한다. 이 set·unset은 실행 명령이 claude 명령을 보내기 전에 하며 훅 입력과 관계없다. SessionStart 훅이 표지를 조회하고 소비하는 것은 `source`가 입력 대기 값(`startup`·`resume`·`clear`·`fork`)일 때만이다. `claude-session-id`·`claude-settings-session` = 세션 ID, `restore.command` = `claude -r <id>` **set**(stdin JSON에 `session_id`가 없으면 건너뜀). 프로필이 부착돼 있으면 `claude -r <id> --settings "<경로>"` 로 쓰고, stdin `source`가 `resume`이면 그 경로를 `claude-settings-file`에 **set**하며, 복원으로 프로필 meta 가 사라졌으면 부착 기록에서 **복구**한다(아래 "복원을 건너 프로필이 유지되는 방식") | — |
 | `PreToolUse` | `AskUserQuestion` | `pre-tool-use` | `needs_input` | `needs-input` | — | `needs_input` |
@@ -367,7 +367,7 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 `UserPromptSubmit`은 child가 2번째 이후 prompt를 받을 때 직전 `Stop` hook이 남긴 `idle=true` 잔재를 지우는 데 필수다 — 미등록 시 실제로는 active인 child를 idle로 오보고하는 상태 버그가 생긴다.
 `PreToolUse`/`PostToolUse`만 matcher `AskUserQuestion`으로 좁혀 등록돼 그 툴 호출에만 발생한다(나머지 7개는 matcher `""`로 이벤트 전체를 받는다) — 실측(실제 Claude Code를 띄워 hook stdin payload를 덤프해 확인) 결과 `AskUserQuestion` 답변은 `UserPromptSubmit`을 발생시키지 않으므로(질문/답변이 같은 prompt turn 안의 tool 상호작용이라 새 프롬프트로 집계되지 않음), 기존 `UserPromptSubmit`(→active)만으로는 이 케이스의 needs_input 해제 시점을 잡을 수 없다.
 `PreToolUse`가 질문 UI가 뜨기 **전에** 발생해(`tool_input.questions` 포함) needs_input을 켜고, `PostToolUse`가 답변 즉시(관찰상 `duration_ms: 0`) 그 짝으로 active로 되돌린다 — `needs_input`은 이제 `Notification`과 `PreToolUse` 두 경로에서 나온다.
-질문 하나에 `PreToolUse`와 약 6초 뒤의 `Notification`(`permission_prompt`)이 함께 오므로, 플러그인은 `PreToolUse`에서 surface별 질문 대기 표지를 켜고 `PostToolUse`·`Stop`·`StopFailure`·`UserPromptSubmit`·`SessionEnd`에서 끈다. 표지가 켜진 동안 온 입력 대기 Notification은 상태만 `needs_input`으로 두고 `needs-input` 발화와 `needs_input` 화면 알림을 다시 보내지 않는다.
+질문 하나에 `PreToolUse`와 약 6초 뒤의 `Notification`(`permission_prompt`)이 함께 오므로, 플러그인은 `PreToolUse`에서 surface별 질문 대기 표지를 켜고 `PostToolUse`, 턴을 끝내는 `Stop`·`StopFailure`, `UserPromptSubmit`, `SessionEnd`에서 끈다. 백그라운드 작업을 기다리는 Stop·StopFailure와 게이트가 idle을 보류한 Stop은 표지를 끄지 않고 처리를 마친다. 그래서 질문이 답 없이 끝난 턴 뒤에는 표지를 끄는 다음 이벤트가 올 때까지 표지가 남는다. 표지가 켜진 동안 온 입력 대기 Notification은 상태만 `needs_input`으로 두고 `needs-input` 발화와 `needs_input` 화면 알림을 다시 보내지 않는다.
 
 #### agent task 턴 보고
 
@@ -381,8 +381,8 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 
 #### Notification 유형별 상태
 
-`Notification`은 `notification_type`에 따라 처리한다. 아래 표는 공식 hooks 문서의 Notification matcher 값 목록 전부다.
-`needs_input`은 상태를 `needs_input`으로 바꾸고 `needs-input` 훅과 `needs_input` 화면 알림을 함께 보낸다.
+`Notification`은 `notification_type`에 따라 처리한다. 아래 표는 공식 hooks 문서의 Notification matcher 값과 claude 2.1.334 설치판의 유형 목록이다.
+`needs_input`은 상태를 `needs_input`으로 바꾸고 `needs-input` 훅과 `needs_input` 화면 알림을 함께 보낸다. 질문 대기 표지가 켜진 동안은 훅과 화면 알림을 보내지 않는다(훅 표 아래의 질문 대기 표지 문단).
 `active`는 상태만 바꾼다. 변경 없음은 호스트 호출을 만들지 않는다. 입력 토큰 기록(`input_tokens`)은 유형과 무관하게 `message`에서 읽는다.
 
 | 유형 | 상태 | 이유 |
@@ -392,6 +392,7 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 | `elicitation_url_dialog` | `needs_input` | MCP 서버의 URL 열기 요청 대기 |
 | `quota_auto_resume_stale` | `needs_input` | 사용량 한도가 풀린 뒤 `Enter`를 기다린다 |
 | `agent_needs_input` | `needs_input` | agent view의 다른 백그라운드 세션이 기다리는 경우와 auto mode의 classifier 요금 안내(약 6초 동안 입력이 없을 때)도 이 유형이지만, payload로 teammate 설정 질문과 구분할 수 없어 이 세션의 대기로 본다 |
+| `worker_permission_prompt` | `needs_input` | 팀 리더 세션이 worker의 권한 요청 대화상자를 띄우도록 요청한 뒤 보낸다. worker는 리더의 응답을 기다린다. 요청 묶음을 처리하기 시작할 때 리더가 응답 생성 중이면 보내지 않는다. 승인 뒤 상태를 되돌리는 훅은 없어 다음 이벤트(`UserPromptSubmit` 등)까지 `needs_input`이 남는다 |
 | `quota_auto_resume_fired` | `active` | 사용량 한도로 멈췄던 작업을 이어 간다 |
 | `idle_prompt` | 변경 없음 | 응답을 마친 지 약 60초 뒤의 재알림이다. 턴 종료는 `Stop`이 이미 기록했다 |
 | `auth_success` | 변경 없음 | 인증 완료. 입력 대기가 아니다 |
@@ -399,6 +400,14 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 | `elicitation_complete` | 변경 없음 | 대기가 풀렸다는 알림이다. `needs_input`의 원인을 기록하지 않으므로 `active`로 바꾸면 겹친 다른 대기까지 지운다 |
 | `elicitation_response` | 변경 없음 | `elicitation_complete`와 같다 |
 | `quota_auto_resume_disabled` | 변경 없음 | 사용량 한도 대기를 이어 가지 않고 끝냈다. 입력 대기가 아니다 |
+| `push_notification` | 변경 없음 | 모델이 보내는 자유 문구 알림이다. 사용자가 자리에 없을 때만 나가며 입력 대기를 뜻하지 않는다 |
+| `computer_use_enter` | 변경 없음 | 발화 조건 미확인. 입력 대기 근거가 없어 목록에 없는 값과 같은 효과로 둔다 |
+| `computer_use_exit` | 변경 없음 | computer use를 마쳤다는 턴 도중의 정보 알림이다 |
+| `model_refusal_fallback` | 변경 없음 | 발화 조건 미확인. 입력 대기 근거가 없어 목록에 없는 값과 같은 효과로 둔다 |
+| `auth_storage_failure` | 변경 없음 | 로그인은 성공했고 자격 증명 저장만 실패했다는 경고다. 입력 대기가 아니다 |
+| `plugin_notification` | 변경 없음 | 다른 Claude Code 플러그인이 정한 임의 문구라 입력 대기인지 payload로 알 수 없다 |
+
+유형 목록 확인 판: claude 2.1.334.
 
 - `notification_type`이 없으면 `needs_input`으로 처리한다. 유형 필드가 생기기 전 버전과 같은 동작이다.
 - 목록에 없는 값은 상태를 바꾸지 않고 plugin 로그에 경고를 남긴다. 입력 대기가 아닌 새 유형을 `needs_input`으로 받으면 `spawn`/`tell` 대기 노드와 `--depends-on` 후속 작업이 자식 턴 도중에 진행된다. 입력 대기 유형이 새로 생기면 이 표와 코드 목록에 추가한다.
