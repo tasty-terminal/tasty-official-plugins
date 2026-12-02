@@ -766,6 +766,8 @@ mod real {
 
     /// 자식을 끝낼 때 SIGTERM 뒤 기다리는 시간.
     const STOP_GRACE: Duration = Duration::from_millis(500);
+    /// 출력이 닫힌 뒤 직접 자식의 종료를 확인하는 간격.
+    const EXIT_POLL: Duration = Duration::from_millis(20);
 
     #[derive(Default)]
     pub(super) struct System {
@@ -849,6 +851,7 @@ mod real {
                 job,
                 rx,
                 outputs: [None, None],
+                exited: None,
             }))
         }
 
@@ -868,11 +871,14 @@ mod real {
         job: tasty_reaper::JobObject,
         rx: mpsc::Receiver<(usize, Vec<u8>)>,
         outputs: [Option<Vec<u8>>; 2],
+        /// `wait`가 본 직접 자식의 종료 상태.
+        exited: Option<std::process::ExitStatus>,
     }
 
     impl ProbeChild for Running {
         fn wait(&mut self, limit: Duration) -> bool {
-            // 직접 자식을 먼저 회수하지 않는다. 출력이 닫히면 끝난 것으로 보고 그룹 정리는 stop에 맡긴다.
+            // 출력은 EOF까지 모두 읽는다. 끝은 직접 자식의 종료로 보고, 파이프를 먼저 닫고 나중에
+            // 끝나는 래퍼의 종료 코드도 기다린다. 그룹 정리는 stop에 맡긴다.
             let deadline = Instant::now() + limit;
             while self.outputs.iter().any(Option::is_none) {
                 let left = deadline.saturating_duration_since(Instant::now());
@@ -881,7 +887,20 @@ mod real {
                     Err(_) => return false,
                 }
             }
-            true
+            loop {
+                match self.child.try_wait() {
+                    Ok(Some(status)) => {
+                        self.exited = Some(status);
+                        return true;
+                    }
+                    Ok(None) if Instant::now() < deadline => std::thread::sleep(EXIT_POLL),
+                    Ok(None) => return false,
+                    Err(e) => {
+                        tracing::warn!("codex settings check: wait: {e}");
+                        return false;
+                    }
+                }
+            }
         }
 
         fn stop(&mut self) -> Option<i32> {
@@ -889,9 +908,12 @@ mod real {
             if let Err(e) = self.job.terminate() {
                 tracing::warn!("codex settings check: job terminate: {e}");
             }
-            match tasty_reaper::terminate_process_group(&mut self.child, STOP_GRACE) {
-                Ok(status) => status.code(),
-                Err(e) => {
+            // 직접 자식이 이미 끝났어도 그룹(Windows는 Job)에 남은 하위 프로세스를 끝낸다.
+            let ended = tasty_reaper::terminate_process_group(&mut self.child, STOP_GRACE);
+            match (self.exited, ended) {
+                (Some(status), _) => status.code(),
+                (None, Ok(status)) => status.code(),
+                (None, Err(e)) => {
                     tracing::warn!("codex settings check: stop: {e}");
                     None
                 }

@@ -619,6 +619,28 @@ fn the_whole_process_group_is_ended_after_every_run() {
     }
 }
 
+/// 출력을 먼저 닫고 나중에 끝나는 래퍼도 그 종료 코드로 분류한다.
+#[cfg(unix)]
+#[test]
+fn a_wrapper_that_closes_its_output_before_exiting_keeps_its_exit_code() {
+    let dir = tempfile::tempdir().unwrap();
+    for (script, rc) in [
+        ("exec >/dev/null 2>&1; sleep 0.5; exit 0", 0),
+        ("exec >/dev/null 2>&1; sleep 0.5; exit 3", 3),
+    ] {
+        let mut child = super::real::spawn_shell(script, dir.path());
+        assert!(child.wait(Duration::from_secs(5)), "{script}");
+        assert_eq!(child.stop(), Some(rc), "{script}");
+        let ran = Ran::Exited {
+            rc: Some(rc),
+            stdout: String::new(),
+            stderr: String::new(),
+        };
+        let accepted = classify(&["-a".into(), "never".into(), "--help".into()], &ran);
+        assert_eq!(accepted == InstalledResult::Accepted, rc == 0, "{script}");
+    }
+}
+
 /// S4: 제안값은 저장값과 합친 뒤의 상태로 판정하고, 이번 변경이 만든 오류만 저장을 막는다.
 #[test]
 fn proposals_are_judged_on_the_state_after_saving() {
