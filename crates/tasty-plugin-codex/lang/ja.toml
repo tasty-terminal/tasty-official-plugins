@@ -412,6 +412,7 @@ isolation_failed = "インストール済み codex の検査を隔離できま�
 deadline_exceeded = "この値を確認する前に検査の時間が尽きました"
 unreadable = "{key} を読み取れませんでした: {error}"
 invalid = "{key} に codex-cli が受け付けない値が保存されています。設定画面は不明な値を最初の選択肢として表示し、その選択肢を選び直しても保存されません。先に別の値を選んでから目的の値を選んでください。"
+invalid_toggle = "{key} に {value} が保存されていますが、この設定は bool（true または false）のみ受け付けます。設定を変更してください。"
 conflict = "auto_bypass がオンですが、{keys} も設定されています。bypass はすでに承認確認とサンドボックスを無効にします。それらを inherit にするか auto_bypass をオフにしてください。"
 rejected = "プラグインプロセスで見つけた codex（{path}）が拒否しました: {line}。PATH が別の codex を見つける端末では結果が異なる場合があります。"
 accepted = "プラグインプロセスで見つけた codex（{path}）が受け付けました。PATH が別の codex を見つける端末では結果が異なる場合があります。"

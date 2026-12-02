@@ -683,7 +683,11 @@ fn check_with(
         {
             complete = false;
         }
-        let detail = item_detail(i, &state, result, &stage, tr);
+        let value = match &after[i] {
+            Ok(Some(v)) => v.clone(),
+            _ => Value::Null,
+        };
+        let detail = item_detail(i, &value, &state, result, &stage, tr);
         let origin = if !proposal || !blocking {
             Value::Null
         } else {
@@ -718,10 +722,6 @@ fn check_with(
             "proposed"
         } else {
             "stored"
-        };
-        let value = match &after[i] {
-            Ok(Some(v)) => v.clone(),
-            _ => Value::Null,
         };
         items.push(json!({
             "key": KEYS[i],
@@ -780,6 +780,7 @@ fn check_with(
 /// 항목의 사람이 읽는 한 줄.
 fn item_detail(
     i: usize,
+    value: &Value,
     state: &State,
     result: &InstalledResult,
     stage: &InstalledStage,
@@ -792,6 +793,14 @@ fn item_detail(
                 tr,
                 "codex.settings_check.unreadable",
                 &[("{key}", key), ("{error}", e)],
+            );
+        }
+        // 토글은 스위치라 선택지 복구 안내 대신 기대 타입을 알린다.
+        Norm::Invalid if i == 2 => {
+            return crate::handlers::t_args(
+                tr,
+                "codex.settings_check.invalid_toggle",
+                &[("{key}", key), ("{value}", &value.to_string())],
             );
         }
         Norm::Invalid => {

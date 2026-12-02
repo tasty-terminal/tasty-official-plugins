@@ -997,3 +997,29 @@ fn the_rejection_switch_moves_item_blocking_and_saving_together() {
         }
     }
 }
+
+/// 토글에 bool이 아닌 값이 있으면 선택지 복구 안내가 아니라 기대 타입을 알린다.
+#[test]
+fn a_toggle_of_the_wrong_type_names_the_expected_type() {
+    let lang_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lang");
+    for lang in ["en", "ko", "ja", "zh-Hans"] {
+        let tr = Translator::load(&lang_dir, lang);
+        let toggle = tr.t("codex.settings_check.invalid_toggle").to_string();
+        assert_ne!(toggle, "codex.settings_check.invalid_toggle", "{lang}");
+        let choice = tr.t_replace("codex.settings_check.invalid", "{key}", TOGGLE);
+        for stored in [json!("true"), json!(1)] {
+            let host = SettingsHost::with(&[(TOGGLE, Some(stored.clone()))]);
+            let request = parse_request(&skip(), &tr).unwrap();
+            let mut fake = Fake::new(&[]);
+            let limits = limits(&fake);
+            let out = check(&host, &request, &mut fake, limits, &tr);
+            let item = item(&out, TOGGLE);
+            assert_eq!(item["status"], "invalid", "{out}");
+            let detail = item["detail"].as_str().unwrap();
+            assert_ne!(detail, choice, "{lang}");
+            assert!(detail.contains("bool"), "{lang}: {detail}");
+            assert!(detail.contains(&stored.to_string()), "{lang}: {detail}");
+            assert!(detail.contains(TOGGLE), "{lang}: {detail}");
+        }
+    }
+}
