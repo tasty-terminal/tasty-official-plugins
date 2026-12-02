@@ -652,7 +652,10 @@ pub(crate) fn check(
         let blocking = status != "ok" || (INSTALLED_REJECTION_BLOCKS && rejected.is_some());
         runnable &= !blocking;
         all_ok &= status == "ok" && rejected.is_none();
-        if matches!(result, InstalledResult::Unchecked(_)) {
+        // 영향 키의 조회 실패는 필요한 확인의 실패다. 제안과 무관한 키는 예외다.
+        if matches!(result, InstalledResult::Unchecked(_))
+            || (status == "unreadable" && (!proposal || affected.contains(&i)))
+        {
             complete = false;
         }
         let detail = item_detail(i, &state, result, &stage, tr);

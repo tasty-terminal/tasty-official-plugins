@@ -935,3 +935,31 @@ fn slow_settings_reads_leave_no_time_for_the_installed_check() {
         "{out}"
     );
 }
+
+/// 제안의 영향을 받는 키를 읽지 못하면 완전한 검사가 아니다. 무관한 키의 조회 실패는 예외다.
+#[test]
+fn an_unreadable_key_the_proposal_affects_leaves_the_check_incomplete() {
+    // (읽지 못한 키, 제안, 영향 여부)
+    let cases = [
+        (APPROVAL, json!({ TOGGLE: true }), true),
+        (TOGGLE, json!({ APPROVAL: "never" }), true),
+        (APPROVAL, json!({ SANDBOX: "read-only" }), false),
+    ];
+    for (broken, proposed, affected) in cases {
+        let mut fake = Fake::new(&[]);
+        let out = run(
+            &[(broken, None)],
+            json!({ "proposed": proposed, "skip_installed": true }),
+            &mut fake,
+        );
+        assert_eq!(out["complete"], !affected, "{broken} {proposed}: {out}");
+        assert_eq!(
+            blocker_codes(&out).contains(&("unreadable".into(), json!(broken))),
+            affected,
+            "{broken} {proposed}: {out}"
+        );
+    }
+    let mut fake = Fake::new(&[]);
+    let out = run(&[(APPROVAL, None)], skip(), &mut fake);
+    assert_eq!(out["complete"], false, "{out}");
+}
