@@ -192,6 +192,7 @@ pi_not_found = "pi was not found on the PATH of the Tasty plugin process. Instal
 pi_start_failed = "Could not run {path}: {error}"
 pi_failed = "{command} failed ({exit}). pi printed:\n{stderr}"
 pi_timeout = "{command} did not finish within {seconds} seconds and was stopped. pi may already have changed its settings; run the same Tasty command again."
+pi_output_open = "{command} exited ({exit}), but a process it started kept its output open for more than {seconds} seconds. That process was not stopped."
 busy = "Another pi install or uninstall is still running. Try again when it finishes."
 not_registered = "pi install finished, but pi list does not show {path}, so the package is not registered. pi install printed:\n{stderr}\npi list printed:\n{list_stdout}\n{list_stderr}"
 verify_failed = "Could not read the package state from pi list ({exit}). {command} printed:\n{stderr}\npi list printed:\n{list_stdout}\n{list_stderr}"

@@ -1158,14 +1158,15 @@ fn a_pi_call_past_the_limit_is_killed_no_sooner_than_the_limit() {
 #[test]
 fn output_held_open_after_pi_exits_stops_at_the_same_limit_and_frees_the_next_call() {
     let limit = Duration::from_millis(300);
-    for (steps, command) in [
-        (vec![Step::OpenPipes(0)], "pi install"),
+    for (steps, command, exit) in [
+        (vec![Step::OpenPipes(2)], "pi install", "exit code 2"),
         (
             vec![
                 Step::Exit(0, String::new(), String::new()),
                 Step::OpenPipes(0),
             ],
             "pi list",
+            "exit code 0",
         ),
     ] {
         let rig = Rig::with(Fake::new(steps), limit);
@@ -1184,10 +1185,11 @@ fn output_held_open_after_pi_exits_stops_at_the_same_limit_and_frees_the_next_ca
             (
                 -32000,
                 format!(
-                    "{command} did not finish within 0.3 seconds and was stopped. pi may already have changed its settings; run the same Tasty command again."
+                    "{command} exited ({exit}), but a process it started kept its output open for more than 0.3 seconds. That process was not stopped."
                 )
             )
         );
+        assert_eq!(rig.fake.killed(), 0, "{command}: nothing was stopped");
         assert!(took >= limit, "{command} gave up after {took:?}");
         assert!(
             took <= limit + Duration::from_secs(5),

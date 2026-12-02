@@ -192,6 +192,7 @@ pi_not_found = "在 Tasty 插件进程的 PATH 中找不到 pi。请安装 pi，
 pi_start_failed = "无法运行 {path}：{error}"
 pi_failed = "{command} 失败（{exit}）。pi 输出：\n{stderr}"
 pi_timeout = "{command} 未在 {seconds} 秒内结束，已被停止。pi 可能已经修改了设置；请再次运行同一个 Tasty 命令。"
+pi_output_open = "{command} 已退出（{exit}），但它启动的进程在超过 {seconds} 秒后仍保持输出打开，且该进程未被停止。"
 busy = "另一个 pi install 或 uninstall 仍在运行。请在其结束后重试。"
 not_registered = "pi install 已结束，但 pi list 中没有 {path}，因此包未注册。pi install 输出：\n{stderr}\npi list 输出：\n{list_stdout}\n{list_stderr}"
 verify_failed = "无法从 pi list 读取包状态（{exit}）。{command} 输出：\n{stderr}\npi list 输出：\n{list_stdout}\n{list_stderr}"

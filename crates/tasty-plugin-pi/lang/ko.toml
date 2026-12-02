@@ -192,6 +192,7 @@ pi_not_found = "Tasty 플러그인 프로세스의 PATH에서 pi를 찾지 못�
 pi_start_failed = "{path}를 실행하지 못했습니다: {error}"
 pi_failed = "{command}가 실패했습니다({exit}). pi 출력:\n{stderr}"
 pi_timeout = "{command}가 {seconds}초 안에 끝나지 않아 멈췄습니다. pi가 설정을 이미 바꿨을 수 있습니다. 같은 Tasty 명령을 다시 실행하세요."
+pi_output_open = "{command}는 종료했습니다({exit}). 그러나 그것이 시작한 프로세스가 {seconds}초 넘게 출력을 열어 두었고, 그 프로세스는 멈추지 않았습니다."
 busy = "다른 pi install 또는 uninstall이 아직 진행 중입니다. 끝난 뒤 다시 시도하세요."
 not_registered = "pi install은 끝났지만 pi list에 {path}가 없어 패키지가 등록되지 않았습니다. pi install 출력:\n{stderr}\npi list 출력:\n{list_stdout}\n{list_stderr}"
 verify_failed = "pi list에서 패키지 상태를 읽지 못했습니다({exit}). {command} 출력:\n{stderr}\npi list 출력:\n{list_stdout}\n{list_stderr}"

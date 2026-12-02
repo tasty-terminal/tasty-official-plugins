@@ -730,7 +730,8 @@ impl Installer {
         Err(self.io_error("pi.install.write_failed", target, &last))
     }
 
-    /// pi를 한 번 실행하고 끝나기와 출력 수집을 같은 상한까지 기다린다. 넘으면 끝낸다.
+    /// pi를 한 번 실행하고 끝나기와 출력 수집을 같은 상한까지 기다린다. pi가 상한까지 끝나지 않으면
+    /// 끝낸다.
     fn run_pi(
         &self,
         exe: &Path,
@@ -758,8 +759,16 @@ impl Installer {
         loop {
             match child.try_wait() {
                 Ok(Some(exit)) => {
+                    // pi는 끝났지만 그것이 시작한 프로세스가 출력을 열어 둔 채 남았다. 그 프로세스는 끝내지 않는다.
                     let Some((stdout, stderr)) = child.output(deadline) else {
-                        return Err(timeout());
+                        return Err(self.message(
+                            "pi.install.pi_output_open",
+                            &[
+                                ("{command}", &command),
+                                ("{exit}", &self.exit_text(exit)),
+                                ("{seconds}", &self.limit.as_secs_f64().to_string()),
+                            ],
+                        ));
                     };
                     return Ok(PiOutput {
                         exit,
