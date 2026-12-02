@@ -141,8 +141,9 @@ fn make_codex_command_with_args(
         .map_err(|e| IpcMethodError::new(format!("codex session command: {e}")))
 }
 
-const VALID_APPROVAL_POLICIES: &[&str] = &["untrusted", "on-request", "never"];
-const VALID_SANDBOX_MODES: &[&str] = &["read-only", "workspace-write", "danger-full-access"];
+pub(crate) const VALID_APPROVAL_POLICIES: &[&str] = &["on-request", "never"];
+pub(crate) const VALID_SANDBOX_MODES: &[&str] =
+    &["read-only", "workspace-write", "danger-full-access"];
 
 fn validate_choice(
     flag_name: &str,
@@ -165,55 +166,180 @@ fn validate_choice(
     }
 }
 
-/// 전역 설정(`default_approval_policy`/`default_sandbox_mode`)에서 fallback 값을
-/// 읽는다. 미설정이거나 `"inherit"`이면 None.
-fn global_policy_default<H: HostCall>(host: &H, storage_key: &str) -> Option<String> {
-    host.call(
+/// 승인 정책 설정의 저장 키.
+pub(crate) const APPROVAL_SETTING: &str = "default_approval_policy";
+/// 샌드박스 모드 설정의 저장 키.
+pub(crate) const SANDBOX_SETTING: &str = "default_sandbox_mode";
+/// 승인과 샌드박스를 함께 끄는 codex 플래그.
+pub(crate) const BYPASS_FLAG: &str = "--dangerously-bypass-approvals-and-sandbox";
+
+/// 저장된 정책 값 하나를 정규화한 결과. 실행 경로와 설정 검사가 같은 규칙을 쓴다.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Stored {
+    /// 값이 없거나 `""`·`"inherit"`이다.
+    Unset,
+    /// 허용 목록에 있는 값이다.
+    Valid(String),
+    /// 목록 밖 문자열이거나 문자열이 아닌 값이다. 원래 JSON을 담는다.
+    Invalid(Value),
+    /// 호스트 조회가 실패했다. 오류 문자열을 담는다.
+    Unreadable(String),
+}
+
+/// 저장값(또는 같은 꼴의 제안값)을 허용 목록으로 정규화한다.
+pub(crate) fn normalize_stored(value: Option<&Value>, valid: &[&str]) -> Stored {
+    match value {
+        None | Some(Value::Null) => Stored::Unset,
+        Some(Value::String(s)) if s.is_empty() || s == "inherit" => Stored::Unset,
+        Some(Value::String(s)) if valid.contains(&s.as_str()) => Stored::Valid(s.clone()),
+        Some(other) => Stored::Invalid(other.clone()),
+    }
+}
+
+/// 플러그인 설정 하나를 읽어 정규화한다. 조회 실패는 미설정으로 버리지 않는다.
+pub(crate) fn read_stored<H: HostCall>(host: &H, storage_key: &str, valid: &[&str]) -> Stored {
+    match host.call(
         "settings.get_plugin_setting",
         json!({ "storage_key": storage_key }),
-    )
-    .ok()
-    .and_then(|v| v.get("value").and_then(|v| v.as_str()).map(String::from))
-    .filter(|s| s != "inherit" && !s.is_empty())
+    ) {
+        Ok(v) => normalize_stored(v.get("value"), valid),
+        Err(e) => Stored::Unreadable(e.to_string()),
+    }
+}
+
+/// 오류 문구에 보일 저장값. 문자열은 따옴표로 감싸고 그 밖의 값은 JSON 그대로 둔다.
+pub(crate) fn stored_value_text(value: &Value) -> String {
+    match value {
+        Value::String(s) => format!("'{s}'"),
+        other => other.to_string(),
+    }
+}
+
+/// 저장값으로 고를 수 있는 값. 허용 목록과 미설정을 뜻하는 `inherit`이다.
+pub(crate) fn stored_choices(valid: &[&str]) -> String {
+    let mut choices = valid.to_vec();
+    choices.push("inherit");
+    choices.join(", ")
+}
+
+/// 실행에 쓸 저장값을 읽는다. 무효값과 조회 실패는 원인이 보이는 오류로 끝낸다.
+fn stored_policy<H: HostCall>(
+    host: &H,
+    storage_key: &str,
+    valid: &[&str],
+    flag: &str,
+    tr: &Translator,
+) -> Result<Option<String>, IpcMethodError> {
+    match read_stored(host, storage_key, valid) {
+        Stored::Unset => Ok(None),
+        Stored::Valid(v) => Ok(Some(v)),
+        Stored::Invalid(value) => Err(IpcMethodError::invalid_params(&t_args(
+            tr,
+            "codex.params.invalid_setting",
+            &[
+                ("{key}", storage_key),
+                ("{value}", &stored_value_text(&value)),
+                ("{valid}", &stored_choices(valid)),
+                ("{flag}", flag),
+            ],
+        ))),
+        Stored::Unreadable(error) => Err(IpcMethodError::new(t_args(
+            tr,
+            "codex.params.unreadable_setting",
+            &[
+                ("{key}", storage_key),
+                ("{error}", &error),
+                ("{flag}", flag),
+            ],
+        ))),
+    }
+}
+
+/// 호출별로 준 정책 인자. `full_auto`는 `true`일 때만 켜진 것으로 본다.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct CallPolicy {
+    pub(crate) approval: Option<String>,
+    pub(crate) sandbox: Option<String>,
+    pub(crate) full_auto: bool,
+}
+
+/// 호출별 정책 인자 하나. 없거나 `null`이면 미지정, 문자열이 아니면 오류다.
+fn call_string(
+    params: &Value,
+    key: &str,
+    tr: &Translator,
+) -> Result<Option<String>, IpcMethodError> {
+    match params.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(other) => Err(IpcMethodError::invalid_params(&t_args(
+            tr,
+            "codex.params.not_a_string",
+            &[("{flag}", key), ("{value}", &other.to_string())],
+        ))),
+    }
+}
+
+/// 호출별 정책 인자를 검사한다. 설정은 읽지 않는다.
+/// 타입 오류, `full_auto`와 개별 정책의 병용, 목록 밖 값 순서로 먼저 걸린 것을 돌려준다.
+pub(crate) fn call_policy(params: &Value, tr: &Translator) -> Result<CallPolicy, IpcMethodError> {
+    let approval = call_string(params, "approval", tr)?;
+    let sandbox = call_string(params, "sandbox", tr)?;
+    let full_auto = match params.get("full_auto") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(on)) => *on,
+        Some(other) => {
+            return Err(IpcMethodError::invalid_params(&t_args(
+                tr,
+                "codex.params.not_a_bool",
+                &[("{flag}", "full_auto"), ("{value}", &other.to_string())],
+            )));
+        }
+    };
+    if full_auto && (approval.is_some() || sandbox.is_some()) {
+        return Err(IpcMethodError::invalid_params(
+            tr.t("codex.params.full_auto_conflict"),
+        ));
+    }
+    if let Some(v) = &approval {
+        validate_choice("approval", v, VALID_APPROVAL_POLICIES, tr)?;
+    }
+    if let Some(v) = &sandbox {
+        validate_choice("sandbox", v, VALID_SANDBOX_MODES, tr)?;
+    }
+    Ok(CallPolicy {
+        approval,
+        sandbox,
+        full_auto,
+    })
 }
 
 /// 명시한 승인·샌드박스 정책을 설정값보다 우선한다.
 /// 둘 다 없으면 -a·-s를 넘기지 않아 Codex 자체 설정을 따른다.
-/// full_auto는 두 제한을 우회하는 플래그로 바꾸며 명시한 개별 정책과의 병용은 거부한다.
+/// 호출별 값이 없는 키의 저장값만 읽고, 그 값이 무효이거나 읽을 수 없으면 오류로 끝낸다.
+/// full_auto는 두 제한을 우회하는 플래그로 바꾸며 설정을 읽지 않는다.
 pub(crate) fn resolve_policy_args<H: HostCall>(
     host: &H,
     params: &Value,
     tr: &Translator,
 ) -> Result<String, IpcMethodError> {
-    let full_auto = params
-        .get("full_auto")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let approval = optional_str(params, "approval");
-    let sandbox = optional_str(params, "sandbox");
-
-    if full_auto {
-        if approval.is_some() || sandbox.is_some() {
-            return Err(IpcMethodError::invalid_params(
-                tr.t("codex.params.full_auto_conflict"),
-            ));
-        }
-        return Ok("--dangerously-bypass-approvals-and-sandbox".to_string());
+    let call = call_policy(params, tr)?;
+    if call.full_auto {
+        return Ok(BYPASS_FLAG.to_string());
     }
-
-    let approval = match approval {
-        Some(v) => {
-            validate_choice("approval", &v, VALID_APPROVAL_POLICIES, tr)?;
-            Some(v)
-        }
-        None => global_policy_default(host, "default_approval_policy"),
+    let approval = match call.approval {
+        Some(v) => Some(v),
+        None => stored_policy(
+            host,
+            APPROVAL_SETTING,
+            VALID_APPROVAL_POLICIES,
+            "--approval",
+            tr,
+        )?,
     };
-    let sandbox = match sandbox {
-        Some(v) => {
-            validate_choice("sandbox", &v, VALID_SANDBOX_MODES, tr)?;
-            Some(v)
-        }
-        None => global_policy_default(host, "default_sandbox_mode"),
+    let sandbox = match call.sandbox {
+        Some(v) => Some(v),
+        None => stored_policy(host, SANDBOX_SETTING, VALID_SANDBOX_MODES, "--sandbox", tr)?,
     };
 
     let mut parts = Vec::new();
@@ -238,6 +364,8 @@ pub(crate) fn handle_launch(
         .to_string();
     let directory = optional_str(params, "directory");
     let task = optional_str(params, "task");
+    // 정책 오류는 워크스페이스를 만들기 전에 알린다.
+    let policy_args = resolve_policy_args(host, params, tr)?;
 
     // cwd는 PTY의 시작 경로로 전달하므로 셸에 cd를 보내지 않는다.
     let mut ws_params = Map::new();
@@ -263,7 +391,6 @@ pub(crate) fn handle_launch(
         .map(|v| v as u32);
 
     if let Some(sid) = surface_id {
-        let policy_args = resolve_policy_args(host, params, tr)?;
         let cmd = make_codex_command(sid, task.as_deref(), &policy_args)?;
         host_call(
             host,
@@ -894,6 +1021,8 @@ pub(crate) fn handle_respawn<H: HostCall>(
     let caller = codex_caller_of(params)?;
     let child = require_u32(params, "child", tr)?;
     let prompt = optional_str(params, "prompt");
+    // 정책 오류는 수신처 준비와 재시작 전에 알린다.
+    let policy_args = resolve_policy_args(host, params, tr)?;
     let receiver = match &caller {
         Some(c) => Some(crate::delivery::prepare_receiver(delivery, c)?.0),
         None => None,
@@ -927,7 +1056,6 @@ pub(crate) fn handle_respawn<H: HostCall>(
         None => ownership::invalidate_route(delivery, child_sid)?,
     }
 
-    let policy_args = resolve_policy_args(host, params, tr)?;
     let cmd = make_codex_command(child_sid, prompt.as_deref(), &policy_args)?;
     host_call(
         host,
@@ -1858,6 +1986,137 @@ mod tests {
         }
     }
 
+    /// 저장값 `stored`와 조회 실패 키 `failing`을 둔 host로 정책을 정한다. 오류면 메시지 전체.
+    fn policy_with(
+        stored: &[(&str, Value)],
+        failing: Option<&str>,
+        params: Value,
+    ) -> Result<String, String> {
+        let host = MockHost::new();
+        for (key, value) in stored {
+            host.set_setting_value(key, value.clone());
+        }
+        if let Some(key) = failing {
+            host.fail_setting(key);
+        }
+        resolve_policy_args(&host, &params, &test_translator()).map_err(|e| e.message)
+    }
+
+    /// 호출별 인자는 codex-cli가 받는 값과 맞는 타입만 받는다.
+    #[test]
+    fn per_call_policies_take_only_values_and_types_codex_cli_accepts() {
+        let cases: &[(Value, Result<&str, &str>)] = &[
+            (
+                json!({ "approval": "untrusted" }),
+                Err("invalid params: invalid 'approval' value 'untrusted' \
+                     (expected one of: on-request, never)"),
+            ),
+            (
+                json!({ "sandbox": "yolo" }),
+                Err("invalid params: invalid 'sandbox' value 'yolo' \
+                     (expected one of: read-only, workspace-write, danger-full-access)"),
+            ),
+            (
+                json!({ "approval": true }),
+                Err("invalid params: invalid 'approval' value true (expected a string)"),
+            ),
+            (
+                json!({ "sandbox": 1 }),
+                Err("invalid params: invalid 'sandbox' value 1 (expected a string)"),
+            ),
+            (
+                json!({ "full_auto": "true" }),
+                Err("invalid params: invalid 'full_auto' value \"true\" (expected true or false)"),
+            ),
+            (
+                json!({ "approval": "" }),
+                Err("invalid params: invalid 'approval' value '' \
+                     (expected one of: on-request, never)"),
+            ),
+            (json!({ "full_auto": false }), Ok("")),
+            (json!({ "full_auto": null }), Ok("")),
+        ];
+        for (params, want) in cases {
+            assert_eq!(
+                policy_with(&[], None, params.clone()),
+                want.map(String::from).map_err(String::from),
+                "{params}"
+            );
+        }
+    }
+
+    /// 저장값은 정규화한 뒤 검사하고, 무효값과 조회 실패는 그 키를 읽어야 할 때만 오류다.
+    #[test]
+    fn stored_policies_are_normalized_and_bad_ones_stop_the_call() {
+        const APPROVAL: &str = "default_approval_policy";
+        const SANDBOX: &str = "default_sandbox_mode";
+        let bad_approval = "invalid params: default_approval_policy is set to 'untrusted', \
+            which codex-cli does not accept (expected one of: on-request, never, inherit). \
+            Change the setting or pass --approval.";
+        let bad_sandbox = "invalid params: default_sandbox_mode is set to 'bogus', \
+            which codex-cli does not accept \
+            (expected one of: read-only, workspace-write, danger-full-access, inherit). \
+            Change the setting or pass --sandbox.";
+        let untrusted = || (APPROVAL, json!("untrusted"));
+        let bogus = || (SANDBOX, json!("bogus"));
+
+        for value in [json!(""), json!("inherit"), Value::Null] {
+            assert_eq!(
+                policy_with(&[(APPROVAL, value.clone())], None, json!({})),
+                Ok(String::new()),
+                "{value}"
+            );
+        }
+        assert_eq!(
+            policy_with(&[(APPROVAL, json!(true))], None, json!({})),
+            Err("invalid params: default_approval_policy is set to true, \
+                 which codex-cli does not accept (expected one of: on-request, never, inherit). \
+                 Change the setting or pass --approval."
+                .to_string())
+        );
+        assert_eq!(
+            policy_with(&[], Some(APPROVAL), json!({})),
+            Err("default_approval_policy could not be read: host call \
+                 'settings.get_plugin_setting' failed: settings store unavailable. \
+                 Check the setting or pass --approval."
+                .to_string())
+        );
+        assert_eq!(
+            policy_with(&[], Some(APPROVAL), json!({ "approval": "never" })),
+            Ok("-a never".to_string())
+        );
+
+        assert_eq!(
+            policy_with(&[untrusted()], None, json!({})),
+            Err(bad_approval.to_string())
+        );
+        assert_eq!(
+            policy_with(&[bogus()], None, json!({})),
+            Err(bad_sandbox.to_string())
+        );
+        assert_eq!(
+            policy_with(&[untrusted()], None, json!({ "approval": "never" })),
+            Ok("-a never".to_string())
+        );
+        assert_eq!(
+            policy_with(&[untrusted()], None, json!({ "full_auto": true })),
+            Ok("--dangerously-bypass-approvals-and-sandbox".to_string())
+        );
+
+        assert_eq!(
+            policy_with(&[bogus()], None, json!({ "approval": "never" })),
+            Err(bad_sandbox.to_string())
+        );
+        assert_eq!(
+            policy_with(&[untrusted()], None, json!({ "sandbox": "read-only" })),
+            Err(bad_approval.to_string())
+        );
+        assert_eq!(
+            policy_with(&[untrusted(), bogus()], None, json!({})),
+            Err(bad_approval.to_string())
+        );
+    }
+
     #[test]
     fn resolve_policy_args_uses_explicit_approval_and_sandbox() {
         let host = MockHost::new();
@@ -2558,7 +2817,9 @@ trusted_hash = "sha256:xyz"
         hooks: RefCell<Vec<MockHook>>,
         next_id: RefCell<u64>,
         alive: RefCell<std::collections::HashSet<u32>>,
-        settings: RefCell<std::collections::HashMap<String, String>>,
+        settings: RefCell<std::collections::HashMap<String, Value>>,
+        /// 조회하면 호스트 오류를 돌려줄 설정 키.
+        failing_settings: RefCell<std::collections::HashSet<String>>,
         /// None이면 화면 조회 실패, Some이면 해당 텍스트를 반환한다.
         screen_text: RefCell<Option<String>>,
     }
@@ -2570,6 +2831,7 @@ trusted_hash = "sha256:xyz"
                 next_id: RefCell::new(1),
                 alive: RefCell::new(std::collections::HashSet::new()),
                 settings: RefCell::new(std::collections::HashMap::new()),
+                failing_settings: RefCell::new(std::collections::HashSet::new()),
                 screen_text: RefCell::new(None),
             }
         }
@@ -2582,9 +2844,21 @@ trusted_hash = "sha256:xyz"
         /// `settings.get_plugin_setting` 응답을 시뮬레이션 — 전역 기본 정책
         /// (`default_approval_policy`/`default_sandbox_mode`) fallback 테스트용.
         fn set_setting(&self, storage_key: &str, value: &str) {
+            self.set_setting_value(storage_key, json!(value));
+        }
+
+        /// 문자열이 아닌 저장값(bool·숫자·null 등)을 넣는다.
+        fn set_setting_value(&self, storage_key: &str, value: Value) {
             self.settings
                 .borrow_mut()
-                .insert(storage_key.to_string(), value.to_string());
+                .insert(storage_key.to_string(), value);
+        }
+
+        /// 이 키의 조회가 호스트 오류로 끝나게 한다.
+        fn fail_setting(&self, storage_key: &str) {
+            self.failing_settings
+                .borrow_mut()
+                .insert(storage_key.to_string());
         }
 
         /// 발생한 이벤트와 일치하는 일회성 훅을 제거한다.
@@ -2659,6 +2933,13 @@ trusted_hash = "sha256:xyz"
                 }
                 "settings.get_plugin_setting" => {
                     let key = params["storage_key"].as_str().unwrap();
+                    if self.failing_settings.borrow().contains(key) {
+                        return Err(tasty_plugin_sdk::PluginError::HostCall {
+                            method: method.to_string(),
+                            message: "settings store unavailable".to_string(),
+                            code: None,
+                        });
+                    }
                     match self.settings.borrow().get(key) {
                         Some(v) => Ok(json!({ "value": v })),
                         None => Ok(json!({})),

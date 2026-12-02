@@ -25,6 +25,8 @@ struct Host {
     calls: RefCell<Vec<(String, Value)>>,
     route_at_tell: RefCell<Vec<Option<ChildReturn>>>,
     fail_tell: Cell<bool>,
+    /// `default_approval_policy` 저장값. None이면 미설정이다.
+    stored_approval: RefCell<Option<&'static str>>,
 }
 
 impl Host {
@@ -36,6 +38,7 @@ impl Host {
             calls: RefCell::default(),
             route_at_tell: RefCell::default(),
             fail_tell: Cell::new(false),
+            stored_approval: RefCell::default(),
         }
     }
 
@@ -115,6 +118,11 @@ impl HostCall for Host {
                     .map(|(s, w)| json!({ "id": s, "workspace_id": w }))
                     .collect(),
             ),
+            "settings.get_plugin_setting"
+                if params["storage_key"] == json!("default_approval_policy") =>
+            {
+                json!({ "value": *self.stored_approval.borrow() })
+            }
             "terminal.spawn" => json!({ "child_surface_id": 40, "child_index": 1 }),
             "terminal.respawn" => json!({ "child_surface_id": 41, "child_index": 1 }),
             // 시험의 자식 index n은 surface 39+n이다.
@@ -483,4 +491,58 @@ fn an_external_parent_cannot_prove_ownership_on_a_host_without_external_parents(
     fx.open(40, &[]);
     assert!(tell(&fx, &host, codex(json!({ "surface": 40, "message": "go" }))).is_err());
     assert!(host.calls_of("terminal.tell").is_empty());
+}
+
+/// 폴더 아래 모든 파일의 경로와 내용.
+fn files_under(dir: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in std::fs::read_dir(&d).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                out.push((path, bytes));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// 무효한 승인 저장값은 수신처 준비·자식 생성·재시작·반환 경로 변경 전에 호출을 멈춘다.
+#[test]
+fn a_bad_stored_policy_stops_spawn_and_respawn_before_anything_changes() {
+    let fx = Fixture::new();
+    let host = Host::new(&fx);
+    owned_parent(&fx, &host);
+    rid(&fx);
+    ledger::set_child_receiver(fx.root(), 41, "0123456789abcdef0123456789abcdef", Some(1)).unwrap();
+    *host.stored_approval.borrow_mut() = Some("untrusted");
+    let before = files_under(fx.root());
+    let cases = [
+        ("respawn", json!({ "surface": 7, "child": 1 })),
+        ("respawn", codex(json!({ "surface": 5, "child": 1 }))),
+        ("spawn", json!({ "surface": 7, "workspace": "w" })),
+        ("spawn", codex(json!({ "surface": 5, "workspace": "w" }))),
+    ];
+    for (name, params) in &cases {
+        let err = fx
+            .with(|d| match *name {
+                "spawn" => handlers::handle_spawn(&host, params, &fx.tr, d),
+                _ => handlers::handle_respawn(&host, params, &fx.tr, d),
+            })
+            .unwrap_err();
+        assert!(
+            err.message
+                .contains("default_approval_policy is set to 'untrusted'"),
+            "{name} {params}: {}",
+            err.message
+        );
+    }
+    assert!(host.calls_of("terminal.respawn").is_empty());
+    assert!(host.calls_of("terminal.spawn").is_empty());
+    assert_eq!(files_under(fx.root()), before);
 }

@@ -1221,3 +1221,149 @@ fn a_remote_child_judges_the_sandbox_hint_from_the_relayed_failure_sequence() {
         assert!(lines[0].1.starts_with(expected), "{relayed:?} {lines:?}");
     }
 }
+
+/// 폴더 아래 모든 파일의 경로와 내용.
+fn files_under(dir: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in std::fs::read_dir(&d).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                out.push((path, bytes));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn setting_reads(host: &Host) -> usize {
+    host.params_of("settings.get_plugin_setting").len()
+}
+
+/// 이 Tasty 의 승인 저장값이 무효인 client.
+fn client_with_bad_setting(method: &str, params: &Value) -> Result<Value, PluginError> {
+    match method {
+        "settings.get_plugin_setting" => Ok(json!({ "value": "untrusted" })),
+        _ => client(method, params),
+    }
+}
+
+/// 샌드박스 저장값이 무효인 서버.
+fn server_with_bad_sandbox(method: &str, params: &Value) -> Result<Value, PluginError> {
+    match method {
+        "settings.get_plugin_setting" if params["storage_key"] == json!("default_sandbox_mode") => {
+            Ok(json!({ "value": "bogus" }))
+        }
+        _ => server(method, params),
+    }
+}
+
+/// mirror spawn 은 이 Tasty 의 정책 설정을 읽지 않고 호출별 정책 인자만 서버로 보낸다.
+#[test]
+fn a_mirror_spawn_leaves_the_policy_settings_to_the_server() {
+    let fx = Fixture::new();
+    owned_parent(&fx);
+    let host = Host::new(&fx, client_with_bad_setting);
+    spawn(&fx, &host, codex(json!({ "workspace": "3" }))).unwrap();
+    spawn(
+        &fx,
+        &host,
+        codex(json!({ "workspace": "3", "approval": "never", "full_auto": false })),
+    )
+    .unwrap();
+    assert_eq!(setting_reads(&host), 0);
+    let keys: Vec<Vec<String>> = host
+        .params_of("attach.agent_call")
+        .iter()
+        .map(|c| c["params"].as_object().unwrap().keys().cloned().collect())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            vec!["return_route".to_string()],
+            vec![
+                "approval".to_string(),
+                "full_auto".to_string(),
+                "return_route".to_string()
+            ],
+        ]
+    );
+}
+
+/// mirror spawn 의 호출별 정책 인자 오류는 수신처 준비와 원격 요청 전에 끝난다.
+#[test]
+fn a_mirror_spawn_checks_per_call_policies_before_anything_is_prepared() {
+    let fx = Fixture::new();
+    owned_parent(&fx);
+    let host = Host::new(&fx, client);
+    let before = files_under(fx.root());
+    for policy in [
+        json!({ "approval": "untrusted" }),
+        json!({ "full_auto": "yes" }),
+    ] {
+        let mut params = codex(json!({ "workspace": "3" }));
+        for (k, v) in policy.as_object().unwrap() {
+            params[k] = v.clone();
+        }
+        assert!(spawn(&fx, &host, params).is_err(), "{policy}");
+    }
+    assert!(host.params_of("attach.agent_call").is_empty());
+    assert_eq!(setting_reads(&host), 0);
+    assert_eq!(files_under(fx.root()), before);
+}
+
+/// 서버는 호출이 정하지 않은 키의 저장값만 읽는다. 저장값이 무효면 자식을 만들지 않는다.
+#[test]
+fn the_server_reads_only_the_policy_settings_the_call_left_open() {
+    let fx = Fixture::new();
+    let host = Host::new(&fx, server_with_bad_sandbox);
+    let err = spawn(&fx, &host, origin(json!({ "approval": "never" }))).unwrap_err();
+    assert!(
+        err.message
+            .contains("default_sandbox_mode is set to 'bogus'"),
+        "{}",
+        err.message
+    );
+    assert!(host.params_of("terminal.spawn").is_empty());
+    assert!(ledger::child_receiver(fx.root(), R).unwrap().is_none());
+
+    for (policy, tail) in [
+        (
+            json!({ "approval": "never", "sandbox": "read-only" }),
+            "-- '-a' 'never' '-s' 'read-only'\r",
+        ),
+        (
+            json!({ "full_auto": true }),
+            "-- '--dangerously-bypass-approvals-and-sandbox'\r",
+        ),
+    ] {
+        let fx = Fixture::new();
+        let host = Host::new(&fx, server_with_bad_sandbox);
+        spawn(&fx, &host, origin(policy.clone())).unwrap();
+        assert_eq!(setting_reads(&host), 0, "{policy}");
+        let sent = host.params_of("surface.send");
+        let text = sent[0]["text"].as_str().unwrap();
+        assert!(text.ends_with(tail), "{policy}: {text}");
+    }
+}
+
+/// 서버가 확정 오류로 거절해도 client 가 원격 요청 전에 쓴 반환 토큰은 남는다.
+#[test]
+fn a_server_refusal_leaves_the_issued_route_token() {
+    let fx = Fixture::new();
+    owned_parent(&fx);
+    let host = Host::new(&fx, |method, params| match method {
+        "attach.agent_call" => fail(-32602, "invalid params: refused by the server"),
+        _ => client(method, params),
+    });
+    assert!(spawn(&fx, &host, codex(json!({ "workspace": "3" }))).is_err());
+    let tokens = std::fs::read_dir(fx.root().join("attach-routes"))
+        .unwrap()
+        .count();
+    assert_eq!(tokens, 1);
+}

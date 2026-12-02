@@ -6,7 +6,6 @@ desc = "Codex CLI連携（launch、spawn、kill、tellなど）"
 "settings.default_approval_policy" = "デフォルト承認ポリシー"
 "settings.default_sandbox_mode" = "デフォルトサンドボックスモード"
 "settings.approval.inherit" = "Codex の設定に従う（-a なし）"
-"settings.approval.untrusted" = "Untrusted（信頼されないコマンドのみ承認を要求）"
 "settings.approval.on_request" = "On request（モデルが判断）"
 "settings.approval.never" = "Never（承認プロンプトなし）"
 "settings.sandbox.inherit" = "継承（codex のデフォルト）"
@@ -46,6 +45,10 @@ not_a_number = "'{key}' の値 {raw} は無効です。符号なし32ビット�
 surface_conflict = "'surface' と 'surface_id' が異なる対象を指定しています（surface={surface}, surface_id={surface_id}）。片方だけを指定するか、両方に同じ値を指定してください。"
 invalid_choice = "'{flag}' の値 '{value}' は不正です (指定可能: {valid})"
 full_auto_conflict = "'full_auto' は 'approval'/'sandbox' と併用できません — すでに両方を迂回します"
+invalid_setting = "{key} は {value} に設定されていますが、codex-cli はこの値を受け付けません (指定可能: {valid})。設定を変更するか {flag} を指定してください。"
+unreadable_setting = "{key} を読み取れませんでした: {error}。設定を確認するか {flag} を指定してください。"
+not_a_string = "'{flag}' の値 {value} は不正です (文字列が必要です)"
+not_a_bool = "'{flag}' の値 {value} は不正です (true または false が必要です)"
 missing_message = "必須パラメータ 'message' がありません"
 missing_text = "必須パラメータ 'text' がありません"
 missing_event = "必須パラメータ 'event' がありません"
@@ -143,7 +146,7 @@ help = "codex起動前に移動する作業ディレクトリ"
 help = "Codex のプロンプト引数として渡す初期タスク"
 
 [codex.cli.arg.launch_args.approval]
-help = "承認ポリシー：untrusted|on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら -a を渡さず、codex 自身の設定に従います。"
+help = "承認ポリシー：on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら -a を渡さず、codex 自身の設定に従います。"
 
 [codex.cli.arg.launch_args.sandbox]
 help = "サンドボックスモード（read-only|workspace-write|danger-full-access）。今回だけdefault_sandbox_modeを上書き"
@@ -188,7 +191,7 @@ help = "子の役割ラベル（broadcast --roleで使用）"
 help = "タブに表示するニックネーム"
 
 [codex.cli.arg.spawn_args.approval]
-help = "承認ポリシー：untrusted|on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら -a を渡さず、codex 自身の設定に従います。"
+help = "承認ポリシー：on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら -a を渡さず、codex 自身の設定に従います。"
 
 [codex.cli.arg.spawn_args.sandbox]
 help = "サンドボックスモード（read-only|workspace-write|danger-full-access）。今回だけdefault_sandbox_modeを上書きします。ファイルを書いてはいけないレビュー・照合用の子には \"read-only\" を使用"
@@ -266,7 +269,7 @@ help = "子の役割ラベルを置換"
 help = "子の表示ニックネームを置換"
 
 [codex.cli.arg.respawn_args.approval]
-help = "承認ポリシー：untrusted|on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら -a を渡さず、codex 自身の設定に従います。"
+help = "承認ポリシー：on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら -a を渡さず、codex 自身の設定に従います。"
 
 [codex.cli.arg.respawn_args.sandbox]
 help = "サンドボックスモード（read-only|workspace-write|danger-full-access）。今回だけdefault_sandbox_modeを上書き"
@@ -284,7 +287,7 @@ help = "Codex終了前の待機時間（秒、既定値：5）"
 help = "再起動したCodexの再起動案内プロンプトに追加するテキスト"
 
 [codex.cli.arg.reboot_args.approval]
-help = "承認ポリシー：untrusted|on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら -a を渡さず、codex 自身の設定に従います。"
+help = "承認ポリシー：on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら -a を渡さず、codex 自身の設定に従います。"
 
 [codex.cli.arg.reboot_args.sandbox]
 help = "再開セッションのサンドボックスモード（read-only|workspace-write|danger-full-access）。今回だけdefault_sandbox_modeを上書き"

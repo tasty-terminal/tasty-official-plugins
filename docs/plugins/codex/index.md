@@ -439,7 +439,7 @@ launch·spawn·respawn·reboot는 다음 값을 helper에 전달한다. 새 세�
 
 | Tasty 옵션 | 전달 내용 |
 |---|---|
-| `--approval untrusted\|on-request\|never` | `-a` 승인 정책 |
+| `--approval on-request\|never` | `-a` 승인 정책 |
 | `--sandbox read-only\|workspace-write\|danger-full-access` | `-s` 샌드박스 모드 |
 | `--full-auto` | `--dangerously-bypass-approvals-and-sandbox` |
 
@@ -448,9 +448,18 @@ full-auto와 approval 또는 sandbox를 함께 지정하면 invalid_params로 �
 설정 키는 `default_approval_policy`와 `default_sandbox_mode`다.
 호출별 approval이 없으면 플러그인 설정을 사용한다. 이 설정도 없거나 inherit이면 `-a`를 붙이지 않아 Codex 자체 설정을 따른다.
 플러그인 설정의 기본값은 inherit이다. 승인 없이 실행하려면 never를 고른다.
-호출별 sandbox와 유효한 플러그인 기본값이 모두 없으면 해당 옵션을 붙이지 않아 Codex 자체 설정을 따른다.
+호출별 sandbox와 플러그인 기본값이 모두 없으면 해당 옵션을 붙이지 않아 Codex 자체 설정을 따른다.
 
-승인을 직접 받으려면 untrusted 또는 on-request를 명시한다.
+허용값은 설치된 codex-cli가 받는 값이며 정본은 플러그인 상수 `VALID_APPROVAL_POLICIES`·`VALID_SANDBOX_MODES`(`crates/tasty-plugin-codex/src/handlers.rs`)다.
+호출별 값은 그 상수로 검사한다. `approval`·`sandbox`가 문자열이 아니거나 `full_auto`가 true·false가 아니면 거절한다.
+호출별 값이 없는 키는 플러그인 설정을 읽는다. 저장값이 허용값이나 inherit이 아니면(예: 이전 판에서 고른, 지금은 없는 선택지)
+아무것도 붙이지 않고 설정 키·저장값·허용값을 담은 invalid_params로 끝낸다. 설정을 읽지 못하면 그 원인을 담은 오류로 끝낸다.
+이 검사는 워크스페이스·자식 터미널을 만들거나 반환 경로를 준비하기 전에 한다.
+다른 Tasty의 attach mirror로 보내는 spawn은 호출별 값만 검사하고, 설정은 실행하는 쪽 Tasty의 플러그인 설정을 쓴다.
+설정 화면은 선택지에 없는 저장값을 첫 선택지(inherit)로 보인다. 이때 inherit를 다시 눌러도 저장되지 않으므로,
+다른 값(예: never)을 먼저 고른 뒤 inherit를 고른다.
+
+승인을 직접 받으려면 on-request를 명시한다.
 PermissionRequest 훅은 그 대기를 알려주며 대신 승인하지 않는다.
 중첩 샌드박스를 지원하지 않는 환경에서는 read-only나 workspace-write가
 RTM_NEWADDR 오류로 시작에 실패할 수 있다. 실행 환경과 선택한 정책을 함께 확인한다.

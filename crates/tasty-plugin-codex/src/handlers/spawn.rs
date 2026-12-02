@@ -11,11 +11,19 @@ pub(crate) fn handle_spawn<H: HostCall>(
         return super::remote::serve_spawn(host, params, tr, delivery, &origin);
     }
     let mut args = crate::spawn_options::parse(params, tr)?;
-    let policy = resolve_policy_args(host, params, tr)?;
-    let mut policy = crate::session::command::policy_tokens(&policy);
-    policy.append(&mut args);
     let caller = codex_caller_of(params)?;
     let prompt = optional_str(params, "prompt");
+    // 정책 오류는 수신처 준비와 자식 생성 전에 알린다. mirror 대상의 정책은 실행하는 쪽
+    // 서버가 자기 설정으로 정하므로, 여기서는 호출별 인자만 검사하고 설정은 읽지 않는다.
+    let anchor = super::remote::spawn_anchor(host, params, tr)?;
+    let mut policy = match anchor {
+        Some(_) => {
+            call_policy(params, tr)?;
+            Vec::new()
+        }
+        None => crate::session::command::policy_tokens(&resolve_policy_args(host, params, tr)?),
+    };
+    policy.append(&mut args);
 
     // 먼저 자식 터미널을 만들고 아래에서 Codex 기동 명령을 보낸다.
     let mut sp = forward(params, &["workspace", "pane", "cwd", "role", "nickname"]);
@@ -39,7 +47,7 @@ pub(crate) fn handle_spawn<H: HostCall>(
             )
         }
     };
-    if let Some(anchor) = super::remote::spawn_anchor(host, params, tr)? {
+    if let Some(anchor) = anchor {
         let receiver_id = receiver.as_ref().map(|r| r.receiver_id.as_str());
         return super::remote::spawn(host, params, tr, delivery, anchor, receiver_id, &parent);
     }

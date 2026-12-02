@@ -6,7 +6,6 @@ desc = "Codex CLI integration (launch, spawn, kill, tell, etc.)"
 "settings.default_approval_policy" = "Default approval policy"
 "settings.default_sandbox_mode" = "Default sandbox mode"
 "settings.approval.inherit" = "Codex setting (no -a)"
-"settings.approval.untrusted" = "Untrusted (prompt for untrusted commands)"
 "settings.approval.on_request" = "On request (model decides)"
 "settings.approval.never" = "Never (no approval prompts)"
 "settings.sandbox.inherit" = "Inherit (codex default)"
@@ -46,6 +45,10 @@ not_a_number = "Invalid '{key}' value: {raw}. Use an unsigned integer that fits 
 surface_conflict = "'surface' and 'surface_id' select different targets (surface={surface}, surface_id={surface_id}). Specify one field, or use the same value in both."
 invalid_choice = "invalid '{flag}' value '{value}' (expected one of: {valid})"
 full_auto_conflict = "'full_auto' cannot be combined with 'approval'/'sandbox' — it already bypasses both"
+invalid_setting = "{key} is set to {value}, which codex-cli does not accept (expected one of: {valid}). Change the setting or pass {flag}."
+unreadable_setting = "{key} could not be read: {error}. Check the setting or pass {flag}."
+not_a_string = "invalid '{flag}' value {value} (expected a string)"
+not_a_bool = "invalid '{flag}' value {value} (expected true or false)"
 missing_message = "Missing required 'message' parameter"
 missing_text = "Missing required 'text' parameter"
 missing_event = "Missing required 'event' parameter"
@@ -143,7 +146,7 @@ help = "Working directory to cd into before launching codex"
 help = "Initial task passed as the Codex prompt argument"
 
 [codex.cli.arg.launch_args.approval]
-help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting."
+help = "Approval policy: on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting."
 
 [codex.cli.arg.launch_args.sandbox]
 help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only"
@@ -188,7 +191,7 @@ help = "Role label attached to the child (used by broadcast --role)"
 help = "Display nickname shown on the tab"
 
 [codex.cli.arg.spawn_args.approval]
-help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting."
+help = "Approval policy: on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting."
 
 [codex.cli.arg.spawn_args.sandbox]
 help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only — use \"read-only\" for review/crosscheck children that must not write files"
@@ -266,7 +269,7 @@ help = "Replace the role label of the child"
 help = "Replace the display nickname of the child"
 
 [codex.cli.arg.respawn_args.approval]
-help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting."
+help = "Approval policy: on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting."
 
 [codex.cli.arg.respawn_args.sandbox]
 help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only"
@@ -284,7 +287,7 @@ help = "Seconds to wait before killing Codex (default: 5)"
 help = "Extra text appended to the reboot notice prompt sent to the restarted Codex"
 
 [codex.cli.arg.reboot_args.approval]
-help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting."
+help = "Approval policy: on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting."
 
 [codex.cli.arg.reboot_args.sandbox]
 help = "Sandbox mode for the resumed session (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only"
