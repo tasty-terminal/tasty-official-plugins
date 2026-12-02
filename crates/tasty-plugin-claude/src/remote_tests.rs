@@ -1511,3 +1511,46 @@ fn a_refused_attach_result_is_kept_as_given_up() {
         "not asked again"
     );
 }
+
+/// 서버: 원격 출처 부모의 자식도 서버가 고른 surface로 세션을 발급받고, 그 토큰을 실행 줄에 붙인다.
+/// 프롬프트·경로·반환 경로를 주지 않아 파일을 만들지 않는다.
+#[test]
+fn the_server_child_runs_with_its_own_session_token() {
+    let host = Host::new(|method, params| match method {
+        "session.issue" => Ok(json!({ "token": "mock-token" })),
+        "terminal.parent" if params["surface"] == json!(40) => {
+            Ok(json!({ "parent_external": "attach:o3", "status": "active" }))
+        }
+        "terminal.parent" => Ok(json!({ "parent_surface_id": 5, "status": "active" })),
+        "terminal.spawn" => Ok(json!({ "child_surface_id": 40, "child_index": 0, "pane_id": 6 })),
+        "attach.child_notice" => Ok(json!({ "status": "pending" })),
+        "terminal.children" => Ok(json!({ "children": [{ "surface_id": 40, "index": 0 }] })),
+        "terminal.kill" => Ok(json!({ "killed_surface_id": 40, "child_index": 0 })),
+        _ => Ok(json!({})),
+    });
+    let out = crate::handlers::handle_spawn(
+        &scanner(),
+        &Returns::new(None),
+        &host,
+        &origin_params(json!({})),
+        None,
+        &tr(),
+    )
+    .unwrap();
+    assert_eq!(out["child_surface_id"], json!(40));
+    let issued = host.params_of("session.issue");
+    assert_eq!(issued.len(), 1, "{issued:?}");
+    assert_eq!(issued[0]["agent_id"], json!("claude_s40"));
+    let lines: Vec<_> = host
+        .params_of("surface.send")
+        .into_iter()
+        .filter(|p| p["surface_id"] == json!(40))
+        .map(|p| p["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("TASTY_SESSION_TOKEN=mock-token "),
+        "{}",
+        lines[0]
+    );
+}

@@ -2839,4 +2839,31 @@ mod tests {
             vec![json!({ "surface": 3 })]
         );
     }
+
+    /// 자식 세션 발급은 호스트 호출 한 번이고, 넘기는 권한 목록 전체와 순서를 고정한다.
+    #[test]
+    fn child_session_is_issued_the_agent_namespaces() {
+        let host = CodexParentHost::external(vec![]);
+        issue_session_token(&host, "claude_s7");
+        assert_eq!(
+            *host.seen.borrow(),
+            vec![(
+                "session.issue".to_string(),
+                json!({
+                    "agent_id": "claude_s7",
+                    "permissions": [
+                        "surface.read",
+                        "surface.write",
+                        "terminal.write",
+                        "terminal.read",
+                        "notification",
+                        "telemetry",
+                        "agent",
+                        "ipc.invoke:claude",
+                        "ipc.invoke:codex",
+                    ],
+                }),
+            )]
+        );
+    }
 }

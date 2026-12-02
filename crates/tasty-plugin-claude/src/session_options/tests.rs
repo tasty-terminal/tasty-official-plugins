@@ -533,3 +533,45 @@ fn r1_malformed_meta_reply_is_not_a_successful_omitted_option() {
         SessionOptions::default()
     );
 }
+
+/// spawn은 자식 세션을 한 번 발급하고, 받은 토큰을 그 자식의 Claude 실행 줄에 붙인다.
+#[test]
+fn spawn_issues_the_child_session_with_the_agent_namespaces() {
+    let host = Host::default();
+    let out = spawn(&host, json!({})).unwrap();
+    let child = out["child_surface_id"].as_u64().unwrap();
+    let calls = host.calls.lock().unwrap().clone();
+    let issued: Vec<_> = calls
+        .iter()
+        .filter(|(m, _)| m == "session.issue")
+        .map(|(_, p)| p.clone())
+        .collect();
+    assert_eq!(
+        issued,
+        vec![json!({
+            "agent_id": format!("claude_s{child}"),
+            "permissions": [
+                "surface.read",
+                "surface.write",
+                "terminal.write",
+                "terminal.read",
+                "notification",
+                "telemetry",
+                "agent",
+                "ipc.invoke:claude",
+                "ipc.invoke:codex",
+            ],
+        })]
+    );
+    let lines: Vec<_> = calls
+        .iter()
+        .filter(|(m, p)| m == "surface.send" && p["surface_id"] == json!(child))
+        .map(|(_, p)| p["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("TASTY_SESSION_TOKEN=mock-token "),
+        "{}",
+        lines[0]
+    );
+}
