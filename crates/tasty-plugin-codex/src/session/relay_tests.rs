@@ -1399,8 +1399,11 @@ fn without_a_launch_policy_the_relay_adds_none_and_a_recorded_one_is_carried() {
             ("thread/resume", json!({"threadId":"t"})),
         ],
     );
+    // null을 넣은 것도 키를 더한 것이므로 키가 아예 없어야 한다.
     for params in &seen {
-        assert_eq!(policy(params), (Value::Null, Value::Null), "{params}");
+        for key in ["approvalPolicy", "sandbox"] {
+            assert!(params.get(key).is_none(), "{key}: {params}");
+        }
     }
     let untrusted = ResumeSettings::from_tui_args(&["-a".into(), "untrusted".into()]);
     let seen = backend_params(
