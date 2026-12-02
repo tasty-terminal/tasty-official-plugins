@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-image"
-version = "0.2.15"
+version = "0.2.16"
 edition = "2024"
 license = "MIT"
 description = "Image surface viewer / paint canvas plugin (egui-mesh + bitmap texture)"
