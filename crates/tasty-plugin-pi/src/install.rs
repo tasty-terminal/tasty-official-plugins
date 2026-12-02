@@ -438,9 +438,12 @@ impl Installer {
         let scan = self.scan(&data_dir, &package.dir)?;
         // `pi list`는 있는 경로만 찍으므로 확인 전에 빠진 자산을 채운다. 고친 자산은 그대로 둔다.
         let restored = self.write_assets(&package.dir, Fill::Missing)?;
-        // 처음 본 폴더를 열어 둔다. 지우기 직전에 같은 경로가 아직 이 폴더인지 본다.
-        let identity = same_file::Handle::from_path(&package.dir)
-            .map_err(|e| self.io_error("pi.install.inspect_failed", &package.dir, &e))?;
+        // 지우기 직전에 같은 경로가 아직 처음 본 폴더인지 본다. 검사 때 폴더가 없었으면 채우기가 만든 폴더다.
+        let identity = match scan.identity {
+            Some(identity) => identity,
+            None => same_file::Handle::from_path(&package.dir)
+                .map_err(|e| self.io_error("pi.install.inspect_failed", &package.dir, &e))?,
+        };
         let env = child_env(agent_dir.as_deref());
         let removed_out = self.run_pi(
             &exe,
@@ -592,14 +595,19 @@ impl Installer {
 
     /// 쓰기 전 검사. 플러그인 데이터 폴더와 패키지 폴더는 링크가 아닌 폴더이거나 없어야 하고, 패키지 폴더
     /// 아래 어디에도 링크가 없어야 한다. 자산 이름은 있으면 일반 파일이어야 한다. 패키지 폴더 바로 아래의
-    /// 자산이 아닌 이름을 모아 돌려준다.
+    /// 자산이 아닌 이름과, 패키지 폴더가 있으면 훑기 전에 연 그 폴더의 식별을 돌려준다.
     fn scan(&self, data_dir: &Path, package: &Path) -> Result<Scan, IpcMethodError> {
         let mut kept = Vec::new();
+        let mut identity = None;
         if self.dir_or_absent(data_dir)? && self.dir_or_absent(package)? {
+            identity = Some(
+                same_file::Handle::from_path(package)
+                    .map_err(|e| self.io_error("pi.install.inspect_failed", package, &e))?,
+            );
             self.walk(package, Some(&mut kept))?;
         }
         kept.sort();
-        Ok(Scan { kept })
+        Ok(Scan { kept, identity })
     }
 
     /// 링크가 아닌 폴더면 `true`, 진짜로 없으면 `false`. 링크·다른 종류·조회 실패는 거절이다.
@@ -830,9 +838,11 @@ enum Fill {
     Missing,
 }
 
-/// 사전 검사 결과: 패키지 폴더 바로 아래의 자산이 아닌 이름(표시 이름, 바이트 순서).
+/// 사전 검사 결과: 패키지 폴더 바로 아래의 자산이 아닌 이름(표시 이름, 바이트 순서)과, 패키지 폴더가
+/// 있었으면 검사 때 연 그 폴더.
 struct Scan {
     kept: Vec<String>,
+    identity: Option<same_file::Handle>,
 }
 
 /// 패키지 폴더의 경로와 응답·pi 인자에 쓰는 문자열.

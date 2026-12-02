@@ -57,6 +57,8 @@ struct Fake {
     tokens: Mutex<VecDeque<String>>,
     /// 몇 번째 새 파일 쓰기(1부터)를 어떤 오류로 실패시킬지.
     fail_write: Option<(usize, io::ErrorKind)>,
+    /// 첫 새 파일 쓰기 직전에 할 일.
+    before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     writes: Mutex<usize>,
     /// 몇 번째 파일 지우기(1부터)를 어떤 오류로 실패시킬지.
     fail_remove: Option<(usize, io::ErrorKind)>,
@@ -74,6 +76,7 @@ impl Fake {
             killed: Arc::new(Mutex::new(0)),
             tokens: Mutex::new(VecDeque::new()),
             fail_write: None,
+            before_write: Mutex::new(None),
             writes: Mutex::new(0),
             fail_remove: None,
             removes: Mutex::new(0),
@@ -177,6 +180,10 @@ impl System for Fake {
     }
 
     fn write_new(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let act = self.before_write.lock().unwrap().take();
+        if let Some(act) = act {
+            act();
+        }
         let n = {
             let mut writes = self.writes.lock().unwrap();
             *writes += 1;
@@ -1938,6 +1945,69 @@ fn a_package_folder_replaced_during_remove_is_left_alone() {
     want.insert(PathBuf::from("data/moved-away"), Node::Dir);
     want.insert(PathBuf::from("data"), Node::Dir);
     want.insert(PathBuf::from("agent"), Node::Dir);
+    assert_eq!(snapshot(rig.root()), want);
+}
+
+#[test]
+fn a_package_folder_replaced_before_the_restore_is_left_alone() {
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    rig.installed();
+    std::fs::remove_file(rig.package().join("index.ts")).unwrap();
+    let p = rig.package_text();
+    let package = rig.package();
+    let moved = rig.data().join("moved-away");
+    {
+        let package = package.clone();
+        let moved = moved.clone();
+        *rig.fake.before_write.lock().unwrap() = Some(Box::new(move || {
+            std::fs::rename(&package, &moved).unwrap();
+            std::fs::create_dir(&package).unwrap();
+            std::fs::write(package.join("report.ts"), "someone else's").unwrap();
+        }));
+    }
+    rig.fake.steps.lock().unwrap().extend(uninstall_ok(&p));
+    let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
+    assert_eq!(
+        got,
+        (
+            -32000,
+            format!(
+                "The package directory {p} changed while pi was unregistering it, so nothing was deleted. The registration was removed."
+            )
+        )
+    );
+    assert!(
+        rig.fake.before_write.lock().unwrap().is_none(),
+        "the folder was replaced before the restore"
+    );
+    assert_eq!(
+        rig.fake.calls()[2..].to_vec(),
+        rig.uninstall_calls(Some(&agent)),
+        "remove and list after the install"
+    );
+    let mut want = BTreeMap::from([
+        (PathBuf::from("agent"), Node::Dir),
+        (PathBuf::from("data"), Node::Dir),
+        (PathBuf::from("data/pi-package"), Node::Dir),
+        (
+            PathBuf::from("data/pi-package/report.ts"),
+            Node::File(b"someone else's".to_vec()),
+        ),
+        (
+            PathBuf::from("data/pi-package/index.ts"),
+            Node::File(asset_bytes("index.ts")),
+        ),
+        (PathBuf::from("data/moved-away"), Node::Dir),
+    ]);
+    for name in write_order() {
+        if name != "index.ts" {
+            want.insert(
+                Path::new("data/moved-away").join(name),
+                Node::File(asset_bytes(name)),
+            );
+        }
+    }
     assert_eq!(snapshot(rig.root()), want);
 }
 
