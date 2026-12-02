@@ -1155,8 +1155,8 @@ mod tests {
 
     /// 새 세션 프롬프트는 `--` 바로 뒤의 마지막 인자다. 근거: codex-cli 0.167.1에서 `--` 없이
     /// 넘긴 `-x`·`--task x`는 파싱 거절, `--help`는 도움말, `doctor`·`resume`은 서브커맨드로
-    /// 읽혔고, `--` 뒤에서는 모두 프롬프트로 파싱됐다(계획 175026 관측 B·C·D행). 모델·effort가
-    /// 있는 argv도 같다(3.3 관측).
+    /// 읽혔고, `--` 뒤에서는 모두 프롬프트로 파싱됐다. 모델·effort가 있는
+    /// argv도 같다.
     #[test]
     fn a_new_tui_passes_the_prompt_after_the_separator() {
         let fixed = s(&[
