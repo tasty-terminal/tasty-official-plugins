@@ -370,7 +370,7 @@ impl Diagnostic {
 /// 설치판 단계의 결과.
 struct InstalledStage {
     item: InstalledResult,
-    claude: Option<(PathBuf, Option<String>)>,
+    found: Option<(PathBuf, Option<String>)>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -456,7 +456,7 @@ fn run_installed(
         if value.is_some() {
             stage.item = InstalledResult::Unchecked(detail.clone());
         }
-        if let Some((_, version)) = &mut stage.claude {
+        if let Some((_, version)) = &mut stage.found {
             *version = None;
         }
         if !stage
@@ -498,7 +498,7 @@ fn run_stages(
             Some(_) => InstalledResult::Unchecked(String::new()),
             None => InstalledResult::NotApplicable,
         },
-        claude: None,
+        found: None,
         diagnostics: Vec::new(),
     };
     let unchecked = |stage: &mut InstalledStage, reason: &str| {
@@ -536,7 +536,7 @@ fn run_stages(
             return stage;
         }
     };
-    stage.claude = Some((path.clone(), None));
+    stage.found = Some((path.clone(), None));
     if time_left(&*installed, limits).is_none() {
         out_of_time(&mut stage);
         return stage;
@@ -568,7 +568,7 @@ fn run_stages(
                 ..
             }) => match version_line(&stdout) {
                 Some(line) => {
-                    if let Some((_, version)) = &mut stage.claude {
+                    if let Some((_, version)) = &mut stage.found {
                         *version = Some(line);
                     }
                 }
@@ -726,7 +726,7 @@ fn check_with(
                 Some(_) => InstalledResult::Skipped,
                 None => InstalledResult::NotApplicable,
             },
-            claude: None,
+            found: None,
             diagnostics: Vec::new(),
         }
     };
@@ -817,7 +817,7 @@ fn check_with(
             .iter()
             .map(|d| json!({ "code": d.code, "detail": d.detail }))
             .collect::<Vec<_>>(),
-        "claude": stage.claude.as_ref().map(|(path, version)| json!({
+        "claude": stage.found.as_ref().map(|(path, version)| json!({
             "path": path.to_string_lossy(),
             "version": version,
             "resolved_in": "plugin_process",
@@ -847,7 +847,7 @@ fn item_detail(
         StoredMode::Unset | StoredMode::Valid(_) => {}
     }
     let path = stage
-        .claude
+        .found
         .as_ref()
         .map(|(p, _)| p.to_string_lossy().into_owned())
         .unwrap_or_default();
