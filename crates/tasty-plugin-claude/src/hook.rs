@@ -1498,6 +1498,8 @@ mod tests {
         first_prompt_sets: std::cell::Cell<usize>,
         /// `idle` 상태 보고를 실패시킨다.
         fail_idle: bool,
+        /// 첫 프롬프트 기록 지우기를 실패시킨다.
+        fail_first_prompt_unset: bool,
     }
 
     /// 시험 호스트의 `terminal.tell` 응답.
@@ -1545,6 +1547,7 @@ mod tests {
                             params["value"].as_str().map(String::from);
                         Ok(json!({}))
                     }
+                    _ if self.fail_first_prompt_unset => Err(refused(method)),
                     _ => {
                         *self.first_prompt.borrow_mut() = None;
                         Ok(json!({}))
@@ -5446,8 +5449,16 @@ mod tests {
     fn a_first_session_start_sends_the_recorded_word_once() {
         let mut rig = HookRig::with_first_prompt("s-1", "mcp");
         let resp = rig.start("s-1", "startup");
-        assert_eq!(resp["first_prompt"], "accepted");
-        assert_eq!(resp["host_call_failures"], 0);
+        assert_eq!(
+            resp,
+            json!({
+                "ok": true,
+                "surface_id": HookRig::SURFACE,
+                "event": "session-start",
+                "host_call_failures": 0,
+                "first_prompt": "accepted",
+            })
+        );
         assert_eq!(rig.count("terminal.tell"), 1);
         let seen = rig.host.seen.borrow().clone();
         let tell = seen.iter().position(|(m, _)| m == "terminal.tell").unwrap();
@@ -5482,9 +5493,17 @@ mod tests {
         rig.start("s-1", "startup");
         let before = rig.calls();
         let resp = rig.start("s-1", "startup");
-        assert_eq!(resp["first_prompt"], "duplicate");
-        assert_eq!(resp["ignored"], "duplicate_first_prompt_start");
-        assert_eq!(resp["host_call_failures"], 0);
+        assert_eq!(
+            resp,
+            json!({
+                "ok": true,
+                "surface_id": HookRig::SURFACE,
+                "event": "session-start",
+                "ignored": "duplicate_first_prompt_start",
+                "first_prompt": "duplicate",
+                "host_call_failures": 0,
+            })
+        );
         assert_only_the_session_read(&rig, before);
         assert_eq!(rig.count("terminal.tell"), 1);
 
@@ -5667,6 +5686,21 @@ mod tests {
         assert_eq!(rig.host.states()[states..], ["active".to_string()]);
         assert_eq!(rig.count("notification.create"), 1);
         assert_eq!(rig.count("terminal.tell"), 0);
+    }
+
+    /// 첫 제출 뒤 기록을 지우지 못해도 같은 세션의 SessionStart 가 다시 오면 보내지 않는다.
+    #[test]
+    fn a_record_that_cannot_be_cleared_still_blocks_a_repeated_start() {
+        let mut rig = HookRig::with_first_prompt("s-1", "mcp");
+        rig.host.fail_first_prompt_unset = true;
+        rig.start("s-1", "startup");
+        rig.event("prompt-submit", "s-1");
+        assert_eq!(rig.record(), Some(handled("accepted")));
+        let before = rig.calls();
+        let resp = rig.start("s-1", "startup");
+        assert_eq!(resp["first_prompt"], "duplicate");
+        assert_only_the_session_read(&rig, before);
+        assert_eq!(rig.count("terminal.tell"), 1);
     }
 
     /// 결과 칸을 쓰지 못해도 응답 분류는 접수다. 기록은 `handled/unknown` 으로 남는다.

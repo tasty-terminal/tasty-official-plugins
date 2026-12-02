@@ -1884,12 +1884,20 @@ mod tests {
         let mut expected = calls[..3].to_vec();
         expected.extend(launch_tail_calls());
         assert_eq!(calls, expected);
-        assert_eq!(out["surface_id"], 9);
-        assert!(
-            out["warning"]
-                .as_str()
-                .is_some_and(|w| w.contains("meta write refused")),
-            "{out}"
+        let refused = tasty_plugin_sdk::PluginError::HostCall {
+            method: "surface.meta.set".to_string(),
+            message: "meta write refused".to_string(),
+            code: None,
+        };
+        assert_eq!(
+            out,
+            json!({
+                "workspace_id": 5,
+                "workspace_name": "claude",
+                "surface_id": 9,
+                "warning": test_translator()
+                    .t_fmt("claude.first_prompt.record_failed_start", &refused.to_string()),
+            })
         );
     }
 
@@ -1920,7 +1928,15 @@ mod tests {
                 "claude -- fix\r",
             )
         );
-        assert!(out["warning"].as_str().is_some(), "{out}");
+        assert_eq!(
+            out,
+            json!({
+                "workspace_id": 5,
+                "workspace_name": "claude",
+                "surface_id": 9,
+                "warning": test_translator().t("claude.first_prompt.hooks_missing"),
+            })
+        );
     }
 
     /// 권한 기본 설정만 반환하는 시험용 호스트.

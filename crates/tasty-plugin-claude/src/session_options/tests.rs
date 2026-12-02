@@ -537,6 +537,40 @@ fn spawn_without_the_session_start_hook_keeps_the_word_positional_and_warns() {
     assert!(out.get("warning").is_none(), "{out}");
 }
 
+/// 세션 옵션 meta 에 남긴 세션 id.
+fn session_of(calls: &[(String, Value)]) -> String {
+    let options: Value = serde_json::from_str(
+        calls[position(calls, "surface.meta.set", META_KEY)].1["value"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    options["session"].as_str().unwrap().to_string()
+}
+
+/// 보낸 실행 명령 하나.
+fn sent_text(calls: &[(String, Value)]) -> String {
+    calls[position(calls, "surface.send", "")].1["text"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// respawn 실행 명령에서 위치 인자 앞까지.
+fn respawn_head(surface: u32, session: &str) -> String {
+    format!(
+        "TASTY_SURFACE_ID={surface} TASTY_AGENT_ID=claude_s{surface} TASTY_SESSION_TOKEN=mock-token claude --session-id {session}"
+    )
+}
+
+/// 프롬프트 파일을 `--` 뒤 위치 인자로 넘기고 CR 로 끝난다.
+fn assert_positional(text: &str, head: &str) {
+    assert!(
+        text.starts_with(&format!("{head} -- \"$(cat '")) && text.ends_with("')\"\r"),
+        "{text}"
+    );
+}
+
 /// respawn 이 쓰는 실행 함수도 같은 결정을 쓴다.
 #[test]
 fn respawn_start_uses_the_same_first_prompt_decision() {
@@ -563,29 +597,34 @@ fn respawn_start_uses_the_same_first_prompt_decision() {
         );
         assert_eq!(warning, None, "{prompt:?}");
         let calls = child_calls(&host, surface);
-        let text = calls[position(&calls, "surface.send", "")].1["text"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        let session = session_of(&calls);
+        let text = sent_text(&calls);
         let record = host
             .meta
             .lock()
             .unwrap()
             .get(&(surface, crate::first_prompt::FIRST_PROMPT_META_KEY.into()))
-            .map(|r| serde_json::from_str::<Value>(r).unwrap()["text"].clone());
-        assert_eq!(record, sent_later.map(|t| json!(t)), "{prompt:?}");
+            .map(|r| serde_json::from_str::<Value>(r).unwrap());
         assert_eq!(
-            text.contains("-- \"$(cat '"),
-            sent_later.is_none(),
-            "{text}"
+            record,
+            sent_later.map(|t| json!({"session": session, "state": "pending", "text": t})),
+            "{prompt:?}"
         );
+        let head = respawn_head(surface, &session);
+        match sent_later {
+            Some(_) => assert_eq!(text, format!("{head}\r"), "{prompt:?}"),
+            None => assert_positional(&text, &head),
+        }
     }
     drop(hook);
-    // 훅이 없으면 짧은 한 단어도 위치 인자이고 경고가 있다.
+    // 훅이 없으면 짧은 한 단어도 위치 인자로 보내고 경고가 있다.
     let host = Host::default();
     let warning =
         crate::handlers::start_claude_in_surface(&host, 1910, Some("mcp"), None, None, &tr());
-    assert!(warning.is_some_and(|w| w.contains("tasty claude install")));
+    assert_eq!(
+        warning.as_deref(),
+        Some(tr().t("claude.first_prompt.hooks_missing"))
+    );
     assert!(
         !host
             .meta
@@ -593,6 +632,8 @@ fn respawn_start_uses_the_same_first_prompt_decision() {
             .unwrap()
             .contains_key(&(1910, crate::first_prompt::FIRST_PROMPT_META_KEY.into()))
     );
+    let calls = child_calls(&host, 1910);
+    assert_positional(&sent_text(&calls), &respawn_head(1910, &session_of(&calls)));
     // 첫 프롬프트 기록을 쓰지 못하면 명령을 보내지 않고 경고를 돌려준다.
     let _hook = crate::install::test_settings::install_session_start_hook();
     let host = Host {
