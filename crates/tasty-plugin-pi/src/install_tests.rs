@@ -1344,14 +1344,21 @@ fn ours_running(pid: u32, marker: &str) -> Result<bool, String> {
         .is_some_and(|(stat, args)| !stat.starts_with('Z') && args.contains(marker)))
 }
 
-/// PATH에서 `name` 실행 파일을 찾는다.
+/// PATH의 절대 경로 항목을 앞에서부터 보며, 실행 권한이 있는 일반 파일 `name`을 찾는다. 상대 경로
+/// 항목과 실행할 수 없는 파일은 건너뛴다. 없으면 그 까닭을 말하고 시험을 멈춘다.
 #[cfg(unix)]
 fn on_path(name: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join(name))
-        .find(|p| p.is_file())
-        .unwrap_or_else(|| panic!("{name} is not on PATH"))
+        .find(|p| {
+            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+        .unwrap_or_else(|| {
+            panic!("no executable regular file {name} in the absolute entries of PATH {path:?}")
+        })
 }
 
 #[cfg(unix)]
