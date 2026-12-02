@@ -269,6 +269,12 @@ struct PiOutput {
     stderr: String,
 }
 
+/// `pi list` 한 번의 판정과 출력.
+struct ListRead {
+    state: Option<Listed>,
+    out: PiOutput,
+}
+
 /// `pi list`로 읽은 등록 상태.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Listed {
@@ -378,14 +384,25 @@ impl Installer {
         if installed.exit != Exit::Code(0) {
             return Err(self.pi_failed("pi install", &installed));
         }
-        match self.list(&exe, &data_dir, &env, &package.text)? {
-            Listed::Registered => {}
-            Listed::NotRegistered => {
-                return Err(IpcMethodError::new(
-                    self.tr
-                        .t("pi.install.not_registered")
-                        .replace("{path}", &package.text)
-                        .replace("{stderr}", &head(&installed.stderr)),
+        let listed = self.list(&exe, &data_dir, &env, &package.text)?;
+        match listed.state {
+            Some(Listed::Registered) => {}
+            Some(Listed::NotRegistered) => {
+                return Err(self.list_error(
+                    "pi.install.not_registered",
+                    "pi install",
+                    &installed,
+                    &listed.out,
+                    &package.text,
+                ));
+            }
+            None => {
+                return Err(self.list_error(
+                    "pi.install.verify_failed",
+                    "pi install",
+                    &installed,
+                    &listed.out,
+                    &package.text,
                 ));
             }
         }
@@ -426,14 +443,24 @@ impl Installer {
             }
             _ => return Err(self.pi_failed("pi remove", &removed_out)),
         };
-        match self.list(&exe, &data_dir, &env, &package.text)? {
-            Listed::NotRegistered => {}
-            Listed::Registered => {
+        let listed = self.list(&exe, &data_dir, &env, &package.text)?;
+        match listed.state {
+            Some(Listed::NotRegistered) => {}
+            Some(Listed::Registered) => {
                 return Err(IpcMethodError::new(
                     self.tr
                         .t("pi.install.not_unregistered")
                         .replace("{path}", &package.text)
                         .replace("{stderr}", &head(&removed_out.stderr)),
+                ));
+            }
+            None => {
+                return Err(self.list_error(
+                    "pi.install.verify_failed",
+                    "pi remove",
+                    &removed_out,
+                    &listed.out,
+                    &package.text,
                 ));
             }
         }
@@ -697,32 +724,45 @@ impl Installer {
         }
     }
 
-    /// 새 `pi list`로 저장된 등록 상태를 읽는다. 출력을 알아보지 못하면 오류다.
+    /// 새 `pi list`로 저장된 등록 상태를 읽어 출력과 함께 돌려준다. 출력을 알아보지 못하면 상태가 없다.
     fn list(
         &self,
         exe: &Path,
         cwd: &Path,
         env: &ChildEnv,
         package: &str,
-    ) -> Result<Listed, IpcMethodError> {
-        let listed = self.run_pi(exe, &["list", NO_APPROVE], cwd, env)?;
-        let warned = listed
+    ) -> Result<ListRead, IpcMethodError> {
+        let out = self.run_pi(exe, &["list", NO_APPROVE], cwd, env)?;
+        let warned = out
             .stderr
             .lines()
             .any(|l| l.starts_with("Warning (package command,"));
         let cwd = cwd.to_string_lossy();
-        let state = (listed.exit == Exit::Code(0) && !warned)
-            .then(|| read_list(&listed.stdout, package, &cwd, self.sys.platform()))
+        let state = (out.exit == Exit::Code(0) && !warned)
+            .then(|| read_list(&out.stdout, package, &cwd, self.sys.platform()))
             .flatten();
-        state.ok_or_else(|| {
-            IpcMethodError::new(
-                self.tr
-                    .t("pi.install.verify_failed")
-                    .replace("{exit}", &self.exit_text(listed.exit))
-                    .replace("{stdout}", &head(&listed.stdout))
-                    .replace("{stderr}", &head(&listed.stderr)),
-            )
-        })
+        Ok(ListRead { state, out })
+    }
+
+    /// 앞 명령의 stderr와 `pi list`의 출력 앞부분을 함께 싣는 오류.
+    fn list_error(
+        &self,
+        key: &str,
+        command: &str,
+        before: &PiOutput,
+        listed: &PiOutput,
+        path: &str,
+    ) -> IpcMethodError {
+        IpcMethodError::new(
+            self.tr
+                .t(key)
+                .replace("{path}", path)
+                .replace("{command}", command)
+                .replace("{exit}", &self.exit_text(listed.exit))
+                .replace("{list_stdout}", &head(&listed.stdout))
+                .replace("{list_stderr}", &head(&listed.stderr))
+                .replace("{stderr}", &head(&before.stderr)),
+        )
     }
 
     fn pi_failed(&self, command: &str, out: &PiOutput) -> IpcMethodError {

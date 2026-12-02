@@ -1278,7 +1278,7 @@ fn install_trusts_only_a_list_it_can_read() {
     for (list, want) in [
         (
             Step::Exit(1, String::new(), "Error: boom\n".to_owned()),
-            "Could not read the package state from pi list (exit code 1). pi list printed:\n\nError: boom",
+            "Could not read the package state from pi list (exit code 1). pi install printed:\nan install note\npi list printed:\n\nError: boom",
         ),
         (
             Step::Exit(
@@ -1294,20 +1294,24 @@ fn install_trusts_only_a_list_it_can_read() {
                 "User packages:\n  ../a\n  surprise\n   odd\n".to_owned(),
                 String::new(),
             ),
-            "Could not read the package state from pi list (exit code 0). pi list printed:\nUser packages:\n  ../a\n  surprise\n   odd\n",
+            "Could not read the package state from pi list (exit code 0). pi install printed:\nan install note\npi list printed:\nUser packages:\n  ../a\n  surprise\n   odd\n",
         ),
     ] {
         let rig = Rig::new(Vec::new());
         let p = rig.package_text();
         {
             let mut steps = rig.fake.steps.lock().unwrap();
-            steps.push_back(Step::Exit(0, format!("Installed {p}\n"), String::new()));
+            steps.push_back(Step::Exit(
+                0,
+                format!("Installed {p}\n"),
+                "an install note\n".to_owned(),
+            ));
             steps.push_back(list);
         }
         let agent = rig.agent();
         let want = if want.is_empty() {
             format!(
-                "Could not read the package state from pi list (exit code 0). pi list printed:\nNo packages installed.\n{warning}"
+                "Could not read the package state from pi list (exit code 0). pi install printed:\nan install note\npi list printed:\nNo packages installed.\n{warning}"
             )
         } else {
             want.to_owned()
@@ -1336,7 +1340,7 @@ fn an_install_that_pi_did_not_save_is_not_a_success() {
         steps.push_back(Step::Exit(
             0,
             "No packages installed.\n".to_owned(),
-            String::new(),
+            "a list note\n".to_owned(),
         ));
     }
     let agent = rig.agent();
@@ -1345,7 +1349,7 @@ fn an_install_that_pi_did_not_save_is_not_a_success() {
         (
             -32000,
             format!(
-                "pi install finished, but pi list does not show {p}, so the package is not registered. pi install printed:\n{warning}"
+                "pi install finished, but pi list does not show {p}, so the package is not registered. pi install printed:\n{warning}\npi list printed:\nNo packages installed.\na list note"
             )
         )
     );
@@ -1689,7 +1693,7 @@ fn uninstall_deletes_nothing_while_pi_list_still_shows_the_package_or_cannot_be_
             )
         } else {
             format!(
-                "Could not read the package state from pi list (exit code 0). pi list printed:\nNo packages installed.\n{warning}"
+                "Could not read the package state from pi list (exit code 0). pi remove printed:\na remove note\npi list printed:\nNo packages installed.\n{warning}"
             )
         };
         assert_eq!(got, (-32000, message), "still listed: {still_listed}");
