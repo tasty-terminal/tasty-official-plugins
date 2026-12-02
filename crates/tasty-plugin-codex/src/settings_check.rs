@@ -303,6 +303,15 @@ fn classify(args: &[String], ran: &Ran) -> InstalledResult {
     InstalledResult::Unchecked(exit_summary(rc, stdout, stderr))
 }
 
+/// `--version` 출력에서 판 번호가 든 첫 줄. 숫자가 없으면 판 번호를 얻지 못한 것이다.
+fn version_line(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .map(str::trim)
+        .find(|l| l.chars().any(|c| c.is_ascii_digit()))
+        .map(str::to_string)
+}
+
 /// 분류하지 못한 실행의 요약: rc와 `error:`로 시작하는 첫 줄, 없으면 마지막 줄.
 fn exit_summary(rc: Option<i32>, stdout: &str, stderr: &str) -> String {
     let lines: Vec<&str> = stderr
@@ -449,11 +458,18 @@ fn run_installed(
                     stdout,
                     ..
                 }),
-            ) => {
-                if let Some((_, version)) = &mut stage.codex {
-                    *version = Some(stdout.trim().to_string());
+            ) => match version_line(&stdout) {
+                Some(line) => {
+                    if let Some((_, version)) = &mut stage.codex {
+                        *version = Some(line);
+                    }
                 }
-            }
+                // rc 0이어도 판 번호를 얻지 못하면 확인하지 못한 것이다.
+                None => stage.diagnostics.push(Diagnostic {
+                    code: "version_failed",
+                    detail: format!("rc 0 without a version number: {:?}", stdout.trim()),
+                }),
+            },
             (None, Ok(ran)) => {
                 let detail = match ran {
                     Ran::Exited { rc, stdout, stderr } => exit_summary(rc, &stdout, &stderr),

@@ -163,7 +163,11 @@ impl Installed for Fake {
             .iter()
             .find(|(args, _)| *args == command.args)
             .map(|(_, a)| a.clone())
-            .unwrap_or(Answer::Exit(0, "", ""));
+            .unwrap_or(if command.args == ["--version"] {
+                Answer::Exit(0, "codex-cli 0.167.1\n", "")
+            } else {
+                Answer::Exit(0, "", "")
+            });
         match answer {
             Answer::NotStarted => Err(SpawnError::NotStarted("exec format error".into())),
             Answer::Isolation => Err(SpawnError::Isolation("job assignment failed".into())),
@@ -465,6 +469,25 @@ fn installed_codex_results_are_classified_from_rc_and_the_matching_line() {
     let out = run(&[], json!({}), &mut fake);
     assert_eq!(out["diagnostics"][0]["code"], "version_failed");
     assert_eq!(out["save_allowed"], false);
+
+    // rc 0이어도 판 번호가 없으면 확인하지 못한 것이다.
+    for stdout in ["", "\n  \n", "codex-cli\n"] {
+        let mut fake = Fake::new(&[(&["--version"], Answer::Exit(0, stdout, ""))]);
+        let out = run(&[], json!({}), &mut fake);
+        assert_eq!(
+            out["diagnostics"][0]["code"], "version_failed",
+            "{stdout:?}"
+        );
+        assert_eq!(out["codex"]["version"], Value::Null, "{stdout:?}");
+        assert_eq!(
+            (&out["complete"], &out["ok"], &out["save_allowed"]),
+            (&json!(false), &json!(false), &json!(false))
+        );
+        assert_eq!(
+            blocker_codes(&out),
+            [("version_failed".to_string(), Value::Null)]
+        );
+    }
 
     let mut fake = Fake::new(&[]);
     run(&[], json!({}), &mut fake);
