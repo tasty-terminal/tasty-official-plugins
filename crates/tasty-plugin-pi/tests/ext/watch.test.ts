@@ -9,6 +9,8 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -86,6 +88,30 @@ function writeMeta(r: Rig, total: number): void {
 
 function openFds(): number {
   return readdirSync("/proc/self/fd").length;
+}
+
+type HandleRead = (this: { fd: number }, ...args: unknown[]) => Promise<unknown>;
+
+// Runs `hook` before every read on a handle opened on `path`, after the handle's size check.
+// Returns how many reads the hook saw.
+async function onRead(path: string, hook: (count: number) => void): Promise<() => number> {
+  const probe = await open(path, "r");
+  const proto = Object.getPrototypeOf(probe) as { read: HandleRead };
+  await probe.close();
+  const real = proto.read;
+  const target = realpathSync(path);
+  let count = 0;
+  proto.read = async function (this: { fd: number }, ...args: unknown[]) {
+    if (readlinkSync(`/proc/self/fd/${this.fd}`) === target) {
+      count += 1;
+      hook(count);
+    }
+    return real.apply(this, args);
+  };
+  cleanups.push(() => {
+    proto.read = real;
+  });
+  return () => count;
 }
 
 // --- arming (N-WENV) ---
@@ -588,6 +614,21 @@ test("a log that grows past the limit between its size check and the read is ref
   truncateSync(r.log, MAX_READ);
   const whole = await snapshot(r.log);
   assert.equal(whole?.bytes.length, MAX_READ);
+});
+
+test("a log that grows within the limit after its size check is read to its end into a fitted buffer", async () => {
+  const r = await rig();
+  writeFileSync(r.log, "x\n");
+  const reads = await onRead(r.log, (count) => {
+    if (count === 1) appendFileSync(r.log, `${"y".repeat(9999)}\n`);
+  });
+  const grown = await snapshot(r.log);
+  assert.ok(reads() >= 2);
+  assert.equal(grown?.bytes.length, 10002);
+  assert.equal(Buffer.from(grown?.bytes ?? []).toString(), `x\n${"y".repeat(9999)}\n`);
+  assert.equal(grown?.bytes.buffer.byteLength, 10002);
+  const plain = await snapshot(r.log);
+  assert.ok((plain?.bytes.buffer.byteLength ?? 0) <= 10003);
 });
 
 test("a meta update the writer could not finish is read as it is left", async () => {

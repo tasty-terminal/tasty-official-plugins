@@ -112,15 +112,25 @@ async function readBounded(path: string, limit: number, options: ReadOptions): P
   try {
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size > limit) throw new Error("notify file bounds");
-    const buffer = new Uint8Array(limit + 1);
+    // The buffer starts one byte past the size the handle reports. A file that grows after the
+    // check fills it, and then it widens to one byte past the limit so the growth is still read
+    // to its end or refused.
+    let buffer = new Uint8Array(stat.size + 1);
     let length = 0;
-    while (length < buffer.length) {
+    for (;;) {
+      if (length === buffer.length) {
+        if (buffer.length > limit) break;
+        const wider = new Uint8Array(limit + 1);
+        wider.set(buffer);
+        buffer = wider;
+      }
       const { bytesRead } = await handle.read(buffer, length, buffer.length - length, null);
       if (bytesRead === 0) break;
       length += bytesRead;
     }
     if (length > limit) throw new Error("notify file bounds");
-    return buffer.subarray(0, length);
+    // A snapshot is kept between polls, so it must not hold the widened buffer.
+    return length + 1 === buffer.length ? buffer.subarray(0, length) : buffer.slice(0, length);
   } finally {
     await handle.close();
   }
