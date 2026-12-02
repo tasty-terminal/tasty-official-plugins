@@ -2562,9 +2562,7 @@ mod tests {
             let methods = host.methods();
             let routes = dir.path().join("codex-return/routes.json");
             if stops {
-                let err = result
-                    .err()
-                    .expect("an unknown stored mode stops the respawn");
+                let err = result.expect_err("an unknown stored mode stops the respawn");
                 assert!(err.message.contains(refusal), "{}", err.message);
                 assert!(
                     methods

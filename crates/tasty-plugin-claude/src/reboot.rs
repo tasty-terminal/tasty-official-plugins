@@ -1067,7 +1067,7 @@ mod tests {
             let methods = host.methods();
             let hooks = methods.iter().filter(|m| m.starts_with("hook.")).count();
             if fails {
-                let err = result.err().expect("an unknown stored mode fails");
+                let err = result.expect_err("an unknown stored mode fails");
                 assert!(
                     err.message.contains("default_permission_mode"),
                     "{}",
