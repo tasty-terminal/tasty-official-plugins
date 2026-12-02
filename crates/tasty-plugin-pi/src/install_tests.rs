@@ -62,6 +62,8 @@ struct Fake {
     writes: Mutex<usize>,
     /// 몇 번째 파일 지우기(1부터)를 어떤 오류로 실패시킬지.
     fail_remove: Option<(usize, io::ErrorKind)>,
+    /// 지우기를 실패시킬 때 그 직전에 할 일.
+    on_fail_remove: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     removes: Mutex<usize>,
 }
 
@@ -79,6 +81,7 @@ impl Fake {
             before_write: Mutex::new(None),
             writes: Mutex::new(0),
             fail_remove: None,
+            on_fail_remove: Mutex::new(None),
             removes: Mutex::new(0),
         }
     }
@@ -202,7 +205,13 @@ impl System for Fake {
             *removes
         };
         match self.fail_remove {
-            Some((at, kind)) if at == n => Err(io::Error::from(kind)),
+            Some((at, kind)) if at == n => {
+                let act = self.on_fail_remove.lock().unwrap().take();
+                if let Some(act) = act {
+                    act();
+                }
+                Err(io::Error::from(kind))
+            }
             _ => OsSystem.remove_file(path),
         }
     }
@@ -2090,7 +2099,7 @@ fn a_failed_delete_names_what_is_left_and_the_same_command_finishes_it() {
         (
             -32000,
             format!(
-                "The registration was removed, but {} could not be deleted: {}. Still present: {}. Run the same Tasty command again to finish.",
+                "The registration was removed, but {} could not be deleted: {}. Still present: {}. Could not check: . Run the same Tasty command again to finish.",
                 rig.package().join("index.ts").display(),
                 io::Error::from(io::ErrorKind::PermissionDenied),
                 left.join(", ")
@@ -2120,6 +2129,97 @@ fn a_failed_delete_names_what_is_left_and_the_same_command_finishes_it() {
     let mut want = without_assets(installed);
     want.remove(Path::new("data/pi-package"));
     assert_eq!(snapshot(rig.root()), want);
+}
+
+/// 폴더의 권한 비트를 바꾼다.
+#[cfg(unix)]
+fn set_mode(dir: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_delete_failing_after_one_file_is_gone_tells_left_from_unchecked_and_a_rerun_finishes() {
+    for lose_lookup in [false, true] {
+        let rig = Rig::new(Vec::new());
+        let agent = rig.agent();
+        let installed = rig.installed();
+        let Rig { dir, .. } = rig;
+        let mut fake = Fake::new(Vec::new());
+        fake.fail_remove = Some((2, io::ErrorKind::PermissionDenied));
+        let rig = Rig::in_dir(dir, fake, Duration::from_secs(30));
+        let package = rig.package();
+        if lose_lookup {
+            let package = package.clone();
+            *rig.fake.on_fail_remove.lock().unwrap() =
+                Some(Box::new(move || set_mode(&package, 0o600)));
+        }
+        rig.fake
+            .steps
+            .lock()
+            .unwrap()
+            .extend(uninstall_ok(&rig.package_text()));
+        let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
+        if lose_lookup {
+            assert!(
+                std::fs::symlink_metadata(package.join("package.json")).is_err(),
+                "the folder can no longer be searched"
+            );
+            set_mode(&package, 0o755);
+        }
+        let failed = delete_order()[1];
+        let rest: Vec<String> = write_order()
+            .iter()
+            .filter(|n| **n != "index.ts")
+            .map(|n| package.join(n).display().to_string())
+            .collect();
+        let (left, unchecked) = if lose_lookup {
+            let mut all = rest.clone();
+            all.push(package.join("index.ts").display().to_string());
+            (String::new(), all.join(", "))
+        } else {
+            (rest.join(", "), String::new())
+        };
+        assert_eq!(
+            got,
+            (
+                -32000,
+                format!(
+                    "The registration was removed, but {} could not be deleted: {}. Still present: {left}. Could not check: {unchecked}. Run the same Tasty command again to finish.",
+                    package.join(failed).display(),
+                    io::Error::from(io::ErrorKind::PermissionDenied),
+                )
+            ),
+            "lookup lost: {lose_lookup}"
+        );
+        assert_eq!(*rig.fake.removes.lock().unwrap(), 2, "one file was deleted");
+        let mut after = installed.clone();
+        after.remove(Path::new("data/pi-package/index.ts"));
+        assert_eq!(snapshot(rig.root()), after, "lookup lost: {lose_lookup}");
+
+        let Rig { dir, .. } = rig;
+        let rig = Rig::in_dir(dir, Fake::new(Vec::new()), Duration::from_secs(30));
+        let p = rig.package_text();
+        rig.fake.steps.lock().unwrap().extend(uninstall_absent(&p));
+        let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+        assert_eq!(
+            got,
+            rig.uninstall_reply(
+                Some(&agent),
+                false,
+                &["index.ts"],
+                &delete_order(),
+                &[],
+                true,
+                &[&format!("No matching package found for {p}")]
+            ),
+            "lookup lost: {lose_lookup}"
+        );
+        let mut want = without_assets(installed);
+        want.remove(Path::new("data/pi-package"));
+        assert_eq!(snapshot(rig.root()), want, "lookup lost: {lose_lookup}");
+    }
 }
 
 #[test]

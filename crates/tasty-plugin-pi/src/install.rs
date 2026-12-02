@@ -537,19 +537,25 @@ impl Installer {
         Ok((removed, empty))
     }
 
+    /// 지우기 실패. 남은 자산과, 조회가 실패해 남았는지 모르는 자산을 따로 적는다.
     fn cleanup_failed(&self, package: &Path, path: &Path, e: &io::Error) -> IpcMethodError {
-        let left: Vec<String> = assets_in_write_order()
-            .iter()
-            .map(|(name, _)| package.join(name))
-            .filter(|p| std::fs::symlink_metadata(p).is_ok())
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
+        let mut left = Vec::new();
+        let mut unknown = Vec::new();
+        for (name, _) in assets_in_write_order() {
+            let asset = package.join(name);
+            match std::fs::symlink_metadata(&asset) {
+                Ok(_) => left.push(asset.to_string_lossy().into_owned()),
+                Err(lookup) if lookup.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => unknown.push(asset.to_string_lossy().into_owned()),
+            }
+        }
         IpcMethodError::new(
             self.tr
                 .t("pi.install.cleanup_failed")
                 .replace("{path}", &path.to_string_lossy())
                 .replace("{error}", &e.to_string())
-                .replace("{left}", &left.join(", ")),
+                .replace("{left}", &left.join(", "))
+                .replace("{unknown}", &unknown.join(", ")),
         )
     }
 
