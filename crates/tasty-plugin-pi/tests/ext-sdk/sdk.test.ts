@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { TestContext } from "node:test";
 import { after, afterEach, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -27,6 +27,8 @@ let typebox: Loose;
 let root: { dir: string; remove: () => Promise<void> } | undefined;
 let restoreRoot: (() => void) | undefined;
 let outsideBefore: string[] = [];
+// The session folders `host()` made, by the exact path `testDir` returned.
+const sessions = new Set<string>();
 
 // Names and sizes of what a run could write outside its session folders. The run's home and
 // temp dir are folders of a root this file makes, so nothing outside that root is read.
@@ -47,8 +49,8 @@ function outside(): string[] {
     return found;
   };
   assert.ok(root);
-  // Only the session folders `host()` makes in the temp dir are left out, by their own name.
-  const temp = list(join(root.dir, "tmp"), 0).filter((path) => !basename(path).startsWith("tasty-pi-sdk-"));
+  // Only the session folders `host()` made in the temp dir are left out.
+  const temp = list(join(root.dir, "tmp"), 0).filter((path) => !sessions.has(path));
   return [...list(join(root.dir, "home"), 8), ...temp];
 }
 
@@ -118,6 +120,7 @@ interface HostOptions {
 
 async function host(options: HostOptions = {}): Promise<Host> {
   const { dir, remove } = await testDir("tasty-pi-sdk-");
+  sessions.add(dir);
   cleanups.push(remove);
   const home = join(dir, "home");
   const cwd = join(dir, "work");
