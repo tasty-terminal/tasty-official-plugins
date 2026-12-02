@@ -619,7 +619,7 @@ mod tests {
         let word32 = "a".repeat(32);
         let hangul32 = "가".repeat(32);
         let accented32 = "é".repeat(32);
-        let emoji24 = "😀".repeat(24);
+        let emoji24 = "\u{1F600}".repeat(24);
         for text in [
             "mcp",
             "-x",
@@ -636,8 +636,8 @@ mod tests {
             assert_eq!(first_prompt_route(text), after(text), "{text:?}");
         }
         let word33 = "a".repeat(33);
-        let emoji25 = "😀".repeat(25);
-        let emoji32 = "😀".repeat(32);
+        let emoji25 = "\u{1F600}".repeat(25);
+        let emoji32 = "\u{1F600}".repeat(32);
         for text in [
             "",
             "\n",
@@ -699,7 +699,7 @@ mod tests {
             assert!(warning.contains("/x/settings.json: bad"), "{warning}");
         }
         let word33 = "a".repeat(33);
-        let emoji32 = "😀".repeat(32);
+        let emoji32 = "\u{1F600}".repeat(32);
         for text in [
             word33.as_str(),
             emoji32.as_str(),

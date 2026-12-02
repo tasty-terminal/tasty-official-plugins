@@ -1638,7 +1638,7 @@ mod tests {
     #[test]
     fn build_launch_command_keeps_the_positional_cases_quoted() {
         let thirty_three = "a".repeat(33);
-        let emoji = "😀".repeat(32);
+        let emoji = "\u{1F600}".repeat(32);
         for (task, expected) in [
             ("!mcp", r"claude -- ''\!'mcp'".to_string()),
             (thirty_three.as_str(), format!("claude -- {thirty_three}")),
