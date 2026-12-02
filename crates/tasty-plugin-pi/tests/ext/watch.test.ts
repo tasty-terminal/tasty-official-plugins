@@ -637,15 +637,17 @@ test("a log that grows past the limit after its real size check is refused and t
   await r.gate.step();
   const before = structuredClone(r.slot.cursor);
   let grown = 0;
+  // A complete line that fits under the limit comes first, so a read cut at the limit
+  // would have a line to send.
   await onRead(r.log, (count) => {
     if (count === 1) {
-      appendFileSync(r.log, `${"z".repeat(199)}\n`);
+      appendFileSync(r.log, `[info] z\n${"z".repeat(199)}\n`);
       grown += 1;
     }
   });
   await r.gate.step();
   assert.equal(grown, 1);
-  assert.equal(statSync(r.log).size, MAX_READ + 100);
+  assert.equal(statSync(r.log).size, MAX_READ + 109);
   assert.deepEqual(pi.sent, []);
   assert.deepEqual(r.slot.cursor, before);
 });
