@@ -1,8 +1,10 @@
 // The pi extension factory: event mapping, runtime replacement and duplicate copies.
-// A new query string loads index.ts as a new module, like pi does on /reload.
+// A new query string loads index.ts as a new module. A /reload loads a copy of every
+// extension module, like pi does when it loads an extension without a module cache.
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, test } from "node:test";
 import type { Slot } from "../../src/ext/report.ts";
 import type { WatchSlot } from "../../src/ext/watch.ts";
@@ -29,17 +31,33 @@ type Factory = (pi: FakePi) => void;
 
 let restore: (() => void) | undefined;
 let removeDir: (() => Promise<void>) | undefined;
+const removeCopies: (() => Promise<void>)[] = [];
 afterEach(async () => {
   restore?.();
   restore = undefined;
   await removeDir?.();
   removeDir = undefined;
+  while (removeCopies.length > 0) await removeCopies.pop()?.();
 });
 
 let copies = 0;
 async function load(): Promise<Factory> {
   copies += 1;
   const module = await import(`../../src/ext/index.ts?copy=${copies}`);
+  return module.default as Factory;
+}
+
+const SOURCE = new URL("../../src/ext/", import.meta.url);
+
+// Loads the factory from a new copy of every module in src/ext, so no module state of an
+// earlier load is shared.
+async function loadFresh(): Promise<Factory> {
+  const { dir, remove } = await testDir("tasty-pi-copy-");
+  removeCopies.push(remove);
+  for (const name of readdirSync(SOURCE)) {
+    if (name.endsWith(".ts")) copyFileSync(new URL(name, SOURCE), join(dir, name));
+  }
+  const module = await import(pathToFileURL(join(dir, "index.ts")).href);
   return module.default as Factory;
 }
 
@@ -571,7 +589,7 @@ for (const [kind, reuse] of [["/reload", false], ["/new", true]] as const) {
     assert.equal(w.watch().owner, undefined);
     await gate.step();
     appendFileSync(w.log, "[info] two\n");
-    const fresh = runtime(reuse ? factory : await load(), spawner);
+    const fresh = runtime(reuse ? factory : await loadFresh(), spawner);
     fresh.fire("session_start", { reason: kind.slice(1) }, TUI);
     assert.equal(process.env[MARKER_ENV], w.log);
     await gate.step();
