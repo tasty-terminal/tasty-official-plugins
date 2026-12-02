@@ -901,6 +901,16 @@ impl Rig {
             .filter(|m| *m == method)
             .count()
     }
+
+    /// 이 자식에 idle 체크를 건 부모들.
+    fn parent_checks(&self) -> Vec<u32> {
+        crate::error_scan::lock_scanner(&self.scanner)
+            .idle
+            .of_target(CHILD)
+            .into_iter()
+            .map(|(caller, _)| caller)
+            .collect()
+    }
 }
 
 /// 첫 프롬프트를 SessionStart 뒤 보내도 완료 줄은 그 턴이 끝날 때 한 번이다.
@@ -910,6 +920,7 @@ fn a_first_prompt_sent_after_the_session_starts_still_gives_one_turn_line() {
     let sid = rig.spawn_with_first_prompt();
     let n = rig.host.seq();
     assert_eq!(rig.done_from_of("claude-idle"), n + 1);
+    assert_eq!(rig.parent_checks(), vec![PARENT], "spawn 이 건 체크");
     rig.hook(
         "session-start",
         json!({ "session": sid, "source": "startup" }),
@@ -918,11 +929,13 @@ fn a_first_prompt_sent_after_the_session_starts_still_gives_one_turn_line() {
     assert_eq!(rig.state(), "active");
     assert_eq!(rig.host.seq(), n + 1);
     assert!(rig.drain().is_empty(), "첫 메시지 전 완료 줄");
+    assert_eq!(rig.parent_checks(), vec![PARENT], "첫 메시지 전");
     rig.hook("prompt-submit", json!({ "session": sid }));
     rig.hook("stop", json!({ "session": sid }));
     let lines = rig.drain();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("(via spawn)"), "{lines:?}");
+    assert!(rig.parent_checks().is_empty(), "첫 턴의 끝");
 }
 
 /// 실패 종류별 상태·순번. 거절은 `active` 다음 `idle`, 기록 실패는 `idle` 만, 응답 불명은 `active` 그대로다.
@@ -941,6 +954,11 @@ fn a_failed_first_prompt_leaves_the_state_by_its_kind_and_writes_no_line() {
     assert_eq!(rig.state(), "idle");
     assert_eq!(rig.host.seq(), n + 1);
     assert!(rig.drain().is_empty());
+    assert_eq!(
+        rig.parent_checks(),
+        vec![PARENT],
+        "거절 뒤에도 체크가 남는다"
+    );
 
     // 기록 실패.
     let rig = Rig::new();
@@ -955,6 +973,11 @@ fn a_failed_first_prompt_leaves_the_state_by_its_kind_and_writes_no_line() {
     assert_eq!(rig.state(), "idle");
     assert_eq!(rig.host.seq(), n);
     assert!(rig.drain().is_empty());
+    assert_eq!(
+        rig.parent_checks(),
+        vec![PARENT],
+        "기록 실패 뒤에도 체크가 남는다"
+    );
 
     // 응답 불명.
     let rig = Rig::new();
@@ -966,6 +989,11 @@ fn a_failed_first_prompt_leaves_the_state_by_its_kind_and_writes_no_line() {
     );
     assert_eq!(rig.state(), "active");
     assert!(rig.drain().is_empty());
+    assert_eq!(
+        rig.parent_checks(),
+        vec![PARENT],
+        "응답 불명 뒤에도 체크가 남는다"
+    );
 }
 
 /// 끝나는 경우의 완료 줄. SessionStart 없이 끝나면 줄이 없고 기록을 지운다. 접수 뒤 제출 없이 끝나면
@@ -976,7 +1004,16 @@ fn an_ended_first_prompt_run_writes_lines_by_how_far_it_got() {
         CHILD,
         crate::first_prompt::FIRST_PROMPT_META_KEY.to_string(),
     );
-    // SessionStart 없이 같은 세션 session-end.
+    // SessionStart 없이 같은 세션 session-end. spawn 이 건 체크가 그 종료로 끝나고 줄은 없다.
+    let rig = Rig::new();
+    let sid = rig.spawn_with_first_prompt();
+    assert_eq!(rig.parent_checks(), vec![PARENT], "spawn 이 건 체크");
+    rig.hook("session-end", json!({ "session": sid }));
+    assert!(rig.parent_checks().is_empty(), "대상 세션의 종료");
+    let gone = rig.drain();
+    assert!(gone.is_empty(), "{gone:?}");
+
+    // 다른 세션의 종료는 기록을 남기고, 그 뒤 같은 세션 session-end 가 지운다.
     let rig = Rig::new();
     let sid = rig.spawn_with_first_prompt();
     rig.hook("session-end", json!({ "session": "another" }));
@@ -1000,6 +1037,7 @@ fn an_ended_first_prompt_run_writes_lines_by_how_far_it_got() {
     rig.hook("session-end", json!({ "session": sid }));
     assert!(!rig.host.meta.borrow().contains_key(&key));
     assert!(lock_state(&rig.state).first_prompts.is_empty());
+    assert!(rig.parent_checks().is_empty());
     let ended = rig.drain();
 
     // 기록 실패 뒤 session-end.
@@ -1011,6 +1049,7 @@ fn an_ended_first_prompt_run_writes_lines_by_how_far_it_got() {
         json!({ "session": sid, "source": "startup" }),
     );
     rig.hook("session-end", json!({ "session": sid }));
+    assert!(rig.parent_checks().is_empty());
     let failed = rig.drain();
     tracing::info!("first prompt run lines: ended={ended:?} failed={failed:?}");
     assert_eq!(ended.len(), 1, "{ended:?}");
