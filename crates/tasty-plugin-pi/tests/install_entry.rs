@@ -37,25 +37,32 @@ struct Rig {
     dir: tempfile::TempDir,
 }
 
-/// A held fake pi is let go and waited for, and stopped by its process id if it does not end, so
-/// a test that fails while pi install is held leaves no process behind. When its end cannot be
-/// seen, the test fails, or, if it is already failing, the cleanup failure is written to stderr.
+/// A held fake pi is let go and waited for. Only if it still runs after the wait, and the process
+/// list still shows that id as this test's fake pi, is it stopped by that id. When the list cannot
+/// be read, no signal is sent and the cleanup fails: the test fails, or, if it is already failing,
+/// the cleanup failure is written to stderr.
 impl Drop for Rig {
     fn drop(&mut self) {
         let Ok(pid) = std::fs::read_to_string(self.fake("held")) else {
             return;
         };
-        let pid = pid.trim().to_owned();
-        let released = std::fs::write(self.fake("go"), "");
-        let Err(waited) = wait_gone(&pid, WAIT) else {
-            return;
+        let problem = match pid.trim().parse::<u32>() {
+            Err(e) => format!("the held record {pid:?} is not a process id: {e}"),
+            Ok(pid) => {
+                let markers = self.markers();
+                let released = std::fs::write(self.fake("go"), "");
+                let outcome = match wait_gone(pid, &markers, WAIT) {
+                    Ok(true) => return,
+                    Ok(false) => match stop(pid, &markers) {
+                        Ok(()) => return,
+                        Err(e) => e,
+                    },
+                    Err(e) => format!("no signal was sent: {e}"),
+                };
+                format!("the held fake pi {pid}, let go with {released:?}: {outcome}")
+            }
         };
-        let Err(stopped) = stop(&pid) else {
-            return;
-        };
-        let message = format!(
-            "the held fake pi {pid} was not cleaned up: letting it go gave {released:?}; {waited}; {stopped}"
-        );
+        let message = format!("the held fake pi was not cleaned up: {problem}");
         if std::thread::panicking() {
             eprintln!("{message}");
         } else {
@@ -64,52 +71,90 @@ impl Drop for Rig {
     }
 }
 
-/// Whether process `pid` still runs, by ps. A zombie counts as ended. When ps cannot run or
-/// reports an error, that is an error, not an ended process.
-fn running(pid: &str) -> Result<bool, String> {
-    let out = Command::new("ps")
-        .args(["-o", "stat=", "-p", pid])
-        .output()
-        .map_err(|e| format!("could not run ps: {e}"))?;
-    let stat = String::from_utf8_lossy(&out.stdout);
-    let stat = stat.trim();
-    match out.status.code() {
-        Some(0) if !stat.is_empty() => Ok(!stat.starts_with('Z')),
-        // ps prints nothing and exits with 1 when no process matches.
-        Some(1) if stat.is_empty() && out.stderr.is_empty() => Ok(false),
-        _ => Err(format!(
-            "ps -p {pid} failed: {}, stdout {stat:?}, stderr {:?}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        )),
-    }
+/// One row of the process list.
+struct Row {
+    stat: String,
+    args: String,
 }
 
-/// Waits up to `wait` for process `pid` to end.
-fn wait_gone(pid: &str, wait: Duration) -> Result<(), String> {
+/// The process list by `ps -A`, by process id. It counts only when ps succeeds and the list holds
+/// this test process itself, so a ps that cannot run, fails or prints something else is an error.
+/// No exit code of ps is read as "no such process", since that differs between systems.
+fn processes() -> Result<BTreeMap<u32, Row>, String> {
+    let out = Command::new("ps")
+        .args(["-A", "-o", "pid=", "-o", "stat=", "-o", "args="])
+        .output()
+        .map_err(|e| format!("could not run ps: {e}"))?;
+    let mut rows = BTreeMap::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let Some((pid, rest)) = line.trim_start().split_once(char::is_whitespace) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let (stat, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        if let Ok(pid) = pid.parse() {
+            let row = Row {
+                stat: stat.to_owned(),
+                args: args.trim_start().to_owned(),
+            };
+            rows.insert(pid, row);
+        }
+    }
+    if !out.status.success() || !rows.contains_key(&std::process::id()) {
+        return Err(format!(
+            "ps -A did not list the processes: {}, {} rows, stderr {:?}",
+            out.status,
+            rows.len(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(rows)
+}
+
+/// Whether `pid` is still this test's fake pi: the list has it, not as a zombie, and its command
+/// line names this test's folder. Under any other row that id belongs to another process.
+fn ours_running(pid: u32, markers: &[String]) -> Result<bool, String> {
+    Ok(processes()?.get(&pid).is_some_and(|row| {
+        !row.stat.starts_with('Z') && markers.iter().any(|m| row.args.contains(m.as_str()))
+    }))
+}
+
+/// Waits up to `wait` for the fake pi `pid` to end: true when it ended, false when it still runs.
+fn wait_gone(pid: u32, markers: &[String], wait: Duration) -> Result<bool, String> {
     let deadline = Instant::now() + wait;
     loop {
-        if !running(pid)? {
-            return Ok(());
+        if !ours_running(pid, markers)? {
+            return Ok(true);
         }
         if Instant::now() >= deadline {
-            return Err(format!("process {pid} still runs after {wait:?}"));
+            return Ok(false);
         }
         std::thread::sleep(Duration::from_millis(20));
     }
 }
 
-/// Stops process `pid` by its id and checks that it ended.
-fn stop(pid: &str) -> Result<(), String> {
-    let killed = match Command::new("kill").args(["-KILL", pid]).output() {
-        Ok(out) => format!(
-            "{} {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        ),
-        Err(e) => format!("could not run kill: {e}"),
-    };
-    wait_gone(pid, WAIT).map_err(|e| format!("kill -KILL {pid} gave {killed}, and then {e}"))
+/// Stops the fake pi `pid` by its id, but only right after the list shows it as this test's
+/// fake pi, and checks that it ended.
+fn stop(pid: u32, markers: &[String]) -> Result<(), String> {
+    if !ours_running(pid, markers).map_err(|e| format!("no signal was sent: {e}"))? {
+        return Ok(());
+    }
+    let killed = Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .output()
+        .map_err(|e| format!("could not run kill: {e}"))?;
+    let killed = format!(
+        "{} {}",
+        killed.status,
+        String::from_utf8_lossy(&killed.stderr).trim()
+    );
+    match wait_gone(pid, markers, WAIT) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
+            "kill -KILL {pid} gave {killed}, and it still runs after {WAIT:?}"
+        )),
+        Err(e) => Err(format!("kill -KILL {pid} gave {killed}, and then {e}")),
+    }
 }
 
 impl Rig {
@@ -130,6 +175,18 @@ impl Rig {
 
     fn root(&self) -> &Path {
         self.dir.path()
+    }
+
+    /// The forms of this test's folder that a fake pi's command line can name.
+    fn markers(&self) -> Vec<String> {
+        let mut out = vec![self.root().to_string_lossy().into_owned()];
+        if let Ok(real) = std::fs::canonicalize(self.root()) {
+            let real = real.to_string_lossy().into_owned();
+            if !out.contains(&real) {
+                out.push(real);
+            }
+        }
+        out
     }
 
     fn data(&self) -> PathBuf {
@@ -652,9 +709,15 @@ fn a_held_install_lets_a_hook_answer_and_refuses_a_second_install() {
 
     std::fs::write(rig.fake("go"), "").unwrap();
     let answer = conn.response(1);
-    let pid = std::fs::read_to_string(rig.fake("held")).unwrap();
-    if let Err(e) = wait_gone(pid.trim(), WAIT) {
-        panic!("the released pi install did not end: {e}");
+    let pid: u32 = std::fs::read_to_string(rig.fake("held"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    match wait_gone(pid, &rig.markers(), WAIT) {
+        Ok(true) => {}
+        Ok(false) => panic!("the released pi install {pid} still runs after {WAIT:?}"),
+        Err(e) => panic!("could not see whether the released pi install {pid} ended: {e}"),
     }
     // It has ended, so the folder's cleanup must not wait for or stop a later process that gets
     // the same id.
