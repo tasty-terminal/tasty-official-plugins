@@ -52,8 +52,11 @@ missing_command = "缺少必需参数 'command'"
 missing_name = "缺少必需参数 'name'"
 missing_file = "缺少必需参数 'file'"
 missing_body_file = "缺少必需参数 'body_file'"
-invalid_permission_mode = "'permission_mode' 无效：{}"
+invalid_permission_mode = "'{flag}' 的值 '{value}' 无效（应为以下值之一：{valid}）"
 permission_mode_conflicts_with_profile = "--permission-mode 不能与设置了 permissions.defaultMode 的配置档同时使用。选择一个权限模式来源。"
+permission_mode_not_a_string = "'{flag}' 的值 {value} 无效（应为字符串）"
+invalid_setting = "{key} 设置为 {value}，Claude Code 不接受该值（应为以下值之一：{valid}）。请修改设置或指定 {flag}。"
+unreadable_setting = "无法读取 {key}：{error}。请检查设置或指定 {flag}。"
 
 [claude.hook]
 missing_event = "缺少必需参数 'event'"
@@ -301,7 +304,7 @@ help = "启动 claude 时通过 --settings 注入的 Claude 会话配置档（�
 help = "要附加的已注册 Claude 会话配置档或 Stop 钩子 Gate 名称，多个名称以逗号分隔（合并为一个文件——参见 'claude profile-register' 和 'claude gate-register'）。与 --profile-file 互斥"
 
 [claude.cli.arg.launch_args.permission_mode]
-help = "子实例权限模式：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。通过 --permission-mode 传递，并在本次调用中覆盖 default_permission_mode。省略时使用该插件设置；值为 inherit 或未设置时不添加标志，由 Claude Code 设置控制。显式指定的模式不能与设置 permissions.defaultMode 的 --profile/--profile-file 组合使用。"
+help = "子实例权限模式：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。通过 --permission-mode 传递，并在本次调用中覆盖 default_permission_mode。省略时使用该插件设置；值为 inherit 或未设置时不添加标志，由 Claude Code 设置控制。保存的值未知时不会忽略，而是以错误结束调用。显式指定的模式不能与设置 permissions.defaultMode 的 --profile/--profile-file 组合使用。"
 
 [claude.cli.arg.spawn_args.surface]
 help = "父 Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
@@ -331,7 +334,7 @@ help = "启动子实例时通过 --settings 注入的 Claude 会话配置档（�
 help = "要附加的已注册 Claude 会话配置档或 Stop 钩子 Gate 名称，多个名称以逗号分隔（合并为一个文件——参见 'claude profile-register' 和 'claude gate-register'）。与 --profile-file 互斥"
 
 [claude.cli.arg.spawn_args.permission_mode]
-help = "子实例权限模式：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。通过 --permission-mode 传递，并在本次调用中覆盖 default_permission_mode。省略时使用该插件设置；值为 inherit 或未设置时不添加标志，由 Claude Code 设置控制。显式指定的模式不能与设置 permissions.defaultMode 的 --profile/--profile-file 组合使用。"
+help = "子实例权限模式：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。通过 --permission-mode 传递，并在本次调用中覆盖 default_permission_mode。省略时使用该插件设置；值为 inherit 或未设置时不添加标志，由 Claude Code 设置控制。保存的值未知时不会忽略，而是以错误结束调用。显式指定的模式不能与设置 permissions.defaultMode 的 --profile/--profile-file 组合使用。"
 
 [claude.cli.arg.children_args.surface]
 help = "父 Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
@@ -415,7 +418,7 @@ help = "重新启动子实例时通过 --settings 注入的 Claude 会话配置�
 help = "要附加的已注册 Claude 会话配置档或 Stop 钩子 Gate 名称，多个名称以逗号分隔（合并为一个文件，参见 'claude profile-register' 和 'claude gate-register'）。与 --profile-file 互斥"
 
 [claude.cli.arg.respawn_args.permission_mode]
-help = "子实例权限模式：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。通过 --permission-mode 传递，并在本次调用中覆盖 default_permission_mode。省略时使用该插件设置；设为 inherit 或未设置时不添加标志，由 Claude Code 设置控制。显式指定的模式不能与设置了 permissions.defaultMode 的 --profile/--profile-file 同时使用。"
+help = "子实例权限模式：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。通过 --permission-mode 传递，并在本次调用中覆盖 default_permission_mode。省略时使用该插件设置；设为 inherit 或未设置时不添加标志，由 Claude Code 设置控制。保存的值未知时不会忽略，而是以错误结束调用。显式指定的模式不能与设置了 permissions.defaultMode 的 --profile/--profile-file 同时使用。"
 
 [claude.cli.arg.reboot_args.surface]
 help = "目标 Claude Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
@@ -457,7 +460,7 @@ help = "子实例所在的工作区（ID 或名称）。仅在从子实例分布
 help = "恢复前分离先前附加的会话配置档（通过路径或名称指定）"
 
 [claude.cli.arg.reboot_args.permission_mode]
-help = "子实例权限模式：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。通过 --permission-mode 传递，并在本次调用中覆盖 default_permission_mode。省略时使用该插件设置；设为 inherit 或未设置时不添加标志，由 Claude Code 设置控制。显式指定的模式不能与设置了 permissions.defaultMode 的 --profile/--profile-file 同时使用。"
+help = "子实例权限模式：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。通过 --permission-mode 传递，并在本次调用中覆盖 default_permission_mode。省略时使用该插件设置；设为 inherit 或未设置时不添加标志，由 Claude Code 设置控制。保存的值未知时不会忽略，而是以错误结束调用。显式指定的模式不能与设置了 permissions.defaultMode 的 --profile/--profile-file 同时使用。"
 
 [claude.cli.arg.child_profile_args.surface]
 help = "父 Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
@@ -481,7 +484,7 @@ help = "要附加到子 Surface 的已注册 Claude 会话配置档或 Stop 钩�
 help = "恢复前分离子实例先前附加的会话配置档（通过路径或名称指定）"
 
 [claude.cli.arg.child_profile_args.permission_mode]
-help = "子实例权限模式：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。通过 --permission-mode 传递，并在本次调用中覆盖 default_permission_mode。省略时使用该插件设置；设为 inherit 或未设置时不添加标志，由 Claude Code 设置控制。显式指定的模式不能与设置了 permissions.defaultMode 的 --profile/--profile-file 同时使用。"
+help = "子实例权限模式：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。通过 --permission-mode 传递，并在本次调用中覆盖 default_permission_mode。省略时使用该插件设置；设为 inherit 或未设置时不添加标志，由 Claude Code 设置控制。保存的值未知时不会忽略，而是以错误结束调用。显式指定的模式不能与设置了 permissions.defaultMode 的 --profile/--profile-file 同时使用。"
 
 [claude.cli.arg.hook_args.event]
 help = "钩子事件名称（例如 stop, stop-failure, notification, session-end, prompt-submit, session-start, subagent-stop, pre-tool-use, post-tool-use, background-start）"

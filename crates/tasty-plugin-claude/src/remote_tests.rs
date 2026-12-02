@@ -267,6 +267,32 @@ fn an_old_server_is_refused_before_any_call() {
     );
 }
 
+/// 로컬 spawn: 무효 저장값이면 자식 생성과 반환 경로 준비 전에 오류로 끝난다.
+#[test]
+fn a_local_spawn_with_an_unknown_stored_mode_makes_no_child() {
+    let (_d, returns) = store();
+    let host = Host::new(|method, _| match method {
+        "settings.get_plugin_setting" => Ok(json!({ "value": "yolo" })),
+        _ => Ok(json!({})),
+    });
+    let params = json!({ "surface": 3, "workspace": "1", "prompt": "hi", "caller_surface": 3 });
+    let err = crate::handlers::handle_spawn(&scanner(), &returns, &host, &params, None, &tr())
+        .unwrap_err();
+    assert!(
+        err.message
+            .contains("default_permission_mode is set to 'yolo'"),
+        "{}",
+        err.message
+    );
+    let methods = host.methods();
+    assert!(
+        !methods
+            .iter()
+            .any(|m| m == "terminal.spawn" || m == "hook.set" || m.starts_with("surface.")),
+        "{methods:?}"
+    );
+}
+
 /// 결과를 모르면 성공으로도 실패로도 단정하지 않고, 경로·훅·commit 을 하지 않는다.
 #[test]
 fn an_unknown_outcome_is_reported_as_unknown() {

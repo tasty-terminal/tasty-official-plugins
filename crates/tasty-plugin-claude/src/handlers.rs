@@ -65,15 +65,92 @@ pub(crate) const VALID_PERMISSION_MODES: &[&str] = &[
 
 /// 승인 정책 기본값을 담는 plugin 설정 키. 매니페스트
 /// `[[contributes.settings_pages.items]]` 의 `storage_key` 와 같은 문자열이어야 한다.
-const PERMISSION_MODE_SETTING_KEY: &str = "default_permission_mode";
+pub(crate) const PERMISSION_MODE_SETTING_KEY: &str = "default_permission_mode";
+
+/// 저장값 오류가 안내하는 호출별 인자.
+pub(crate) const PERMISSION_MODE_FLAG: &str = "--permission-mode";
 
 /// `--permission-mode` 조각(또는 빈 문자열). 앞에 공백을 포함해 기존 명령 문자열
 /// 뒤에 그대로 이어 붙인다.
-fn permission_mode_flag(mode: Option<&str>) -> String {
+pub(crate) fn permission_mode_flag(mode: Option<&str>) -> String {
     match mode {
-        Some(m) => format!(" --permission-mode {m}"),
+        Some(m) => format!(" {PERMISSION_MODE_FLAG} {m}"),
         None => String::new(),
     }
+}
+
+/// 번역 문구의 이름 자리표시자를 채운다. 원문 템플릿을 왼쪽부터 한 번 훑으며 `pairs`에 있는
+/// 자리표시자만 바꾸고, 넣은 값은 다시 훑지 않는다. 목록에 없는 `{…}`는 그대로 둔다.
+pub(crate) fn t_named(tr: &Translator, key: &str, pairs: &[(&str, &str)]) -> String {
+    let mut rest = tr.t(key);
+    let mut out = String::with_capacity(rest.len());
+    while let Some(at) = rest.find('{') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        match pairs.iter().find(|(token, _)| tail.starts_with(token)) {
+            Some((token, value)) => {
+                out.push_str(value);
+                rest = &tail[token.len()..];
+            }
+            None => {
+                out.push('{');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 저장된 권한 모드(또는 같은 꼴의 제안값)를 정규화한 결과. 실행 경로와 설정 검사가 같은 규칙을 쓴다.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum StoredMode {
+    /// 값이 없거나 `null`·`""`·`"inherit"`이다. 플래그를 붙이지 않는다.
+    Unset,
+    /// 허용 목록에 있는 값이다.
+    Valid(String),
+    /// 목록 밖 문자열이거나 문자열이 아닌 값이다. 원래 JSON을 담는다.
+    Invalid(Value),
+    /// 호스트 조회가 실패했다. 오류 문자열을 담는다.
+    Unreadable(String),
+}
+
+/// 저장값을 [`VALID_PERMISSION_MODES`]로 정규화한다.
+pub(crate) fn normalize_stored_mode(value: Option<&Value>) -> StoredMode {
+    match value {
+        None | Some(Value::Null) => StoredMode::Unset,
+        Some(Value::String(s)) if s.is_empty() || s == "inherit" => StoredMode::Unset,
+        Some(Value::String(s)) if VALID_PERMISSION_MODES.contains(&s.as_str()) => {
+            StoredMode::Valid(s.clone())
+        }
+        Some(other) => StoredMode::Invalid(other.clone()),
+    }
+}
+
+/// 저장된 권한 모드를 읽어 정규화한다. 조회 실패는 미설정으로 버리지 않는다.
+pub(crate) fn read_stored_mode<H: HostCall>(host: &H) -> StoredMode {
+    match host.call(
+        "settings.get_plugin_setting",
+        json!({ "storage_key": PERMISSION_MODE_SETTING_KEY }),
+    ) {
+        Ok(v) => normalize_stored_mode(v.get("value")),
+        Err(e) => StoredMode::Unreadable(e.to_string()),
+    }
+}
+
+/// 오류 문구에 보일 저장값. 문자열은 따옴표로 감싸고 그 밖의 값은 JSON 그대로 둔다.
+pub(crate) fn stored_value_text(value: &Value) -> String {
+    match value {
+        Value::String(s) => format!("'{s}'"),
+        other => other.to_string(),
+    }
+}
+
+/// 저장값으로 고를 수 있는 값. 허용 목록과 미설정을 뜻하는 `inherit`이다.
+pub(crate) fn stored_choices() -> Vec<&'static str> {
+    let mut choices = VALID_PERMISSION_MODES.to_vec();
+    choices.push("inherit");
+    choices
 }
 
 /// permissions.defaultMode를 지정했는지 확인한다. allow·deny 규칙 목록은 모드와 별개다.
@@ -92,44 +169,76 @@ fn profile_file_sets_default_mode(path: &str) -> bool {
         .is_some_and(|v| settings_json_sets_default_mode(&v))
 }
 
-/// 기본 권한 모드. 미설정·inherit이면 플래그를 붙이지 않는다.
-/// 알 수 없는 설정값은 경고하고 무시한다.
-fn default_permission_mode<H: HostCall>(host: &H) -> Option<String> {
-    let value = host
-        .call(
-            "settings.get_plugin_setting",
-            json!({ "storage_key": PERMISSION_MODE_SETTING_KEY }),
-        )
-        .ok()
-        .and_then(|v| v.get("value").and_then(|v| v.as_str()).map(String::from))
-        .filter(|s| s != "inherit" && !s.is_empty())?;
-    if !VALID_PERMISSION_MODES.contains(&value.as_str()) {
-        tracing::warn!("claude: ignoring unknown {PERMISSION_MODE_SETTING_KEY} setting '{value}'");
-        return None;
+/// 실행에 쓸 저장 권한 모드. 미설정·inherit이면 플래그를 붙이지 않는다.
+/// 무효값과 조회 실패는 원인이 보이는 오류로 끝낸다.
+fn stored_permission_mode<H: HostCall>(
+    host: &H,
+    tr: &Translator,
+) -> Result<Option<String>, IpcMethodError> {
+    match read_stored_mode(host) {
+        StoredMode::Unset => Ok(None),
+        StoredMode::Valid(v) => Ok(Some(v)),
+        StoredMode::Invalid(value) => Err(IpcMethodError::invalid_params(&t_named(
+            tr,
+            "claude.params.invalid_setting",
+            &[
+                ("{key}", PERMISSION_MODE_SETTING_KEY),
+                ("{value}", &stored_value_text(&value)),
+                ("{valid}", &stored_choices().join(", ")),
+                ("{flag}", PERMISSION_MODE_FLAG),
+            ],
+        ))),
+        StoredMode::Unreadable(error) => Err(IpcMethodError::new(t_named(
+            tr,
+            "claude.params.unreadable_setting",
+            &[
+                ("{key}", PERMISSION_MODE_SETTING_KEY),
+                ("{error}", &error),
+                ("{flag}", PERMISSION_MODE_FLAG),
+            ],
+        ))),
     }
-    Some(value)
+}
+
+/// 호출별 `permission_mode`. 없거나 `null`·`""`이면 미지정, 문자열이 아니면 오류다.
+/// 목록 검사는 하지 않는다.
+fn call_permission_mode(params: &Value, tr: &Translator) -> Result<Option<String>, IpcMethodError> {
+    match params.get("permission_mode") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if s.is_empty() => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(other) => Err(IpcMethodError::invalid_params(&t_named(
+            tr,
+            "claude.params.permission_mode_not_a_string",
+            &[
+                ("{flag}", "permission_mode"),
+                ("{value}", &other.to_string()),
+            ],
+        ))),
+    }
 }
 
 /// 명시한 인자, 플러그인 설정, 플래그 생략 순서로 권한 모드를 고른다.
-/// 명시한 인자와 프로필의 permissions.defaultMode가 함께 있으면 거절한다.
-/// 명시하지 않은 설정 폴백에는 이 충돌 검사를 적용하지 않는다.
+/// 명시한 인자가 있으면 저장값을 읽지 않는다. 명시한 인자와 프로필의 permissions.defaultMode가
+/// 함께 있으면 거절한다. 명시하지 않은 설정 폴백에는 이 충돌 검사를 적용하지 않는다.
 pub(crate) fn resolve_permission_mode<H: HostCall>(
     host: &H,
     params: &Value,
     profile_file: Option<&str>,
     tr: &Translator,
 ) -> Result<Option<String>, IpcMethodError> {
-    let explicit = params
-        .get("permission_mode")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty());
-    let Some(mode) = explicit else {
-        return Ok(default_permission_mode(host));
+    let Some(mode) = call_permission_mode(params, tr)? else {
+        return stored_permission_mode(host, tr);
     };
-    if !VALID_PERMISSION_MODES.contains(&mode) {
-        return Err(IpcMethodError::invalid_params(&tr.t_fmt(
+    if !VALID_PERMISSION_MODES.contains(&mode.as_str()) {
+        return Err(IpcMethodError::invalid_params(&t_named(
+            tr,
             "claude.params.invalid_permission_mode",
-            &format!("{mode} (valid: {})", VALID_PERMISSION_MODES.join(", ")),
+            &[
+                ("{flag}", "permission_mode"),
+                ("{value}", &mode),
+                ("{valid}", &VALID_PERMISSION_MODES.join(", ")),
+            ],
         )));
     }
     if profile_file.is_some_and(profile_file_sets_default_mode) {
@@ -137,7 +246,7 @@ pub(crate) fn resolve_permission_mode<H: HostCall>(
             tr.t("claude.params.permission_mode_conflicts_with_profile"),
         ));
     }
-    Ok(Some(mode.to_string()))
+    Ok(Some(mode))
 }
 
 /// 공용 u32 판정으로 누락·잘못된 값·범위 초과를 구분하고 Claude 번역문으로 안내한다.
@@ -2078,13 +2187,325 @@ mod tests {
         );
     }
 
-    /// 설정에 모르는 값이 들어 있어도 기동을 막지 않는다 — 무시하고 미부착.
+    /// 권한 모드 저장값 하나를 돌려주고 받은 호출을 기록한다. `Err`면 조회가 실패한다.
+    struct ModeHost {
+        stored: Result<Option<Value>, String>,
+        calls: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl ModeHost {
+        fn new(stored: Result<Option<Value>, String>) -> Self {
+            Self {
+                stored,
+                calls: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.calls.borrow().clone()
+        }
+    }
+
+    impl HostCall for ModeHost {
+        fn call(
+            &self,
+            method: &str,
+            _params: Value,
+        ) -> Result<Value, tasty_plugin_sdk::PluginError> {
+            self.calls.borrow_mut().push(method.to_string());
+            match &self.stored {
+                Ok(Some(v)) => Ok(json!({ "value": v })),
+                Ok(None) => Ok(json!({})),
+                Err(message) => Err(host_refusal(message)),
+            }
+        }
+    }
+
+    fn host_refusal(message: &str) -> tasty_plugin_sdk::PluginError {
+        tasty_plugin_sdk::PluginError::HostCall {
+            method: "settings.get_plugin_setting".to_string(),
+            message: message.to_string(),
+            code: None,
+        }
+    }
+
+    const STORED_CHOICES: &str =
+        "acceptEdits, auto, bypassPermissions, manual, dontAsk, plan, inherit";
+
+    /// 목록 밖 저장값은 무시하지 않고 설정 키·저장값·허용값·고치는 방법을 담은 오류로 끝낸다.
     #[test]
-    fn unknown_setting_value_is_ignored_not_fatal() {
+    fn an_unknown_stored_permission_mode_stops_the_launch_with_its_cause() {
         let host = SettingHost(Some("yolo"));
+        let err = resolve_permission_mode(&host, &json!({}), None, &test_translator()).unwrap_err();
+        assert_eq!(err.code, -32602);
         assert_eq!(
-            resolve_permission_mode(&host, &json!({}), None, &test_translator()).unwrap(),
-            None
+            err.message,
+            format!(
+                "invalid params: default_permission_mode is set to 'yolo', which Claude Code does not \
+                 accept (expected one of: {STORED_CHOICES}). Change the setting or pass --permission-mode."
+            )
+        );
+    }
+
+    /// 호출별 유효값이 있으면 저장값을 읽지 않으므로 무효 저장값이 있어도 실행할 수 있다.
+    #[test]
+    fn an_explicit_mode_runs_even_when_the_stored_one_is_unknown() {
+        let host = ModeHost::new(Ok(Some(json!("yolo"))));
+        assert_eq!(
+            resolve_permission_mode(
+                &host,
+                &json!({ "permission_mode": "plan" }),
+                None,
+                &test_translator()
+            )
+            .unwrap(),
+            Some("plan".to_string())
+        );
+        assert!(host.calls().is_empty(), "{:?}", host.calls());
+    }
+
+    /// 저장값의 경계값. 실행 경로가 쓰는 정규화와 오류 문구를 함께 본다.
+    #[test]
+    fn stored_permission_mode_boundaries() {
+        let tr = test_translator();
+        let invalid = |value: &str| {
+            format!(
+                "invalid params: default_permission_mode is set to {value}, which Claude Code does not \
+                 accept (expected one of: {STORED_CHOICES}). Change the setting or pass --permission-mode."
+            )
+        };
+        let cases: Vec<(Result<Option<Value>, String>, Result<Option<&str>, String>)> = vec![
+            (Ok(None), Ok(None)),
+            (Ok(Some(Value::Null)), Ok(None)),
+            (Ok(Some(json!(""))), Ok(None)),
+            (Ok(Some(json!("inherit"))), Ok(None)),
+            (Ok(Some(json!("plan"))), Ok(Some("plan"))),
+            (
+                Ok(Some(json!("bypassPermissions"))),
+                Ok(Some("bypassPermissions")),
+            ),
+            (Ok(Some(json!("yolo"))), Err(invalid("'yolo'"))),
+            (Ok(Some(json!("Plan"))), Err(invalid("'Plan'"))),
+            (Ok(Some(json!(5))), Err(invalid("5"))),
+            (Ok(Some(json!(true))), Err(invalid("true"))),
+            (Ok(Some(json!(["plan"]))), Err(invalid("[\"plan\"]"))),
+            // 자리표시자 모양의 값은 다시 치환되지 않는다.
+            (Ok(Some(json!("{valid}"))), Err(invalid("'{valid}'"))),
+            (Ok(Some(json!("{flag}"))), Err(invalid("'{flag}'"))),
+            (Ok(Some(json!("{key}"))), Err(invalid("'{key}'"))),
+        ];
+        for (stored, expected) in cases {
+            let host = ModeHost::new(stored.clone());
+            let got = resolve_permission_mode(&host, &json!({}), None, &tr).map_err(|e| e.message);
+            assert_eq!(
+                got,
+                expected.map(|m| m.map(String::from)),
+                "stored {stored:?}"
+            );
+            assert_eq!(host.calls(), vec!["settings.get_plugin_setting"]);
+        }
+
+        // 조회 실패는 미설정으로 접지 않는다.
+        let host = ModeHost::new(Err("settings store offline".into()));
+        let err = resolve_permission_mode(&host, &json!({}), None, &tr).unwrap_err();
+        assert_eq!(err.code, -32000);
+        assert_eq!(
+            err.message,
+            format!(
+                "default_permission_mode could not be read: {}. Check the setting or pass --permission-mode.",
+                host_refusal("settings store offline")
+            )
+        );
+    }
+
+    /// 호출별 값의 경계값. 저장값은 미지정일 때만 읽는다.
+    #[test]
+    fn call_permission_mode_boundaries() {
+        let tr = test_translator();
+        let call = |params: Value| {
+            let host = ModeHost::new(Ok(Some(json!("acceptEdits"))));
+            let got = resolve_permission_mode(&host, &params, None, &tr).map_err(|e| e.message);
+            (got, host.calls().len())
+        };
+        // 없음·null·빈 문자열은 미지정이라 저장값으로 간다.
+        for params in [
+            json!({}),
+            json!({ "permission_mode": null }),
+            json!({ "permission_mode": "" }),
+        ] {
+            assert_eq!(call(params), (Ok(Some("acceptEdits".to_string())), 1));
+        }
+        let choices = "acceptEdits, auto, bypassPermissions, manual, dontAsk, plan";
+        for (value, shown) in [
+            ("inherit", "inherit"),
+            ("yolo", "yolo"),
+            ("{valid}", "{valid}"),
+        ] {
+            assert_eq!(
+                call(json!({ "permission_mode": value })),
+                (
+                    Err(format!(
+                        "invalid params: invalid 'permission_mode' value '{shown}' (expected one of: {choices})"
+                    )),
+                    0
+                )
+            );
+        }
+        for (value, shown) in [(json!(5), "5"), (json!(false), "false")] {
+            assert_eq!(
+                call(json!({ "permission_mode": value })),
+                (
+                    Err(format!(
+                        "invalid params: invalid 'permission_mode' value {shown} (expected a string)"
+                    )),
+                    0
+                )
+            );
+        }
+    }
+
+    /// 프로필의 defaultMode는 명시값과만 충돌 검사를 한다. 저장값 폴백은 그대로 붙는다.
+    #[test]
+    fn a_profile_default_mode_does_not_block_the_stored_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.json");
+        std::fs::write(&path, r#"{"permissions":{"defaultMode":"plan"}}"#).unwrap();
+        let host = ModeHost::new(Ok(Some(json!("acceptEdits"))));
+        assert_eq!(
+            resolve_permission_mode(&host, &json!({}), path.to_str(), &test_translator()).unwrap(),
+            Some("acceptEdits".to_string())
+        );
+    }
+
+    /// 한국어 문구에서도 자리표시자가 모두 채워지고, 자리표시자 모양의 저장값은 다시 바뀌지 않는다.
+    #[test]
+    fn stored_permission_mode_errors_fill_every_placeholder_in_korean() {
+        let tr = test_translator_ko();
+        let host = ModeHost::new(Ok(Some(json!("{valid}"))));
+        let err = resolve_permission_mode(&host, &json!({}), None, &tr).unwrap_err();
+        assert_eq!(
+            err.message,
+            format!(
+                "invalid params: default_permission_mode이 '{{valid}}'로 저장되어 있지만 Claude Code가 받지 \
+                 않는 값입니다(가능한 값: {STORED_CHOICES}). 설정을 바꾸거나 --permission-mode를 지정하세요."
+            )
+        );
+        let host = ModeHost::new(Err("down".into()));
+        let err = resolve_permission_mode(&host, &json!({}), None, &tr).unwrap_err();
+        assert!(!err.message.contains('{'), "{}", err.message);
+        let err = resolve_permission_mode(&host, &json!({ "permission_mode": 1 }), None, &tr)
+            .unwrap_err();
+        assert!(!err.message.contains('{'), "{}", err.message);
+        let err = resolve_permission_mode(&host, &json!({ "permission_mode": "x" }), None, &tr)
+            .unwrap_err();
+        assert!(!err.message.contains('{'), "{}", err.message);
+    }
+
+    /// launch: 무효 저장값이면 설정 조회 하나만 하고 워크스페이스를 만들지 않는다. 이름 프로필의 병합
+    /// 파일은 권한 검사 전에 다시 쓰는 것이 예외로 남는다.
+    #[test]
+    fn an_unknown_stored_mode_stops_the_launch_before_the_workspace_is_made() {
+        let tr = test_translator();
+        let scanner = Arc::new(Mutex::new(ErrorScanner::new()));
+        let host = ModeHost::new(Ok(Some(json!("yolo"))));
+        let err = handle_launch(&scanner, &host, &json!({ "task": "hi" }), None, &tr).unwrap_err();
+        assert!(
+            err.message
+                .contains("default_permission_mode is set to 'yolo'"),
+            "{}",
+            err.message
+        );
+        assert_eq!(host.calls(), vec!["settings.get_plugin_setting"]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src.json");
+        std::fs::write(&src, r#"{"hooks":{}}"#).unwrap();
+        crate::profile::register(Some(dir.path()), "probe", &src).unwrap();
+        let generated = dir.path().join("profiles/generated/probe.json");
+        assert!(!generated.exists());
+        let host = ModeHost::new(Ok(Some(json!("yolo"))));
+        handle_launch(
+            &scanner,
+            &host,
+            &json!({ "profile": "probe" }),
+            Some(dir.path()),
+            &tr,
+        )
+        .unwrap_err();
+        assert_eq!(host.calls(), vec!["settings.get_plugin_setting"]);
+        assert!(generated.is_file(), "{}", generated.display());
+    }
+
+    /// 시그니처로 찾은 함수의 본문. 중괄호 균형으로 자른다.
+    fn fn_body<'a>(src: &'a str, sig: &str) -> &'a str {
+        let at = src.find(sig).unwrap_or_else(|| panic!("{sig} not found"));
+        let open = src[at..].find('{').unwrap() + at;
+        let mut depth = 0usize;
+        for (i, c) in src[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &src[open..open + i];
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("{sig}: unbalanced body");
+    }
+
+    /// respawn·spawn은 권한 검사를 반환 경로 준비와 자식 생성보다 먼저 한다. respawn은 실제
+    /// 호스트 핸들을 받으므로 소스의 호출 순서로 본다.
+    #[test]
+    fn respawn_and_spawn_check_the_permission_mode_before_making_the_child() {
+        let src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/handlers.rs"),
+        )
+        .unwrap()
+        .replace("\r\n", "\n");
+        for (sig, later) in [
+            (
+                "pub(crate) fn handle_respawn(",
+                &["returns.insert_parent(", "create_child("][..],
+            ),
+            ("pub(crate) fn handle_spawn<", &["create_child("][..]),
+        ] {
+            let body = fn_body(&src, sig);
+            let check = body
+                .find("resolve_permission_mode(host")
+                .unwrap_or_else(|| panic!("{sig} does not check the permission mode"));
+            for call in later {
+                let at = body.find(call).unwrap_or_else(|| panic!("{sig}: {call}"));
+                assert!(
+                    check < at,
+                    "{sig}: the permission check must come before {call}"
+                );
+            }
+        }
+    }
+
+    /// 이름 자리표시자를 한 번만 훑어 채운다.
+    #[test]
+    fn t_named_does_not_rescan_the_values_it_put_in() {
+        let tr = test_translator();
+        assert_eq!(
+            t_named(
+                &tr,
+                "claude.params.invalid_permission_mode",
+                &[
+                    ("{flag}", "{value}"),
+                    ("{value}", "{flag}"),
+                    ("{valid}", "a")
+                ]
+            ),
+            "invalid '{value}' value '{flag}' (expected one of: a)"
+        );
+        // 목록에 없는 자리표시자는 그대로 남는다.
+        assert_eq!(
+            t_named(&tr, "claude.params.invalid_permission_mode", &[]),
+            "invalid '{flag}' value '{value}' (expected one of: {valid})"
         );
     }
 

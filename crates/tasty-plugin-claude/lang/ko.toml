@@ -51,8 +51,11 @@ missing_command = "필수 파라미터 'command' 누락"
 missing_name = "필수 파라미터 'name' 누락"
 missing_file = "필수 파라미터 'file' 누락"
 missing_body_file = "필수 파라미터 'body_file'이 없습니다"
-invalid_permission_mode = "잘못된 'permission_mode' 값: {}"
+invalid_permission_mode = "'{flag}' 값 '{value}'은 유효하지 않습니다(가능한 값: {valid})"
 permission_mode_conflicts_with_profile = "--permission-mode와 permissions.defaultMode를 설정한 프로필은 함께 사용할 수 없습니다. 권한 모드를 정할 방법을 하나만 선택하세요."
+permission_mode_not_a_string = "'{flag}' 값 {value}은 유효하지 않습니다(문자열이어야 합니다)"
+invalid_setting = "{key}이 {value}로 저장되어 있지만 Claude Code가 받지 않는 값입니다(가능한 값: {valid}). 설정을 바꾸거나 {flag}를 지정하세요."
+unreadable_setting = "{key}을 읽지 못했습니다: {error}. 설정을 확인하거나 {flag}를 지정하세요."
 
 [claude.hook]
 missing_event = "필수 파라미터 'event' 누락"
@@ -300,7 +303,7 @@ help = "claude 시작 시 --settings로 주입할 세션 프로필(settings JSON
 help = "부착할 등록 세션 프로필 또는 Stop 훅 게이트 이름. 여러 개는 쉼표로 구분하여 한 파일로 병합('claude profile-register', 'claude gate-register' 참조). --profile-file과 함께 사용 불가"
 
 [claude.cli.arg.launch_args.permission_mode]
-help = "자식 권한 모드: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. --permission-mode로 전달하며 이번 호출에는 default_permission_mode보다 우선합니다. 생략하면 해당 설정을 사용하고, inherit 또는 미설정일 때는 플래그 없이 Claude Code 설정을 따릅니다. 명시한 모드는 permissions.defaultMode를 정하는 --profile/--profile-file과 함께 쓸 수 없습니다."
+help = "자식 권한 모드: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. --permission-mode로 전달하며 이번 호출에는 default_permission_mode보다 우선합니다. 생략하면 해당 설정을 사용하고, inherit 또는 미설정일 때는 플래그 없이 Claude Code 설정을 따릅니다. 저장된 값을 알 수 없으면 무시하지 않고 오류로 호출을 끝냅니다. 명시한 모드는 permissions.defaultMode를 정하는 --profile/--profile-file과 함께 쓸 수 없습니다."
 
 [claude.cli.arg.spawn_args.surface]
 help = "부모 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID)"
@@ -330,7 +333,7 @@ help = "자식 시작 시 --settings로 주입할 Claude 세션 프로필(settin
 help = "부착할 등록 세션 프로필 또는 Stop 훅 게이트 이름. 여러 개는 쉼표로 구분하여 한 파일로 병합('claude profile-register', 'claude gate-register' 참조). --profile-file과 함께 사용 불가"
 
 [claude.cli.arg.spawn_args.permission_mode]
-help = "자식 권한 모드: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. --permission-mode로 전달하며 이번 호출에는 default_permission_mode보다 우선합니다. 생략하면 해당 설정을 사용하고, inherit 또는 미설정일 때는 플래그 없이 Claude Code 설정을 따릅니다. 명시한 모드는 permissions.defaultMode를 정하는 --profile/--profile-file과 함께 쓸 수 없습니다."
+help = "자식 권한 모드: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. --permission-mode로 전달하며 이번 호출에는 default_permission_mode보다 우선합니다. 생략하면 해당 설정을 사용하고, inherit 또는 미설정일 때는 플래그 없이 Claude Code 설정을 따릅니다. 저장된 값을 알 수 없으면 무시하지 않고 오류로 호출을 끝냅니다. 명시한 모드는 permissions.defaultMode를 정하는 --profile/--profile-file과 함께 쓸 수 없습니다."
 
 [claude.cli.arg.children_args.surface]
 help = "부모 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID)"
@@ -414,7 +417,7 @@ help = "자식 재시작 시 --settings로 주입할 Claude 세션 프로필(set
 help = "부착할 등록 세션 프로필 또는 Stop 훅 게이트 이름. 여러 개는 쉼표로 구분하여 한 파일로 병합('claude profile-register', 'claude gate-register' 참조). --profile-file과 함께 사용 불가"
 
 [claude.cli.arg.respawn_args.permission_mode]
-help = "자식 권한 모드: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. --permission-mode로 전달하며 이번 호출에는 default_permission_mode보다 우선합니다. 생략하면 해당 설정을 사용하고, inherit 또는 미설정일 때는 플래그 없이 Claude Code 설정을 따릅니다. 명시한 모드는 permissions.defaultMode를 정하는 --profile/--profile-file과 함께 쓸 수 없습니다."
+help = "자식 권한 모드: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. --permission-mode로 전달하며 이번 호출에는 default_permission_mode보다 우선합니다. 생략하면 해당 설정을 사용하고, inherit 또는 미설정일 때는 플래그 없이 Claude Code 설정을 따릅니다. 저장된 값을 알 수 없으면 무시하지 않고 오류로 호출을 끝냅니다. 명시한 모드는 permissions.defaultMode를 정하는 --profile/--profile-file과 함께 쓸 수 없습니다."
 
 [claude.cli.arg.reboot_args.surface]
 help = "대상 Claude 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID)"
@@ -456,7 +459,7 @@ help = "자식이 있는 워크스페이스(ID 또는 이름). 자식이 여러 
 help = "재개 전에 기존 세션 프로필 부착 해제(경로 또는 이름 기반)"
 
 [claude.cli.arg.reboot_args.permission_mode]
-help = "자식 권한 모드: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. --permission-mode로 전달하며 이번 호출에는 default_permission_mode보다 우선합니다. 생략하면 해당 설정을 사용하고, inherit 또는 미설정일 때는 플래그 없이 Claude Code 설정을 따릅니다. 명시한 모드는 permissions.defaultMode를 정하는 --profile/--profile-file과 함께 쓸 수 없습니다."
+help = "자식 권한 모드: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. --permission-mode로 전달하며 이번 호출에는 default_permission_mode보다 우선합니다. 생략하면 해당 설정을 사용하고, inherit 또는 미설정일 때는 플래그 없이 Claude Code 설정을 따릅니다. 저장된 값을 알 수 없으면 무시하지 않고 오류로 호출을 끝냅니다. 명시한 모드는 permissions.defaultMode를 정하는 --profile/--profile-file과 함께 쓸 수 없습니다."
 
 [claude.cli.arg.child_profile_args.surface]
 help = "부모 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID)"
@@ -480,7 +483,7 @@ help = "자식에게 부착할 등록 세션 프로필/Stop 훅 게이트 이름
 help = "재개 전에 자식의 기존 세션 프로필 부착 해제(경로 또는 이름 기반)"
 
 [claude.cli.arg.child_profile_args.permission_mode]
-help = "자식 권한 모드: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. --permission-mode로 전달하며 이번 호출에는 default_permission_mode보다 우선합니다. 생략하면 해당 설정을 사용하고, inherit 또는 미설정일 때는 플래그 없이 Claude Code 설정을 따릅니다. 명시한 모드는 permissions.defaultMode를 정하는 --profile/--profile-file과 함께 쓸 수 없습니다."
+help = "자식 권한 모드: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. --permission-mode로 전달하며 이번 호출에는 default_permission_mode보다 우선합니다. 생략하면 해당 설정을 사용하고, inherit 또는 미설정일 때는 플래그 없이 Claude Code 설정을 따릅니다. 저장된 값을 알 수 없으면 무시하지 않고 오류로 호출을 끝냅니다. 명시한 모드는 permissions.defaultMode를 정하는 --profile/--profile-file과 함께 쓸 수 없습니다."
 
 [claude.cli.arg.hook_args.event]
 help = "훅 이벤트 이름(예: stop, stop-failure, notification, session-end, prompt-submit, session-start, subagent-stop, pre-tool-use, post-tool-use, background-start)"

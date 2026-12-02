@@ -51,8 +51,11 @@ missing_command = "Missing required 'command' parameter"
 missing_name = "Missing required 'name' parameter"
 missing_file = "Missing required 'file' parameter"
 missing_body_file = "Missing required 'body_file' parameter"
-invalid_permission_mode = "invalid 'permission_mode': {}"
+invalid_permission_mode = "invalid '{flag}' value '{value}' (expected one of: {valid})"
 permission_mode_conflicts_with_profile = "--permission-mode cannot be combined with a profile that sets permissions.defaultMode. Choose one source for the permission mode."
+permission_mode_not_a_string = "invalid '{flag}' value {value} (expected a string)"
+invalid_setting = "{key} is set to {value}, which Claude Code does not accept (expected one of: {valid}). Change the setting or pass {flag}."
+unreadable_setting = "{key} could not be read: {error}. Check the setting or pass {flag}."
 
 [claude.hook]
 missing_event = "Missing required 'event' parameter"
@@ -318,7 +321,7 @@ help = "Claude session profile (settings JSON) injected via --settings when laun
 help = "Registered Claude session profile or Stop-hook gate name(s) to attach, comma-separated for multiple (merged into one file — see 'claude profile-register' and 'claude gate-register'). Mutually exclusive with --profile-file"
 
 [claude.cli.arg.launch_args.permission_mode]
-help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode."
+help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An unknown saved value stops the call with an error instead of being ignored. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode."
 
 [claude.cli.arg.spawn_args.surface]
 help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID)"
@@ -348,7 +351,7 @@ help = "Claude session profile (settings JSON) injected via --settings when laun
 help = "Registered Claude session profile or Stop-hook gate name(s) to attach, comma-separated for multiple (merged into one file — see 'claude profile-register' and 'claude gate-register'). Mutually exclusive with --profile-file"
 
 [claude.cli.arg.spawn_args.permission_mode]
-help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode."
+help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An unknown saved value stops the call with an error instead of being ignored. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode."
 
 [claude.cli.arg.children_args.surface]
 help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID)"
@@ -444,7 +447,7 @@ help = "Claude session profile (settings JSON) injected via --settings when rela
 help = "Registered Claude session profile or Stop-hook gate name(s) to attach, comma-separated for multiple (merged into one file — see 'claude profile-register' and 'claude gate-register'). Mutually exclusive with --profile-file"
 
 [claude.cli.arg.respawn_args.permission_mode]
-help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode."
+help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An unknown saved value stops the call with an error instead of being ignored. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode."
 
 [claude.cli.arg.reboot_args.surface]
 help = "Target Claude surface ID (defaults to caller's TASTY_SURFACE_ID)"
@@ -486,7 +489,7 @@ help = "Workspace (ID or name) of the children. Used only when called from a Cod
 help = "Detach a previously attached session profile (path- or name-based) before resuming"
 
 [claude.cli.arg.reboot_args.permission_mode]
-help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode."
+help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An unknown saved value stops the call with an error instead of being ignored. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode."
 
 [claude.cli.arg.child_profile_args.surface]
 help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID)"
@@ -510,7 +513,7 @@ help = "Registered Claude session profile or Stop-hook gate name(s) to attach to
 help = "Detach the child's previously attached session profile (path- or name-based) before resuming"
 
 [claude.cli.arg.child_profile_args.permission_mode]
-help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode."
+help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An unknown saved value stops the call with an error instead of being ignored. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode."
 
 [claude.cli.arg.hook_args.event]
 help = "Hook event name (e.g. stop, stop-failure, notification, session-end, prompt-submit, session-start, subagent-stop, pre-tool-use, post-tool-use, background-start)"

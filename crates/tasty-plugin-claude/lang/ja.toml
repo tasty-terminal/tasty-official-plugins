@@ -51,8 +51,11 @@ missing_command = "必須パラメータ 'command' がありません"
 missing_name = "必須パラメータ 'name' がありません"
 missing_file = "必須パラメータ 'file' がありません"
 missing_body_file = "必須パラメータ 'body_file' がありません"
-invalid_permission_mode = "'permission_mode' の値が不正です: {}"
+invalid_permission_mode = "'{flag}' の値 '{value}' は不正です (指定可能: {valid})"
 permission_mode_conflicts_with_profile = "--permission-mode と permissions.defaultMode を設定するプロファイルは併用できません。権限モードの指定元を一つにしてください。"
+permission_mode_not_a_string = "'{flag}' の値 {value} は不正です (文字列が必要です)"
+invalid_setting = "{key} は {value} に設定されていますが、Claude Code はこの値を受け付けません (指定可能: {valid})。設定を変更するか {flag} を指定してください。"
+unreadable_setting = "{key} を読み取れませんでした: {error}。設定を確認するか {flag} を指定してください。"
 
 [claude.hook]
 missing_event = "必須パラメータ 'event' がありません"
@@ -300,7 +303,7 @@ help = "claude起動時に --settings で渡すセッションプロファイル
 help = "適用する登録済みセッションプロファイルまたはStopフックゲート名。複数はカンマ区切りで一つのファイルに統合（'claude profile-register'、'claude gate-register' 参照）。--profile-fileと併用不可"
 
 [claude.cli.arg.launch_args.permission_mode]
-help = "子の権限モード：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。--permission-mode で渡し、今回だけ default_permission_mode より優先します。省略時はその設定を使用し、inherit または未設定ならフラグを付けず Claude Code の設定に従います。明示したモードは permissions.defaultMode を設定する --profile/--profile-file と併用できません。"
+help = "子の権限モード：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。--permission-mode で渡し、今回だけ default_permission_mode より優先します。省略時はその設定を使用し、inherit または未設定ならフラグを付けず Claude Code の設定に従います。保存された値が不明な場合は無視せず、エラーで呼び出しを終えます。明示したモードは permissions.defaultMode を設定する --profile/--profile-file と併用できません。"
 
 [claude.cli.arg.spawn_args.surface]
 help = "親サーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
@@ -330,7 +333,7 @@ help = "子の起動時に --settings で渡すClaudeセッションプロファ
 help = "適用する登録済みセッションプロファイルまたはStopフックゲート名。複数はカンマ区切りで一つのファイルに統合（'claude profile-register'、'claude gate-register' 参照）。--profile-fileと併用不可"
 
 [claude.cli.arg.spawn_args.permission_mode]
-help = "子の権限モード：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。--permission-mode で渡し、今回だけ default_permission_mode より優先します。省略時はその設定を使用し、inherit または未設定ならフラグを付けず Claude Code の設定に従います。明示したモードは permissions.defaultMode を設定する --profile/--profile-file と併用できません。"
+help = "子の権限モード：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。--permission-mode で渡し、今回だけ default_permission_mode より優先します。省略時はその設定を使用し、inherit または未設定ならフラグを付けず Claude Code の設定に従います。保存された値が不明な場合は無視せず、エラーで呼び出しを終えます。明示したモードは permissions.defaultMode を設定する --profile/--profile-file と併用できません。"
 
 [claude.cli.arg.children_args.surface]
 help = "親サーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
@@ -414,7 +417,7 @@ help = "子の再起動時に --settings で渡すClaudeセッションプロフ
 help = "適用する登録済みセッションプロファイルまたはStopフックゲート名。複数はカンマ区切りで一つのファイルに統合（'claude profile-register'、'claude gate-register' 参照）。--profile-fileと併用不可"
 
 [claude.cli.arg.respawn_args.permission_mode]
-help = "子の権限モード：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。--permission-mode で渡し、今回だけ default_permission_mode より優先します。省略時はその設定を使用し、inherit または未設定ならフラグを付けず Claude Code の設定に従います。明示したモードは permissions.defaultMode を設定する --profile/--profile-file と併用できません。"
+help = "子の権限モード：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。--permission-mode で渡し、今回だけ default_permission_mode より優先します。省略時はその設定を使用し、inherit または未設定ならフラグを付けず Claude Code の設定に従います。保存された値が不明な場合は無視せず、エラーで呼び出しを終えます。明示したモードは permissions.defaultMode を設定する --profile/--profile-file と併用できません。"
 
 [claude.cli.arg.reboot_args.surface]
 help = "対象ClaudeサーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
@@ -456,7 +459,7 @@ help = "子があるワークスペース（ID または名前）。子が複数
 help = "再開前に既存のセッションプロファイルを解除（パスまたは名前指定）"
 
 [claude.cli.arg.reboot_args.permission_mode]
-help = "子の権限モード：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。--permission-mode で渡し、今回だけ default_permission_mode より優先します。省略時はその設定を使用し、inherit または未設定ならフラグを付けず Claude Code の設定に従います。明示したモードは permissions.defaultMode を設定する --profile/--profile-file と併用できません。"
+help = "子の権限モード：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。--permission-mode で渡し、今回だけ default_permission_mode より優先します。省略時はその設定を使用し、inherit または未設定ならフラグを付けず Claude Code の設定に従います。保存された値が不明な場合は無視せず、エラーで呼び出しを終えます。明示したモードは permissions.defaultMode を設定する --profile/--profile-file と併用できません。"
 
 [claude.cli.arg.child_profile_args.surface]
 help = "親サーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
@@ -480,7 +483,7 @@ help = "子に適用する登録済みセッションプロファイル/Stopフ�
 help = "再開前に子の既存セッションプロファイルを解除（パスまたは名前指定）"
 
 [claude.cli.arg.child_profile_args.permission_mode]
-help = "子の権限モード：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。--permission-mode で渡し、今回だけ default_permission_mode より優先します。省略時はその設定を使用し、inherit または未設定ならフラグを付けず Claude Code の設定に従います。明示したモードは permissions.defaultMode を設定する --profile/--profile-file と併用できません。"
+help = "子の権限モード：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。--permission-mode で渡し、今回だけ default_permission_mode より優先します。省略時はその設定を使用し、inherit または未設定ならフラグを付けず Claude Code の設定に従います。保存された値が不明な場合は無視せず、エラーで呼び出しを終えます。明示したモードは permissions.defaultMode を設定する --profile/--profile-file と併用できません。"
 
 [claude.cli.arg.hook_args.event]
 help = "フックイベント名（例：stop、stop-failure、notification、session-end、prompt-submit、session-start、subagent-stop、pre-tool-use、post-tool-use、background-start）"
