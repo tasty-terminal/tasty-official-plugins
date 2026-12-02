@@ -604,7 +604,8 @@ impl Installer {
     }
 
     /// 쓰기 전 검사. 플러그인 데이터 폴더와 패키지 폴더는 링크가 아닌 폴더이거나 없어야 하고, 패키지 폴더
-    /// 아래 어디에도 링크가 없어야 한다. 자산 이름은 있으면 일반 파일이어야 한다. 패키지 폴더 바로 아래의
+    /// 아래 어디에도 링크가 없어야 한다. 자산 이름은 있으면 일반 파일이어야 하고, 패키지 폴더 바로 아래에
+    /// 자산 이름과 ASCII 대소문자만 다른 항목이 없어야 한다. 패키지 폴더 바로 아래의
     /// 자산이 아닌 이름과, 패키지 폴더가 있으면 훑기 전에 연 그 폴더의 식별을 돌려준다.
     fn scan(&self, data_dir: &Path, package: &Path) -> Result<Scan, IpcMethodError> {
         let mut kept = Vec::new();
@@ -646,6 +647,15 @@ impl Installer {
             }
             if let Some(kept) = kept.as_deref_mut() {
                 let name = entry.file_name();
+                // 대소문자를 가리지 않는 파일 시스템에서는 이 항목이 자산 경로로 열릴 수 있다.
+                if let Some(asset) = case_twin(&name) {
+                    return Err(IpcMethodError::new(
+                        self.tr
+                            .t("pi.install.case_collision")
+                            .replace("{path}", &path.to_string_lossy())
+                            .replace("{name}", asset),
+                    ));
+                }
                 if !is_asset(&name) {
                     kept.push(name.to_string_lossy().into_owned());
                 } else if !kind.is_file() {
@@ -864,6 +874,15 @@ struct PackagePath {
 /// 자산 이름: 매니페스트와 확장 파일.
 fn is_asset(name: &std::ffi::OsStr) -> bool {
     name == MANIFEST_NAME || EXT_FILES.iter().any(|(n, _)| name == *n)
+}
+
+/// 자산 이름과 ASCII 대소문자만 다른 이름이면 그 자산 이름.
+fn case_twin(name: &std::ffi::OsStr) -> Option<&'static str> {
+    let name = name.to_str()?;
+    assets_in_write_order()
+        .into_iter()
+        .map(|(asset, _)| asset)
+        .find(|asset| name != *asset && name.eq_ignore_ascii_case(asset))
 }
 
 /// 쓰는 순서의 자산: 매니페스트, 진입점이 아닌 확장 파일, 진입점.

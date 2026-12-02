@@ -2460,6 +2460,67 @@ fn links_to_user_files_are_refused_by_install_and_uninstall_and_their_targets_st
 }
 
 #[test]
+fn a_name_that_differs_from_a_package_file_only_in_case_is_refused_by_install_and_uninstall() {
+    for (case, name, asset) in [
+        ("a file beside no package", "INDEX.TS", "index.ts"),
+        (
+            "a folder beside the package",
+            "Package.Json",
+            "package.json",
+        ),
+    ] {
+        let rig = Rig::new(Vec::new());
+        let agent = rig.agent();
+        let twin = rig.package().join(name);
+        if case == "a folder beside the package" {
+            rig.installed();
+            std::fs::create_dir(&twin).unwrap();
+            assert!(
+                twin.is_dir() && rig.package().join(asset).is_file(),
+                "{case}"
+            );
+        } else {
+            std::fs::create_dir_all(rig.package()).unwrap();
+            std::fs::write(&twin, "mine").unwrap();
+            assert!(twin.is_file(), "{case}");
+        }
+        let calls = rig.fake.calls();
+        let before = snapshot(rig.root());
+        let message = format!(
+            "Refusing to use {}: its name differs from the package file {asset} only in letter case.",
+            twin.display()
+        );
+        let got = err_parts(rig.install(json!({ "agent_dir": agent })));
+        assert_eq!(got, (-32000, message.clone()), "{case}: install");
+        let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
+        assert_eq!(got, (-32000, message), "{case}: uninstall");
+        assert_eq!(rig.fake.calls(), calls, "{case}: no pi call");
+        assert_eq!(snapshot(rig.root()), before, "{case}");
+    }
+
+    // 대소문자가 같은 이름이 아니면 남기는 이름이다.
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    rig.installed();
+    std::fs::write(rig.package().join("INDEX.TS.bak"), "mine").unwrap();
+    let p = rig.package_text();
+    rig.fake.steps.lock().unwrap().extend(uninstall_ok(&p));
+    let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(
+        got,
+        rig.uninstall_reply(
+            Some(&agent),
+            true,
+            &[],
+            &delete_order(),
+            &["INDEX.TS.bak"],
+            false,
+            &[]
+        )
+    );
+}
+
+#[test]
 fn changes_between_commands_are_kept_and_each_command_ends_in_a_known_state() {
     let rig = Rig::new(Vec::new());
     let agent = rig.agent();
