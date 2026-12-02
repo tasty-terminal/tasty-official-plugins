@@ -2274,7 +2274,9 @@ mod tests {
                  accept (expected one of: {STORED_CHOICES}). Change the setting or pass --permission-mode."
             )
         };
-        let cases: Vec<(Result<Option<Value>, String>, Result<Option<&str>, String>)> = vec![
+        type Stored = Result<Option<Value>, String>;
+        type Expected<'a> = Result<Option<&'a str>, String>;
+        let cases: Vec<(Stored, Expected<'_>)> = vec![
             (Ok(None), Ok(None)),
             (Ok(Some(Value::Null)), Ok(None)),
             (Ok(Some(json!(""))), Ok(None)),
