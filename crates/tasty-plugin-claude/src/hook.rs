@@ -5639,11 +5639,34 @@ mod tests {
         assert_eq!(resp["host_call_failures"], 0);
         assert_eq!(rig.count("terminal.tell"), 0);
         assert_eq!(rig.count("notification.create"), 1);
-        assert_eq!(
-            rig.record(),
-            Some(json!({ "state": "handled", "outcome": "read_failed" }))
-        );
+        assert_eq!(rig.record(), Some(handled("read_failed")));
         assert_eq!(rig.host.states(), vec!["idle"]);
+    }
+
+    /// 해석하지 못한 기록은 그 SessionStart 의 세션 결과로 덮어쓴다. 같은 세션이 다시 오면 중복이고, 다른 세션의
+    /// `startup` 은 기록과 상관없이 평소대로 처리한다(알림 없음).
+    #[test]
+    fn an_unreadable_record_is_handled_once_for_its_session() {
+        let mut rig = HookRig::new();
+        rig.host.launch_prompt = true;
+        *rig.host.first_prompt.borrow_mut() = Some("{broken".into());
+        let resp = rig.start("s-1", "startup");
+        assert_eq!(resp["first_prompt"], "read_failed");
+        assert_eq!(rig.record(), Some(handled("read_failed")));
+        assert!(rig.remembered());
+        assert_eq!(rig.count("notification.create"), 1);
+
+        let before = rig.calls();
+        assert_eq!(rig.start("s-1", "startup")["first_prompt"], "duplicate");
+        assert_only_the_session_read(&rig, before);
+
+        let states = rig.host.states().len();
+        let resp = rig.start("s-2", "startup");
+        assert!(resp.get("first_prompt").is_none(), "{resp}");
+        assert_eq!(resp["host_call_failures"], 0);
+        assert_eq!(rig.host.states()[states..], ["active".to_string()]);
+        assert_eq!(rig.count("notification.create"), 1);
+        assert_eq!(rig.count("terminal.tell"), 0);
     }
 
     /// T10 (f4): 결과 칸을 쓰지 못해도 응답 분류는 접수다. 기록은 `handled/unknown` 으로 남는다.

@@ -351,13 +351,32 @@ pub(crate) fn gate<H: HostCall>(
             }
         }
         Err(problem) => {
-            // 읽은 값을 해석하지 못했다. 다시 꺼내지 않도록 처리 결과로 덮어쓴다.
+            // 읽은 값을 해석하지 못했다. 이 세션의 처리 결과로 덮어써서 같은 세션이 다시 오면 중복으로, 다른 세션이면
+            // 상관없는 기록으로 보게 한다. 그 세션의 `session-end` 가 지운다.
+            {
+                let mut st = lock_state(state);
+                if st
+                    .first_prompts
+                    .get(&surface_id)
+                    .is_some_and(|run| run.session == session)
+                {
+                    return Gate::Duplicate;
+                }
+                st.first_prompts.insert(
+                    surface_id,
+                    Run {
+                        session: session.to_string(),
+                        outcome: Outcome::ReadFailed,
+                        record_live: true,
+                        awaiting_submit: None,
+                    },
+                );
+            }
             let failures = usize::from(
                 set_record(
                     host,
                     surface_id,
-                    json!({ "state": "handled", "outcome": Outcome::ReadFailed.as_str() })
-                        .to_string(),
+                    handled_value(session, Outcome::ReadFailed),
                 )
                 .is_err(),
             );
