@@ -65,8 +65,11 @@ install은 Windows에 PowerShell, 다른 OS에 POSIX sh 명령을 설치한다.
 PowerShell은 `if ($env:TASTY_CODEX_GEN -and $env:TASTY_SURFACE_ID) { … }`에서 `$input`을 전달하고,
 POSIX는 `if [ -n "$TASTY_CODEX_GEN" ] && [ -n "$TASTY_SURFACE_ID" ]; then … || true; fi`를 쓴다.
 플러그인은 `--gen`이 그 surface의 현재 세대일 때만 훅을 적용한다. 세대가 없거나(셸 통합을 거치지 않고 직접 실행한
-`codex`, 공유 daemon) 지난 세대이거나, 세대의 thread와 다른 thread의 훅은 `ignored`로 답하고
-상태·메타데이터·턴 보고를 바꾸지 않는다.
+`codex`, 공유 daemon) 지난 세대이면 `ignored`로 답하고 상태·메타데이터·턴 보고를 바꾸지 않는다.
+thread ID를 실어 온 훅이 세대의 thread와 다르면 세대의 소유 서버가 그 thread로의 전환을 확인할 때만
+세대를 옮기고, 세대의 thread가 비었으면 소유 서버가 그 thread를 확인할 때만 묶는다(아래
+[세션 실행](#세션-실행-전용-app-server)의 대화 전환). 확인하지 못한 훅은 `ignored`다. Codex 도구가
+실행한 중첩 `codex exec`는 세대 값을 물려받지만 그 thread는 소유 서버에 없으므로 이렇게 무시된다.
 실패 진단은 [CLI 훅 실패 기록](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/cli-structure.md#에이전트-훅-전달-실패-기록)을 따른다.
 
 업데이트로 설치 명령이 바뀌면 `tasty codex install`을 다시 실행한다.
@@ -217,8 +220,8 @@ TUI가 끝나 터미널이 일반 모드로 돌아온 뒤 남은 Ctrl+C(reboot�
 Windows 경로는 Codex 0.154.0의 도움말과 Linux에서 측정한 loopback token 인증(token 없음·틀림은 401,
 `Authorization: Bearer`는 101)에 근거한다. Windows 실 기기와 TUI의 token 환경변수 전달은 측정하지 않았다.
 
-세대 상태는 플러그인 데이터 폴더의 `return/sessions/<세대>/`에 둔다. SessionStart 훅이 세대의
-thread를 정하고 `return/threads/<thread>.json`으로 그 surface의 현재 세대를 가리킨다. SessionEnd는
+세대 상태는 플러그인 데이터 폴더의 `return/sessions/<세대>/`에 둔다. 소유 서버가 확인한
+SessionStart 훅이 세대의 thread를 정하고 `return/threads/<thread>.json`으로 그 surface의 현재 세대를 가리킨다. SessionEnd는
 그 경로와 `codex-session-id` meta를 지우고 세대의 thread를 비운다.
 
 Codex 0.154에서 두 훅의 시점은 다음과 같다(측정: app-server 로그와 훅 실행 기록).
@@ -229,9 +232,17 @@ Codex 0.154에서 두 훅의 시점은 다음과 같다(측정: app-server 로�
   thread를 서버가 unload할 때(측정에서 구독 해제 60초 뒤) 모두 온다. 입력의 `reason`은 늘
   `other`라 둘을 구분하지 못한다. 그래서 SessionEnd는 세대 종료로 보지 않는다([턴 결과
   확정](#턴-결과-확정)의 종료 기록 조건).
-- 세대의 thread가 비어 있으면 SessionStart는 그 thread를 바로 묶는다. SessionStart가 아닌 훅은
-  아래 표처럼 서버가 그 thread를 `active`로 보일 때만 묶는다. 비운 세대에 늦게 온 이전 thread의
-  Stop은 thread가 없으므로 결과를 만들지 않는다.
+- 세대의 thread가 비어 있으면(재개 없이 연 새 대화, unload로 비운 뒤) 소유 서버로 확인한 thread만
+  처음 묶는다. SessionStart는 그 thread가 서버의 `thread/loaded/list`에 있을 때, thread ID가 있는
+  그 밖의 훅(SessionEnd 제외)은 `thread/read`가 `active`일 때 묶는다. 확인하지 못한 훅은 아래 표와
+  같은 이유 값으로 무시되고 상태를 바꾸지 않으므로, 비운 세대에 늦게 온 이전 thread의 Stop도
+  무시된다. Codex 0.167.1에서 새 대화의 SessionStart·UserPromptSubmit·Stop이 실행되는 동안 그
+  thread는 로드 목록에 있고 `active`였고, 도구가 실행한 중첩 `codex exec`의 thread는 부모 서버에서
+  `notLoaded`였다(측정: 로컬 모델 스텁으로 돌린 app-server 턴과 훅 안의 조회). 재개한 세대는 열 때
+  thread가 정해지므로 이 확인을 거치지 않는다. 정본은 `src/handlers.rs`의 `verify_adopt`와
+  `src/delivery/mod.rs`의 `owned_thread_loaded`, 시험은
+  `an_empty_session_ignores_the_hooks_of_a_thread_its_owned_server_does_not_show`·
+  `without_the_helper_state_an_empty_session_binds_no_thread`다.
 - `reboot`은 surface의 `codex-session-id` meta가 비어 있으면 재개할 세션이 없다고 거절한다.
   SessionStart가 오기 전(첫 턴 전)이나 unload 뒤 첫 턴 전이 보통 그렇다. 다만 native 선택 경로는
   첫 턴 전에도 이 meta를 기록한다([터미널 세션 복원](#터미널-세션-복원)의 `session-bind`).
@@ -245,13 +256,17 @@ Codex 0.154에서 두 훅의 시점은 다음과 같다(측정: app-server 로�
 
 | 서버 응답 | 처리 |
 |---|---|
-| 들어온 thread가 `active`이고 지금 thread는 아니다(세대의 thread가 비었으면 들어온 thread가 `active`다) | 세대의 thread를 옮기고 이전 thread의 경로를 지운다. 복원 명령도 바꾼다 |
+| 들어온 thread가 `active`이고 지금 thread는 아니다 | 세대의 thread를 옮기고 이전 thread의 경로를 지운다. 복원 명령도 바꾼다 |
 | 들어온 thread가 `active`가 아니거나 둘 다 `active`다 | `stale_session`으로 무시한다 |
 | helper가 준비되지 않았거나 서버에 닿지 못했다 | `unverified_session`으로 무시한다 |
 
+세대의 thread가 빈 경우의 확인(위 목록)도 실패하면 같은 두 이유 값으로 무시한다.
+
 SessionStart의 `source`나 thread ID 순서로는 판정하지 않는다. 이전 thread의 SessionEnd는 세대를
 끝내지 않는다. 훅 명령은 helper가 서버 환경에 넣은 세대 값을
-실어 오므로, 다른 세대나 helper 밖에서 실행한 Codex의 훅은 이 경로를 바꿀 수 없다.
+실어 오므로, 다른 세대나 helper 밖에서 실행한 Codex의 훅은 이 경로를 바꿀 수 없다. 세대 값을
+물려받은 중첩 Codex의 훅도 thread ID를 실어 오면 소유 서버가 그 thread를 확인하지 못해 경로를 바꾸지
+못한다. thread ID가 없는 훅은 thread를 묶거나 옮기지 않는다.
 
 ### 터미널 세션 복원
 
@@ -343,7 +358,7 @@ remote task."로 거부하기 때문이다. 모델(`-m`)은 TUI에 그대로 넘
 |---|---|
 | TUI에서 권한을 고르기 전 | 실행 때 지정한 값으로 바꾼다. 지정하지 않은 항목은 TUI 값을 그대로 둔다 |
 | TUI가 권한 필드(`approvalPolicy`·`approvalsReviewer`·`sandboxPolicy`·`permissions`)가 non-null인 `thread/settings/update`를 보낸 뒤(`/permissions`) | TUI 값을 그대로 두고 빠진 항목만 채운다 |
-| 요청 `config`에 권한 profile·sandbox 설정이 있음 | 승인·sandbox를 넣지 않는다 |
+| 요청 `config`에 권한 profile·sandbox 설정이 있음(키 목록의 정본: `src/session/relay.rs`의 `is_permission_config`) | 승인·sandbox를 넣지 않는다 |
 
 - 이 판정은 relay(TUI 실행 하나) 단위로 유지된다. 모델만 바꾼 `thread/settings/update`는 권한 필드를
   null로 보내므로 권한 선택으로 보지 않는다.
@@ -696,7 +711,7 @@ SessionEnd는 종료 후보를 남기고, 세대가 끝났다고 확인될 때�
 | helper가 `exited`·`failed`를 기록했거나 세대 기록이 없다 | 바로 종료를 기록한다 | 결과로 기록하지 않고 후보 파일로 남긴다 |
 | SessionEnd 뒤 10초(`EXIT_GRACE`)가 지났고 세대의 서버에 닿지 못한다 | 종료를 기록한다 | 같다 |
 | SessionEnd 뒤 10초가 지났고 세대의 서버가 응답한다 | 대화만 바뀐 것이므로 기록하지 않고 후보를 `turns/void/`로 옮긴다 | 그대로 확인을 이어 간다 |
-| 같은 세대에 다른 thread가 새로 묶였다(빈 세대의 SessionStart, 확인된 prompt, 대화 전환) | 새 바인딩이 세대가 살아 있다는 증거이므로 이전 thread의 종료 후보를 바로 `turns/void/`로 옮긴다 | 그대로 확인을 이어 간다 |
+| 같은 세대에 다른 thread가 새로 묶였다(빈 세대의 확인된 SessionStart·prompt, 대화 전환) | 새 바인딩이 세대가 살아 있다는 증거이므로 이전 thread의 종료 후보를 바로 `turns/void/`로 옮긴다 | 그대로 확인을 이어 간다 |
 | 그 밖 | 기다린다 | 확인을 이어 간다 |
 
 TUI가 끝나면 helper가 곧바로 `exited`를 기록하므로 종료는 보통 SessionEnd 뒤 1초 안에 기록된다.
@@ -796,10 +811,11 @@ tasty codex result <event_id>
 - Given 확인이 도는 중 무효화와 재bind가 거듭됨 When 같은 턴 Stop이 반복됨 Then 실제 확인 작업은 2개를 넘지 않고 한 후보의 확인이 겹치지 않는다.
 - Given 해석할 수 없는 후보 파일 When 다른 자식에게 일반 셸에서 tell Then tell은 성공하고 그 파일은 격리된다.
 - Given 확인하지 못한 턴 후보가 있는 세션 When SessionEnd 뒤 helper가 서버 종료를 기록했거나 10초가 지나도 서버에 닿지 못함 Then 종료를 기록하고, 그 턴은 결과로 기록하지 않는다.
-- Given `/new` 뒤 이전 thread가 unload되어 SessionEnd가 옴 When 10초 뒤에도 세대의 서버가 응답 Then 종료를 기록하지 않고 세대의 thread를 비우며, 다음 대화의 SessionStart가 바로 묶여 그 턴이 부모에게 돌아간다.
+- Given `/new` 뒤 이전 thread가 unload되어 SessionEnd가 옴 When 10초 뒤에도 세대의 서버가 응답 Then 종료를 기록하지 않고 세대의 thread를 비우며, 다음 대화의 SessionStart가 소유 서버의 로드 확인 뒤 묶여 그 턴이 부모에게 돌아간다.
 - Given 새 대화가 이미 묶인 세대 When 이전 thread의 SessionEnd가 늦게 옴 Then 무시하고 새 thread와 meta는 그대로다.
 - Given A의 unload SessionEnd 뒤 10초 안에 B가 SessionStart나 확인된 prompt로 묶임 When TUI가 끝남 Then 종료는 B의 것 한 번만 기록되고, A의 미확정 턴 후보는 남아 확인된다.
-- Given thread가 빈 세대 When SessionStart 없이 prompt가 옴 Then 서버가 그 thread를 실행 중으로 보일 때만 묶는다.
+- Given thread가 빈 세대 When SessionStart 없이 prompt가 옴 Then 서버가 그 thread를 실행 중으로 보일 때만 묶고, 아니면 무시해 회차 표지도 남기지 않는다.
+- Given thread가 빈 세대 When 소유 서버에 없는 thread(Codex 도구가 실행한 중첩 `codex exec` 등)의 SessionStart와 뒤 훅이 옴 Then 모두 무시하고 세대의 thread·복원 명령·상태·알림을 바꾸지 않는다.
 - Given Tasty가 띄운 Codex 부모가 같은 TUI에서 `/new`로 새 대화를 시작 When 새 대화에서 spawn Then 새 thread가 그 surface의 소유 부모로 결과를 받고, 늦게 온 이전 thread의 훅은 무시한다.
 - Given Codex 부모 A의 자식 X When 다른 Codex 부모 B가 X에 tell Then 보내지 않고 X의 반환 경로도 바꾸지 않는다.
 - Given helper surface 5의 Codex 부모 A가 자식 X를 만든 뒤 같은 TUI에서 `/new`로 B가 됨 When B가 X에 tell·kill하거나 children·broadcast Then B의 부모 키(`codex:<B>`)로 요청하므로 X는 대상이 아니고 X의 반환 경로는 A에 남는다.
