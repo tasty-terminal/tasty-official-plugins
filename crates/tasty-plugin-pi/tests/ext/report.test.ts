@@ -295,6 +295,10 @@ test("a shutdown for any other reason returns at once and still sends session-en
   }
 });
 
+// The quit deadline in the two tests below is 60 ms. The promise must resolve at it: a busy
+// machine may be late by a few hundred milliseconds, a deadline that runs late by a second is a bug.
+const DEADLINE_SLACK_MS = 500;
+
 test("the quit deadline resolves without waiting for a running CLI and starts nothing after it", async () => {
   const spawner = new FakeSpawner();
   spawner.behave = () => {};
@@ -308,7 +312,7 @@ test("the quit deadline resolves without waiting for a running CLI and starts no
   const started = Date.now();
   await shutdown(slot, owner, "quit");
   const waited = Date.now() - started;
-  assert.ok(waited >= 50, `resolved after ${waited} ms`);
+  assert.ok(waited >= 50 && waited < DEADLINE_SLACK_MS, `resolved after ${waited} ms`);
   assert.equal(spawner.calls[0].child.closed, false);
   assert.deepEqual(spawner.calls[0].child.kills, ["SIGKILL"]);
   assert.equal(slot.open, false);
@@ -337,7 +341,10 @@ test("the quit deadline does not count again a CLI whose own timer already settl
   turn(slot, owner);
   await waitFor("kill", () => spawner.calls[0]?.child.kills.length === 1);
   assert.equal(slot.counts.timeouts, 1);
+  const started = Date.now();
   await shutdown(slot, owner, "quit");
+  const waited = Date.now() - started;
+  assert.ok(waited >= 50 && waited < DEADLINE_SLACK_MS, `resolved after ${waited} ms`);
   assert.equal(spawner.calls[0].child.closed, false);
   assert.deepEqual(spawner.calls[0].child.kills, ["SIGKILL"]);
   assert.equal(slot.counts.timeouts, 1);
