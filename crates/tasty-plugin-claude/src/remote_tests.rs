@@ -1580,7 +1580,7 @@ fn server_spawn_mcp(host: &Host) -> Value {
     .unwrap()
 }
 
-/// T8: 서버 spawn 도 로컬과 같은 결정을 쓴다. 짧은 한 단어는 실행 줄에 넣지 않고 첫 프롬프트 기록에 남긴다.
+/// 서버 spawn 도 로컬과 같은 결정을 쓴다. 짧은 한 단어는 실행 줄에 넣지 않고 첫 프롬프트 기록에 남긴다.
 #[test]
 fn the_server_records_a_short_word_for_the_session_start() {
     let _hook = crate::install::test_settings::install_session_start_hook();
@@ -1613,7 +1613,7 @@ fn the_server_records_a_short_word_for_the_session_start() {
     );
 }
 
-/// T8: 서버에 훅이 없으면 완료 훅 사유와 첫 프롬프트 사유가 이 순서로 한 경고에 든다.
+/// 서버에 훅이 없으면 완료 훅 사유와 첫 프롬프트 사유가 이 순서로 한 경고에 든다.
 #[test]
 fn the_server_warning_keeps_the_completion_and_first_prompt_reasons() {
     let host = first_prompt_server_host();
@@ -1634,7 +1634,7 @@ fn the_server_warning_keeps_the_completion_and_first_prompt_reasons() {
     );
 }
 
-/// T8b: client 는 서버가 보낸 경고 뒤에 commit 실패 사유를 붙인다. 서버의 두 사유가 사라지지 않는다.
+/// client 는 서버가 보낸 경고 뒤에 commit 실패 사유를 붙인다. 서버의 두 사유가 사라지지 않는다.
 #[test]
 fn the_client_appends_a_commit_failure_to_the_server_warning() {
     let (_d, returns) = store();

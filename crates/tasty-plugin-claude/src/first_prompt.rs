@@ -632,7 +632,7 @@ mod tests {
         )
     }
 
-    /// T5: 순수 판정의 사례 표.
+    /// 순수 판정의 사례 표.
     #[test]
     fn first_prompt_route_cases() {
         let after = |t: &str| Route::AfterSessionStart(t.to_string());
@@ -693,7 +693,7 @@ mod tests {
         assert_eq!(first_prompt_route("mcp\n"), Route::Positional);
     }
 
-    /// T5b: 훅 상태와 만나는 결정. 훅이 없어 세션 시작 뒤 경로를 위치 인자로 돌린 경우만 경고한다.
+    /// 훅 상태와 만나는 결정. 훅이 없어 세션 시작 뒤 경로를 위치 인자로 돌린 경우만 경고한다.
     #[test]
     fn decide_meets_the_hook_state_once() {
         let missing = || HookState::Missing {
@@ -803,7 +803,7 @@ mod tests {
         }
     }
 
-    /// T11: 같은 세션의 SessionStart 를 두 스레드가 함께 처리해도 보낼 텍스트는 한 번만 꺼낸다.
+    /// 같은 세션의 SessionStart 를 두 스레드가 함께 처리해도 보낼 텍스트는 한 번만 꺼낸다.
     #[test]
     fn two_threads_take_the_first_prompt_once() {
         for _ in 0..50 {

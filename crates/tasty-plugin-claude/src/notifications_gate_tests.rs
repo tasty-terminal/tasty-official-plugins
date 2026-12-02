@@ -864,7 +864,7 @@ fn a_monitor_next_to_a_shell_waits_until_only_the_monitor_is_left() {
     assert!(lines[0].contains("(via spawn)"), "{lines:?}");
 }
 
-// ── 첫 프롬프트(T13·T16) ──
+// ── 첫 프롬프트 ──
 
 impl Rig {
     /// SessionStart 훅이 설치된 컴퓨터에서 짧은 한 단어(`go`)로 자식을 만든다. 첫 프롬프트는 SessionStart 뒤에
@@ -903,7 +903,7 @@ impl Rig {
     }
 }
 
-/// T13: 첫 프롬프트를 SessionStart 뒤 보내도 완료 줄은 그 턴이 끝날 때 한 번이다.
+/// 첫 프롬프트를 SessionStart 뒤 보내도 완료 줄은 그 턴이 끝날 때 한 번이다.
 #[test]
 fn a_first_prompt_sent_after_the_session_starts_still_gives_one_turn_line() {
     let rig = Rig::new();
@@ -925,11 +925,11 @@ fn a_first_prompt_sent_after_the_session_starts_still_gives_one_turn_line() {
     assert!(lines[0].contains("(via spawn)"), "{lines:?}");
 }
 
-/// T13: 실패 종류별 상태·순번. 거절은 `active` 다음 `idle`, 기록 실패는 `idle` 만, 응답 불명은 `active` 그대로다.
+/// 실패 종류별 상태·순번. 거절은 `active` 다음 `idle`, 기록 실패는 `idle` 만, 응답 불명은 `active` 그대로다.
 /// 어느 경우에도 완료 줄은 없다.
 #[test]
 fn a_failed_first_prompt_leaves_the_state_by_its_kind_and_writes_no_line() {
-    // (A) 거절.
+    // 거절.
     let rig = Rig::new();
     let sid = rig.spawn_with_first_prompt();
     let n = rig.host.seq();
@@ -942,7 +942,7 @@ fn a_failed_first_prompt_leaves_the_state_by_its_kind_and_writes_no_line() {
     assert_eq!(rig.host.seq(), n + 1);
     assert!(rig.drain().is_empty());
 
-    // (B) 기록 실패.
+    // 기록 실패.
     let rig = Rig::new();
     let sid = rig.spawn_with_first_prompt();
     let n = rig.host.seq();
@@ -956,7 +956,7 @@ fn a_failed_first_prompt_leaves_the_state_by_its_kind_and_writes_no_line() {
     assert_eq!(rig.host.seq(), n);
     assert!(rig.drain().is_empty());
 
-    // (C) 응답 불명.
+    // 응답 불명.
     let rig = Rig::new();
     let sid = rig.spawn_with_first_prompt();
     *rig.host.tell.borrow_mut() = Tell::NoSent;
@@ -968,7 +968,7 @@ fn a_failed_first_prompt_leaves_the_state_by_its_kind_and_writes_no_line() {
     assert!(rig.drain().is_empty());
 }
 
-/// T16: 끝나는 경우의 완료 줄. SessionStart 없이 끝나면 줄이 없고 기록을 지운다. 접수 뒤 제출 없이 끝나면
+/// 끝나는 경우의 완료 줄. SessionStart 없이 끝나면 줄이 없고 기록을 지운다. 접수 뒤 제출 없이 끝나면
 /// 종료 줄 하나, 기록 실패 뒤 끝나면 지금처럼 종료 처리만 한다.
 #[test]
 fn an_ended_first_prompt_run_writes_lines_by_how_far_it_got() {
@@ -976,7 +976,7 @@ fn an_ended_first_prompt_run_writes_lines_by_how_far_it_got() {
         CHILD,
         crate::first_prompt::FIRST_PROMPT_META_KEY.to_string(),
     );
-    // (가) SessionStart 없이 같은 세션 session-end.
+    // SessionStart 없이 같은 세션 session-end.
     let rig = Rig::new();
     let sid = rig.spawn_with_first_prompt();
     rig.hook("session-end", json!({ "session": "another" }));
@@ -990,7 +990,7 @@ fn an_ended_first_prompt_run_writes_lines_by_how_far_it_got() {
     let gone = rig.drain();
     assert!(gone.is_empty(), "{gone:?}");
 
-    // (나1) 접수 뒤 제출 없이 session-end.
+    // 접수 뒤 제출 없이 session-end.
     let rig = Rig::new();
     let sid = rig.spawn_with_first_prompt();
     rig.hook(
@@ -1002,7 +1002,7 @@ fn an_ended_first_prompt_run_writes_lines_by_how_far_it_got() {
     assert!(lock_state(&rig.state).first_prompts.is_empty());
     let ended = rig.drain();
 
-    // (나2) 기록 실패 뒤 session-end.
+    // 기록 실패 뒤 session-end.
     let rig = Rig::new();
     let sid = rig.spawn_with_first_prompt();
     *rig.host.refuse_first_prompt_set.borrow_mut() = true;
@@ -1012,7 +1012,7 @@ fn an_ended_first_prompt_run_writes_lines_by_how_far_it_got() {
     );
     rig.hook("session-end", json!({ "session": sid }));
     let failed = rig.drain();
-    tracing::info!("T16 lines: ended={ended:?} failed={failed:?}");
+    tracing::info!("first prompt run lines: ended={ended:?} failed={failed:?}");
     assert_eq!(ended.len(), 1, "{ended:?}");
     assert!(failed.is_empty(), "{failed:?}");
 }

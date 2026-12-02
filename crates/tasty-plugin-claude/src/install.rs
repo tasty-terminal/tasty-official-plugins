@@ -1008,7 +1008,7 @@ mod tests {
         );
     }
 
-    /// T12: SessionStart 훅 판정. 사용자 설정을 먼저, 붙일 profile 을 다음에 본다(2.7.5 표).
+    /// SessionStart 훅 판정. 사용자 설정을 먼저, 붙일 profile 을 다음에 본다.
     #[test]
     fn session_start_hook_state_reads_user_settings_then_the_profile() {
         use crate::first_prompt::HookState;
@@ -1082,7 +1082,7 @@ mod tests {
         assert_eq!(p.len(), 2, "{p:?}");
     }
 
-    /// T12: 다른 matcher 에만 있는 항목, 명령 훅이 아닌 항목은 설치로 보지 않는다.
+    /// 다른 matcher 에만 있는 항목, 명령 훅이 아닌 항목은 설치로 보지 않는다.
     #[test]
     fn startup_hook_needs_an_empty_matcher_and_a_command_hook() {
         let marker = tasty_hook_marker("session-start");

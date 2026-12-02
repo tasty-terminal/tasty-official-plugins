@@ -395,7 +395,7 @@ fn position(calls: &[(String, Value)], method: &str, key: &str) -> usize {
         .unwrap_or_else(|| panic!("{method} {key} missing: {calls:?}"))
 }
 
-/// T6: 짧은 한 단어 spawn. 세션 옵션 → 첫 프롬프트 기록 → 표지 → 명령 순서이고, 명령에는 같은 세션 id 만 있다.
+/// 짧은 한 단어 spawn. 세션 옵션 → 첫 프롬프트 기록 → 표지 → 명령 순서이고, 명령에는 같은 세션 id 만 있다.
 #[test]
 fn spawn_records_a_short_word_for_the_session_start_before_sending_the_command() {
     let _hook = crate::install::test_settings::install_session_start_hook();
@@ -449,7 +449,7 @@ fn spawn_records_a_short_word_for_the_session_start_before_sending_the_command()
     }
 }
 
-/// T7: 첫 프롬프트 기록을 쓰지 못하면 claude 를 띄우지 않는다. 대조: 같은 호스트에서 기록이 되면 명령 1건.
+/// 첫 프롬프트 기록을 쓰지 못하면 claude 를 띄우지 않는다. 대조: 같은 호스트에서 기록이 되면 명령 1건.
 #[test]
 fn spawn_does_not_start_claude_when_the_first_prompt_record_fails() {
     let _hook = crate::install::test_settings::install_session_start_hook();
@@ -488,7 +488,7 @@ fn spawn_does_not_start_claude_when_the_first_prompt_record_fails() {
     );
 }
 
-/// T7b: 표지만 쓰지 못하면 지금처럼 경고 로그만 남기고 명령을 보낸다. 첫 프롬프트 기록은 남는다.
+/// 표지만 쓰지 못하면 지금처럼 경고 로그만 남기고 명령을 보낸다. 첫 프롬프트 기록은 남는다.
 #[test]
 fn spawn_still_starts_claude_when_only_the_prompt_mark_fails() {
     let _hook = crate::install::test_settings::install_session_start_hook();
@@ -537,7 +537,7 @@ fn spawn_without_the_session_start_hook_keeps_the_word_positional_and_warns() {
     assert!(out.get("warning").is_none(), "{out}");
 }
 
-/// respawn 이 쓰는 실행 함수도 같은 결정을 쓴다(T9 respawn 사례).
+/// respawn 이 쓰는 실행 함수도 같은 결정을 쓴다.
 #[test]
 fn respawn_start_uses_the_same_first_prompt_decision() {
     let thirty_two = "a".repeat(32);
@@ -914,7 +914,7 @@ fn spawn_issues_the_child_session_with_the_agent_namespaces() {
     );
 }
 
-/// T8b(로컬): 자식 수 경고와 첫 프롬프트 경고가 둘 다 이 순서로 남는다.
+/// 로컬 spawn 의 자식 수 경고와 첫 프롬프트 경고가 둘 다 이 순서로 남는다.
 #[test]
 fn spawn_keeps_the_child_count_warning_and_the_first_prompt_warning() {
     let host = Host {

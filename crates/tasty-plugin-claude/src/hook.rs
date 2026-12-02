@@ -5371,7 +5371,7 @@ mod tests {
         }
     }
 
-    // ── 첫 프롬프트(T10·T16) ──
+    // ── 첫 프롬프트 ──
 
     const FIRST: &str = crate::first_prompt::FIRST_PROMPT_META_KEY;
 
@@ -5441,7 +5441,7 @@ mod tests {
         json!({ "session": "s-1", "state": "handled", "outcome": outcome })
     }
 
-    /// T10 (a): 같은 세션의 첫 `startup` 은 기록을 `handled` 로 바꾼 뒤 한 번 보내고 상태는 `active` 다.
+    /// 같은 세션의 첫 `startup` 은 기록을 `handled` 로 바꾼 뒤 한 번 보내고 상태는 `active` 다.
     #[test]
     fn a_first_session_start_sends_the_recorded_word_once() {
         let mut rig = HookRig::with_first_prompt("s-1", "mcp");
@@ -5474,10 +5474,10 @@ mod tests {
         assert!(rig.remembered());
     }
 
-    /// T10 (b)·(b2)·(b3)·(b4): 같은 세션의 SessionStart 가 다시 오면 호스트 호출 없이 돌아간다.
+    /// 같은 세션의 SessionStart 가 다시 오면 세션 옵션 읽기 한 번 뒤 다른 호출 없이 돌아간다.
     #[test]
     fn a_repeated_session_start_of_the_same_session_does_nothing() {
-        // (b) 정상 접수 뒤.
+        // 정상 접수 뒤.
         let mut rig = HookRig::with_first_prompt("s-1", "mcp");
         rig.start("s-1", "startup");
         let before = rig.calls();
@@ -5488,7 +5488,7 @@ mod tests {
         assert_only_the_session_read(&rig, before);
         assert_eq!(rig.count("terminal.tell"), 1);
 
-        // (b2) 거절 뒤.
+        // 거절 뒤.
         let mut rig = HookRig::with_first_prompt("s-1", "mcp");
         rig.host.tell = TellReply::Rejected;
         rig.start("s-1", "startup");
@@ -5497,7 +5497,7 @@ mod tests {
         assert_only_the_session_read(&rig, before);
         assert_eq!(rig.count("terminal.tell"), 1);
 
-        // (b3) 첫 제출(기록 지움) 뒤.
+        // 첫 제출(기록 지움) 뒤.
         let mut rig = HookRig::with_first_prompt("s-1", "mcp");
         rig.start("s-1", "startup");
         rig.event("prompt-submit", "s-1");
@@ -5506,7 +5506,7 @@ mod tests {
         assert_eq!(rig.start("s-1", "startup")["first_prompt"], "duplicate");
         assert_only_the_session_read(&rig, before);
 
-        // (b4) 첫 턴 Stop 으로 idle 이 된 뒤.
+        // 첫 턴 Stop 으로 idle 이 된 뒤.
         let mut rig = HookRig::with_first_prompt("s-1", "mcp");
         rig.start("s-1", "startup");
         rig.event("prompt-submit", "s-1");
@@ -5517,7 +5517,7 @@ mod tests {
         assert_only_the_session_read(&rig, before);
     }
 
-    /// T10 (b5): 메모리 기록이 없어도(플러그인 재시작 뒤) 같은 세션의 `handled` 기록이면 중복이다.
+    /// 메모리 기록이 없어도(플러그인 재시작 뒤) 같은 세션의 `handled` 기록이면 중복이다.
     #[test]
     fn a_handled_record_of_the_same_session_is_a_duplicate_after_a_restart() {
         let mut rig = HookRig::new();
@@ -5529,7 +5529,7 @@ mod tests {
         assert_eq!(rig.count("terminal.tell"), 0);
     }
 
-    /// T10 (c)·(d)·(g): 새 실행의 첫 SessionStart 가 아니거나 다른 세션의 기록이면 보내지 않는다.
+    /// 새 실행의 첫 SessionStart 가 아니거나 다른 세션의 기록이면 보내지 않는다.
     #[test]
     fn only_the_startup_of_the_recorded_session_takes_the_word() {
         for source in ["resume", "clear", "compact"] {
@@ -5544,7 +5544,7 @@ mod tests {
         rig.start("s-1", "startup");
         assert_eq!(rig.count("terminal.tell"), 1);
 
-        // (d) 다른 세션. 세션 옵션이 풀린 뒤 도착한 옛 세션(d2)도 기록의 세션 비교로 여기서 막힌다.
+        // 다른 세션. 세션 옵션이 풀린 뒤 도착한 옛 세션도 기록의 세션 비교로 여기서 막힌다.
         let mut rig = HookRig::with_first_prompt("s-1", "mcp");
         let resp = rig.start("s-old", "startup");
         assert_eq!(rig.count("terminal.tell"), 0);
@@ -5552,7 +5552,7 @@ mod tests {
         assert_eq!(rig.record().unwrap()["state"], "pending");
         assert_eq!(rig.host.states(), vec!["active"]);
 
-        // (g) 기록 없음: 지금 동작 그대로.
+        // 기록 없음: 지금 동작 그대로.
         let mut rig = HookRig::new();
         rig.host.launch_prompt = true;
         let resp = rig.start("s-1", "startup");
@@ -5561,7 +5561,7 @@ mod tests {
         assert!(!rig.remembered());
     }
 
-    /// T10 (e)·(e1): 명시 거절은 `idle` 을 따로 보고하고 알림을 낸다. 다시 보내지 않는다.
+    /// 명시 거절은 `idle` 을 따로 보고하고 알림을 낸다. 다시 보내지 않는다.
     #[test]
     fn a_rejected_first_prompt_goes_idle_and_notifies_once() {
         let mut rig = HookRig::with_first_prompt("s-1", "mcp");
@@ -5583,7 +5583,7 @@ mod tests {
         assert_eq!(rig.count("notification.create"), 1);
     }
 
-    /// T10 (e2)·(e3): 응답 불명은 알림만 내고 상태를 그대로 둔다. 다시 보내지 않고 제출을 기다리지 않는다.
+    /// 응답 불명은 알림만 내고 상태를 그대로 둔다. 다시 보내지 않고 제출을 기다리지 않는다.
     #[test]
     fn an_unknown_first_prompt_delivery_notifies_and_keeps_the_state() {
         for reply in [TellReply::Timeout, TellReply::NoSent] {
@@ -5603,7 +5603,7 @@ mod tests {
         }
     }
 
-    /// T10 (f)·(f2): `handled` 로 바꾸지 못하면 보내지 않고 `idle` 이다. 같은 세션이 다시 와도 보내지 않는다.
+    /// `handled` 로 바꾸지 못하면 보내지 않고 `idle` 이다. 같은 세션이 다시 와도 보내지 않는다.
     #[test]
     fn a_record_that_cannot_be_marked_handled_is_not_sent() {
         let mut rig = HookRig::with_first_prompt("s-1", "mcp");
@@ -5619,7 +5619,7 @@ mod tests {
         assert_only_the_session_read(&rig, before);
     }
 
-    /// T10 (f3): 기록 읽기 호출 오류는 실패 1건, 해석 실패는 호출 실패가 아니어서 0건이다. 둘 다 보내지 않는다.
+    /// 기록 읽기 호출 오류는 실패 1건, 해석 실패는 호출 실패가 아니어서 0건이다. 둘 다 보내지 않는다.
     #[test]
     fn an_unreadable_record_is_not_sent() {
         let mut rig = HookRig::with_first_prompt("s-1", "mcp");
@@ -5669,7 +5669,7 @@ mod tests {
         assert_eq!(rig.count("terminal.tell"), 0);
     }
 
-    /// T10 (f4): 결과 칸을 쓰지 못해도 응답 분류는 접수다. 기록은 `handled/unknown` 으로 남는다.
+    /// 결과 칸을 쓰지 못해도 응답 분류는 접수다. 기록은 `handled/unknown` 으로 남는다.
     #[test]
     fn an_outcome_that_cannot_be_recorded_still_reports_the_delivery() {
         let mut rig = HookRig::with_first_prompt("s-1", "mcp");
@@ -5681,7 +5681,7 @@ mod tests {
         assert_eq!(rig.count("terminal.tell"), 1);
     }
 
-    /// T10 (j): 표지가 없어도 첫 프롬프트를 확보했으면 `active` 이고 표지를 지우는 호출이 없다.
+    /// 표지가 없어도 첫 프롬프트를 확보했으면 `active` 이고 표지를 지우는 호출이 없다.
     #[test]
     fn a_taken_first_prompt_is_active_without_the_prompt_mark() {
         let mut rig = HookRig::new();
@@ -5706,7 +5706,7 @@ mod tests {
         );
     }
 
-    /// T10 (h): 기록이 있는 세션의 첫 `prompt-submit` 은 기록만 지우고 메모리를 남긴다. `session-end` 는 둘 다 지운다.
+    /// 기록이 있는 세션의 첫 `prompt-submit` 은 기록만 지우고 메모리를 남긴다. `session-end` 는 둘 다 지운다.
     /// 다른 세션의 이벤트는 기록을 그대로 둔다.
     #[test]
     fn the_session_clears_its_own_record_on_submit_and_end() {
@@ -5756,7 +5756,7 @@ mod tests {
         assert_eq!(rig.count("notification.create"), before + 1);
     }
 
-    /// T16: SessionStart 없이 끝난 실행은 보내지 않고 기록을 지운다. 다른 세션의 종료는 기록을 남긴다.
+    /// SessionStart 없이 끝난 실행은 보내지 않고 기록을 지운다. 다른 세션의 종료는 기록을 남긴다.
     /// 접수 뒤 제출 없이 끝나면 기록·메모리를 지워 만료 알림이 없다.
     #[test]
     fn an_ended_run_clears_its_first_prompt_without_sending() {
@@ -5778,7 +5778,7 @@ mod tests {
         assert_eq!(rig.count("notification.create"), 0);
     }
 
-    /// T15: Codex 부모의 결과 경로. 첫 메시지를 SessionStart 뒤 보내도 결과는 그 턴이 끝날 때 한 번이다.
+    /// Codex 부모의 결과 경로. 첫 메시지를 SessionStart 뒤 보내도 결과는 그 턴이 끝날 때 한 번이다.
     /// 첫 제출 없이 끝나면 `exited` 하나, SessionStart 없이 끝나면 결과가 없다.
     #[test]
     fn a_codex_parent_gets_the_first_prompt_turn_once_and_no_result_for_a_cancelled_start() {
@@ -5799,7 +5799,7 @@ mod tests {
             rig.codex_returns().into_iter().map(|(s, _)| s).collect()
         };
 
-        // (가) SessionStart(첫 메시지 접수)까지 결과 0건, 첫 제출·Stop 뒤 1건.
+        // SessionStart(첫 메시지 접수)까지 결과 0건, 첫 제출·Stop 뒤 1건.
         let mut rig = HookRig::with_first_prompt("sess-1", "mcp");
         codex_route(&rig);
         rig.start("sess-1", "startup");
@@ -5812,14 +5812,14 @@ mod tests {
         );
         assert_eq!(statuses(&rig), vec!["turn_ended"]);
 
-        // (나) SessionStart 뒤 첫 제출 없이 같은 세션 session-end.
+        // SessionStart 뒤 첫 제출 없이 같은 세션 session-end.
         let mut rig = HookRig::with_first_prompt("sess-1", "mcp");
         codex_route(&rig);
         rig.start("sess-1", "startup");
         rig.event("session-end", "sess-1");
         assert_eq!(statuses(&rig), vec!["exited"]);
 
-        // (다) SessionStart 없이 session-end 만.
+        // SessionStart 없이 session-end 만.
         let mut rig = HookRig::with_first_prompt("sess-1", "mcp");
         codex_route(&rig);
         rig.event("session-end", "sess-1");
