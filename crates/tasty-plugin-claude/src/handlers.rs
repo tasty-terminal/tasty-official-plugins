@@ -788,17 +788,14 @@ pub(crate) fn handle_launch(
     }))
 }
 
-/// 작업 인자를 이스케이프하고 settings 경로·권한 모드를 붙인 Claude 실행 명령을 만든다.
+/// settings 경로·권한 모드를 붙이고, 작업은 그 뒤에 `--`와 함께 Claude의 첫 프롬프트 위치 인자로
+/// 넣은 실행 명령을 만든다. `--`가 있어야 `-`로 시작하는 작업을 Claude가 옵션으로 읽지 않는다.
 pub(crate) fn build_launch_command(
     task: Option<&str>,
     profile_file: Option<&str>,
     permission_mode: Option<&str>,
 ) -> String {
     let mut cmd = "claude".to_string();
-    if let Some(t) = task {
-        let escaped = crate::session_options::posix_single_quote(t);
-        cmd.push_str(&format!(" --task {escaped}"));
-    }
     if let Some(path) = profile_file {
         cmd.push_str(&format!(
             " --settings {}",
@@ -806,6 +803,10 @@ pub(crate) fn build_launch_command(
         ));
     }
     cmd.push_str(&permission_mode_flag(permission_mode));
+    if let Some(t) = task {
+        let escaped = crate::session_options::posix_single_quote(t);
+        cmd.push_str(&format!(" -- {escaped}"));
+    }
     cmd
 }
 
@@ -1438,16 +1439,16 @@ mod tests {
     fn build_launch_command_with_simple_task() {
         assert_eq!(
             build_launch_command(Some("fix"), None, None),
-            "claude --task fix"
+            "claude -- fix"
         );
     }
 
     #[test]
     fn build_launch_command_with_spaces_gets_escaped() {
-        let out = build_launch_command(Some("fix the bug"), None, None);
-        assert!(out.starts_with("claude --task "), "prefix wrong: {out}");
-        assert!(out.contains("fix the bug"), "task body missing: {out}");
-        assert_ne!(out, "claude --task fix the bug", "must be escaped");
+        assert_eq!(
+            build_launch_command(Some("fix the bug"), None, None),
+            "claude -- 'fix the bug'"
+        );
     }
 
     /// Every OS gets the POSIX single-quote rule, whatever `MSYSTEM` the plugin inherited.
@@ -1455,7 +1456,7 @@ mod tests {
     fn build_launch_command_quotes_the_task_for_posix_shells() {
         assert_eq!(
             build_launch_command(Some("it's $HOME & !x; a|b"), None, None),
-            r"claude --task 'it'\''s $HOME & '\!'x; a|b'"
+            r"claude -- 'it'\''s $HOME & '\!'x; a|b'"
         );
     }
 
@@ -1479,8 +1480,39 @@ mod tests {
     fn build_launch_command_with_task_and_profile_appends_both() {
         assert_eq!(
             build_launch_command(Some("fix"), Some("/home/user/profile.json"), None),
-            format!("claude --task fix --settings {PROFILE_ARG}")
+            format!("claude --settings {PROFILE_ARG} -- fix")
         );
+    }
+
+    #[test]
+    fn build_launch_command_with_task_profile_and_mode_puts_flags_before_the_prompt() {
+        assert_eq!(
+            build_launch_command(
+                Some("fix the bug"),
+                Some("/home/user/profile.json"),
+                Some("plan")
+            ),
+            format!("claude --settings {PROFILE_ARG} --permission-mode plan -- 'fix the bug'")
+        );
+    }
+
+    /// Claude reads a word that starts with '-' as an option unless it comes after `--`.
+    #[test]
+    fn build_launch_command_keeps_a_task_that_looks_like_an_option_after_the_separator() {
+        assert_eq!(build_launch_command(Some("-x"), None, None), "claude -- -x");
+        assert_eq!(
+            build_launch_command(Some("--task x"), None, None),
+            "claude -- '--task x'"
+        );
+    }
+
+    #[test]
+    fn build_launch_command_passes_the_task_text_unchanged() {
+        assert_eq!(
+            build_launch_command(Some("mcp"), None, None),
+            "claude -- mcp"
+        );
+        assert_eq!(build_launch_command(Some(""), None, None), "claude -- ''");
     }
 
     /// 권한 기본 설정만 반환하는 시험용 호스트.

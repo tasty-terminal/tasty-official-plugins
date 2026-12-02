@@ -282,7 +282,7 @@ help = "要创建的工作区名称（默认为 \"claude\"）"
 help = "启动 claude 前通过 cd 切换到的工作目录"
 
 [claude.cli.arg.launch_args.task]
-help = "通过 --task <text> 传递给 claude 的初始任务"
+help = "作为第一个提示传递给 claude 的初始任务"
 
 [claude.cli.arg.launch_args.profile_file]
 help = "启动 claude 时通过 --settings 注入的 Claude 会话配置档（设置 JSON）。与 --profile 互斥"

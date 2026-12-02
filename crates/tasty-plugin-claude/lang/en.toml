@@ -299,7 +299,7 @@ help = "Workspace name to create (defaults to \"claude\")"
 help = "Working directory to cd into before launching claude"
 
 [claude.cli.arg.launch_args.task]
-help = "Initial task passed to claude as --task <text>"
+help = "Initial task passed to claude as its first prompt"
 
 [claude.cli.arg.launch_args.profile_file]
 help = "Claude session profile (settings JSON) injected via --settings when launching claude. Mutually exclusive with --profile"

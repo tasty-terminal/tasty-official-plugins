@@ -281,7 +281,7 @@ help = "作成するワークスペース名（既定値：\"claude\"）"
 help = "claude起動前に移動する作業ディレクトリ"
 
 [claude.cli.arg.launch_args.task]
-help = "claudeに --task <text> で渡す初期タスク"
+help = "claudeに最初のプロンプトとして渡す初期タスク"
 
 [claude.cli.arg.launch_args.profile_file]
 help = "claude起動時に --settings で渡すセッションプロファイル（settings JSON）。--profileと併用不可"

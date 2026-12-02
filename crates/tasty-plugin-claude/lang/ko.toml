@@ -281,7 +281,7 @@ help = "생성할 워크스페이스 이름(기본값: \"claude\")"
 help = "claude 시작 전에 이동할 작업 디렉터리"
 
 [claude.cli.arg.launch_args.task]
-help = "claude에 --task <text>로 전달할 초기 작업"
+help = "claude에 첫 프롬프트로 전달할 초기 작업"
 
 [claude.cli.arg.launch_args.profile_file]
 help = "claude 시작 시 --settings로 주입할 세션 프로필(settings JSON). --profile과 함께 사용 불가"
