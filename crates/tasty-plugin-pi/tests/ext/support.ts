@@ -237,12 +237,12 @@ export class Gate {
   waiting: (() => void)[] = [];
   started = 0;
   finished = 0;
-  constructor(slot: WatchSlot) {
+  constructor(slot: WatchSlot, read: (path: string) => Promise<Snapshot | undefined> = snapshot) {
     slot.snapshotter = async (path: string): Promise<Snapshot | undefined> => {
       this.started += 1;
       await new Promise<void>((resolve) => this.waiting.push(resolve));
       try {
-        return await snapshot(path);
+        return await read(path);
       } finally {
         this.finished += 1;
       }

@@ -3,7 +3,7 @@
 // report slot, so that the cursor survives /reload (a new module) and /new, /resume,
 // /fork (a new factory call).
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { lstat, open } from "node:fs/promises";
 import { sep } from "node:path";
 import { notificationText } from "./messages.ts";
 import type { NotifyCursor } from "./reader.ts";
@@ -24,8 +24,6 @@ export const META_MAX = 4096;
 export const CUSTOM_TYPE = "tasty-notify";
 
 const SLOT_KEY = Symbol.for("tasty.pi.notify");
-// Opening must neither follow a link in the last component nor wait on a FIFO.
-const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const ABSOLUTE = /^(\/|[A-Za-z]:[\\/])/;
 
 // Bytes of the log and the retention total of the meta file, read without a lock.
@@ -80,14 +78,35 @@ export function logPath(home: string, surface: string): string {
   return tidy(`${home.trim()}${sep}notify${sep}${surface}.log`);
 }
 
+// How a snapshot opens its files. `noFollow` is the flag that keeps an open from following
+// a link in the last component; a runtime without it checks the path before opening.
+export interface ReadOptions {
+  noFollow: number | undefined;
+}
+
+function missing(error: unknown): boolean {
+  return (error as { code?: unknown }).code === "ENOENT";
+}
+
 // Reads at most `limit` bytes of a regular file through one handle. A missing file is
 // undefined; a link, another kind of file, or more than `limit` bytes is an error.
-async function readBounded(path: string, limit: number): Promise<Uint8Array | undefined> {
+async function readBounded(path: string, limit: number, options: ReadOptions): Promise<Uint8Array | undefined> {
+  if (options.noFollow === undefined) {
+    let info;
+    try {
+      info = await lstat(path);
+    } catch (error) {
+      if (missing(error)) return undefined;
+      throw error;
+    }
+    if (!info.isFile()) throw new Error("notify file bounds");
+  }
   let handle;
   try {
-    handle = await open(path, OPEN_FLAGS);
+    // Opening must neither follow a link in the last component nor wait on a FIFO.
+    handle = await open(path, constants.O_RDONLY | (options.noFollow ?? 0) | (constants.O_NONBLOCK ?? 0));
   } catch (error) {
-    if ((error as { code?: unknown }).code === "ENOENT") return undefined;
+    if (missing(error)) return undefined;
     throw error;
   }
   try {
@@ -107,20 +126,24 @@ async function readBounded(path: string, limit: number): Promise<Uint8Array | un
   }
 }
 
-async function metaBase(path: string): Promise<number> {
-  const bytes = await readBounded(`${path}.meta`, META_MAX);
+async function metaBase(path: string, options: ReadOptions): Promise<number> {
+  const bytes = await readBounded(`${path}.meta`, META_MAX, options);
   return bytes === undefined ? 0 : retention(new TextDecoder().decode(bytes));
 }
 
 // The log and its retention total. A missing log is undefined. If the meta file changes
 // while the log is read, the snapshot is refused and the next poll tries again.
-export async function snapshot(path: string): Promise<Snapshot | undefined> {
-  const base = await metaBase(path);
-  const bytes = await readBounded(path, MAX_READ);
-  if (bytes === undefined) return undefined;
-  if (base !== (await metaBase(path))) throw new Error("notify log changed");
-  return { bytes, base };
+export function snapshotWith(options: ReadOptions): (path: string) => Promise<Snapshot | undefined> {
+  return async (path) => {
+    const base = await metaBase(path, options);
+    const bytes = await readBounded(path, MAX_READ, options);
+    if (bytes === undefined) return undefined;
+    if (base !== (await metaBase(path, options))) throw new Error("notify log changed");
+    return { bytes, base };
+  };
 }
+
+export const snapshot = snapshotWith({ noFollow: constants.O_NOFOLLOW });
 
 // The watcher slot of this process. The first call reads the environment once.
 export function watchSlotOf(env: Env = process.env): WatchSlot {

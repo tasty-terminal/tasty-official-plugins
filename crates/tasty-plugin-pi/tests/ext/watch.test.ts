@@ -23,7 +23,7 @@ import { queueHeading } from "../../src/ext/messages.ts";
 import { MAX_READ } from "../../src/ext/reader.ts";
 import type { Instance } from "../../src/ext/report.ts";
 import type { WatchSlot } from "../../src/ext/watch.ts";
-import { MARKER_ENV, META_MAX, POLL_MS, logPath, snapshot, startWatch, stopWatch, watchSlotOf } from "../../src/ext/watch.ts";
+import { MARKER_ENV, META_MAX, POLL_MS, logPath, snapshot, snapshotWith, startWatch, stopWatch, watchSlotOf } from "../../src/ext/watch.ts";
 import { FakePi, Gate, SURFACE, notice, pause, storedWatchSlot, testDir, useEnv, waitFor } from "./support.ts";
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -479,6 +479,52 @@ test("a log or meta that is a link, a FIFO, a folder, too large or unreadable se
   writeFileSync(r.log, Buffer.concat([kept, Buffer.from("[info] after\n")]));
   await r.gate.step();
   assert.deepEqual(pi.sent[seq], note(r, seq + 1, kept.length + 13, "[info] after\n"));
+});
+
+test("without a no-follow flag a log or meta that is a link is refused by its path", async () => {
+  const read = snapshotWith({ noFollow: undefined });
+  const r = await rig();
+  const gate = new Gate(r.slot, read);
+  writeFileSync(r.log, "");
+  const { pi } = begin(r);
+  await gate.step();
+  const target = join(r.dir, "target");
+  const cases: [string, () => void, () => void][] = [
+    ["log link", () => {
+      writeFileSync(target, readFileSync(r.log));
+      rmSync(r.log);
+      symlinkSync(target, r.log);
+    }, () => {
+      rmSync(r.log);
+      writeFileSync(r.log, readFileSync(target));
+    }],
+    ["meta link", () => {
+      writeFileSync(target, "retention_start=0\n");
+      symlinkSync(target, r.meta);
+    }, () => rmSync(r.meta)],
+  ];
+  let text = "";
+  for (const [i, [name, breakIt, fixIt]] of cases.entries()) {
+    const line = `[info] ${name}\n`;
+    text += line;
+    appendFileSync(r.log, line);
+    breakIt();
+    // With the flag the open itself refuses the link; without it the path check does.
+    await assert.rejects(snapshot(r.log), (error: { code?: string }) => error.code === "ELOOP", name);
+    await assert.rejects(read(r.log), /notify file bounds/, name);
+    const before = structuredClone(r.slot.cursor);
+    await gate.step();
+    assert.equal(pi.sent.length, i, name);
+    assert.deepEqual(r.slot.cursor, before, name);
+    fixIt();
+    await gate.step();
+    assert.deepEqual(pi.sent[i], note(r, i + 1, size(text), line), name);
+  }
+  mkdirSync(r.meta);
+  await assert.rejects(read(r.log), /notify file bounds/);
+  rmSync(r.meta, { recursive: true });
+  rmSync(r.log);
+  assert.equal(await read(r.log), undefined);
 });
 
 test("no meta file or a meta without a number token reads as total zero", async () => {
