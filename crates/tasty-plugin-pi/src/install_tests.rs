@@ -1236,34 +1236,52 @@ fn wait_exit(child: &mut Box<dyn Running>) -> Exit {
     }
 }
 
-/// 셸이 남긴 백그라운드 프로세스. 번호는 `pid_file`에 있다. 시험이 단언에서 멈춰도 저장한 번호로
-/// 끝내고 끝난 것을 본다.
+/// 셸이 남긴 백그라운드 프로세스. 번호는 `pid_file`에 있고, 명령 줄에는 이 시험만의 표지 `marker`가
+/// 들어 있다. 시험이 단언에서 멈춰도 정리한다. 신호는 프로세스 목록이 그 번호를 아직 이 시험의
+/// 프로세스로 보여 줄 때만 보낸다. 목록을 읽지 못하면 신호 없이 정리 실패로 드러낸다.
 #[cfg(unix)]
 struct Leftover {
     pid_file: PathBuf,
+    marker: String,
     stopped: bool,
 }
 
 #[cfg(unix)]
 impl Leftover {
-    /// 저장한 번호의 프로세스를 끝내고, 끝난 것(없음 또는 좀비)을 확인한다.
+    /// 아직 이 시험의 프로세스면 끝내고 끝난 것을 확인한다. 이미 끝났으면 신호를 보내지 않는다.
     fn stop(&mut self) -> Result<(), String> {
         self.stopped = true;
         let pid = std::fs::read_to_string(&self.pid_file)
             .map_err(|e| format!("could not read {}: {e}", self.pid_file.display()))?;
-        let pid = pid.trim();
-        let killed = match std::process::Command::new("kill")
-            .args(["-KILL", pid])
+        let pid: u32 = pid
+            .trim()
+            .parse()
+            .map_err(|e| format!("{pid:?} is not a process id: {e}"))?;
+        if !ours_running(pid, &self.marker).map_err(|e| format!("no signal was sent: {e}"))? {
+            return Ok(());
+        }
+        let killed = std::process::Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
             .output()
-        {
-            Ok(out) => format!(
-                "{} {}",
-                out.status,
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-            Err(e) => format!("could not run kill: {e}"),
-        };
-        wait_gone(pid, ANSWER).map_err(|e| format!("kill -KILL {pid} gave {killed}, and then {e}"))
+            .map_err(|e| format!("could not run kill: {e}"))?;
+        let killed = format!(
+            "{} {}",
+            killed.status,
+            String::from_utf8_lossy(&killed.stderr).trim()
+        );
+        let deadline = Instant::now() + ANSWER;
+        loop {
+            match ours_running(pid, &self.marker) {
+                Ok(false) => return Ok(()),
+                Ok(true) if Instant::now() >= deadline => {
+                    return Err(format!(
+                        "kill -KILL {pid} gave {killed}, and it still runs after {ANSWER:?}"
+                    ));
+                }
+                Ok(true) => std::thread::sleep(Duration::from_millis(5)),
+                Err(e) => return Err(format!("kill -KILL {pid} gave {killed}, and then {e}")),
+            }
+        }
     }
 }
 
@@ -1285,41 +1303,54 @@ impl Drop for Leftover {
     }
 }
 
-/// 프로세스 `pid`가 아직 도는지 ps로 본다. 좀비는 끝난 것으로 본다. ps를 돌리지 못했거나 ps가 오류를
-/// 내면 끝났다고 보지 않고 오류를 돌려준다.
+/// `ps -A`로 읽은 프로세스 목록(번호 → (상태, 명령 줄)). ps가 성공하고 목록에 이 시험 프로세스 자신이
+/// 있을 때만 목록으로 친다. 그래서 ps를 돌리지 못했거나 실패했거나 다른 것을 찍으면 오류다. 대상이
+/// 없을 때의 ps 종료 코드는 시스템마다 달라 그것을 "없음"으로 읽지 않는다.
 #[cfg(unix)]
-fn running(pid: &str) -> Result<bool, String> {
+fn processes() -> Result<BTreeMap<u32, (String, String)>, String> {
     let out = std::process::Command::new("ps")
-        .args(["-o", "stat=", "-p", pid])
+        .args(["-A", "-o", "pid=", "-o", "stat=", "-o", "args="])
         .output()
         .map_err(|e| format!("could not run ps: {e}"))?;
-    let stat = String::from_utf8_lossy(&out.stdout);
-    let stat = stat.trim();
-    match out.status.code() {
-        Some(0) if !stat.is_empty() => Ok(!stat.starts_with('Z')),
-        // 고른 프로세스가 없으면 ps는 아무것도 쓰지 않고 1로 끝난다.
-        Some(1) if stat.is_empty() && out.stderr.is_empty() => Ok(false),
-        _ => Err(format!(
-            "ps -p {pid} failed: {}, stdout {stat:?}, stderr {:?}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        )),
+    let mut rows = BTreeMap::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let Some((pid, rest)) = line.trim_start().split_once(char::is_whitespace) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let (stat, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        if let Ok(pid) = pid.parse() {
+            rows.insert(pid, (stat.to_owned(), args.trim_start().to_owned()));
+        }
     }
+    if !out.status.success() || !rows.contains_key(&std::process::id()) {
+        return Err(format!(
+            "ps -A did not list the processes: {}, {} rows, stderr {:?}",
+            out.status,
+            rows.len(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(rows)
 }
 
-/// 프로세스 `pid`가 `wait` 안에 끝나기를 기다린다.
+/// `pid`가 아직 이 시험의 프로세스인지: 목록에 있고, 좀비가 아니고, 명령 줄에 `marker`가 있다. 다른
+/// 행이면 그 번호는 다른 프로세스의 것이다.
 #[cfg(unix)]
-fn wait_gone(pid: &str, wait: Duration) -> Result<(), String> {
-    let deadline = Instant::now() + wait;
-    loop {
-        if !running(pid)? {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            return Err(format!("process {pid} still runs after {wait:?}"));
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+fn ours_running(pid: u32, marker: &str) -> Result<bool, String> {
+    Ok(processes()?
+        .get(&pid)
+        .is_some_and(|(stat, args)| !stat.starts_with('Z') && args.contains(marker)))
+}
+
+/// PATH에서 `name` 실행 파일을 찾는다.
+#[cfg(unix)]
+fn on_path(name: &str) -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| panic!("{name} is not on PATH"))
 }
 
 #[cfg(unix)]
@@ -1327,27 +1358,32 @@ fn wait_gone(pid: &str, wait: Duration) -> Result<(), String> {
 fn collecting_the_output_of_a_real_process_stops_at_the_deadline() {
     let dir = test_dir();
     let env = crate::install::child_env(None);
+    // 남길 sleep은 이 시험 폴더 이름을 딴 폴더의 링크로 띄워, 명령 줄에 그 이름이 실리게 한다.
+    let token = format!(
+        "bg-{}",
+        dir.path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .trim_start_matches('.')
+    );
+    std::fs::create_dir(dir.path().join(&token)).unwrap();
+    std::os::unix::fs::symlink(on_path("sleep"), dir.path().join(&token).join("sleep")).unwrap();
     let mut leftover = Leftover {
         pid_file: dir.path().join("bg.pid"),
+        marker: format!("{token}/sleep"),
         stopped: false,
     };
+    let script = format!("printf started; ./{token}/sleep 3 & printf %s $! > bg.pid; exit 0");
     let mut child = OsSystem
-        .spawn(
-            Path::new("/bin/sh"),
-            &[
-                "-c",
-                "printf started; sleep 3 & printf %s $! > bg.pid; exit 0",
-            ],
-            dir.path(),
-            &env,
-        )
+        .spawn(Path::new("/bin/sh"), &["-c", &script], dir.path(), &env)
         .unwrap();
     assert_eq!(wait_exit(&mut child), Exit::Code(0));
     let wait = Duration::from_millis(200);
     let started = Instant::now();
     let got = child.output(started + wait);
     let took = started.elapsed();
-    // 단언보다 먼저, 남은 sleep을 저장한 번호로 끝내고 끝난 것을 본다.
+    // 단언보다 먼저, 아직 이 시험의 sleep이면 저장한 번호로 끝내고 끝난 것을 본다.
     if let Err(e) = leftover.stop() {
         panic!("the background sleep was not cleaned up: {e}");
     }
