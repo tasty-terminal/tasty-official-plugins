@@ -1236,11 +1236,101 @@ fn wait_exit(child: &mut Box<dyn Running>) -> Exit {
     }
 }
 
+/// 셸이 남긴 백그라운드 프로세스. 번호는 `pid_file`에 있다. 시험이 단언에서 멈춰도 저장한 번호로
+/// 끝내고 끝난 것을 본다.
+#[cfg(unix)]
+struct Leftover {
+    pid_file: PathBuf,
+    stopped: bool,
+}
+
+#[cfg(unix)]
+impl Leftover {
+    /// 저장한 번호의 프로세스를 끝내고, 끝난 것(없음 또는 좀비)을 확인한다.
+    fn stop(&mut self) -> Result<(), String> {
+        self.stopped = true;
+        let pid = std::fs::read_to_string(&self.pid_file)
+            .map_err(|e| format!("could not read {}: {e}", self.pid_file.display()))?;
+        let pid = pid.trim();
+        let killed = match std::process::Command::new("kill")
+            .args(["-KILL", pid])
+            .output()
+        {
+            Ok(out) => format!(
+                "{} {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            Err(e) => format!("could not run kill: {e}"),
+        };
+        wait_gone(pid, ANSWER).map_err(|e| format!("kill -KILL {pid} gave {killed}, and then {e}"))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Leftover {
+    fn drop(&mut self) {
+        if self.stopped {
+            return;
+        }
+        if let Err(e) = self.stop() {
+            let message = format!("the background process was not cleaned up: {e}");
+            // 이미 패닉 중이면 두 번째 패닉 대신 알리기만 한다.
+            if std::thread::panicking() {
+                eprintln!("{message}");
+            } else {
+                panic!("{message}");
+            }
+        }
+    }
+}
+
+/// 프로세스 `pid`가 아직 도는지 ps로 본다. 좀비는 끝난 것으로 본다. ps를 돌리지 못했거나 ps가 오류를
+/// 내면 끝났다고 보지 않고 오류를 돌려준다.
+#[cfg(unix)]
+fn running(pid: &str) -> Result<bool, String> {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .map_err(|e| format!("could not run ps: {e}"))?;
+    let stat = String::from_utf8_lossy(&out.stdout);
+    let stat = stat.trim();
+    match out.status.code() {
+        Some(0) if !stat.is_empty() => Ok(!stat.starts_with('Z')),
+        // 고른 프로세스가 없으면 ps는 아무것도 쓰지 않고 1로 끝난다.
+        Some(1) if stat.is_empty() && out.stderr.is_empty() => Ok(false),
+        _ => Err(format!(
+            "ps -p {pid} failed: {}, stdout {stat:?}, stderr {:?}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+    }
+}
+
+/// 프로세스 `pid`가 `wait` 안에 끝나기를 기다린다.
+#[cfg(unix)]
+fn wait_gone(pid: &str, wait: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + wait;
+    loop {
+        if !running(pid)? {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("process {pid} still runs after {wait:?}"));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn collecting_the_output_of_a_real_process_stops_at_the_deadline() {
     let dir = test_dir();
     let env = crate::install::child_env(None);
+    let mut leftover = Leftover {
+        pid_file: dir.path().join("bg.pid"),
+        stopped: false,
+    };
     let mut child = OsSystem
         .spawn(
             Path::new("/bin/sh"),
@@ -1257,32 +1347,13 @@ fn collecting_the_output_of_a_real_process_stops_at_the_deadline() {
     let started = Instant::now();
     let got = child.output(started + wait);
     let took = started.elapsed();
+    // 단언보다 먼저, 남은 sleep을 저장한 번호로 끝내고 끝난 것을 본다.
+    if let Err(e) = leftover.stop() {
+        panic!("the background sleep was not cleaned up: {e}");
+    }
     assert_eq!(got, None, "the background sleep still holds the pipes");
     assert!(took >= wait, "gave up after {took:?}");
     assert!(took <= wait + Duration::from_secs(2), "took {took:?}");
-    // 남은 sleep은 저장한 번호로 끝내고, 끝난 것을 본다.
-    let pid = std::fs::read_to_string(dir.path().join("bg.pid")).unwrap();
-    let killed = std::process::Command::new("kill")
-        .args(["-KILL", pid.trim()])
-        .status()
-        .unwrap();
-    assert!(killed.success(), "kill {pid}");
-    let deadline = Instant::now() + ANSWER;
-    loop {
-        let stat = std::process::Command::new("ps")
-            .args(["-o", "stat=", "-p", pid.trim()])
-            .output()
-            .unwrap();
-        let stat = String::from_utf8_lossy(&stat.stdout);
-        if stat.trim().is_empty() || stat.trim().starts_with('Z') {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the background sleep {pid} did not end"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
 
     // 남긴 프로세스가 없으면 출력 전체를 받는다.
     let mut child = OsSystem
