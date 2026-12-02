@@ -59,8 +59,8 @@ pub(crate) trait ProbeChild {
     fn stop(&mut self) -> Option<i32>;
     /// 모은 stdout·stderr.
     fn output(&mut self) -> (String, String);
-    /// 시험이 실제 자식의 회수 여부를 보려고 쓰는 PID.
-    #[cfg(test)]
+    /// unix 시험이 실제 자식의 회수 여부를 보려고 쓰는 PID.
+    #[cfg(all(test, unix))]
     fn pid(&self) -> Option<u32> {
         None
     }
@@ -1111,7 +1111,7 @@ mod real {
             }
         }
 
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         fn pid(&self) -> Option<u32> {
             Some(self.child.id())
         }
