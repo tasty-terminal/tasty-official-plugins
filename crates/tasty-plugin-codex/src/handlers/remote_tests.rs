@@ -1253,6 +1253,28 @@ fn client_with_bad_setting(method: &str, params: &Value) -> Result<Value, Plugin
     }
 }
 
+/// 이 Tasty 의 bypass 토글이 승인 저장값과 충돌하는 client.
+fn client_with_conflicting_toggle(method: &str, params: &Value) -> Result<Value, PluginError> {
+    match method {
+        "settings.get_plugin_setting" if params["storage_key"] == json!("auto_bypass") => {
+            Ok(json!({ "value": true }))
+        }
+        "settings.get_plugin_setting" => Ok(json!({ "value": "never" })),
+        _ => client(method, params),
+    }
+}
+
+/// mirror spawn 은 이 Tasty 의 토글과 저장값이 충돌해도 읽지 않으므로 거절하지 않는다.
+#[test]
+fn a_mirror_spawn_ignores_a_conflicting_local_toggle() {
+    let fx = Fixture::new();
+    owned_parent(&fx);
+    let host = Host::new(&fx, client_with_conflicting_toggle);
+    spawn(&fx, &host, codex(json!({ "workspace": "3" }))).unwrap();
+    assert_eq!(setting_reads(&host), 0);
+    assert_eq!(host.params_of("attach.agent_call").len(), 1);
+}
+
 /// 샌드박스 저장값이 무효인 서버.
 fn server_with_bad_sandbox(method: &str, params: &Value) -> Result<Value, PluginError> {
     match method {

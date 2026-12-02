@@ -170,6 +170,8 @@ fn validate_choice(
 pub(crate) const APPROVAL_SETTING: &str = "default_approval_policy";
 /// 샌드박스 모드 설정의 저장 키.
 pub(crate) const SANDBOX_SETTING: &str = "default_sandbox_mode";
+/// 호출별 정책이 없을 때 bypass 플래그를 붙일지 정하는 토글의 저장 키.
+pub(crate) const AUTO_BYPASS_SETTING: &str = "auto_bypass";
 /// 승인과 샌드박스를 함께 끄는 codex 플래그.
 pub(crate) const BYPASS_FLAG: &str = "--dangerously-bypass-approvals-and-sandbox";
 
@@ -204,6 +206,39 @@ pub(crate) fn read_stored<H: HostCall>(host: &H, storage_key: &str, valid: &[&st
     ) {
         Ok(v) => normalize_stored(v.get("value"), valid),
         Err(e) => Stored::Unreadable(e.to_string()),
+    }
+}
+
+/// 저장된 토글 값을 정규화한 결과.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum StoredToggle {
+    /// 켜짐(`true`).
+    On,
+    /// 꺼짐(`false`, 값 없음, `null`).
+    Off,
+    /// bool이 아닌 값이다. 원래 JSON을 담는다.
+    Invalid(Value),
+    /// 호스트 조회가 실패했다. 오류 문자열을 담는다.
+    Unreadable(String),
+}
+
+/// 토글 저장값(또는 같은 꼴의 제안값)을 정규화한다.
+pub(crate) fn normalize_toggle(value: Option<&Value>) -> StoredToggle {
+    match value {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => StoredToggle::Off,
+        Some(Value::Bool(true)) => StoredToggle::On,
+        Some(other) => StoredToggle::Invalid(other.clone()),
+    }
+}
+
+/// bypass 토글을 읽어 정규화한다.
+pub(crate) fn read_toggle<H: HostCall>(host: &H) -> StoredToggle {
+    match host.call(
+        "settings.get_plugin_setting",
+        json!({ "storage_key": AUTO_BYPASS_SETTING }),
+    ) {
+        Ok(v) => normalize_toggle(v.get("value")),
+        Err(e) => StoredToggle::Unreadable(e.to_string()),
     }
 }
 
@@ -250,6 +285,31 @@ fn stored_policy<H: HostCall>(
                 ("{key}", storage_key),
                 ("{error}", &error),
                 ("{flag}", flag),
+            ],
+        ))),
+    }
+}
+
+/// 실행에 쓸 bypass 토글을 읽는다. 무효값과 조회 실패는 원인이 보이는 오류로 끝낸다.
+fn stored_toggle<H: HostCall>(host: &H, tr: &Translator) -> Result<bool, IpcMethodError> {
+    match read_toggle(host) {
+        StoredToggle::On => Ok(true),
+        StoredToggle::Off => Ok(false),
+        StoredToggle::Invalid(value) => Err(IpcMethodError::invalid_params(&t_args(
+            tr,
+            "codex.params.invalid_toggle",
+            &[
+                ("{key}", AUTO_BYPASS_SETTING),
+                ("{value}", &stored_value_text(&value)),
+            ],
+        ))),
+        StoredToggle::Unreadable(error) => Err(IpcMethodError::new(t_args(
+            tr,
+            "codex.params.unreadable_setting",
+            &[
+                ("{key}", AUTO_BYPASS_SETTING),
+                ("{error}", &error),
+                ("{flag}", "--approval, --sandbox or --full-auto"),
             ],
         ))),
     }
@@ -318,6 +378,8 @@ pub(crate) fn call_policy(params: &Value, tr: &Translator) -> Result<CallPolicy,
 /// 둘 다 없으면 -a·-s를 넘기지 않아 Codex 자체 설정을 따른다.
 /// 호출별 값이 없는 키의 저장값만 읽고, 그 값이 무효이거나 읽을 수 없으면 오류로 끝낸다.
 /// full_auto는 두 제한을 우회하는 플래그로 바꾸며 설정을 읽지 않는다.
+/// 호출별 정책이 하나도 없으면 bypass 토글을 읽는다. 켜져 있으면 승인·샌드박스 설정이
+/// 없을 때만 bypass 플래그를 붙이고, 있으면 충돌 오류로 끝낸다.
 pub(crate) fn resolve_policy_args<H: HostCall>(
     host: &H,
     params: &Value,
@@ -327,6 +389,7 @@ pub(crate) fn resolve_policy_args<H: HostCall>(
     if call.full_auto {
         return Ok(BYPASS_FLAG.to_string());
     }
+    let per_call = call.approval.is_some() || call.sandbox.is_some();
     let approval = match call.approval {
         Some(v) => Some(v),
         None => stored_policy(
@@ -341,6 +404,23 @@ pub(crate) fn resolve_policy_args<H: HostCall>(
         Some(v) => Some(v),
         None => stored_policy(host, SANDBOX_SETTING, VALID_SANDBOX_MODES, "--sandbox", tr)?,
     };
+    if !per_call && stored_toggle(host, tr)? {
+        let set: Vec<&str> = [
+            (APPROVAL_SETTING, approval.is_some()),
+            (SANDBOX_SETTING, sandbox.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(key, set)| set.then_some(key))
+        .collect();
+        if !set.is_empty() {
+            return Err(IpcMethodError::invalid_params(&tr.t_replace(
+                "codex.params.auto_bypass_conflict",
+                "{keys}",
+                &set.join(", "),
+            )));
+        }
+        return Ok(BYPASS_FLAG.to_string());
+    }
 
     let mut parts = Vec::new();
     if let Some(a) = approval {
@@ -2114,6 +2194,80 @@ mod tests {
         assert_eq!(
             policy_with(&[untrusted(), bogus()], None, json!({})),
             Err(bad_approval.to_string())
+        );
+    }
+
+    /// bypass 토글은 호출별 정책이 없고 승인·샌드박스 설정이 비었을 때만 플래그를 붙인다.
+    #[test]
+    fn the_bypass_toggle_applies_only_without_other_policies() {
+        const APPROVAL: &str = "default_approval_policy";
+        const TOGGLE: &str = "auto_bypass";
+        let bypass = Ok("--dangerously-bypass-approvals-and-sandbox".to_string());
+        let on = || (TOGGLE, json!(true));
+        let conflict = "invalid params: auto_bypass is on, \
+            but default_approval_policy is also set. \
+            The bypass already turns off approval prompts and the sandbox. \
+            Set those to inherit, turn auto_bypass off, \
+            or pass --approval, --sandbox or --full-auto.";
+
+        assert_eq!(policy_with(&[on()], None, json!({})), bypass);
+        assert_eq!(
+            policy_with(&[on(), (APPROVAL, json!("never"))], None, json!({})),
+            Err(conflict.to_string())
+        );
+        for value in [json!("inherit"), json!("")] {
+            assert_eq!(
+                policy_with(&[on(), (APPROVAL, value.clone())], None, json!({})),
+                bypass,
+                "{value}"
+            );
+        }
+        assert_eq!(
+            policy_with(&[on(), (APPROVAL, json!("untrusted"))], None, json!({})),
+            Err(
+                "invalid params: default_approval_policy is set to 'untrusted', \
+                 which codex-cli does not accept (expected one of: on-request, never, inherit). \
+                 Change the setting or pass --approval."
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            policy_with(
+                &[on(), (APPROVAL, json!("never"))],
+                None,
+                json!({ "full_auto": true })
+            ),
+            bypass
+        );
+        assert_eq!(
+            policy_with(&[on()], None, json!({ "approval": "on-request" })),
+            Ok("-a on-request".to_string())
+        );
+        assert_eq!(
+            policy_with(&[(TOGGLE, json!("true"))], None, json!({})),
+            Err(
+                "invalid params: auto_bypass is set to 'true', which is not true or false. \
+                 Change the setting."
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            policy_with(&[on()], None, json!({ "approval": true })),
+            Err("invalid params: invalid 'approval' value true (expected a string)".to_string())
+        );
+        for full_auto in [json!(false), Value::Null] {
+            assert_eq!(
+                policy_with(&[on()], None, json!({ "full_auto": full_auto })),
+                bypass,
+                "{full_auto}"
+            );
+        }
+
+        let off = || (TOGGLE, json!(false));
+        assert_eq!(policy_with(&[off()], None, json!({})), Ok(String::new()));
+        assert_eq!(
+            policy_with(&[off(), (APPROVAL, json!("never"))], None, json!({})),
+            Ok("-a never".to_string())
         );
     }
 

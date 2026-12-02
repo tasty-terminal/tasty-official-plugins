@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.codex"
 name = "Codex"
-version = "0.3.27"
+version = "0.3.28"
 description = "Codex CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -288,6 +288,15 @@ options = [
     { value = "workspace-write",     label_key = "codex.settings.sandbox.workspace_write" },
     { value = "danger-full-access",  label_key = "codex.settings.sandbox.danger_full_access" },
 ]
+
+# 켜면 호출별 정책이 없는 launch·spawn·respawn·reboot에 승인과 샌드박스를 함께 끄는 플래그를 붙인다.
+# 승인·샌드박스 설정이 inherit이 아니면 충돌로 거절한다.
+[[contributes.settings_pages.items]]
+kind = "toggle"
+id = "auto_bypass"
+label_key = "codex.settings.auto_bypass"
+storage_key = "auto_bypass"
+default = false
 
 [contributes.cli.arg_groups.install_args]
 flags = [{ name = "config_file", type = "string", flag = "--config-file", required = false, path_kind = "file", help = "Exact profile/config file to update; mutually exclusive with --codex-home", help_i18n_key = "codex.cli.arg.install_args.config_file.help" }, { name = "codex_home", type = "string", flag = "--codex-home", required = false, path_kind = "directory", help = "Codex home whose hooks to install/remove; must match the intended daemon", help_i18n_key = "codex.cli.arg.install_args.codex_home.help" }]

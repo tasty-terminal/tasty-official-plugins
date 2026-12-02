@@ -169,6 +169,7 @@ TUI는 재개 때 정책 없이 `thread/resume`을 보낸다. 서버는 이미 �
 - 전송 오류나 해석할 수 없는 메시지로 읽기를 멈추면 연결을 닫는다. 그 뒤로는 구독하지 않는다. 메시지 본문 크기만으로 구독을 끊지는 않는다.
 
 reboot와 `session` 모드 세대의 탭 복원은 이 helper로 기존 thread를 재개하므로 같은 방식으로 정책을 적용한다.
+탭 복원은 그 세대를 띄울 때 기록한 정책 인자를 그대로 다시 요청한다. `auto_bypass` 설정을 끈 뒤에도 그 전에 만든 세대를 복원하면 기록된 bypass가 다시 요청된다.
 `terminal` 모드 세대의 탭 복원은 relay가 정책을 다룬다([터미널 세션 복원](#터미널-세션-복원)의 native TUI 정책).
 launch·spawn·respawn은 새 세션을 띄운다.
 
@@ -458,6 +459,14 @@ full-auto와 approval 또는 sandbox를 함께 지정하면 invalid_params로 �
 다른 Tasty의 attach mirror로 보내는 spawn은 호출별 값만 검사하고, 설정은 실행하는 쪽 Tasty의 플러그인 설정을 쓴다.
 설정 화면은 선택지에 없는 저장값을 첫 선택지(inherit)로 보인다. 이때 inherit를 다시 눌러도 저장되지 않으므로,
 다른 값(예: never)을 먼저 고른 뒤 inherit를 고른다.
+
+설정 `auto_bypass`(기본 꺼짐)를 켜면, 호출별 approval·sandbox·full-auto가 없는 launch·spawn·respawn·reboot에
+`--dangerously-bypass-approvals-and-sandbox`를 붙인다. 이 플래그는 승인 요청을 묻지 않고 샌드박스도 쓰지 않는다.
+켜진 상태에서 승인이나 샌드박스 설정이 inherit이 아니면 붙이지 않고 invalid_params로 거절한다.
+무효한 승인·샌드박스 저장값의 오류가 이 충돌보다 먼저다. 호출별 approval이나 sandbox를 주면 토글을 읽지 않고,
+full-auto를 주면 설정이 충돌해도 bypass로 실행한다.
+토글은 새 호출의 정책만 바꾼다. 토글을 끈 뒤에도 그 전에 만든 세대의 탭 복원은 기록된 bypass를 다시 요청한다.
+reboot는 정책을 다시 정하므로 토글을 끈 뒤에는 토글 때문에 bypass가 붙지 않는다.
 
 승인을 직접 받으려면 on-request를 명시한다.
 PermissionRequest 훅은 그 대기를 알려주며 대신 승인하지 않는다.

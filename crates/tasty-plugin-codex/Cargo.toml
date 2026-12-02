@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-codex"
-version = "0.3.27"
+version = "0.3.28"
 edition = "2024"
 license = "MIT"
 description = "External Tasty plugin: codex CLI integration"
