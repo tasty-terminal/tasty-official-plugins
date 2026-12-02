@@ -48,6 +48,7 @@ invalid_choice = "'{flag}' 的值 '{value}' 无效（应为以下值之一：{va
 full_auto_conflict = "'full_auto' 不能与 'approval'/'sandbox' 组合使用——它已绕过这两项"
 invalid_setting = "{key} 设置为 {value}，codex-cli 不接受该值（应为以下值之一：{valid}）。请修改设置或指定 {flag}。"
 unreadable_setting = "无法读取 {key}：{error}。请检查设置或指定 {flag}。"
+unreadable_toggle = "无法读取 {key}：{error}。请检查设置或指定 --approval、--sandbox 或 --full-auto。"
 not_a_string = "'{flag}' 的值 {value} 无效（应为字符串）"
 not_a_bool = "'{flag}' 的值 {value} 无效（应为 true 或 false）"
 auto_bypass_conflict = "auto_bypass 已开启，但同时设置了 {keys}。bypass 已关闭批准提示和沙箱。请将这些设置为 inherit、关闭 auto_bypass，或指定 --approval、--sandbox 或 --full-auto。"

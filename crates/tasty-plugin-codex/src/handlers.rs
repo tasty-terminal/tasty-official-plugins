@@ -305,12 +305,8 @@ fn stored_toggle<H: HostCall>(host: &H, tr: &Translator) -> Result<bool, IpcMeth
         ))),
         StoredToggle::Unreadable(error) => Err(IpcMethodError::new(t_args(
             tr,
-            "codex.params.unreadable_setting",
-            &[
-                ("{key}", AUTO_BYPASS_SETTING),
-                ("{error}", &error),
-                ("{flag}", "--approval, --sandbox or --full-auto"),
-            ],
+            "codex.params.unreadable_toggle",
+            &[("{key}", AUTO_BYPASS_SETTING), ("{error}", &error)],
         ))),
     }
 }
@@ -2197,6 +2193,41 @@ mod tests {
             policy_with(&[untrusted(), bogus()], None, json!({})),
             Err(bad_approval.to_string())
         );
+    }
+
+    /// 토글 조회 실패 오류는 대신 줄 수 있는 플래그를 각 언어 문장으로 적는다.
+    #[test]
+    fn an_unreadable_toggle_names_the_flags_in_each_language() {
+        let cases = [
+            (
+                "en",
+                "Check the setting or pass --approval, --sandbox or --full-auto.",
+            ),
+            (
+                "ko",
+                "설정을 확인하거나 --approval·--sandbox·--full-auto 중 하나를 지정하세요.",
+            ),
+            (
+                "ja",
+                "設定を確認するか、--approval・--sandbox・--full-auto のいずれかを指定してください。",
+            ),
+            (
+                "zh-Hans",
+                "请检查设置或指定 --approval、--sandbox 或 --full-auto。",
+            ),
+        ];
+        for (lang, tail) in cases {
+            let host = MockHost::new();
+            host.fail_setting("auto_bypass");
+            let message = resolve_policy_args(&host, &json!({}), &test_translator_for(lang))
+                .unwrap_err()
+                .message;
+            assert!(message.contains("auto_bypass"), "{lang}: {message}");
+            assert!(message.ends_with(tail), "{lang}: {message}");
+            if lang != "en" {
+                assert!(!message.contains(" or "), "{lang}: {message}");
+            }
+        }
     }
 
     /// bypass 토글은 호출별 정책이 없고 승인·샌드박스 설정이 비었을 때만 플래그를 붙인다.

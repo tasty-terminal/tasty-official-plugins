@@ -48,6 +48,7 @@ invalid_choice = "'{flag}' の値 '{value}' は不正です (指定可能: {vali
 full_auto_conflict = "'full_auto' は 'approval'/'sandbox' と併用できません — すでに両方を迂回します"
 invalid_setting = "{key} は {value} に設定されていますが、codex-cli はこの値を受け付けません (指定可能: {valid})。設定を変更するか {flag} を指定してください。"
 unreadable_setting = "{key} を読み取れませんでした: {error}。設定を確認するか {flag} を指定してください。"
+unreadable_toggle = "{key} を読み取れませんでした: {error}。設定を確認するか、--approval・--sandbox・--full-auto のいずれかを指定してください。"
 not_a_string = "'{flag}' の値 {value} は不正です (文字列が必要です)"
 not_a_bool = "'{flag}' の値 {value} は不正です (true または false が必要です)"
 auto_bypass_conflict = "auto_bypass がオンですが、{keys} も設定されています。bypass はすでに承認確認とサンドボックスを無効にします。それらを inherit にするか、auto_bypass をオフにするか、--approval・--sandbox・--full-auto を指定してください。"
