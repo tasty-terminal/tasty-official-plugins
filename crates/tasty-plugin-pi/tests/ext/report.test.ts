@@ -16,7 +16,7 @@ function onSlot(spawner: FakeSpawner, extra: Record<string, string> = {}): Slot 
 }
 
 function self(): Instance {
-  return { closed: false };
+  return { closed: false, epoch: 0 };
 }
 
 function turn(slot: Slot, owner: Instance): void {

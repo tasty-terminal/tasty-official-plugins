@@ -328,3 +328,72 @@ test("a copy whose handlers never run does not keep the final copy from reportin
   assert.deepEqual(spawner.sent().map((c) => c.args), [args("session-start", 1), args("turn-start", 2)]);
   assert.equal(slot().gen, GEN);
 });
+
+test("a quit that is the first handler of a runtime sends session-end once", async () => {
+  start();
+  const spawner = new FakeSpawner();
+  const pi = runtime(await load(), spawner);
+  const [wait] = pi.fire("session_shutdown", { reason: "quit" });
+  assert.ok(wait instanceof Promise);
+  await wait;
+  pi.fire("session_shutdown", { reason: "quit" });
+  pi.fire("agent_settled", { aborted: false });
+  await drain(slot());
+  assert.deepEqual(spawner.sent(), [
+    { program: "tasty", args: args("session-end", 1), stdin: ['{"reason":"quit"}'], home: "/parent" },
+  ]);
+  assert.equal(slot().owner, undefined);
+});
+
+test("a shutdown of a copy that does not own the slot sends nothing while the owner is open", async () => {
+  start();
+  const spawner = new FakeSpawner();
+  const owner = runtime(await load(), spawner);
+  const other = runtime(await load(), spawner);
+  owner.fire("session_start", { reason: "startup" });
+  const [silent] = other.fire("session_shutdown", { reason: "quit" });
+  assert.equal(silent, undefined);
+  await drain(slot());
+  assert.deepEqual(spawner.sent().map((c) => c.args), [args("session-start", 1)]);
+  const [wait] = owner.fire("session_shutdown", { reason: "quit" });
+  await wait;
+  assert.deepEqual(spawner.sent().map((c) => c.args), [args("session-start", 1), args("session-end", 2)]);
+});
+
+test("two copies whose first handler is a quit send one session-end", async () => {
+  start();
+  const spawner = new FakeSpawner();
+  const first = runtime(await load(), spawner);
+  const second = runtime(await load(), spawner);
+  const [wait] = first.fire("session_shutdown", { reason: "quit" });
+  const [silent] = second.fire("session_shutdown", { reason: "quit" });
+  assert.equal(silent, undefined);
+  await wait;
+  await drain(slot());
+  assert.deepEqual(spawner.sent().map((c) => [c.args, c.stdin]), [[args("session-end", 1), ['{"reason":"quit"}']]]);
+});
+
+test("after /new a quit that is the first handler of the new runtime sends session-end", async () => {
+  start();
+  const spawner = new FakeSpawner();
+  const a = await load();
+  const b = await load();
+  const oldA = runtime(a, spawner);
+  const oldB = runtime(b, spawner);
+  oldA.fire("session_start", { reason: "startup" });
+  oldB.fire("session_start", { reason: "startup" });
+  oldA.fire("session_shutdown", { reason: "new" });
+  oldB.fire("session_shutdown", { reason: "new" });
+  const newA = runtime(a, spawner);
+  const newB = runtime(b, spawner);
+  const [wait] = newA.fire("session_shutdown", { reason: "quit" });
+  const [silent] = newB.fire("session_shutdown", { reason: "quit" });
+  assert.equal(silent, undefined);
+  await wait;
+  await drain(slot());
+  assert.deepEqual(spawner.sent().map((c) => [c.args, c.stdin]), [
+    [args("session-start", 1), ['{"session_id":"session-1","reason":"startup"}']],
+    [args("session-end", 2), ['{"reason":"new"}']],
+    [args("session-end", 3), ['{"reason":"quit"}']],
+  ]);
+});
