@@ -182,4 +182,50 @@ mod tests {
         );
         assert!(parse(&s(&["-p", "custom"])).is_err());
     }
+
+    fn interactive(tui: &[&str], policy: &[&str], restore: &[&str]) -> NativeArgs {
+        NativeArgs {
+            tui: s(tui),
+            policy: s(policy),
+            restore: s(restore),
+        }
+    }
+
+    #[test]
+    fn prompts_and_resume_stay_interactive() {
+        let cases: &[(&[&str], NativeArgs)] = &[
+            (&[], interactive(&[], &[], &[])),
+            (&["hello world"], interactive(&["hello world"], &[], &[])),
+            (&["fix"], interactive(&["fix"], &[], &[])),
+            (&["tui-native"], interactive(&["tui-native"], &[], &[])),
+            (
+                &["resume", "--last"],
+                interactive(&["resume", "--last"], &[], &[]),
+            ),
+            (
+                &["-m", "x", "fix it"],
+                interactive(&["-m", "x", "fix it"], &["-m", "x"], &["-m", "x"]),
+            ),
+            (
+                &["-m", "exec"],
+                interactive(&["-m", "exec"], &["-m", "exec"], &["-m", "exec"]),
+            ),
+            (&["--", "doctor"], interactive(&["--", "doctor"], &[], &[])),
+            (
+                &["fix it", "exec"],
+                interactive(&["fix it", "exec"], &[], &[]),
+            ),
+            (
+                &["-a", "untrusted", "resume", "--last"],
+                interactive(
+                    &["resume", "--last"],
+                    &["-a", "untrusted"],
+                    &["-a", "untrusted"],
+                ),
+            ),
+        ];
+        for (args, want) in cases {
+            assert_eq!(parse(&s(args)).unwrap().as_ref(), Some(want), "{args:?}");
+        }
+    }
 }

@@ -1146,6 +1146,29 @@ mod tests {
         );
     }
 
+    /// 새 세션 TUI 인자 전체: 접속·업데이트 확인 끄기 뒤에 명시한 승인 정책만 붙는다.
+    #[test]
+    fn a_new_tui_gets_the_explicit_approval_after_the_fixed_arguments() {
+        for value in ["on-request", "never"] {
+            let args = parse_args(&s(&["--", "-a", value])).unwrap();
+            let argv: Vec<_> = tui_command("ws://127.0.0.1:1", None, &args, None)
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(
+                argv,
+                s(&[
+                    "--remote",
+                    "ws://127.0.0.1:1",
+                    "-c",
+                    "check_for_update_on_startup=false",
+                    "-a",
+                    value
+                ])
+            );
+        }
+    }
+
     #[test]
     fn the_server_carries_the_generation_and_websocket_auth() {
         let opened = Opened {

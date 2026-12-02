@@ -85,3 +85,40 @@ fn previous_generation_and_another_surface_cannot_overwrite_restore_metadata() {
     }
     assert!(host.0.lock().unwrap().is_empty());
 }
+
+fn open_with_native(root: &Path, args: &[&str]) -> Result<Value, IpcMethodError> {
+    let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+    handle_open(
+        root,
+        &json!({"surface":9,"native_args":serde_json::to_string(&args).unwrap()}),
+        &Translator::default(),
+    )
+}
+
+#[test]
+fn only_normalized_interactive_restore_options_are_accepted() {
+    let root = tempfile::tempdir().unwrap();
+    let restore = native_args::parse(&[
+        "-a".into(),
+        "never".into(),
+        "resume".into(),
+        "--last".into(),
+    ])
+    .unwrap()
+    .unwrap()
+    .restore;
+    let restore: Vec<&str> = restore.iter().map(String::as_str).collect();
+    assert!(open_with_native(root.path(), &restore).is_ok());
+    assert_eq!(
+        open_with_native(root.path(), &["features"])
+            .unwrap_err()
+            .message,
+        "invalid params: native_args must be interactive"
+    );
+    assert_eq!(
+        open_with_native(root.path(), &["--model", "x"])
+            .unwrap_err()
+            .message,
+        "invalid params: native_args must contain only normalized restore options"
+    );
+}

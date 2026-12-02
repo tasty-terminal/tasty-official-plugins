@@ -324,6 +324,32 @@ mod tests {
         assert_eq!(command_line("p", None, None, &[]), "'p' session");
     }
 
+    /// 명시한 승인 정책은 helper 인자로 그대로 간다.
+    #[test]
+    fn an_explicit_approval_reaches_the_helper_line() {
+        assert_eq!(
+            command_line(
+                "/p/tasty-plugin-codex",
+                None,
+                None,
+                &strings(&["-a", "never"])
+            ),
+            "'/p/tasty-plugin-codex' session -- '-a' 'never'"
+        );
+    }
+
+    /// 재개 요청은 기록된 승인 값을 걸러 내지 않고 그대로 옮긴다.
+    #[test]
+    fn a_recorded_approval_is_carried_to_resume_unchanged() {
+        assert_eq!(
+            ResumeSettings::from_tui_args(&strings(&["-a", "untrusted"])).params("t1"),
+            serde_json::json!({
+                "threadId": "t1", "excludeTurns": true, "approvalPolicy": "untrusted",
+            })
+        );
+        assert!(resume_tui_args(&strings(&["-a", "untrusted", "-m", "gpt-x"])).is_empty());
+    }
+
     #[test]
     fn only_policy_and_model_arguments_reach_the_tui() {
         assert!(

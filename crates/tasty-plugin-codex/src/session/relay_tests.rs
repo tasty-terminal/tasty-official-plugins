@@ -1389,3 +1389,34 @@ fn a_pong_cut_after_a_tui_eof_does_not_replace_it() {
         "RELAY_LATER_PONG_WON {error} {seen:?}"
     );
 }
+
+#[test]
+fn without_a_launch_policy_the_relay_adds_none_and_a_recorded_one_is_carried() {
+    let seen = backend_params(
+        ResumeSettings::default(),
+        &[
+            ("thread/start", json!({"cwd":"/w"})),
+            ("thread/resume", json!({"threadId":"t"})),
+        ],
+    );
+    for params in &seen {
+        assert_eq!(policy(params), (Value::Null, Value::Null), "{params}");
+    }
+    let untrusted = ResumeSettings::from_tui_args(&["-a".into(), "untrusted".into()]);
+    let seen = backend_params(
+        untrusted,
+        &[
+            ("thread/start", json!({"cwd":"/w"})),
+            ("thread/resume", json!({"threadId":"t"})),
+        ],
+    );
+    for params in &seen {
+        assert_eq!(params["approvalPolicy"], "untrusted", "{params}");
+    }
+    let helper = json!({"model":"small","ephemeral":true});
+    let (seen, _) = relay_run(
+        ResumeSettings::default(),
+        &[("thread/start", helper.clone())],
+    );
+    assert_eq!(seen[0], helper);
+}
