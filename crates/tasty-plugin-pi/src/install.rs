@@ -467,11 +467,12 @@ impl Installer {
         match listed.state {
             Some(Listed::NotRegistered) => {}
             Some(Listed::Registered) => {
-                return Err(IpcMethodError::new(
-                    self.tr
-                        .t("pi.install.not_unregistered")
-                        .replace("{path}", &package.text)
-                        .replace("{stderr}", &head(&removed_out.stderr)),
+                return Err(self.message(
+                    "pi.install.not_unregistered",
+                    &[
+                        ("{path}", &package.text),
+                        ("{stderr}", &head(&removed_out.stderr)),
+                    ],
                 ));
             }
             None => {
@@ -550,13 +551,14 @@ impl Installer {
                 Err(_) => unknown.push(asset.to_string_lossy().into_owned()),
             }
         }
-        IpcMethodError::new(
-            self.tr
-                .t("pi.install.cleanup_failed")
-                .replace("{path}", &path.to_string_lossy())
-                .replace("{error}", &e.to_string())
-                .replace("{left}", &left.join(", "))
-                .replace("{unknown}", &unknown.join(", ")),
+        self.message(
+            "pi.install.cleanup_failed",
+            &[
+                ("{path}", &path.to_string_lossy()),
+                ("{error}", &e.to_string()),
+                ("{left}", &left.join(", ")),
+                ("{unknown}", &unknown.join(", ")),
+            ],
         )
     }
 
@@ -650,11 +652,9 @@ impl Installer {
                 let name = entry.file_name();
                 // 대소문자를 가리지 않는 파일 시스템에서는 이 항목이 자산 경로로 열릴 수 있다.
                 if let Some(asset) = case_twin(&name) {
-                    return Err(IpcMethodError::new(
-                        self.tr
-                            .t("pi.install.case_collision")
-                            .replace("{path}", &path.to_string_lossy())
-                            .replace("{name}", asset),
+                    return Err(self.message(
+                        "pi.install.case_collision",
+                        &[("{path}", &path.to_string_lossy()), ("{name}", asset)],
                     ));
                 }
                 if !is_asset(&name) {
@@ -745,11 +745,12 @@ impl Installer {
             .spawn(exe, args, cwd, env)
             .map_err(|e| start_failed(&e))?;
         let timeout = || {
-            IpcMethodError::new(
-                self.tr
-                    .t("pi.install.pi_timeout")
-                    .replace("{command}", &command)
-                    .replace("{seconds}", &self.limit.as_secs_f64().to_string()),
+            self.message(
+                "pi.install.pi_timeout",
+                &[
+                    ("{command}", &command),
+                    ("{seconds}", &self.limit.as_secs_f64().to_string()),
+                ],
             )
         };
         let started = Instant::now();
@@ -809,25 +810,27 @@ impl Installer {
         listed: &PiOutput,
         path: &str,
     ) -> IpcMethodError {
-        IpcMethodError::new(
-            self.tr
-                .t(key)
-                .replace("{path}", path)
-                .replace("{command}", command)
-                .replace("{exit}", &self.exit_text(listed.exit))
-                .replace("{list_stdout}", &head(&listed.stdout))
-                .replace("{list_stderr}", &head(&listed.stderr))
-                .replace("{stderr}", &head(&before.stderr)),
+        self.message(
+            key,
+            &[
+                ("{path}", path),
+                ("{command}", command),
+                ("{exit}", &self.exit_text(listed.exit)),
+                ("{list_stdout}", &head(&listed.stdout)),
+                ("{list_stderr}", &head(&listed.stderr)),
+                ("{stderr}", &head(&before.stderr)),
+            ],
         )
     }
 
     fn pi_failed(&self, command: &str, out: &PiOutput) -> IpcMethodError {
-        IpcMethodError::new(
-            self.tr
-                .t("pi.install.pi_failed")
-                .replace("{command}", command)
-                .replace("{exit}", &self.exit_text(out.exit))
-                .replace("{stderr}", &head(&out.stderr)),
+        self.message(
+            "pi.install.pi_failed",
+            &[
+                ("{command}", command),
+                ("{exit}", &self.exit_text(out.exit)),
+                ("{stderr}", &head(&out.stderr)),
+            ],
         )
     }
 
@@ -846,13 +849,41 @@ impl Installer {
     }
 
     fn io_error(&self, key: &str, path: &Path, e: &io::Error) -> IpcMethodError {
-        IpcMethodError::new(
-            self.tr
-                .t(key)
-                .replace("{path}", &path.to_string_lossy())
-                .replace("{error}", &e.to_string()),
+        self.message(
+            key,
+            &[
+                ("{path}", &path.to_string_lossy()),
+                ("{error}", &e.to_string()),
+            ],
         )
     }
+
+    /// 문구 `key`의 자리표시자를 값으로 채운 오류.
+    fn message(&self, key: &str, values: &[(&str, &str)]) -> IpcMethodError {
+        IpcMethodError::new(fill_in(self.tr.t(key), values))
+    }
+}
+
+/// 문구의 자리표시자를 한 번 훑으며 값으로 바꾼다. 끼워 넣은 값은 다시 훑지 않으므로, pi 출력이나
+/// 경로에 든 `{stderr}` 같은 글자는 그대로 남는다.
+pub(crate) fn fill_in(template: &str, values: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    'scan: while !rest.is_empty() {
+        for (key, value) in values {
+            if let Some(after) = rest.strip_prefix(key) {
+                out.push_str(value);
+                rest = after;
+                continue 'scan;
+            }
+        }
+        let mut chars = rest.chars();
+        if let Some(c) = chars.next() {
+            out.push(c);
+        }
+        rest = chars.as_str();
+    }
+    out
 }
 
 /// 자산 쓰기의 범위.

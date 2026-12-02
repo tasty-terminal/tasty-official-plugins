@@ -1548,6 +1548,100 @@ fn install_trusts_only_a_list_it_can_read() {
 }
 
 #[test]
+fn placeholder_text_in_pi_output_and_paths_is_shown_as_it_is() {
+    // 앞 명령의 stderr와 list의 두 출력에 자리표시자 글자가 들어 있다.
+    let install_note = "install says {stderr} and {list_stderr}\n";
+    let list_out = "User packages:\n  {stderr}\n   {list_stdout} odd\n";
+    let list_err = "list says {path} {exit} {command}\n";
+    let rig = Rig::new(Vec::new());
+    let p = rig.package_text();
+    {
+        let mut steps = rig.fake.steps.lock().unwrap();
+        steps.push_back(Step::Exit(
+            0,
+            format!("Installed {p}\n"),
+            install_note.to_owned(),
+        ));
+        steps.push_back(Step::Exit(0, list_out.to_owned(), list_err.to_owned()));
+    }
+    let agent = rig.agent();
+    assert_eq!(
+        err_parts(rig.install(json!({ "agent_dir": agent }))),
+        (
+            -32000,
+            "Could not read the package state from pi list (exit code 0). pi install printed:\ninstall says {stderr} and {list_stderr}\npi list printed:\nUser packages:\n  {stderr}\n   {list_stdout} odd\nlist says {path} {exit} {command}".to_owned()
+        )
+    );
+
+    // 등록이 보이지 않는 경우도 같다.
+    let rig = Rig::new(Vec::new());
+    let p = rig.package_text();
+    {
+        let mut steps = rig.fake.steps.lock().unwrap();
+        steps.push_back(Step::Exit(
+            0,
+            format!("Installed {p}\n"),
+            install_note.to_owned(),
+        ));
+        steps.push_back(Step::Exit(
+            0,
+            "No packages installed.\n".to_owned(),
+            list_err.to_owned(),
+        ));
+    }
+    let agent = rig.agent();
+    assert_eq!(
+        err_parts(rig.install(json!({ "agent_dir": agent }))),
+        (
+            -32000,
+            format!(
+                "pi install finished, but pi list does not show {p}, so the package is not registered. pi install printed:\ninstall says {{stderr}} and {{list_stderr}}\npi list printed:\nNo packages installed.\nlist says {{path}} {{exit}} {{command}}"
+            )
+        )
+    );
+
+    // 경로에 든 자리표시자 글자도 그대로 싣는다.
+    let outer = test_dir();
+    let dir = tempfile::Builder::new()
+        .prefix("x{error}{path}")
+        .tempdir_in(outer.path())
+        .unwrap();
+    let mut fake = Fake::new(Vec::new());
+    fake.fail_create = Some((1, io::ErrorKind::PermissionDenied));
+    let rig = Rig::in_dir(dir, fake, Duration::from_secs(30));
+    let agent = rig.agent();
+    let target = rig.package().join("package.json");
+    assert!(target.to_str().unwrap().contains("{error}{path}"));
+    assert_eq!(
+        err_parts(rig.install(json!({ "agent_dir": agent }))),
+        (
+            -32000,
+            format!(
+                "Could not write {}: {}",
+                target.display(),
+                io::Error::from(io::ErrorKind::PermissionDenied)
+            )
+        )
+    );
+    drop(rig);
+    drop(outer);
+}
+
+#[test]
+fn fill_in_replaces_only_the_placeholders_of_the_template() {
+    use crate::install::fill_in;
+    assert_eq!(
+        fill_in(
+            "{a}-{b}-{a}{c}",
+            &[("{a}", "{b}"), ("{b}", "{a}{c}"), ("{c}", "")]
+        ),
+        "{b}-{a}{c}-{b}"
+    );
+    assert_eq!(fill_in("no keys {x} é", &[("{a}", "1")]), "no keys {x} é");
+    assert_eq!(fill_in("", &[("{a}", "1")]), "");
+}
+
+#[test]
 fn an_install_that_pi_did_not_save_is_not_a_success() {
     let rig = Rig::new(Vec::new());
     let p = rig.package_text();
