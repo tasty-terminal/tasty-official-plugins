@@ -1033,9 +1033,9 @@ fn claude_launch_command_with_prompt(
     )
 }
 
-/// 자식의 세션 토큰을 발급한다. 실패하면 토큰 없이 실행하도록 None을 반환한다.
-/// 일반 권한은 플러그인의 허용 범위에서 발급한다. 자기 namespace인 claude는 별도 보유 없이,
-/// codex 호출 권한은 매니페스트로 받은 것을 전달한다.
+/// 자식의 세션 토큰을 발급한다. 실패하면 새 토큰 없이 실행하도록 None을 반환한다.
+/// 일반 권한 일곱 개와 세 에이전트 namespace(claude·codex·pi) 호출 권한을 준다. 플러그인 호출자가
+/// 발급하는 권한은 호스트가 제한하지 않으므로 플러그인이 이 권한을 따로 갖지 않아도 넘길 수 있다.
 pub(crate) fn issue_session_token<H: HostCall>(host: &H, agent_id: &str) -> Option<String> {
     let resp = match host.call(
         "session.issue",
@@ -1051,6 +1051,7 @@ pub(crate) fn issue_session_token<H: HostCall>(host: &H, agent_id: &str) -> Opti
                 "agent",
                 "ipc.invoke:claude",
                 "ipc.invoke:codex",
+                "ipc.invoke:pi",
             ],
         }),
     ) {
@@ -2861,6 +2862,7 @@ mod tests {
                         "agent",
                         "ipc.invoke:claude",
                         "ipc.invoke:codex",
+                        "ipc.invoke:pi",
                     ],
                 }),
             )]

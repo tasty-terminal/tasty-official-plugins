@@ -560,6 +560,7 @@ fn spawn_issues_the_child_session_with_the_agent_namespaces() {
                 "agent",
                 "ipc.invoke:claude",
                 "ipc.invoke:codex",
+                "ipc.invoke:pi",
             ],
         })]
     );
