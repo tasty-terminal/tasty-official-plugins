@@ -539,7 +539,7 @@ impl Installer {
         Ok((removed, empty))
     }
 
-    /// 지우기 실패. 남은 자산과, 조회가 실패해 남았는지 모르는 자산을 따로 적는다.
+    /// 지우기 실패. 남은 자산과, 조회가 실패해 남았는지 모르는 자산을 따로 적는다. 빈 쪽은 문장째 뺀다.
     fn cleanup_failed(&self, package: &Path, path: &Path, e: &io::Error) -> IpcMethodError {
         let mut left = Vec::new();
         let mut unknown = Vec::new();
@@ -551,13 +551,20 @@ impl Installer {
                 Err(_) => unknown.push(asset.to_string_lossy().into_owned()),
             }
         }
+        let part = |key: &str, list: &[String]| {
+            if list.is_empty() {
+                String::new()
+            } else {
+                fill_in(self.tr.t(key), &[("{list}", &list.join(", "))])
+            }
+        };
         self.message(
             "pi.install.cleanup_failed",
             &[
                 ("{path}", &path.to_string_lossy()),
                 ("{error}", &e.to_string()),
-                ("{left}", &left.join(", ")),
-                ("{unknown}", &unknown.join(", ")),
+                ("{left}", &part("pi.install.cleanup_left", &left)),
+                ("{unknown}", &part("pi.install.cleanup_unchecked", &unknown)),
             ],
         )
     }

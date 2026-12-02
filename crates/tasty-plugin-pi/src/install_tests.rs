@@ -2292,7 +2292,7 @@ fn a_failed_delete_names_what_is_left_and_the_same_command_finishes_it() {
         (
             -32000,
             format!(
-                "The registration was removed, but {} could not be deleted: {}. Still present: {}. Could not check: . Run the same Tasty command again to finish.",
+                "The registration was removed, but {} could not be deleted: {}. Still present: {}. Run the same Tasty command again to finish.",
                 rig.package().join("index.ts").display(),
                 io::Error::from(io::ErrorKind::PermissionDenied),
                 left.join(", ")
@@ -2367,19 +2367,20 @@ fn a_delete_failing_after_one_file_is_gone_tells_left_from_unchecked_and_a_rerun
             .filter(|n| **n != "index.ts")
             .map(|n| package.join(n).display().to_string())
             .collect();
-        let (left, unchecked) = if lose_lookup {
+        // 빈 쪽 문장은 싣지 않는다.
+        let parts = if lose_lookup {
             let mut all = rest.clone();
             all.push(package.join("index.ts").display().to_string());
-            (String::new(), all.join(", "))
+            format!(" Could not check: {}.", all.join(", "))
         } else {
-            (rest.join(", "), String::new())
+            format!(" Still present: {}.", rest.join(", "))
         };
         assert_eq!(
             got,
             (
                 -32000,
                 format!(
-                    "The registration was removed, but {} could not be deleted: {}. Still present: {left}. Could not check: {unchecked}. Run the same Tasty command again to finish.",
+                    "The registration was removed, but {} could not be deleted: {}.{parts} Run the same Tasty command again to finish.",
                     package.join(failed).display(),
                     io::Error::from(io::ErrorKind::PermissionDenied),
                 )
@@ -2413,6 +2414,70 @@ fn a_delete_failing_after_one_file_is_gone_tells_left_from_unchecked_and_a_rerun
         want.remove(Path::new("data/pi-package"));
         assert_eq!(snapshot(rig.root()), want, "lookup lost: {lose_lookup}");
     }
+}
+
+#[test]
+fn a_delete_failure_with_no_file_left_names_no_list_and_a_rerun_finishes() {
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    let installed = rig.installed();
+    let Rig { dir, .. } = rig;
+    let mut fake = Fake::new(Vec::new());
+    let last = write_order().len();
+    fake.fail_remove = Some((last, io::ErrorKind::PermissionDenied));
+    let rig = Rig::in_dir(dir, fake, Duration::from_secs(30));
+    let manifest = rig.package().join("package.json");
+    {
+        // 마지막 지우기가 오류를 내는 사이 그 파일이 없어진다.
+        let manifest = manifest.clone();
+        *rig.fake.on_fail_remove.lock().unwrap() =
+            Some(Box::new(move || std::fs::remove_file(&manifest).unwrap()));
+    }
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(uninstall_ok(&rig.package_text()));
+    let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
+    assert_eq!(
+        got,
+        (
+            -32000,
+            format!(
+                "The registration was removed, but {} could not be deleted: {}. Run the same Tasty command again to finish.",
+                manifest.display(),
+                io::Error::from(io::ErrorKind::PermissionDenied),
+            )
+        )
+    );
+    assert_eq!(
+        *rig.fake.removes.lock().unwrap(),
+        last,
+        "every file was tried"
+    );
+    let mut after = without_assets(installed.clone());
+    assert!(after.contains_key(Path::new("data/pi-package")));
+    assert_eq!(snapshot(rig.root()), after, "only the empty folder is left");
+
+    let Rig { dir, .. } = rig;
+    let rig = Rig::in_dir(dir, Fake::new(Vec::new()), Duration::from_secs(30));
+    let p = rig.package_text();
+    rig.fake.steps.lock().unwrap().extend(uninstall_absent(&p));
+    let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(
+        got,
+        rig.uninstall_reply(
+            Some(&agent),
+            false,
+            &write_order(),
+            &delete_order(),
+            &[],
+            true,
+            &[&format!("No matching package found for {p}")]
+        )
+    );
+    after.remove(Path::new("data/pi-package"));
+    assert_eq!(snapshot(rig.root()), after);
 }
 
 #[test]
