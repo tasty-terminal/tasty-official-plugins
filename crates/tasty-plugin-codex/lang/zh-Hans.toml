@@ -127,6 +127,9 @@ description = "按子实例索引终止子 Codex 实例"
 [codex.cli.sub.respawn]
 description = "Respawn 子 Codex 实例"
 
+[codex.cli.sub.settings-check]
+description = "在不修改设置的情况下检查批准、沙箱和 auto_bypass 设置。以 JSON 输出每项的状态、插件进程找到的 codex 是否接受，以及能否保存。--proposed 检查保存给定设置 JSON 对象之后的状态。"
+
 [codex.cli.sub.reboot]
 description = "重启 Surface 中的 Codex 实例并恢复同一会话（延迟终止 + codex resume）。将此调用作为本轮的最后一个操作，延迟结束后的所有操作都会被中断。"
 
@@ -280,6 +283,12 @@ help = "沙箱模式（read-only|workspace-write|danger-full-access）。仅在�
 [codex.cli.arg.respawn_args.full_auto]
 help = "完全绕过批准和沙箱（--dangerously-bypass-approvals-and-sandbox）。不能与 --approval/--sandbox 同时使用"
 
+[codex.cli.arg.settings_check_args.proposed]
+help = "按已保存来检查的设置键和值的 JSON 对象（例如 '{\"default_approval_policy\":\"never\"}'）"
+
+[codex.cli.arg.settings_check_args.skip_installed]
+help = "不运行已安装的 codex，只检查本插件接受的值"
+
 [codex.cli.arg.reboot_args.surface]
 help = "目标 Codex Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
 
@@ -395,3 +404,15 @@ help = "仅用于此子会话的模型；由 Codex 检查可用性"
 
 [codex.cli.arg.spawn_args.effort]
 help = "此子实例的推理强度：none|minimal|low|medium|high|xhigh|max|ultra"
+
+[codex.settings_check]
+bad_proposed = "'proposed' 必须是设置键和值的 JSON 对象"
+codex_not_found = "在插件进程的 PATH 中找不到 codex：{error}"
+isolation_failed = "无法隔离已安装 codex 的检查：{error}"
+deadline_exceeded = "检查时间在尝试此值之前已用完"
+unreadable = "无法读取 {key}：{error}"
+invalid = "{key} 保存了 codex-cli 不接受的值。设置界面会把未知值显示为第一个选项，再次选择该选项不会保存。请先选择其他值，再选择想要的值。"
+conflict = "auto_bypass 已开启，但同时设置了 {keys}。bypass 已关闭批准提示和沙箱；请将这些设置为 inherit 或关闭 auto_bypass。"
+rejected = "插件进程找到的 codex（{path}）拒绝了它：{line}。PATH 找到其他 codex 的终端结果可能不同。"
+accepted = "插件进程找到的 codex（{path}）接受了它。PATH 找到其他 codex 的终端结果可能不同。"
+unchecked = "无法用已安装的 codex 确认：{reason}"

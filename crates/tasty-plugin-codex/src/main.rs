@@ -22,6 +22,7 @@ mod reboot;
 mod reboot_watch;
 mod rpc;
 mod session;
+mod settings_check;
 mod spawn_options;
 mod store;
 mod task_turn;
@@ -183,6 +184,7 @@ impl Plugin for CodexPlugin {
             "codex.respawn" => {
                 self.with_delivery(&host, |d| handlers::handle_respawn(&host, &params, tr, d))
             }
+            "codex.settings_check" => settings_check::handle_settings_check(&host, &params, tr),
             "codex.install" => install::handle_install(&params, tr),
             "codex.uninstall" => install::handle_uninstall(&params, tr),
             "codex.hook" => {

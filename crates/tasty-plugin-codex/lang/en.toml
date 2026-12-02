@@ -127,6 +127,9 @@ description = "Kill a child Codex instance by child index"
 [codex.cli.sub.respawn]
 description = "Respawn a child Codex instance"
 
+[codex.cli.sub.settings-check]
+description = "Check the approval, sandbox and auto_bypass settings without changing them. Prints JSON: each item's status, whether the codex found from the plugin process accepts it, and whether saving would be allowed. --proposed checks the state after saving the given JSON object of settings."
+
 [codex.cli.sub.reboot]
 description = "Restart the Codex instance in a surface and resume the same session (delayed kill + codex resume). Call this as the LAST action of a turn — anything after the delay is cut off."
 
@@ -280,6 +283,12 @@ help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides t
 [codex.cli.arg.respawn_args.full_auto]
 help = "Bypass approvals and sandbox entirely (--dangerously-bypass-approvals-and-sandbox). Cannot be combined with --approval/--sandbox"
 
+[codex.cli.arg.settings_check_args.proposed]
+help = "JSON object of setting keys and values to check as if saved, e.g. '{\"default_approval_policy\":\"never\"}'"
+
+[codex.cli.arg.settings_check_args.skip_installed]
+help = "Skip running the installed codex; check only the values this plugin accepts"
+
 [codex.cli.arg.reboot_args.surface]
 help = "Target Codex surface ID (defaults to caller's TASTY_SURFACE_ID)"
 
@@ -395,3 +404,15 @@ help = "Model for this child session only; availability is checked by Codex"
 
 [codex.cli.arg.spawn_args.effort]
 help = "Reasoning effort for this child: none|minimal|low|medium|high|xhigh|max|ultra"
+
+[codex.settings_check]
+bad_proposed = "'proposed' must be a JSON object of setting keys and values"
+codex_not_found = "codex was not found from the plugin process PATH: {error}"
+isolation_failed = "could not isolate the installed codex check: {error}"
+deadline_exceeded = "the check ran out of time before this value was tried"
+unreadable = "{key} could not be read: {error}"
+invalid = "{key} has a value codex-cli does not accept. The settings screen shows an unknown value as the first choice, and picking that choice again does not save it: pick another value first, then the one you want."
+conflict = "auto_bypass is on while {keys} is set. The bypass already turns off approval prompts and the sandbox; set those to inherit or turn auto_bypass off."
+rejected = "the codex found from the plugin process ({path}) rejected it: {line}. A terminal whose PATH finds another codex may differ."
+accepted = "accepted by the codex found from the plugin process ({path}). A terminal whose PATH finds another codex may differ."
+unchecked = "could not check with the installed codex: {reason}"

@@ -127,6 +127,9 @@ description = "자식 인덱스로 Codex 인스턴스 종료"
 [codex.cli.sub.respawn]
 description = "자식 Codex 인스턴스 재생성"
 
+[codex.cli.sub.settings-check]
+description = "승인·샌드박스·auto_bypass 설정을 바꾸지 않고 검사합니다. 항목별 상태, 플러그인 프로세스에서 찾은 codex가 받는지, 저장해도 되는지를 JSON으로 출력합니다. --proposed는 주어진 설정 JSON 객체를 저장한 뒤의 상태를 검사합니다."
+
 [codex.cli.sub.reboot]
 description = "서피스의 Codex를 재시작하고 같은 세션 재개(지연 종료 + codex resume). 턴의 마지막 동작으로 호출하세요. 지연 이후 작업은 중단됩니다."
 
@@ -280,6 +283,12 @@ help = "샌드박스 모드(read-only|workspace-write|danger-full-access). 이�
 [codex.cli.arg.respawn_args.full_auto]
 help = "승인과 샌드박스를 모두 우회(--dangerously-bypass-approvals-and-sandbox). --approval/--sandbox와 함께 사용 불가"
 
+[codex.cli.arg.settings_check_args.proposed]
+help = "저장한 것처럼 검사할 설정 키와 값의 JSON 객체(예: '{\"default_approval_policy\":\"never\"}')"
+
+[codex.cli.arg.settings_check_args.skip_installed]
+help = "설치된 codex를 실행하지 않고 이 플러그인이 받는 값만 검사합니다"
+
 [codex.cli.arg.reboot_args.surface]
 help = "대상 Codex 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID)"
 
@@ -395,3 +404,15 @@ help = "이 자식 세션에만 적용할 모델. 사용 가능 여부는 Codex�
 
 [codex.cli.arg.spawn_args.effort]
 help = "이 자식의 추론 수준: none|minimal|low|medium|high|xhigh|max|ultra"
+
+[codex.settings_check]
+bad_proposed = "'proposed'는 설정 키와 값의 JSON 객체여야 합니다"
+codex_not_found = "플러그인 프로세스의 PATH에서 codex를 찾지 못했습니다: {error}"
+isolation_failed = "설치된 codex 검사를 격리하지 못했습니다: {error}"
+deadline_exceeded = "이 값을 확인하기 전에 검사 시간이 끝났습니다"
+unreadable = "{key}을 읽지 못했습니다: {error}"
+invalid = "{key}에 codex-cli가 받지 않는 값이 저장되어 있습니다. 설정 화면은 알 수 없는 값을 첫 선택지로 보이고, 그 선택지를 다시 골라도 저장되지 않습니다. 다른 값을 먼저 고른 뒤 원하는 값을 고르세요."
+conflict = "auto_bypass가 켜져 있는데 {keys}도 설정되어 있습니다. bypass는 이미 승인 요청과 샌드박스를 끕니다. 그 설정을 inherit로 두거나 auto_bypass를 끄세요."
+rejected = "플러그인 프로세스에서 찾은 codex({path})가 거절했습니다: {line}. PATH가 다른 codex를 찾는 터미널에서는 결과가 다를 수 있습니다."
+accepted = "플러그인 프로세스에서 찾은 codex({path})가 받았습니다. PATH가 다른 codex를 찾는 터미널에서는 결과가 다를 수 있습니다."
+unchecked = "설치된 codex로 확인하지 못했습니다: {reason}"

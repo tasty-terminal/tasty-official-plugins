@@ -127,6 +127,9 @@ description = "子インデックスでCodexインスタンスを終了"
 [codex.cli.sub.respawn]
 description = "子Codexインスタンスを再生成"
 
+[codex.cli.sub.settings-check]
+description = "承認・サンドボックス・auto_bypass の設定を変更せずに検査します。項目ごとの状態、プラグインプロセスで見つけた codex が受け付けるか、保存してよいかを JSON で出力します。--proposed は指定した設定 JSON オブジェクトを保存した後の状態を検査します。"
+
 [codex.cli.sub.reboot]
 description = "サーフェスのCodexを再起動し同じセッションを再開（遅延終了 + codex resume）。ターンの最後の操作として呼び出してください。遅延後の処理は中断されます。"
 
@@ -280,6 +283,12 @@ help = "サンドボックスモード（read-only|workspace-write|danger-full-a
 [codex.cli.arg.respawn_args.full_auto]
 help = "承認とサンドボックスを両方省略（--dangerously-bypass-approvals-and-sandbox）。--approval/--sandboxと併用不可"
 
+[codex.cli.arg.settings_check_args.proposed]
+help = "保存したものとして検査する設定キーと値の JSON オブジェクト（例: '{\"default_approval_policy\":\"never\"}'）"
+
+[codex.cli.arg.settings_check_args.skip_installed]
+help = "インストール済みの codex を実行せず、このプラグインが受け付ける値だけを検査します"
+
 [codex.cli.arg.reboot_args.surface]
 help = "対象CodexサーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
 
@@ -395,3 +404,15 @@ help = "この子セッションだけに適用するモデル。利用可否は
 
 [codex.cli.arg.spawn_args.effort]
 help = "この子の推論レベル: none|minimal|low|medium|high|xhigh|max|ultra"
+
+[codex.settings_check]
+bad_proposed = "'proposed' は設定キーと値の JSON オブジェクトである必要があります"
+codex_not_found = "プラグインプロセスの PATH で codex が見つかりませんでした: {error}"
+isolation_failed = "インストール済み codex の検査を隔離できませんでした: {error}"
+deadline_exceeded = "この値を確認する前に検査の時間が尽きました"
+unreadable = "{key} を読み取れませんでした: {error}"
+invalid = "{key} に codex-cli が受け付けない値が保存されています。設定画面は不明な値を最初の選択肢として表示し、その選択肢を選び直しても保存されません。先に別の値を選んでから目的の値を選んでください。"
+conflict = "auto_bypass がオンですが、{keys} も設定されています。bypass はすでに承認確認とサンドボックスを無効にします。それらを inherit にするか auto_bypass をオフにしてください。"
+rejected = "プラグインプロセスで見つけた codex（{path}）が拒否しました: {line}。PATH が別の codex を見つける端末では結果が異なる場合があります。"
+accepted = "プラグインプロセスで見つけた codex（{path}）が受け付けました。PATH が別の codex を見つける端末では結果が異なる場合があります。"
+unchecked = "インストール済みの codex で確認できませんでした: {reason}"

@@ -571,7 +571,7 @@ fn entry(raw: &[String], native: bool) -> i32 {
             return 1;
         }
     };
-    let execution = match tasty_utils::execution::ExecutionContext::capture("codex") {
+    let execution = match super::codex_execution() {
         Ok(execution) => execution,
         Err(e) => {
             write_state(
@@ -828,20 +828,19 @@ fn prepare_resume(url: &str, token_file: Option<&Path>, args: &Args) -> Result<P
 }
 
 fn native_passthrough(args: &[String]) -> i32 {
-    let result: std::io::Result<ExitStatus> =
-        tasty_utils::execution::ExecutionContext::capture("codex").and_then(|execution| {
-            let mut command = execution.command();
-            command.args(args);
-            #[cfg(unix)]
-            {
-                use std::os::unix::process::CommandExt;
-                Err(command.exec())
-            }
-            #[cfg(not(unix))]
-            {
-                command.status()
-            }
-        });
+    let result: std::io::Result<ExitStatus> = super::codex_execution().and_then(|execution| {
+        let mut command = execution.command();
+        command.args(args);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            Err(command.exec())
+        }
+        #[cfg(not(unix))]
+        {
+            command.status()
+        }
+    });
     match result {
         Ok(status) => status.code().unwrap_or(1),
         Err(error) => {

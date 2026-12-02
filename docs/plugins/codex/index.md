@@ -468,6 +468,31 @@ full-auto를 주면 설정이 충돌해도 bypass로 실행한다.
 토글은 새 호출의 정책만 바꾼다. 토글을 끈 뒤에도 그 전에 만든 세대의 탭 복원은 기록된 bypass를 다시 요청한다.
 reboot는 정책을 다시 정하므로 토글을 끈 뒤에는 토글 때문에 bypass가 붙지 않는다.
 
+**설정 검사** (`tasty codex settings-check [--proposed <JSON 객체>] [--skip-installed]`, IPC `codex.settings_check`) —
+`default_approval_policy`·`default_sandbox_mode`·`auto_bypass`를 바꾸지 않고 검사해 JSON으로 출력한다(응답 `format: "draft-1"`).
+first-run 단계나 사용자가 부르는 용도다. 설정 조회 외의 호스트 호출은 하지 않는다.
+
+- 상수 단계: 실행 경로와 같은 정규화로 항목마다 `status`를 낸다. `ok`(미설정 포함), `invalid`(허용값 밖·타입 오류),
+  `conflict`(`auto_bypass`와 승인·샌드박스 설정이 함께 있음), `unreadable`(설정 조회 실패).
+- 설치판 단계: 실행 경로와 같은 함수로 codex를 찾고, `codex --version`과 값마다 `codex -a <값> --help`·`codex -s <값> --help`,
+  토글이 켜졌으면 `codex --dangerously-bypass-approvals-and-sandbox --help`를 실행해 파서가 받는지 본다(`installed`:
+  `accepted`·`rejected_value`·`rejected_flag`·`unchecked`·`skipped`·`not_applicable`). 모델을 부르지 않는다.
+  검사 자식은 새 임시 폴더 아래의 `CODEX_HOME`·`HOME`·`XDG_*`·작업 폴더로 돌고, 끝날 때마다 프로세스 그룹(Windows는 Job)
+  전체를 끝낸 뒤 임시 폴더를 지운다. 실행 한 번은 10초, 호출 전체는 60초 안에 끝난다.
+- 이 codex는 플러그인 프로세스의 PATH로 찾은 것이다(응답 `codex.resolved_in: "plugin_process"`). helper는 같은 함수를
+  자식 터미널의 PATH로 부르므로, 셸 시작 파일이나 셸 안에서 PATH를 바꾸면 터미널의 codex가 다를 수 있다.
+- `blocking`: 그 항목 때문에 실행이 오류로 끝나거나(상수 단계) 그 설치판이 값을 거절한다. `runnable`은 `blocking` 항목이
+  없다는 뜻이고, 그때 최상위 `effective_flags`는 호출별 인자 없는 launch가 붙일 인자다.
+- `save_allowed`는 늘 true·false다. 확인하지 못한 것(설정 조회 실패, codex를 찾지 못함, 판 번호 실패, 격리 실패, 시간 초과,
+  분류 못 한 설치판 출력)은 저장 불가로 보고 `save_blockers`에 원인(`code`·`key`·`detail`)을 적는다. `complete`는 필요한 확인을
+  모두 했다는 뜻이고, `ok`는 그에 더해 모든 항목이 정상이고 설치판 거절이 없다는 뜻이다. 임시 폴더를 지우지 못한 것은
+  `diagnostics`의 `cleanup_failed`로만 알린다.
+- `--proposed`는 저장하려는 키·값을 저장된 뒤의 상태로 합쳐 판정한다. 이번 변경이 만들거나 키운 오류(`origin: "introduced"`)와
+  영향받는 키의 조회 실패만 저장을 막고, 이미 있던 오류(`pre_existing`)는 막지 않아 한 항목씩 고칠 수 있다.
+  이 플러그인의 설정 키가 아닌 키는 무시한다. 본체 CLI가 넘기는 JSON 문자열도 받는다.
+- `--skip-installed`는 설치판 실행을 건너뛴다. 요청한 생략이라 저장 판단을 내리지 않으며, 응답 `installed_check: "skipped"`로 보인다.
+- 검사를 끝까지 했으면 `ok:false`여도 IPC는 성공한다. 입력 형식 오류(`--proposed`가 객체가 아님)만 IPC 오류다.
+
 승인을 직접 받으려면 on-request를 명시한다.
 PermissionRequest 훅은 그 대기를 알려주며 대신 승인하지 않는다.
 중첩 샌드박스를 지원하지 않는 환경에서는 read-only나 workspace-write가
