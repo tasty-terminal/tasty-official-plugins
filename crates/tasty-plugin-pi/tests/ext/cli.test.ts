@@ -1,9 +1,9 @@
-// The extension against real processes: a fake tasty CLI first on PATH records what it gets.
+// The extension against real processes: a fake tasty CLI, alone on PATH, records what it gets.
 // Every test works in its own temp folder and removes only that folder.
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Slot } from "../../src/ext/report.ts";
@@ -38,8 +38,9 @@ interface Rig {
 }
 
 async function rig(plan: Record<string, string> = {}, vars: Record<string, string | undefined> = {}): Promise<Rig> {
-  const dir = await mkdtemp(join(tmpdir(), "tasty-pi-ext-"));
-  assert.ok(isAbsolute(dir), dir);
+  const base = tmpdir();
+  assert.ok(isAbsolute(base), `the temp dir must be an absolute path: ${base}`);
+  const dir = await mkdtemp(join(base, "tasty-pi-ext-"));
   cleanups.push(() => rm(dir, { recursive: true, force: true }));
   const bin = join(dir, "bin");
   await mkdir(bin);
@@ -53,7 +54,7 @@ async function rig(plan: Record<string, string> = {}, vars: Record<string, strin
       TASTY_SURFACE_ID: SURFACE,
       TASTY_PARENT_HOME: "/parent",
       TASTY_HOME: "/own-home",
-      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      PATH: bin,
       FAKE_TASTY_LOG: log,
       FAKE_TASTY_PLAN: JSON.stringify(plan),
       ...vars,
