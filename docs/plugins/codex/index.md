@@ -280,7 +280,9 @@ Codex 도구 안의 실행, 비대화형 stdin, `command codex`, 유틸리티 �
 승인(`-a`/`--ask-for-approval`), sandbox(`-s`/`--sandbox`), 모델(`-m`/`--model`),
 `--dangerously-bypass-approvals-and-sandbox`, `-C`/`--cd`, `--no-alt-screen`·`--search`를 지원한다.
 그 밖의 옵션(`-c`, profile, fork 등)은 경고 후 원래 인자를 바꾸지 않은 native CLI로 실행하며,
-자동 복원은 등록하지 않는다. Bash·zsh 외의 셸에서는 `tasty codex launch`를 사용한다.
+자동 복원은 등록하지 않는다. 값 개수를 아는 옵션(`-c`·`--enable`·`-p`·`--add-dir`처럼 값 하나, `--oss`처럼 값 없음)
+뒤에 유틸리티 명령이 오면 경고 없이 넘긴다(예: `codex -c k=v exec`). 그 밖에는 처음 만난 그런 옵션을 경고한다.
+값 개수를 모르는 옵션(`-i` 등)이나 값 자리를 정할 수 없는 경우는 그 자리에서 경고한다. Bash·zsh 외의 셸에서는 `tasty codex launch`를 사용한다.
 
 native TUI는 세대별 전용 서버 앞의 loopback relay에 임의 capability token으로 연결한다.
 relay 종료는 등록된 소켓 목록의 락이 poison돼도 남은 소켓을 shutdown하고 연결 스레드를 회수한다.

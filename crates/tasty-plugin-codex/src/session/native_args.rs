@@ -40,9 +40,40 @@ pub(crate) const NATIVE_COMMANDS: &[&str] = &[
     "help",
 ];
 
+/// Options before the subcommand that take one value (`codex --help` Options, codex-cli 0.167.1).
+const ONE_VALUE_OPTIONS: &[&str] = &[
+    "-c",
+    "--config",
+    "--enable",
+    "--disable",
+    "--local-provider",
+    "-p",
+    "--profile",
+    "--add-dir",
+];
+
+/// Options before the subcommand that take no value (`codex --help` Options, codex-cli 0.167.1).
+const FLAG_OPTIONS: &[&str] = &[
+    "--strict-config",
+    "--oss",
+    "--approve-for-me",
+    "--dangerously-bypass-hook-trust",
+    "--worktree",
+    "--no-daemon",
+];
+
+fn unsupported(key: &str) -> String {
+    format!("Tasty cannot preserve the interactive option {key}")
+}
+
 /// None leaves utility commands and explicit remote connections to the native CLI.
 /// Unsupported interactive options fail visibly instead of silently losing their semantics.
+/// An unsupported option whose value count is known is skipped and remembered, so a
+/// subcommand after it still goes to the native CLI without a warning. Otherwise the first
+/// remembered warning is returned, ahead of any later failure.
 pub(crate) fn parse(args: &[String]) -> Result<Option<NativeArgs>, String> {
+    let mut warning: Option<String> = None;
+    let fail = |warning: &Option<String>, error: String| Err(warning.clone().unwrap_or(error));
     let mut out = NativeArgs::default();
     let mut positional = false;
     let mut resume = false;
@@ -93,9 +124,10 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<NativeArgs>, String> {
                 value.to_owned()
             } else {
                 i += 1;
-                args.get(i)
-                    .ok_or_else(|| format!("missing value after {key}"))?
-                    .clone()
+                match args.get(i) {
+                    Some(value) => value.clone(),
+                    None => return fail(&warning, format!("missing value after {key}")),
+                }
             };
             if canonical == "-m" {
                 out.tui.extend([canonical.to_owned(), value.clone()]);
@@ -115,25 +147,39 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<NativeArgs>, String> {
                 value.to_owned()
             } else {
                 i += 1;
-                args.get(i)
-                    .ok_or_else(|| format!("missing value after {key}"))?
-                    .clone()
+                match args.get(i) {
+                    Some(value) => value.clone(),
+                    None => return fail(&warning, format!("missing value after {key}")),
+                }
             };
-            let absolute = std::path::absolute(&value)
-                .map_err(|e| e.to_string())?
-                .to_string_lossy()
-                .into_owned();
+            let absolute = match std::path::absolute(&value) {
+                Ok(path) => path.to_string_lossy().into_owned(),
+                Err(e) => return fail(&warning, e.to_string()),
+            };
             out.tui.extend(["-C".into(), absolute.clone()]);
             out.restore.extend(["-C".into(), absolute]);
+        } else if ONE_VALUE_OPTIONS.contains(&key) {
+            // The value is this token's inline part or the next token. A missing value or
+            // one that looks like an option cannot be placed, so stop here.
+            if inline.is_none() {
+                match args.get(i + 1) {
+                    Some(next) if !next.starts_with('-') => i += 1,
+                    _ => return fail(&warning, unsupported(key)),
+                }
+            }
+            warning.get_or_insert_with(|| unsupported(key));
+        } else if FLAG_OPTIONS.contains(&key) && inline.is_none() {
+            warning.get_or_insert_with(|| unsupported(key));
         } else if key.starts_with('-') || key == "fork" {
-            return Err(format!(
-                "Tasty cannot preserve the interactive option {key}"
-            ));
+            return fail(&warning, unsupported(key));
         } else {
             has_position = true;
             out.tui.push(arg.clone());
         }
         i += 1;
+    }
+    if let Some(warning) = warning {
+        return Err(warning);
     }
     for flag in [
         "-a",
@@ -310,5 +356,47 @@ mod tests {
                 _ => assert_eq!(got, Ok(None), "{name}"),
             }
         }
+    }
+
+    #[test]
+    fn a_subcommand_after_known_options_still_goes_native() {
+        for args in [
+            &["-c", "k=v", "exec", "x"][..],
+            &["--config=k=v", "exec"],
+            &["--enable", "f", "doctor"],
+            &["-p", "prof", "exec"],
+            &["--strict-config", "plugin", "list"],
+            &["--add-dir", "/tmp", "features", "list"],
+            &["-c", "k=v", "--help"],
+        ] {
+            assert_eq!(parse(&s(args)), Ok(None), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_unsupported_option_is_warned_about() {
+        let warn = |o: &str| Err(format!("Tasty cannot preserve the interactive option {o}"));
+        let cases: &[(&[&str], &str)] = &[
+            (&["-c", "k=v"], "-c"),
+            (&["-c", "k=v", "fix it"], "-c"),
+            (&["-c", "k=v", "resume"], "-c"),
+            (&["-c", "k=v", "fork"], "-c"),
+            (&["-i", "a.png", "exec"], "-i"),
+            (&["--bogus-flag-xyz", "exec"], "--bogus-flag-xyz"),
+            (&["-p"], "-p"),
+            (&["--strict-config=x", "exec"], "--strict-config"),
+            (&["-p", "--oss", "exec"], "-p"),
+            (&["-c", "k=v", "--enable", "f", "fix it"], "-c"),
+            (&["-c", "k=v", "--bogus-flag-xyz", "exec"], "-c"),
+            (&["-c", "k=v", "--strict-config=x", "exec"], "-c"),
+            (&["-c", "k=v", "-m"], "-c"),
+        ];
+        for (args, option) in cases {
+            assert_eq!(parse(&s(args)), warn(*option), "{args:?}");
+        }
+        assert_eq!(
+            parse(&s(&["-m"])),
+            Err("missing value after -m".to_string())
+        );
     }
 }
