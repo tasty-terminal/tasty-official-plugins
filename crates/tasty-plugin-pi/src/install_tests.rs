@@ -1244,7 +1244,10 @@ fn collecting_the_output_of_a_real_process_stops_at_the_deadline() {
     let mut child = OsSystem
         .spawn(
             Path::new("/bin/sh"),
-            &["-c", "printf started; sleep 3 & exit 0"],
+            &[
+                "-c",
+                "printf started; sleep 3 & printf %s $! > bg.pid; exit 0",
+            ],
             dir.path(),
             &env,
         )
@@ -1257,6 +1260,29 @@ fn collecting_the_output_of_a_real_process_stops_at_the_deadline() {
     assert_eq!(got, None, "the background sleep still holds the pipes");
     assert!(took >= wait, "gave up after {took:?}");
     assert!(took <= wait + Duration::from_secs(2), "took {took:?}");
+    // 남은 sleep은 저장한 번호로 끝내고, 끝난 것을 본다.
+    let pid = std::fs::read_to_string(dir.path().join("bg.pid")).unwrap();
+    let killed = std::process::Command::new("kill")
+        .args(["-KILL", pid.trim()])
+        .status()
+        .unwrap();
+    assert!(killed.success(), "kill {pid}");
+    let deadline = Instant::now() + ANSWER;
+    loop {
+        let stat = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", pid.trim()])
+            .output()
+            .unwrap();
+        let stat = String::from_utf8_lossy(&stat.stdout);
+        if stat.trim().is_empty() || stat.trim().starts_with('Z') {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the background sleep {pid} did not end"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 
     // 남긴 프로세스가 없으면 출력 전체를 받는다.
     let mut child = OsSystem

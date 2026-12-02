@@ -37,6 +37,45 @@ struct Rig {
     dir: tempfile::TempDir,
 }
 
+/// A held fake pi is let go and waited for, and stopped by its process id if it does not end, so
+/// a test that fails while pi install is held leaves no process behind.
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let Ok(pid) = std::fs::read_to_string(self.fake("held")) else {
+            return;
+        };
+        let pid = pid.trim().to_owned();
+        let released = std::fs::write(self.fake("go"), "");
+        drop(released);
+        if gone_within(&pid, WAIT) {
+            return;
+        }
+        let killed = Command::new("kill").args(["-KILL", &pid]).status();
+        drop(killed);
+        gone_within(&pid, WAIT);
+    }
+}
+
+/// Whether process `pid` has ended (or is only left to be reaped) within `wait`.
+fn gone_within(pid: &str, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    loop {
+        let state = Command::new("ps").args(["-o", "stat=", "-p", pid]).output();
+        let running = state.is_ok_and(|out| {
+            let stat = String::from_utf8_lossy(&out.stdout);
+            let stat = stat.trim();
+            !stat.is_empty() && !stat.starts_with('Z')
+        });
+        if !running {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 impl Rig {
     fn new() -> Self {
         assert!(
@@ -79,7 +118,9 @@ impl Rig {
 
     /// A pi that records its argv, cwd, whether its stdin is at end of input, and the Tasty, color
     /// and agent dir variables it got, answers install, list and remove in the 1.7.0 format, and
-    /// holds install while `fake/hold` exists until `fake/go` appears.
+    /// holds install while `fake/hold` exists until `fake/go` appears. A held install writes its
+    /// process id to `fake/held` and gives up after 60 seconds or once the `fake` folder is gone,
+    /// so it does not outlive a test that never lets it go.
     fn write_fake_pi(&self) {
         let fake = self.root().join("fake");
         let fake = fake.to_str().unwrap();
@@ -99,8 +140,12 @@ done
 case "$1" in
 install)
   if [ -f '{fake}/hold' ]; then
-    printf 'held\n' > '{fake}/held'
-    while [ ! -f '{fake}/go' ]; do /bin/sleep 0.02; done
+    printf '%s\n' "$$" > '{fake}/held'
+    end=$(( $(/bin/date +%s) + 60 ))
+    while [ ! -f '{fake}/go' ]; do
+      if [ ! -d '{fake}' ] || [ "$(/bin/date +%s)" -ge "$end" ]; then exit 3; fi
+      /bin/sleep 0.02
+    done
   fi
   printf '%s\n' "$2" > "$state"
   printf 'Installed %s\n' "$2"
@@ -571,6 +616,11 @@ fn a_held_install_lets_a_hook_answer_and_refuses_a_second_install() {
 
     std::fs::write(rig.fake("go"), "").unwrap();
     let answer = conn.response(1);
+    let pid = std::fs::read_to_string(rig.fake("held")).unwrap();
+    assert!(
+        gone_within(pid.trim(), WAIT),
+        "the released pi install ended"
+    );
     let package = rig.expected_package();
     assert_eq!(
         split_written(answer["result"].clone(), &package),
