@@ -5,7 +5,7 @@ desc = "Codex CLI 集成（launch, spawn, kill, tell 等）"
 "settings.spawn_child_warn_threshold" = "Spawn 子实例警告阈值"
 "settings.default_approval_policy" = "默认批准策略"
 "settings.default_sandbox_mode" = "默认沙箱模式"
-"settings.approval.inherit" = "默认批准策略（never）"
+"settings.approval.inherit" = "使用 Codex 设置（不传 -a）"
 "settings.approval.untrusted" = "不可信（对不可信命令请求批准）"
 "settings.approval.on_request" = "按需请求（由模型决定）"
 "settings.approval.never" = "从不（无批准提示）"
@@ -143,7 +143,7 @@ help = "启动 codex 前通过 cd 切换到的工作目录"
 help = "作为 Codex 提示词参数传入的初始任务"
 
 [codex.cli.arg.launch_args.approval]
-help = "批准策略：untrusted|on-request|never。本次调用覆盖 default_approval_policy。省略时使用该设置；inherit 或未设置时解析为 never。"
+help = "批准策略：untrusted|on-request|never。本次调用覆盖 default_approval_policy。省略时使用该设置；inherit 或未设置时不传 -a，使用 codex 自身的设置。"
 
 [codex.cli.arg.launch_args.sandbox]
 help = "沙箱模式（read-only|workspace-write|danger-full-access）。仅在本次调用中覆盖 default_sandbox_mode 设置"
@@ -188,7 +188,7 @@ help = "附于子实例的角色标签（由 broadcast --role 使用）"
 help = "标签页上显示的昵称"
 
 [codex.cli.arg.spawn_args.approval]
-help = "批准策略：untrusted|on-request|never。本次调用覆盖 default_approval_policy。省略时使用该设置；inherit 或未设置时解析为 never。"
+help = "批准策略：untrusted|on-request|never。本次调用覆盖 default_approval_policy。省略时使用该设置；inherit 或未设置时不传 -a，使用 codex 自身的设置。"
 
 [codex.cli.arg.spawn_args.sandbox]
 help = "沙箱模式（read-only|workspace-write|danger-full-access）。仅在本次调用中覆盖 default_sandbox_mode 设置；对不得写入文件的审查或交叉核对子实例使用 \"read-only\""
@@ -266,7 +266,7 @@ help = "替换子实例的角色标签"
 help = "替换子实例的显示昵称"
 
 [codex.cli.arg.respawn_args.approval]
-help = "批准策略：untrusted|on-request|never。本次调用覆盖 default_approval_policy。省略时使用该设置；inherit 或未设置时解析为 never。"
+help = "批准策略：untrusted|on-request|never。本次调用覆盖 default_approval_policy。省略时使用该设置；inherit 或未设置时不传 -a，使用 codex 自身的设置。"
 
 [codex.cli.arg.respawn_args.sandbox]
 help = "沙箱模式（read-only|workspace-write|danger-full-access）。仅在本次调用中覆盖 default_sandbox_mode 设置"
@@ -284,7 +284,7 @@ help = "终止 Codex 前等待的秒数（默认：5）"
 help = "追加到发送给重启后 Codex 的 Reboot 通知提示词中的额外文本"
 
 [codex.cli.arg.reboot_args.approval]
-help = "批准策略：untrusted|on-request|never。本次调用覆盖 default_approval_policy。省略时使用该设置；inherit 或未设置时解析为 never。"
+help = "批准策略：untrusted|on-request|never。本次调用覆盖 default_approval_policy。省略时使用该设置；inherit 或未设置时不传 -a，使用 codex 自身的设置。"
 
 [codex.cli.arg.reboot_args.sandbox]
 help = "恢复会话的沙箱模式（read-only|workspace-write|danger-full-access）。仅在本次调用中覆盖 default_sandbox_mode 设置"

@@ -69,7 +69,7 @@ pub(crate) fn handle_reboot(
 ) -> Result<Value, IpcMethodError> {
     let surface_id = crate::handlers::require_target_surface(params, tr)?;
     let (delay_secs, extra_prompt) = parse_options(params);
-    // 기동과 같은 우선순위로 정책을 정한다. 최종 승인 기본값은 never다.
+    // 기동과 같은 우선순위로 정책을 정한다. 설정이 없으면 -a를 넘기지 않는다.
     let policy_args = resolve_policy_args(host, params, tr)?;
 
     let session_id = fetch_session_id(host, surface_id, tr)?;

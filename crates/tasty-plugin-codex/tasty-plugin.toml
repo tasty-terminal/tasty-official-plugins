@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.codex"
 name = "Codex"
-version = "0.3.25"
+version = "0.3.26"
 description = "Codex CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -83,7 +83,7 @@ flags = [
     { name = "workspace", type = "string", flag = "--workspace", required = false, help = "Workspace name to create (defaults to \"codex\")", help_i18n_key = "codex.cli.arg.launch_args.workspace.help" },
     { name = "directory", type = "string", flag = "--directory", required = false, path_kind = "directory", help = "Working directory to cd into before launching codex", help_i18n_key = "codex.cli.arg.launch_args.directory.help" },
     { name = "task",      type = "string", flag = "--task",      required = false, help = "Initial task passed as the Codex prompt argument", help_i18n_key = "codex.cli.arg.launch_args.task.help" },
-    { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting resolves to never.", help_i18n_key = "codex.cli.arg.launch_args.approval.help" },
+    { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting.", help_i18n_key = "codex.cli.arg.launch_args.approval.help" },
     { name = "sandbox",   type = "string", flag = "--sandbox",   required = false, help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only", help_i18n_key = "codex.cli.arg.launch_args.sandbox.help" },
     { name = "full_auto", type = "bool",   flag = "--full-auto", required = false, help = "Bypass approvals and sandbox entirely (--dangerously-bypass-approvals-and-sandbox). Cannot be combined with --approval/--sandbox", help_i18n_key = "codex.cli.arg.launch_args.full_auto.help" },
 ]
@@ -136,7 +136,7 @@ flags = [
     { name = "prompt",    type = "string", flag = "--prompt",    required = false, help = "Initial prompt sent to the child after spawn", help_i18n_key = "codex.cli.arg.spawn_args.prompt.help" },
     { name = "role",      type = "string", flag = "--role",      required = false, help = "Role label attached to the child (used by broadcast --role)", help_i18n_key = "codex.cli.arg.spawn_args.role.help" },
     { name = "nickname",  type = "string", flag = "--nickname",  required = false, help = "Display nickname shown on the tab", help_i18n_key = "codex.cli.arg.spawn_args.nickname.help" },
-    { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting resolves to never.", help_i18n_key = "codex.cli.arg.spawn_args.approval.help" },
+    { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting.", help_i18n_key = "codex.cli.arg.spawn_args.approval.help" },
     { name = "sandbox",   type = "string", flag = "--sandbox",   required = false, help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only — use \"read-only\" for review/crosscheck children that must not write files", help_i18n_key = "codex.cli.arg.spawn_args.sandbox.help" },
     { name = "full_auto", type = "bool",   flag = "--full-auto", required = false, help = "Bypass approvals and sandbox entirely (--dangerously-bypass-approvals-and-sandbox). Cannot be combined with --approval/--sandbox", help_i18n_key = "codex.cli.arg.spawn_args.full_auto.help" },
 ]
@@ -184,7 +184,7 @@ flags = [
     { name = "prompt",    type = "string", flag = "--prompt",    required = false, help = "Initial prompt sent to the respawned child", help_i18n_key = "codex.cli.arg.respawn_args.prompt.help" },
     { name = "role",      type = "string", flag = "--role",      required = false, help = "Replace the role label of the child", help_i18n_key = "codex.cli.arg.respawn_args.role.help" },
     { name = "nickname",  type = "string", flag = "--nickname",  required = false, help = "Replace the display nickname of the child", help_i18n_key = "codex.cli.arg.respawn_args.nickname.help" },
-    { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting resolves to never.", help_i18n_key = "codex.cli.arg.respawn_args.approval.help" },
+    { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting.", help_i18n_key = "codex.cli.arg.respawn_args.approval.help" },
     { name = "sandbox",   type = "string", flag = "--sandbox",   required = false, help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only", help_i18n_key = "codex.cli.arg.respawn_args.sandbox.help" },
     { name = "full_auto", type = "bool",   flag = "--full-auto", required = false, help = "Bypass approvals and sandbox entirely (--dangerously-bypass-approvals-and-sandbox). Cannot be combined with --approval/--sandbox", help_i18n_key = "codex.cli.arg.respawn_args.full_auto.help" },
 ]
@@ -194,7 +194,7 @@ flags = [
     { name = "surface",   type = "u32",    flag = "--surface",   required = false, help = "Target Codex surface ID (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "codex.cli.arg.reboot_args.surface.help" },
     { name = "delay",     type = "u32",    flag = "--delay",     required = false, help = "Seconds to wait before killing Codex (default: 5)", help_i18n_key = "codex.cli.arg.reboot_args.delay.help" },
     { name = "prompt",    type = "string", flag = "--prompt",    required = false, help = "Extra text appended to the reboot notice prompt sent to the restarted Codex", help_i18n_key = "codex.cli.arg.reboot_args.prompt.help" },
-    { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting resolves to never.", help_i18n_key = "codex.cli.arg.reboot_args.approval.help" },
+    { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting.", help_i18n_key = "codex.cli.arg.reboot_args.approval.help" },
     { name = "sandbox",   type = "string", flag = "--sandbox",   required = false, help = "Sandbox mode for the resumed session (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only", help_i18n_key = "codex.cli.arg.reboot_args.sandbox.help" },
     { name = "full_auto", type = "bool",   flag = "--full-auto", required = false, help = "Bypass approvals and sandbox entirely (--dangerously-bypass-approvals-and-sandbox). Cannot be combined with --approval/--sandbox", help_i18n_key = "codex.cli.arg.reboot_args.full_auto.help" },
 ]
@@ -268,8 +268,8 @@ kind = "select"
 id = "default_approval_policy"
 label_key = "codex.settings.default_approval_policy"
 storage_key = "default_approval_policy"
-# 승인 설정이 inherit이거나 없을 때도 핸들러의 최종 기본값은 never다.
-default = "never"
+# 승인 설정이 inherit이거나 없으면 -a를 넘기지 않아 codex 자체 설정을 따른다.
+default = "inherit"
 options = [
     { value = "inherit",    label_key = "codex.settings.approval.inherit" },
     { value = "untrusted",  label_key = "codex.settings.approval.untrusted" },

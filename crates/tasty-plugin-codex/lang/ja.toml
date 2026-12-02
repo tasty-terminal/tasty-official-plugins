@@ -5,7 +5,7 @@ desc = "Codex CLI連携（launch、spawn、kill、tellなど）"
 "settings.spawn_child_warn_threshold" = "Spawn child 警告しきい値"
 "settings.default_approval_policy" = "デフォルト承認ポリシー"
 "settings.default_sandbox_mode" = "デフォルトサンドボックスモード"
-"settings.approval.inherit" = "既定の承認ポリシー（never）"
+"settings.approval.inherit" = "Codex の設定に従う（-a なし）"
 "settings.approval.untrusted" = "Untrusted（信頼されないコマンドのみ承認を要求）"
 "settings.approval.on_request" = "On request（モデルが判断）"
 "settings.approval.never" = "Never（承認プロンプトなし）"
@@ -143,7 +143,7 @@ help = "codex起動前に移動する作業ディレクトリ"
 help = "Codex のプロンプト引数として渡す初期タスク"
 
 [codex.cli.arg.launch_args.approval]
-help = "承認ポリシー：untrusted|on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら never になります。"
+help = "承認ポリシー：untrusted|on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら -a を渡さず、codex 自身の設定に従います。"
 
 [codex.cli.arg.launch_args.sandbox]
 help = "サンドボックスモード（read-only|workspace-write|danger-full-access）。今回だけdefault_sandbox_modeを上書き"
@@ -188,7 +188,7 @@ help = "子の役割ラベル（broadcast --roleで使用）"
 help = "タブに表示するニックネーム"
 
 [codex.cli.arg.spawn_args.approval]
-help = "承認ポリシー：untrusted|on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら never になります。"
+help = "承認ポリシー：untrusted|on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら -a を渡さず、codex 自身の設定に従います。"
 
 [codex.cli.arg.spawn_args.sandbox]
 help = "サンドボックスモード（read-only|workspace-write|danger-full-access）。今回だけdefault_sandbox_modeを上書きします。ファイルを書いてはいけないレビュー・照合用の子には \"read-only\" を使用"
@@ -266,7 +266,7 @@ help = "子の役割ラベルを置換"
 help = "子の表示ニックネームを置換"
 
 [codex.cli.arg.respawn_args.approval]
-help = "承認ポリシー：untrusted|on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら never になります。"
+help = "承認ポリシー：untrusted|on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら -a を渡さず、codex 自身の設定に従います。"
 
 [codex.cli.arg.respawn_args.sandbox]
 help = "サンドボックスモード（read-only|workspace-write|danger-full-access）。今回だけdefault_sandbox_modeを上書き"
@@ -284,7 +284,7 @@ help = "Codex終了前の待機時間（秒、既定値：5）"
 help = "再起動したCodexの再起動案内プロンプトに追加するテキスト"
 
 [codex.cli.arg.reboot_args.approval]
-help = "承認ポリシー：untrusted|on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら never になります。"
+help = "承認ポリシー：untrusted|on-request|never。今回だけ default_approval_policy より優先します。省略時はその設定を使い、inherit または未設定なら -a を渡さず、codex 自身の設定に従います。"
 
 [codex.cli.arg.reboot_args.sandbox]
 help = "再開セッションのサンドボックスモード（read-only|workspace-write|danger-full-access）。今回だけdefault_sandbox_modeを上書き"

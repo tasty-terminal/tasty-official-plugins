@@ -5,7 +5,7 @@ desc = "Codex CLI integration (launch, spawn, kill, tell, etc.)"
 "settings.spawn_child_warn_threshold" = "Spawn child warning threshold"
 "settings.default_approval_policy" = "Default approval policy"
 "settings.default_sandbox_mode" = "Default sandbox mode"
-"settings.approval.inherit" = "Default approval policy (never)"
+"settings.approval.inherit" = "Codex setting (no -a)"
 "settings.approval.untrusted" = "Untrusted (prompt for untrusted commands)"
 "settings.approval.on_request" = "On request (model decides)"
 "settings.approval.never" = "Never (no approval prompts)"
@@ -143,7 +143,7 @@ help = "Working directory to cd into before launching codex"
 help = "Initial task passed as the Codex prompt argument"
 
 [codex.cli.arg.launch_args.approval]
-help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting resolves to never."
+help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting."
 
 [codex.cli.arg.launch_args.sandbox]
 help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only"
@@ -188,7 +188,7 @@ help = "Role label attached to the child (used by broadcast --role)"
 help = "Display nickname shown on the tab"
 
 [codex.cli.arg.spawn_args.approval]
-help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting resolves to never."
+help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting."
 
 [codex.cli.arg.spawn_args.sandbox]
 help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only — use \"read-only\" for review/crosscheck children that must not write files"
@@ -266,7 +266,7 @@ help = "Replace the role label of the child"
 help = "Replace the display nickname of the child"
 
 [codex.cli.arg.respawn_args.approval]
-help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting resolves to never."
+help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting."
 
 [codex.cli.arg.respawn_args.sandbox]
 help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only"
@@ -284,7 +284,7 @@ help = "Seconds to wait before killing Codex (default: 5)"
 help = "Extra text appended to the reboot notice prompt sent to the restarted Codex"
 
 [codex.cli.arg.reboot_args.approval]
-help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting resolves to never."
+help = "Approval policy: untrusted|on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting."
 
 [codex.cli.arg.reboot_args.sandbox]
 help = "Sandbox mode for the resumed session (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only"

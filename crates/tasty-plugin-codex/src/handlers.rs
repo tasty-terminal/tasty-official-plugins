@@ -178,7 +178,7 @@ fn global_policy_default<H: HostCall>(host: &H, storage_key: &str) -> Option<Str
 }
 
 /// 명시한 승인·샌드박스 정책을 설정값보다 우선한다.
-/// 둘 다 없으면 승인 정책은 never, 샌드박스는 Codex 기본값을 사용한다.
+/// 둘 다 없으면 -a·-s를 넘기지 않아 Codex 자체 설정을 따른다.
 /// full_auto는 두 제한을 우회하는 플래그로 바꾸며 명시한 개별 정책과의 병용은 거부한다.
 pub(crate) fn resolve_policy_args<H: HostCall>(
     host: &H,
@@ -206,10 +206,7 @@ pub(crate) fn resolve_policy_args<H: HostCall>(
             validate_choice("approval", &v, VALID_APPROVAL_POLICIES, tr)?;
             Some(v)
         }
-        None => Some(
-            global_policy_default(host, "default_approval_policy")
-                .unwrap_or_else(|| "never".to_string()),
-        ),
+        None => global_policy_default(host, "default_approval_policy"),
     };
     let sandbox = match sandbox {
         Some(v) => {
@@ -1816,14 +1813,49 @@ mod tests {
         );
     }
 
+    /// 고른 값만 넘기고, 고르지 않은 정책은 Codex 자체 설정에 맡긴다.
     #[test]
-    fn resolve_policy_args_defaults_to_never_approval_when_nothing_set() {
-        // 설정이 없으면 승인은 never이고 샌드박스 플래그는 생략한다.
-        let host = MockHost::new();
-        assert_eq!(
-            resolve_policy_args(&host, &json!({}), &test_translator()).unwrap(),
-            "-a never"
-        );
+    fn resolve_policy_args_passes_only_the_chosen_policies() {
+        let cases: &[(&[(&str, &str)], Value, &str)] = &[
+            (&[], json!({}), ""),
+            (&[("default_approval_policy", "inherit")], json!({}), ""),
+            (&[("default_approval_policy", "")], json!({}), ""),
+            (
+                &[("default_approval_policy", "never")],
+                json!({}),
+                "-a never",
+            ),
+            (
+                &[
+                    ("default_approval_policy", "on-request"),
+                    ("default_sandbox_mode", "read-only"),
+                ],
+                json!({}),
+                "-a on-request -s read-only",
+            ),
+            (
+                &[("default_sandbox_mode", "workspace-write")],
+                json!({}),
+                "-s workspace-write",
+            ),
+            (&[], json!({ "approval": "never" }), "-a never"),
+            (
+                &[],
+                json!({ "full_auto": true }),
+                "--dangerously-bypass-approvals-and-sandbox",
+            ),
+        ];
+        for (settings, params, want) in cases {
+            let host = MockHost::new();
+            for (key, value) in *settings {
+                host.set_setting(key, value);
+            }
+            assert_eq!(
+                resolve_policy_args(&host, params, &test_translator()).unwrap(),
+                *want,
+                "{settings:?} {params}"
+            );
+        }
     }
 
     #[test]
@@ -1889,17 +1921,6 @@ mod tests {
         assert_eq!(
             resolve_policy_args(&host, &params, &test_translator()).unwrap(),
             "-a on-request"
-        );
-    }
-
-    #[test]
-    fn resolve_policy_args_global_inherit_still_falls_back_to_never() {
-        // inherit도 승인 정책의 최종 기본값인 never를 사용한다.
-        let host = MockHost::new();
-        host.set_setting("default_approval_policy", "inherit");
-        assert_eq!(
-            resolve_policy_args(&host, &json!({}), &test_translator()).unwrap(),
-            "-a never"
         );
     }
 

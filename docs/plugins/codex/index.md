@@ -444,9 +444,10 @@ launch·spawn·respawn·reboot는 다음 값을 helper에 전달한다. 새 세�
 | `--full-auto` | `--dangerously-bypass-approvals-and-sandbox` |
 
 full-auto와 approval 또는 sandbox를 함께 지정하면 invalid_params로 거절한다.
-우선순위는 호출별 옵션 → 플러그인 설정 → 기본값이다.
+우선순위는 호출별 옵션 → 플러그인 설정 → Codex 자체 설정이다.
 설정 키는 `default_approval_policy`와 `default_sandbox_mode`다.
-호출별 approval이 없으면 플러그인 설정을 사용한다. 이 설정도 없거나 inherit이면 never를 사용한다.
+호출별 approval이 없으면 플러그인 설정을 사용한다. 이 설정도 없거나 inherit이면 `-a`를 붙이지 않아 Codex 자체 설정을 따른다.
+플러그인 설정의 기본값은 inherit이다. 승인 없이 실행하려면 never를 고른다.
 호출별 sandbox와 유효한 플러그인 기본값이 모두 없으면 해당 옵션을 붙이지 않아 Codex 자체 설정을 따른다.
 
 승인을 직접 받으려면 untrusted 또는 on-request를 명시한다.

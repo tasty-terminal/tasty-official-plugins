@@ -1146,6 +1146,25 @@ mod tests {
         );
     }
 
+    /// 정책 인자가 없으면 새 세션 TUI 인자는 접속과 업데이트 확인 끄기뿐이다.
+    #[test]
+    fn a_new_tui_without_a_policy_gets_only_the_fixed_arguments() {
+        let args = parse_args(&[]).unwrap();
+        let argv: Vec<_> = tui_command("ws://127.0.0.1:1", None, &args, None)
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            argv,
+            s(&[
+                "--remote",
+                "ws://127.0.0.1:1",
+                "-c",
+                "check_for_update_on_startup=false"
+            ])
+        );
+    }
+
     /// 새 세션 TUI 인자 전체: 접속·업데이트 확인 끄기 뒤에 명시한 승인 정책만 붙는다.
     #[test]
     fn a_new_tui_gets_the_explicit_approval_after_the_fixed_arguments() {

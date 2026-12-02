@@ -340,6 +340,21 @@ fn an_interrupt_ends_the_turn() {
     assert!(lines[0].contains("state changed (via tell)"), "{lines:?}");
 }
 
+/// 정책을 고르지 않은 spawn 은 자식에 보내는 helper 줄에 승인 인자를 붙이지 않는다.
+#[test]
+fn a_spawn_without_a_chosen_policy_sends_no_approval() {
+    let rig = Rig::new();
+    let params = json!({ "surface": PARENT, "workspace": "1" });
+    rig.fx
+        .with(|d| handle_spawn(&rig.host, &params, &rig.fx.tr, d))
+        .expect("spawn");
+    let calls = rig.host.calls.borrow();
+    let sent: Vec<&str> = calls.iter().filter_map(|c| c["text"].as_str()).collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].ends_with(" session\r"), "{sent:?}");
+    assert!(!sent[0].contains("'-a'"), "{sent:?}");
+}
+
 /// spawn 의 첫 턴 끝은 한 줄. 종료는 활동이 없어도 알리고, 대상이 사라지면 다시 걸지 않는다.
 #[test]
 fn spawn_notices_its_turn_once_and_an_exit_always() {

@@ -5,7 +5,7 @@ desc = "Codex CLI 연동(launch, spawn, kill, tell 등)"
 "settings.spawn_child_warn_threshold" = "자식 수 경고 기준"
 "settings.default_approval_policy" = "기본 승인 정책"
 "settings.default_sandbox_mode" = "기본 샌드박스 모드"
-"settings.approval.inherit" = "기본 승인 정책(never)"
+"settings.approval.inherit" = "Codex 설정을 따름(-a 없음)"
 "settings.approval.untrusted" = "Untrusted (신뢰되지 않은 명령만 승인 요청)"
 "settings.approval.on_request" = "On request (모델이 판단)"
 "settings.approval.never" = "Never (승인 프롬프트 없음)"
@@ -143,7 +143,7 @@ help = "codex 시작 전에 이동할 작업 디렉터리"
 help = "Codex의 프롬프트 인자로 전달할 초기 작업"
 
 [codex.cli.arg.launch_args.approval]
-help = "승인 정책: untrusted|on-request|never. 이번 호출에서는 default_approval_policy보다 우선합니다. 생략하면 해당 설정을 사용하며 inherit 또는 미설정이면 never를 적용합니다."
+help = "승인 정책: untrusted|on-request|never. 이번 호출에서는 default_approval_policy보다 우선합니다. 생략하면 해당 설정을 사용하며 inherit 또는 미설정이면 -a를 넘기지 않아 codex 자체 설정을 따릅니다."
 
 [codex.cli.arg.launch_args.sandbox]
 help = "샌드박스 모드(read-only|workspace-write|danger-full-access). 이번 호출에만 default_sandbox_mode 재정의"
@@ -188,7 +188,7 @@ help = "자식의 역할 라벨(broadcast --role에서 사용)"
 help = "탭에 표시할 별명"
 
 [codex.cli.arg.spawn_args.approval]
-help = "승인 정책: untrusted|on-request|never. 이번 호출에서는 default_approval_policy보다 우선합니다. 생략하면 해당 설정을 사용하며 inherit 또는 미설정이면 never를 적용합니다."
+help = "승인 정책: untrusted|on-request|never. 이번 호출에서는 default_approval_policy보다 우선합니다. 생략하면 해당 설정을 사용하며 inherit 또는 미설정이면 -a를 넘기지 않아 codex 자체 설정을 따릅니다."
 
 [codex.cli.arg.spawn_args.sandbox]
 help = "샌드박스 모드(read-only|workspace-write|danger-full-access). 이번 호출에만 default_sandbox_mode를 재정의합니다. 파일을 쓰면 안 되는 리뷰·교차 검증 자식에는 \"read-only\" 사용"
@@ -266,7 +266,7 @@ help = "자식 역할 라벨 교체"
 help = "자식 표시 별명 교체"
 
 [codex.cli.arg.respawn_args.approval]
-help = "승인 정책: untrusted|on-request|never. 이번 호출에서는 default_approval_policy보다 우선합니다. 생략하면 해당 설정을 사용하며 inherit 또는 미설정이면 never를 적용합니다."
+help = "승인 정책: untrusted|on-request|never. 이번 호출에서는 default_approval_policy보다 우선합니다. 생략하면 해당 설정을 사용하며 inherit 또는 미설정이면 -a를 넘기지 않아 codex 자체 설정을 따릅니다."
 
 [codex.cli.arg.respawn_args.sandbox]
 help = "샌드박스 모드(read-only|workspace-write|danger-full-access). 이번 호출에만 default_sandbox_mode 재정의"
@@ -284,7 +284,7 @@ help = "Codex 종료 전 대기 시간(초, 기본값: 5)"
 help = "재시작한 Codex의 재부팅 안내 프롬프트에 추가할 텍스트"
 
 [codex.cli.arg.reboot_args.approval]
-help = "승인 정책: untrusted|on-request|never. 이번 호출에서는 default_approval_policy보다 우선합니다. 생략하면 해당 설정을 사용하며 inherit 또는 미설정이면 never를 적용합니다."
+help = "승인 정책: untrusted|on-request|never. 이번 호출에서는 default_approval_policy보다 우선합니다. 생략하면 해당 설정을 사용하며 inherit 또는 미설정이면 -a를 넘기지 않아 codex 자체 설정을 따릅니다."
 
 [codex.cli.arg.reboot_args.sandbox]
 help = "재개 세션의 샌드박스 모드(read-only|workspace-write|danger-full-access). 이번 호출에만 default_sandbox_mode 재정의"

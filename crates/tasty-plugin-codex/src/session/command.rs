@@ -324,6 +324,15 @@ mod tests {
         assert_eq!(command_line("p", None, None, &[]), "'p' session");
     }
 
+    /// 정책을 고르지 않으면 helper 줄에 `--`와 정책 인자를 붙이지 않는다.
+    #[test]
+    fn without_a_policy_the_helper_line_ends_at_the_mode() {
+        assert_eq!(
+            command_line("/p/tasty-plugin-codex", None, None, &[]),
+            "'/p/tasty-plugin-codex' session"
+        );
+    }
+
     /// 명시한 승인 정책은 helper 인자로 그대로 간다.
     #[test]
     fn an_explicit_approval_reaches_the_helper_line() {
