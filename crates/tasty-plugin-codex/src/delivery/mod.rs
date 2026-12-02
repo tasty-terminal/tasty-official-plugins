@@ -35,12 +35,15 @@ use send::{Dispatch, Job, JobKind, Outcome};
 pub(crate) type LoadedProbe<'a> = &'a dyn Fn(&CallerContext) -> Result<bool, String>;
 /// 세대의 소유 서버에서 thread가 지금 턴을 실행 중(`active`)인지 묻는다.
 pub(crate) type LiveProbe<'a> = &'a dyn Fn(&Endpoint, &str) -> Result<bool, String>;
+/// 세대의 소유 서버에 thread가 로드돼 있는지 묻는다.
+pub(crate) type OwnedLoadedProbe<'a> = &'a dyn Fn(&Endpoint, &str) -> Result<bool, String>;
 
 pub(crate) struct Ctx<'a> {
     pub root: &'a Path,
     pub dispatch: &'a dyn Dispatch,
     pub loaded: LoadedProbe<'a>,
     pub live: LiveProbe<'a>,
+    pub owned_loaded: OwnedLoadedProbe<'a>,
     pub tr: &'a Translator,
     /// 이 프로세스의 송신 결과 확인 값.
     pub token: &'a str,
@@ -228,6 +231,16 @@ pub(crate) fn owned_thread_active(endpoint: &Endpoint, thread: &str) -> Result<b
         .and_then(|st| st.get("type"))
         .and_then(Value::as_str)
         == Some("active"))
+}
+
+/// 소유 서버의 `thread/loaded/list`에 그 thread가 있는지. 새 대화의 SessionStart는 TUI가
+/// `thread/start`로 만든 thread의 첫 턴 직전에 오므로 그 thread는 이미 로드돼 있다.
+pub(crate) fn owned_thread_loaded(endpoint: &Endpoint, thread: &str) -> Result<bool, String> {
+    let mut client =
+        crate::rpc::Client::connect(endpoint, LIVE_TIMEOUT).map_err(|e| e.to_string())?;
+    let loaded = crate::rpc::thread_loaded(&mut client, thread).map_err(|e| e.to_string());
+    client.close();
+    loaded
 }
 
 fn require_caller(params: &Value, tr: &Translator) -> Result<CallerContext, IpcMethodError> {

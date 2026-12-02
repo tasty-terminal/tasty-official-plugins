@@ -117,13 +117,13 @@ pub(crate) fn handle_bind<H: tasty_plugin_agent_common::host_call::HostCall>(
     params: &Value,
     tr: &Translator,
 ) -> Result<Value, IpcMethodError> {
-    handle_bind_with(host, root, params, tr, &|endpoint, thread| {
-        let mut client = crate::rpc::Client::connect(endpoint, std::time::Duration::from_secs(2))
-            .map_err(|e| e.to_string())?;
-        let loaded = crate::rpc::thread_loaded(&mut client, thread).map_err(|e| e.to_string());
-        client.close();
-        loaded
-    })
+    handle_bind_with(
+        host,
+        root,
+        params,
+        tr,
+        &crate::delivery::owned_thread_loaded,
+    )
 }
 
 fn handle_bind_with<H: tasty_plugin_agent_common::host_call::HostCall>(

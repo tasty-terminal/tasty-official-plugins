@@ -158,15 +158,17 @@ fn codex(mut params: Value) -> Value {
 /// PARENT가 surface 5의 Tasty helper 세션에서 실행 중이다.
 fn owned_parent(fx: &Fixture, host: &Host) {
     let generation = fx.open(5, &[]);
-    fx.with(|d| {
-        handlers::handle_hook(
-            host,
-            &json!({"surface": 5, "event": "session-start", "session": PARENT, "gen": generation}),
-            &fx.tr,
-            d,
-        )
-    })
-    .unwrap();
+    fx.first_session_start(&generation, PARENT, || {
+        fx.with(|d| {
+            handlers::handle_hook(
+                host,
+                &json!({"surface": 5, "event": "session-start", "session": PARENT, "gen": generation}),
+                &fx.tr,
+                d,
+            )
+        })
+        .unwrap()
+    });
 }
 
 fn rid(fx: &Fixture) -> String {

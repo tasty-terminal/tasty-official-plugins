@@ -94,15 +94,17 @@ fn client(method: &str, params: &Value) -> Result<Value, PluginError> {
 fn owned_parent(fx: &Fixture) {
     let generation = fx.open(5, &[]);
     let host = Host::new(fx, client);
-    fx.with(|d| {
-        super::super::handle_hook(
-            &host,
-            &json!({"surface": 5, "event": "session-start", "session": PARENT, "gen": generation}),
-            &fx.tr,
-            d,
-        )
-    })
-    .unwrap();
+    fx.first_session_start(&generation, PARENT, || {
+        fx.with(|d| {
+            super::super::handle_hook(
+                &host,
+                &json!({"surface": 5, "event": "session-start", "session": PARENT, "gen": generation}),
+                &fx.tr,
+                d,
+            )
+        })
+        .unwrap()
+    });
 }
 
 fn codex(mut params: Value) -> Value {
@@ -956,15 +958,17 @@ fn a_remote_child_takes_orders_only_from_its_creating_parent() {
         }
         _ => client(m, p),
     });
-    fx.with(|d| {
-        super::super::handle_hook(
-            &host,
-            &json!({"surface": 6, "event": "session-start", "session": OTHER, "gen": generation}),
-            &fx.tr,
-            d,
-        )
-    })
-    .unwrap();
+    fx.first_session_start(&generation, OTHER, || {
+        fx.with(|d| {
+            super::super::handle_hook(
+                &host,
+                &json!({"surface": 6, "event": "session-start", "session": OTHER, "gen": generation}),
+                &fx.tr,
+                d,
+            )
+        })
+        .unwrap()
+    });
     spawn(&fx, &host, codex(json!({ "workspace": 3 }))).unwrap();
     let route_a = route_of(&host);
     let receiver_a = receiver_of_l(&fx);

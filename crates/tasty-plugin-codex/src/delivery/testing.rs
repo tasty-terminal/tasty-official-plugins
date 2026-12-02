@@ -76,6 +76,8 @@ pub(crate) struct Fixture {
     pub loaded: Result<bool, String>,
     /// 소유 서버가 active로 보고하는 thread. 없으면 서버에 닿지 못한 것으로 본다.
     pub live: RefCell<Option<std::collections::HashSet<String>>>,
+    /// 소유 서버가 로드했다고 보고하는 thread. 없으면 서버에 닿지 못한 것으로 본다.
+    pub owned_loaded: RefCell<Option<std::collections::HashSet<String>>>,
     pub pump: super::Pump,
 }
 
@@ -88,6 +90,7 @@ impl Fixture {
             rec: Recorder::default(),
             loaded: Ok(false),
             live: RefCell::new(None),
+            owned_loaded: RefCell::new(None),
             pump: super::Pump::default(),
         }
     }
@@ -102,11 +105,17 @@ impl Fixture {
             Some(active) => Ok(active.contains(thread)),
             None => Err("owned server unreachable".to_string()),
         };
+        let owned_loaded =
+            |_: &crate::rpc::Endpoint, thread: &str| match &*self.owned_loaded.borrow() {
+                Some(loaded) => Ok(loaded.contains(thread)),
+                None => Err("owned server unreachable".to_string()),
+            };
         let ctx = Ctx {
             root: self.dir.path(),
             dispatch: &self.rec,
             loaded: &loaded,
             live: &live,
+            owned_loaded: &owned_loaded,
             tr: &self.tr,
             token: TOKEN,
             pump: &self.pump,
@@ -166,6 +175,7 @@ impl Fixture {
             rec: Recorder::default(),
             loaded: self.loaded,
             live: self.live,
+            owned_loaded: self.owned_loaded,
             pump: super::Pump::default(),
         }
     }
@@ -193,6 +203,49 @@ impl Fixture {
             }
         }
         answered
+    }
+
+    /// 소유 서버가 이 thread들만 로드했다고 보고하게 한다.
+    pub(crate) fn set_owned_loaded(&self, threads: &[&str]) {
+        *self.owned_loaded.borrow_mut() = Some(threads.iter().map(|t| t.to_string()).collect());
+    }
+
+    /// 세대의 helper 상태 파일을 지운다. helper가 시작하지 않은 세대와 같다.
+    pub(crate) fn forget_helper(&self, generation: &str) {
+        let dir = crate::session::registry::session_dir(self.root(), generation);
+        std::fs::remove_file(crate::session::registry::helper_file(&dir)).unwrap();
+    }
+
+    /// 새 대화의 첫 SessionStart가 묶이도록 helper가 준비됐고 소유 서버가 `thread`를 로드했다고
+    /// 기록한다.
+    pub(crate) fn owned_thread(&self, generation: &str, thread: &str) {
+        self.ready(generation, "unix:///owned/s.sock");
+        let mut loaded = self.owned_loaded.borrow_mut();
+        loaded
+            .get_or_insert_with(Default::default)
+            .insert(thread.to_string());
+    }
+
+    /// 새 대화의 첫 SessionStart를 보내는 `send` 동안만 helper가 준비됐고 소유 서버가 `thread`를
+    /// 로드했다고 둔다. 끝나면 helper 상태와 로드 집합을 이전 값으로 되돌린다.
+    pub(crate) fn first_session_start<R>(
+        &self,
+        generation: &str,
+        thread: &str,
+        send: impl FnOnce() -> R,
+    ) -> R {
+        let dir = crate::session::registry::session_dir(self.root(), generation);
+        let helper = crate::session::registry::helper_file(&dir);
+        let helper_before = std::fs::read(&helper).ok();
+        let loaded_before = self.owned_loaded.borrow().clone();
+        self.owned_thread(generation, thread);
+        let out = send();
+        match helper_before {
+            Some(bytes) => std::fs::write(&helper, bytes).unwrap(),
+            None => self.forget_helper(generation),
+        }
+        *self.owned_loaded.borrow_mut() = loaded_before;
+        out
     }
 
     /// 소유 서버가 이 thread들만 active로 보고하게 한다.

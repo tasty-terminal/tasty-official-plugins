@@ -9,6 +9,8 @@ use super::*;
 const PARENT: &str = "019f55e7-3dfa-7a00-8000-0000000000aa";
 const OTHER: &str = "019f55e7-3dfa-7a00-8000-0000000000bb";
 const CHILD: &str = "019f55e7-3dfa-7a00-8000-0000000000cc";
+/// 세대 값을 물려받은 중첩 codex의 thread. 소유 서버에는 없다.
+const NESTED: &str = "019f55e7-3dfa-7a00-8000-0000000000dd";
 
 #[test]
 fn execution_survives_reload_and_refresh_without_changing_receivers_or_claims() {
@@ -68,18 +70,22 @@ impl HostCall for OkHost {
     }
 }
 
-/// thread가 surface의 현재 세대에서 시작했다고 기록한다.
+/// thread가 surface의 현재 세대에서 시작했다고 기록한다. 끝난 뒤 helper는 시작하지 않은
+/// 상태로 남는다.
 fn start_thread(fx: &Fixture, surface: u32, thread: &str) -> String {
     let generation = fx.open(surface, &[]);
-    fx.with(|d| {
-        crate::handlers::handle_hook(
-            &OkHost,
-            &json!({"surface": surface, "event": "session-start", "session": thread, "gen": generation}),
-            &fx.tr,
-            d,
-        )
-    })
-    .unwrap();
+    let out = fx.first_session_start(&generation, thread, || {
+        fx.with(|d| {
+            crate::handlers::handle_hook(
+                &OkHost,
+                &json!({"surface": surface, "event": "session-start", "session": thread, "gen": generation}),
+                &fx.tr,
+                d,
+            )
+        })
+        .unwrap()
+    });
+    assert!(out.get("ignored").is_none(), "{out}");
     generation
 }
 
@@ -1092,8 +1098,9 @@ fn wake_turns(fx: &Fixture) {
 
 /// Codex 0.154의 SessionEnd는 대화를 바꾼 뒤 구독자가 없는 이전 thread를 서버가 unload할 때도
 /// 온다. 세대가 계속 실행 중이면 종료로 기록하지 않는다. 세대의 thread·경로·메타데이터는
-/// 비우고, 다음 대화의 SessionStart(첫 턴 직전)는 비운 세대에 바로 묶이며 그 턴이 부모에게
-/// 돌아간다. 이미 내려간 thread의 늦은 Stop은 결과를 만들지 않는다.
+/// 비우고, 다음 대화의 SessionStart(첫 턴 직전)는 소유 서버가 그 thread를 로드했을 때 비운
+/// 세대에 묶이며 그 턴이 부모에게 돌아간다. 이미 내려간 thread의 늦은 Stop과 소유 서버에 없는
+/// thread의 SessionStart는 무시된다.
 #[test]
 fn an_unloaded_conversation_is_not_reported_as_an_exit() {
     let mut fx = Fixture::new();
@@ -1133,12 +1140,12 @@ fn an_unloaded_conversation_is_not_reported_as_an_exit() {
         "종료로 기록하지 않는다"
     );
     assert_eq!((candidate_count(&fx), void_count(&fx)), (0, 1));
-    // 내려간 thread의 늦은 Stop은 결과를 만들지 않는다.
-    assert_eq!(
-        h("stop", CHILD, Some("late"))["child_return_rejected"],
-        "unknown_thread"
-    );
-    // 다음 대화의 SessionStart는 서버 확인 없이 비운 세대에 묶인다.
+    // 내려간 thread의 늦은 Stop은 실행 중이 아니므로 무시된다.
+    assert_eq!(h("stop", CHILD, Some("late"))["ignored"], "stale_session");
+    // 소유 서버가 로드하지 않은 thread(중첩 codex 등)의 SessionStart는 묶이지 않는다.
+    fx.set_owned_loaded(&[OTHER]);
+    assert_eq!(h("session-start", NESTED, None)["ignored"], "stale_session");
+    // 다음 대화의 SessionStart는 로드된 thread면 실행 중 확인 없이 비운 세대에 묶인다.
     *fx.live.borrow_mut() = None;
     assert!(h("session-start", OTHER, None).get("ignored").is_none());
     let session = crate::session::registry::current_session(fx.root(), 31, &generation)
@@ -1204,8 +1211,9 @@ fn a_late_unload_of_the_previous_thread_keeps_the_new_binding() {
     assert_eq!(candidate_count(&fx), 0);
 }
 
-/// thread가 빈 세대에서 SessionStart 없이 온 prompt(재개 등)는 소유 서버가 그 thread를 실행
-/// 중으로 보일 때만 묶인다. 확인하지 못하면 묶지 않고 결과도 만들지 않는다.
+/// thread가 빈 세대에서 SessionStart 없이 온 prompt(이미 로드된 대화로 돌아감 등)는 소유 서버가
+/// 그 thread를 실행 중으로 보일 때만 묶인다. 확인하지 못한 훅은 무시되어 회차 표지도 결과도
+/// 남기지 않는다.
 #[test]
 fn an_empty_session_adopts_a_running_thread_from_a_prompt() {
     let mut fx = Fixture::new();
@@ -1222,19 +1230,26 @@ fn an_empty_session_adopts_a_running_thread_from_a_prompt() {
     let h = |ev: &str| {
         hook(
             &fx,
-            json!({"surface":31,"event":ev,"session":OTHER,"gen":generation,"turn_id":"r1"}),
+            json!({"surface":31,"event":ev,"session":OTHER,"gen":generation,"turn_id":"r1",
+                   "prompt":"[tasty-task-attempt:a1] go"}),
         )
     };
-    // 실행 중으로 보이지 않으면 묶지 않는다.
-    h("prompt-submit");
-    assert_eq!(h("stop")["child_return_rejected"], "unknown_thread");
-    // 실행 중이면 묶이고 그 턴이 돌아간다.
+    let session_now = || {
+        crate::session::registry::current_session(fx.root(), 31, &generation)
+            .unwrap()
+            .unwrap()
+    };
+    // 실행 중으로 보이지 않으면 묶지 않고 무시한다.
+    assert_eq!(h("prompt-submit")["ignored"], "stale_session");
+    assert_eq!(h("stop")["ignored"], "stale_session");
+    assert_eq!(session_now().thread, None);
+    assert!(session_now().turn_attempts.is_empty());
+    // 실행 중이면 묶이고 회차 표지가 남으며 그 턴이 돌아간다.
     fx.set_live(&[OTHER]);
     assert!(h("prompt-submit").get("ignored").is_none());
-    let session = crate::session::registry::current_session(fx.root(), 31, &generation)
-        .unwrap()
-        .unwrap();
+    let session = session_now();
     assert_eq!(session.thread.as_deref(), Some(OTHER));
+    assert_eq!(session.turn_attempts.len(), 1);
     h("stop");
     fx.answer_turns(|_| completed("resumed"));
     let events = ledger::all_events(fx.root());
@@ -1269,6 +1284,7 @@ fn one_exit_after_an_unload_and_a_new_binding(by_prompt: bool) {
         fx.set_live(&[OTHER]);
         h("prompt-submit", OTHER, Some("b1"));
     } else {
+        fx.set_owned_loaded(&[OTHER]);
         h("session-start", OTHER, None);
     }
     assert_eq!(

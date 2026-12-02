@@ -79,6 +79,7 @@ impl CodexPlugin {
             dispatch: &dispatch,
             loaded: &delivery::proxy_loaded,
             live: &delivery::owned_thread_active,
+            owned_loaded: &delivery::owned_thread_loaded,
             tr: &self.translator,
             token: &self.outcome_token,
             pump: &self.pump,

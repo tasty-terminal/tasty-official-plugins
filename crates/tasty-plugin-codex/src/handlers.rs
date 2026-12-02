@@ -1174,32 +1174,38 @@ fn verify_switch(
     }
 }
 
-/// thread가 빈 세대에 `incoming`을 묶어도 되는지. 소유 서버가 그 thread를 실행 중으로 보일 때만
-/// 참이다.
+/// thread가 빈 세대에 `incoming`을 묶어도 되는지 세대의 소유 서버에 확인한다. SessionStart는 그
+/// thread가 로드돼 있을 때(`owned_loaded`), 그 밖의 훅은 지금 실행 중일 때(`live`) 묶는다. Codex
+/// 도구가 실행한 중첩 codex는 세대 값을 물려받지만 그 thread는 이 서버에 없다. 서버가 아니라고
+/// 답하면 `stale_session`, 확인하지 못하면 `unverified_session`이다.
 fn verify_adopt(
     delivery: &DeliveryCtx<'_>,
     session: &crate::session::registry::Session,
     incoming: &str,
-) -> bool {
-    let endpoint = match crate::session::registry::ready_endpoint(delivery.root, session) {
-        Ok(endpoint) => endpoint,
-        Err(e) => {
-            tracing::warn!("codex hook: cannot verify a thread for an empty session: {e}");
-            return false;
-        }
+    session_start: bool,
+) -> Result<(), &'static str> {
+    let unverified = |e: String| {
+        tracing::warn!("codex hook: cannot verify a thread for an empty session: {e}");
+        "unverified_session"
     };
-    match (delivery.live)(&endpoint, incoming) {
-        Ok(active) => active,
-        Err(e) => {
-            tracing::warn!("codex hook: cannot verify a thread for an empty session: {e}");
-            false
-        }
+    let endpoint =
+        crate::session::registry::ready_endpoint(delivery.root, session).map_err(unverified)?;
+    let probe = if session_start {
+        delivery.owned_loaded
+    } else {
+        delivery.live
+    };
+    if probe(&endpoint, incoming).map_err(unverified)? {
+        Ok(())
+    } else {
+        Err("stale_session")
     }
 }
 
 /// 설치한 Codex 훅을 호스트 상태와 알림으로 변환한다.
 /// helper가 넘긴 세대가 그 surface의 현재 세대일 때만 적용한다. 사용자가 직접 실행한
-/// codex, 공유 daemon의 오래된 환경, 이전 세대의 훅은 무시한다.
+/// codex, 공유 daemon의 오래된 환경, 이전 세대의 훅은 무시한다. 세대 값을 물려받은 중첩
+/// codex의 훅은 그 thread를 소유 서버가 확인하지 못하므로 무시한다.
 /// 전파하지 않은 호출 실패는 host_call_failures에 센다.
 /// Codex용 셸 명령은 이 내부 응답을 버리고 빈 객체를 반환한다.
 pub(crate) fn handle_hook<H: HostCall>(
@@ -1245,25 +1251,24 @@ pub(crate) fn handle_hook<H: HostCall>(
     if session.native_args.is_some() && session.thread.as_ref() != hook_session.as_ref() {
         return Ok(ignored("other_thread"));
     }
-    // 이 세대의 thread와 다른 thread의 훅은 같은 TUI가 대화를 바꾼 것일 수도, 이전 대화의 늦은
-    // 훅일 수도 있다. 세대의 소유 서버가 그 thread를 지금 실행 중이라고 확인할 때만 옮긴다.
     let mut moved = false;
-    // 이전 대화가 내려가 세대의 thread가 비었으면, SessionStart가 아닌 훅의 thread도 소유 서버가
-    // 지금 실행 중이라고 확인할 때 묶는다(대화를 옮길 때와 같은 기준). 확인하지 못하면 묶지 않고
-    // 훅만 처리한다.
+    // 세대의 thread가 비었으면(새 대화, 또는 이전 대화가 내려간 뒤) 소유 서버가 그 thread를
+    // 확인할 때만 묶는다. 확인하지 못한 훅은 상태를 바꾸지 않고 무시한다.
     if session.thread.is_none()
-        && event != "session-start"
         && event != "session-end"
         && let Some(other) = &hook_session
-        && verify_adopt(delivery, &session, other)
     {
+        if let Err(reason) = verify_adopt(delivery, &session, other, event == "session-start") {
+            return Ok(ignored(reason));
+        }
         crate::session::registry::bind_thread(delivery.root, other, &session.generation)
             .map_err(registry_err)?;
         session.thread = Some(other.clone());
         crate::session::registry::write_session(delivery.root, &session).map_err(registry_err)?;
         moved = true;
     }
-    let mut bound_now = None;
+    // 이 세대의 thread와 다른 thread의 훅은 같은 TUI가 대화를 바꾼 것일 수도, 이전 대화의 늦은
+    // 훅일 수도 있다. 세대의 소유 서버가 그 thread를 지금 실행 중이라고 확인할 때만 옮긴다.
     if let (Some(bound), Some(other)) = (session.thread.clone(), &hook_session)
         && &bound != other
     {
@@ -1281,9 +1286,7 @@ pub(crate) fn handle_hook<H: HostCall>(
         crate::session::registry::write_session(delivery.root, &session).map_err(registry_err)?;
         moved = true;
     }
-    if moved {
-        bound_now = session.thread.clone();
-    }
+    let bound_now = if moved { session.thread.clone() } else { None };
     if event == "session-end" {
         return handle_session_end(host, delivery, &session, hook_session.as_deref());
     }
@@ -1303,16 +1306,6 @@ pub(crate) fn handle_hook<H: HostCall>(
     match event {
         "session-start" => {
             if let Some(thread) = &hook_session {
-                if session.thread.is_none() {
-                    crate::session::registry::bind_thread(
-                        delivery.root,
-                        thread,
-                        &session.generation,
-                    )
-                    .map_err(registry_err)?;
-                    session.thread = Some(thread.clone());
-                    bound_now = Some(thread.clone());
-                }
                 if let Some(model) = params.get("model").and_then(Value::as_str) {
                     session.model = Some(model.to_string());
                 }
@@ -1376,8 +1369,8 @@ pub(crate) fn handle_hook<H: HostCall>(
 /// session-end는 그 thread가 내려갔다는 뜻이다. TUI가 끝났을 수도, 대화를 바꾼 뒤 이전 thread가
 /// unload됐을 수도 있다(Codex 0.154의 `reason`은 늘 `other`). 종료 후보를 남기고(세대가 끝났을
 /// 때만 종료로 기록된다), 그 thread의 경로·세션 메타데이터를 지우고 세대의 thread를 비운다.
-/// 다음 대화의 SessionStart는 첫 턴 직전에 오며 비운 세대에 바로 묶인다. 이미 내려간 thread의
-/// 늦은 훅은 thread가 없으므로 결과를 만들지 않는다. 실패는 집계한다.
+/// 다음 대화의 SessionStart는 첫 턴 직전에 오며 소유 서버가 그 thread를 확인하면 비운 세대에
+/// 묶인다. 이미 내려간 thread의 늦은 훅은 확인되지 않아 무시된다. 실패는 집계한다.
 fn handle_session_end<H: HostCall>(
     host: &H,
     delivery: &DeliveryCtx<'_>,
@@ -1719,6 +1712,7 @@ mod tests {
     fn session_end_closes_execution_without_synthesizing_an_idle_turn() {
         let fx = Fixture::new();
         let generation = fx.open(99, &[]);
+        fx.owned_thread(&generation, THREAD);
         let host = FlakyHost::failing(vec![]);
         hook(
             &fx,
@@ -1754,6 +1748,7 @@ mod tests {
     fn a_hook_response_reports_the_best_effort_calls_that_failed() {
         let fx = Fixture::new();
         let generation = fx.open(999, &[]);
+        fx.owned_thread(&generation, THREAD);
         let host = FlakyHost::failing(vec!["surface.meta.set"]);
         let out = hook(
             &fx,
@@ -1775,6 +1770,7 @@ mod tests {
     fn the_failure_count_is_present_even_when_nothing_failed() {
         let fx = Fixture::new();
         let generation = fx.open(1, &[]);
+        fx.owned_thread(&generation, THREAD);
         let host = FlakyHost::failing(Vec::new());
         let out = hook(
             &fx,
@@ -1794,6 +1790,7 @@ mod tests {
     fn session_start_saves_a_restore_command_that_reopens_the_thread_through_the_helper() {
         let fx = Fixture::new();
         let generation = fx.open(42, &["-a", "never", "-s", "read-only"]);
+        fx.owned_thread(&generation, THREAD);
         let host = FlakyHost::failing(Vec::new());
         hook(
             &fx,
@@ -1856,6 +1853,7 @@ mod tests {
         );
         assert!(host.seen.borrow().is_empty(), "{:?}", host.seen.borrow());
 
+        fx.owned_thread(&current, THREAD);
         hook(
             &fx,
             &host,
@@ -1874,6 +1872,284 @@ mod tests {
             "other_thread"
         );
         assert!(host.seen.borrow().is_empty());
+    }
+
+    /// 세대 값을 물려받은 중첩 codex의 thread. 세대의 소유 서버에는 없다.
+    const NESTED: &str = "019f55e7-3dfa-7a00-8000-0000000000dd";
+
+    /// `thread`의 훅을 보낸다. `extra`의 필드를 더한다.
+    fn send<H: HostCall>(
+        fx: &Fixture,
+        host: &H,
+        surface: u32,
+        generation: &str,
+        event: &str,
+        thread: &str,
+        extra: Value,
+    ) -> Value {
+        let mut params = json!({"surface":surface,"event":event,"session":thread,"gen":generation});
+        for (k, v) in extra.as_object().unwrap() {
+            params[k] = v.clone();
+        }
+        hook(fx, host, params).unwrap()
+    }
+
+    fn session_now(
+        fx: &Fixture,
+        surface: u32,
+        generation: &str,
+    ) -> crate::session::registry::Session {
+        crate::session::registry::current_session(fx.root(), surface, generation)
+            .unwrap()
+            .unwrap()
+    }
+
+    /// 회차 표지가 든 프롬프트. `note_prompt`가 기록하는 모양이다.
+    fn turn_with_attempt() -> Value {
+        json!({"turn_id":"t1","prompt":"[tasty-task-attempt:a1] go"})
+    }
+
+    fn meta_keys(host: &FlakyHost) -> Vec<String> {
+        host.seen
+            .borrow()
+            .iter()
+            .filter(|(method, _)| method == "surface.meta.set")
+            .filter_map(|(_, params)| params["key"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// 세대의 thread가 비었을 때, 소유 서버가 로드하지도 실행하지도 않는 thread(Codex 도구가 실행한
+    /// 중첩 codex 등)의 SessionStart와 뒤 훅은 무시되고 등록부·메타데이터·상태·회차 표지를 바꾸지
+    /// 않는다. 같은 입력이 확인된 thread에서 오면 묶이고 기록된다.
+    #[test]
+    fn an_empty_session_ignores_the_hooks_of_a_thread_its_owned_server_does_not_show() {
+        let fx = Fixture::new();
+        let generation = fx.open(11, &[]);
+        fx.owned_thread(&generation, THREAD);
+        fx.set_live(&[THREAD]);
+        let host = FlakyHost::failing(Vec::new());
+        let h = |event: &str, thread: &str, extra: Value| {
+            send(&fx, &host, 11, &generation, event, thread, extra)
+        };
+        let start = json!({"model":"nested-model"});
+        assert_eq!(
+            h("session-start", NESTED, start.clone())["ignored"],
+            "stale_session"
+        );
+        for event in [
+            "prompt-submit",
+            "post-tool-use",
+            "permission-request",
+            "stop",
+        ] {
+            assert_eq!(
+                h(event, NESTED, turn_with_attempt())["ignored"],
+                "stale_session",
+                "{event}"
+            );
+        }
+        assert!(host.seen.borrow().is_empty(), "{:?}", host.seen.borrow());
+        let session = session_now(&fx, 11, &generation);
+        assert_eq!(session.thread, None);
+        assert_eq!(session.model, None);
+        assert!(session.turn_attempts.is_empty());
+        assert!(
+            crate::session::registry::thread_session(fx.root(), NESTED)
+                .unwrap()
+                .is_none()
+        );
+        assert!(fx.rec.jobs.borrow().is_empty());
+
+        // 대조: 소유 서버가 로드한 thread의 같은 훅은 묶이고 기록된다.
+        let out = h("session-start", THREAD, start);
+        assert!(out.get("ignored").is_none(), "{out}");
+        let out = h("prompt-submit", THREAD, turn_with_attempt());
+        assert!(out.get("ignored").is_none(), "{out}");
+        let session = session_now(&fx, 11, &generation);
+        assert_eq!(session.thread.as_deref(), Some(THREAD));
+        assert_eq!(session.model.as_deref(), Some("nested-model"));
+        assert_eq!(session.turn_attempts.len(), 1);
+        let keys = meta_keys(&host);
+        assert!(keys.iter().any(|k| k == "restore.command"), "{keys:?}");
+        assert!(keys.iter().any(|k| k == ACTIVITY_SEQ_META_KEY), "{keys:?}");
+    }
+
+    /// 세대의 thread가 비었을 때 소유 서버로 확인하지 못하면(서버 조회 오류) 훅을 무시한다.
+    /// 소유 서버가 모르는 thread를 `thread/read`가 오류로 답하는 경우도 같다.
+    #[test]
+    fn an_empty_session_ignores_hooks_it_cannot_verify() {
+        let fx = Fixture::new();
+        let generation = fx.open(12, &[]);
+        fx.ready(&generation, "unix:///owned/s.sock");
+        let host = FlakyHost::failing(Vec::new());
+        let h = |event: &str, thread: &str, extra: Value| {
+            send(&fx, &host, 12, &generation, event, thread, extra)
+        };
+        for event in ["session-start", "prompt-submit", "stop"] {
+            assert_eq!(
+                h(event, THREAD, turn_with_attempt())["ignored"],
+                "unverified_session",
+                "{event}"
+            );
+        }
+        assert!(host.seen.borrow().is_empty(), "{:?}", host.seen.borrow());
+        let session = session_now(&fx, 12, &generation);
+        assert_eq!(session.thread, None);
+        assert!(session.turn_attempts.is_empty());
+    }
+
+    /// helper 상태 파일이 없는 세대(helper가 시작하지 않았거나 상태를 쓰지 못함)는 소유 서버에
+    /// 물을 수 없으므로, 로드되고 실행 중인 thread의 훅도 무시한다. thread ID가 없는 훅은 묶지
+    /// 않고 그대로 처리한다.
+    #[test]
+    fn without_the_helper_state_an_empty_session_binds_no_thread() {
+        let fx = Fixture::new();
+        let generation = fx.open(13, &[]);
+        fx.set_owned_loaded(&[THREAD]);
+        fx.set_live(&[THREAD]);
+        let host = FlakyHost::failing(Vec::new());
+        let h = |event: &str, thread: &str, extra: Value| {
+            send(&fx, &host, 13, &generation, event, thread, extra)
+        };
+        for event in [
+            "session-start",
+            "prompt-submit",
+            "post-tool-use",
+            "permission-request",
+            "stop",
+        ] {
+            assert_eq!(
+                h(event, THREAD, turn_with_attempt())["ignored"],
+                "unverified_session",
+                "{event}"
+            );
+        }
+        assert!(host.seen.borrow().is_empty(), "{:?}", host.seen.borrow());
+        let session = session_now(&fx, 13, &generation);
+        assert_eq!(session.thread, None);
+        assert!(session.turn_attempts.is_empty());
+
+        let out = hook(
+            &fx,
+            &host,
+            json!({"surface":13,"event":"stop","gen":generation}),
+        )
+        .unwrap();
+        assert!(out.get("ignored").is_none(), "{out}");
+        assert!(
+            host.seen
+                .borrow()
+                .iter()
+                .any(|(method, _)| method == "terminal.set_state")
+        );
+        assert_eq!(session_now(&fx, 13, &generation).thread, None);
+    }
+
+    /// 새 대화의 첫 SessionStart는 소유 서버가 그 thread를 로드했으면 실행 중 확인 없이 묶이고
+    /// 복원 명령과 model을 남긴다.
+    #[test]
+    fn the_first_session_start_binds_a_thread_the_owned_server_loaded() {
+        let fx = Fixture::new();
+        let generation = fx.open(14, &[]);
+        fx.owned_thread(&generation, THREAD);
+        let host = FlakyHost::failing(Vec::new());
+        let h = |event: &str, thread: &str, extra: Value| {
+            send(&fx, &host, 14, &generation, event, thread, extra)
+        };
+        let out = h("session-start", THREAD, json!({"model":"gpt-test"}));
+        assert!(out.get("ignored").is_none(), "{out}");
+        let session = session_now(&fx, 14, &generation);
+        assert_eq!(session.thread.as_deref(), Some(THREAD));
+        assert_eq!(session.model.as_deref(), Some("gpt-test"));
+        let keys = meta_keys(&host);
+        assert!(keys.iter().any(|k| k == "codex-session-id"), "{keys:?}");
+        assert!(keys.iter().any(|k| k == "restore.command"), "{keys:?}");
+    }
+
+    /// 재개한 세대는 열 때 thread가 정해지므로 같은 thread의 훅은 소유 서버에 묻지 않고
+    /// 처리된다.
+    #[test]
+    fn a_resumed_session_handles_its_thread_without_asking_the_owned_server() {
+        let fx = Fixture::new();
+        let generation =
+            crate::session::registry::open_session(fx.root(), 15, Some(THREAD), Vec::new())
+                .unwrap()
+                .generation;
+        fx.ready(&generation, "unix:///owned/s.sock");
+        let host = FlakyHost::failing(Vec::new());
+        let h = |event: &str, thread: &str, extra: Value| {
+            send(&fx, &host, 15, &generation, event, thread, extra)
+        };
+        let out = h("session-start", THREAD, json!({"model":"gpt-test"}));
+        assert!(out.get("ignored").is_none(), "{out}");
+        let out = h("prompt-submit", THREAD, turn_with_attempt());
+        assert!(out.get("ignored").is_none(), "{out}");
+        let session = session_now(&fx, 15, &generation);
+        assert_eq!(session.thread.as_deref(), Some(THREAD));
+        assert_eq!(session.model.as_deref(), Some("gpt-test"));
+        assert_eq!(session.turn_attempts.len(), 1);
+        let keys = meta_keys(&host);
+        assert!(keys.iter().any(|k| k == "codex-session-id"), "{keys:?}");
+        assert!(keys.iter().any(|k| k == "restore.command"), "{keys:?}");
+    }
+
+    /// 첫 SessionStart가 로드 확인에 실패해 무시돼도, 실행 중으로 확인되는 다음 prompt가 그
+    /// thread를 묶고 복원 명령과 회차 표지를 남긴다.
+    #[test]
+    fn a_running_prompt_binds_the_thread_after_its_session_start_was_ignored() {
+        let fx = Fixture::new();
+        let generation = fx.open(16, &[]);
+        fx.ready(&generation, "unix:///owned/s.sock");
+        fx.set_owned_loaded(&[]);
+        fx.set_live(&[THREAD]);
+        let host = FlakyHost::failing(Vec::new());
+        let h = |event: &str, thread: &str, extra: Value| {
+            send(&fx, &host, 16, &generation, event, thread, extra)
+        };
+        assert_eq!(
+            h("session-start", THREAD, json!({}))["ignored"],
+            "stale_session"
+        );
+        let out = h("prompt-submit", THREAD, turn_with_attempt());
+        assert!(out.get("ignored").is_none(), "{out}");
+        let session = session_now(&fx, 16, &generation);
+        assert_eq!(session.thread.as_deref(), Some(THREAD));
+        assert_eq!(session.turn_attempts.len(), 1);
+        assert!(meta_keys(&host).iter().any(|k| k == "restore.command"));
+    }
+
+    /// 첫 SessionStart와 prompt가 모두 확인되지 않고 Stop에서야 묶이면, 복원 명령은 남지만
+    /// SessionStart의 model, 그 턴의 회차 표지, 두 훅의 활동 순번은 남지 않는다.
+    #[test]
+    fn a_stop_that_binds_late_does_not_recover_the_ignored_start_and_prompt() {
+        let fx = Fixture::new();
+        let generation = fx.open(17, &[]);
+        fx.ready(&generation, "unix:///owned/s.sock");
+        fx.set_owned_loaded(&[]);
+        fx.set_live(&[]);
+        let host = FlakyHost::failing(Vec::new());
+        let h = |event: &str, thread: &str, extra: Value| {
+            send(&fx, &host, 17, &generation, event, thread, extra)
+        };
+        let start = json!({"model":"gpt-test"});
+        assert_eq!(
+            h("session-start", THREAD, start)["ignored"],
+            "stale_session"
+        );
+        assert_eq!(
+            h("prompt-submit", THREAD, turn_with_attempt())["ignored"],
+            "stale_session"
+        );
+        fx.set_live(&[THREAD]);
+        let out = h("stop", THREAD, json!({"turn_id":"t1"}));
+        assert!(out.get("ignored").is_none(), "{out}");
+        let session = session_now(&fx, 17, &generation);
+        assert_eq!(session.thread.as_deref(), Some(THREAD));
+        assert_eq!(session.model, None);
+        assert!(session.turn_attempts.is_empty());
+        let keys = meta_keys(&host);
+        assert!(keys.iter().any(|k| k == "restore.command"), "{keys:?}");
+        assert!(!keys.iter().any(|k| k == ACTIVITY_SEQ_META_KEY), "{keys:?}");
     }
 
     /// 상태 갱신 실패는 집계가 아니라 Err로 반환한다.

@@ -177,6 +177,9 @@ impl Rig {
     fn new() -> Self {
         let fx = Fixture::new();
         let generation = fx.open(CHILD, &[]);
+        // 세대의 thread가 빈 동안 훅은 소유 서버가 그 thread를 확인할 때 묶인다.
+        fx.owned_thread(&generation, THREAD);
+        fx.set_live(&[THREAD]);
         let host = GateHost::default();
         host.alive.borrow_mut().insert(CHILD);
         crate::notice::test_log::take();
