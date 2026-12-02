@@ -113,7 +113,7 @@ async function onRead(path: string, hook: (count: number) => void): Promise<() =
   return () => count;
 }
 
-// --- arming (N-WENV) ---
+// --- arming ---
 
 test("an interactive or RPC parent arms without a generation and marks its log", async () => {
   for (const mode of ["tui", "rpc"]) {
@@ -276,7 +276,7 @@ test("a failed first read leaves no marker and the next start tries again", asyn
   assert.deepEqual(r.slot.cursor, { namespace: r.log, next: 9, retention: 0, missing: false });
 });
 
-// --- reading the log (N-WPOLL) ---
+// --- reading the log ---
 
 test("lines written before arming are not sent; a complete line after it is one message", async () => {
   const r = await rig();
@@ -742,7 +742,7 @@ test("every refused read closes its handle", async () => {
   assert.equal(openFds(), fds);
 });
 
-// --- sending (N-WSEND) ---
+// --- sending ---
 
 test("a refused send keeps the cursor and the number and sends the same text once later", async () => {
   const r = await rig();
@@ -826,7 +826,7 @@ test("a late read of a stopped owner changes neither the cursor nor the timer of
   }
 });
 
-// --- runtimes and copies (N-WRT, N-WDUP) ---
+// --- runtimes and copies ---
 
 test("a shutdown during the first read leaves nothing armed", async () => {
   const r = await rig();
@@ -943,7 +943,7 @@ test("lines written between runtimes go to the next runtime once, with one timer
   assert.equal(all.length, 4);
 });
 
-// --- timing (N-WTIME) ---
+// --- timing ---
 
 test("deliveries come one poll interval apart and the timer does not hold the process", async () => {
   const r = await rig();
@@ -975,7 +975,7 @@ test("deliveries come one poll interval apart and the timer does not hold the pr
   stopWatch(r.slot, self);
 });
 
-// --- cleanup (N-WCLEAN) ---
+// --- cleanup ---
 
 test("a relative temp dir fails before any folder is made and an absolute one leaves none behind", async () => {
   const saved = process.env.TMPDIR;
