@@ -337,20 +337,34 @@ fn classify(args: &[String], ran: &Ran) -> InstalledResult {
     InstalledResult::Unchecked(exit_summary(rc, stdout, stderr))
 }
 
-/// `--version` 출력에서 판 번호가 든 첫 줄. 판 번호는 `숫자.숫자`로 시작하는 낱말(앞의 `v`는
-/// 허용, 예: `0.167.1`, `v1.2.3-beta`)이고, 그런 낱말이 없으면 판 번호를 얻지 못한 것이다.
+/// `--version` 출력에서 판 번호가 든 첫 줄. 판 번호는 낱말 전체가 `숫자.숫자[.숫자…]` 뒤에
+/// `-prerelease`와 `+build`만 붙은 꼴이다(앞의 `v`는 허용, 예: `0.167.1`, `v1.2.3-beta.1`).
+/// 그런 낱말이 없으면 판 번호를 얻지 못한 것이다.
 fn version_line(stdout: &str) -> Option<String> {
     fn is_version(word: &str) -> bool {
         let word = word.strip_prefix('v').unwrap_or(word);
-        let mut parts = word.splitn(3, '.');
-        let numeric = |p: Option<&str>| {
-            p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        let (word, build) = match word.split_once('+') {
+            Some((word, build)) => (word, Some(build)),
+            None => (word, None),
         };
-        let major = parts.next();
-        let minor = parts
-            .next()
-            .map(|p| p.split(|c: char| !c.is_ascii_digit()).next().unwrap_or(""));
-        numeric(major) && numeric(minor)
+        let (core, pre) = match word.split_once('-') {
+            Some((core, pre)) => (core, Some(pre)),
+            None => (word, None),
+        };
+        // prerelease·build는 점으로 나눈 비지 않은 영숫자·`-` 조각들이다.
+        let identifiers = |s: Option<&str>| {
+            s.is_none_or(|s| {
+                s.split('.').all(|p| {
+                    !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+            })
+        };
+        core.split('.').count() >= 2
+            && core
+                .split('.')
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            && identifiers(pre)
+            && identifiers(build)
     }
     stdout
         .lines()

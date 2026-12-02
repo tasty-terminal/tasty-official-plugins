@@ -529,6 +529,8 @@ fn installed_codex_results_are_classified_from_rc_and_the_matching_line() {
         "codex-cli 167\n",
         "built 2026-12-02\n",
         "codex-cli .1.2\n",
+        "wrapper: 1.2broken\n",
+        "codex-cli 0.167.not-a-version\n",
     ] {
         let mut fake = Fake::new(&[(&["--version"], Answer::Exit(0, stdout, ""))]);
         let out = run(&[], json!({}), &mut fake);
@@ -1194,7 +1196,8 @@ fn a_start_past_the_deadline_discards_the_results_already_obtained() {
     assert_eq!(deadline, 1, "{out}");
 }
 
-/// 판 번호는 `숫자.숫자`로 시작하는 낱말이어야 한다. 숫자만 든 다른 문장은 판 번호가 아니다.
+/// 판 번호는 낱말 전체가 `숫자.숫자[.숫자…][-prerelease][+build]` 꼴이어야 한다. 숫자로
+/// 시작하기만 하는 낱말이나 숫자만 든 다른 문장은 판 번호가 아니다.
 #[test]
 fn a_version_needs_a_dotted_number() {
     for (stdout, line) in [
@@ -1204,6 +1207,17 @@ fn a_version_needs_a_dotted_number() {
             Some("codex-cli v0.168.0-alpha.2"),
         ),
         ("1.2\n", Some("1.2")),
+        ("codex-cli 1.2.3+build.5\n", Some("codex-cli 1.2.3+build.5")),
+        (
+            "codex-cli 1.2.3-rc.1+abc\n",
+            Some("codex-cli 1.2.3-rc.1+abc"),
+        ),
+        ("wrapper: 1.2broken\n", None),
+        ("codex-cli 0.167.not-a-version\n", None),
+        ("codex-cli 1.2.\n", None),
+        ("codex-cli 1.2-\n", None),
+        ("codex-cli 1.2+\n", None),
+        ("codex-cli 1.2-rc..1\n", None),
         ("wrapper: 0 errors\n", None),
         ("codex-cli 167\n", None),
         ("codex-cli 1.\n", None),
