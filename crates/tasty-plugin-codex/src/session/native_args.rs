@@ -392,7 +392,7 @@ mod tests {
             (&["-c", "k=v", "-m"], "-c"),
         ];
         for (args, option) in cases {
-            assert_eq!(parse(&s(args)), warn(*option), "{args:?}");
+            assert_eq!(parse(&s(args)), warn(option), "{args:?}");
         }
         assert_eq!(
             parse(&s(&["-m"])),
