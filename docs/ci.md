@@ -228,6 +228,9 @@ the index.
 - `notify_mod_language_lists`: the language lists in the Claude mod's TypeScript (the
   notify heading, the queue heading, the gate reason, and the tests of both headings)
   match `tasty_i18n::BUILTIN_CODES`.
+- `pi_watcher_notify_mod`: the log reader of the pi extension's parent watcher
+  (`retention`, `batch`, `position` and the two read limits) is the Claude mod's,
+  character for character.
 - `plugin_locale_literals`: the shipped code of the plugins with a manifest holds no
   string literal with Hangul, kana, or CJK ideographs. Test-only code, comment lines, and
   diagnostic calls are left out.
