@@ -270,8 +270,8 @@ install과 uninstall이 지워 같은 스크립트를 두 번 읽지 않게 한�
 대화형 터미널에서 입력한 `codex`·`codex resume`은 플러그인의 `terminal` 모드로 연결된다.
 Codex 도구 안의 실행, 비대화형 stdin, `command codex`, 유틸리티 명령과 명시적 `--remote`는
 원래 CLI로 실행한다. uninstall은 통합 파일도 제거한다.
-유틸리티 명령은 설치된 codex의 Commands 이름(alias `e`·`a` 포함, `resume`·`fork` 제외)이며 정본은
-`src/session/native_args.rs`의 `NATIVE_COMMANDS`다. codex처럼 첫 위치 인자가 그 이름과 정확히 같을 때만 넘기고,
+유틸리티 명령은 codex-cli 0.167.1의 Commands 이름(alias `e`·`a` 포함, `resume`·`fork` 제외)으로 정한 고정 목록이며 정본은
+`src/session/native_args.rs`의 `NATIVE_COMMANDS`다. 설치된 codex의 목록을 실행 때 읽지 않으므로 다른 판에서 생기거나 없어진 명령은 반영되지 않는다. codex처럼 첫 위치 인자가 그 이름과 정확히 같을 때만 넘기고,
 `doctor=x`처럼 `=`가 붙은 단어나 Commands에 없는 `mcp-server`는 프롬프트로 본다.
 셸 통합으로 실행한 TUI에도 [복사 전달](#세션-실행-전용-app-server)의 `HERDR_ENV` 보충이
 적용된다. install이 만드는 스크립트는 바뀌지 않고 실행 중인 Codex에는 소급되지 않는다.
@@ -281,8 +281,11 @@ Codex 도구 안의 실행, 비대화형 stdin, `command codex`, 유틸리티 �
 `--dangerously-bypass-approvals-and-sandbox`, `-C`/`--cd`, `--no-alt-screen`·`--search`를 지원한다.
 그 밖의 옵션(`-c`, profile, fork 등)은 경고 후 원래 인자를 바꾸지 않은 native CLI로 실행하며,
 자동 복원은 등록하지 않는다. 값 개수를 아는 옵션(`-c`·`--enable`·`-p`·`--add-dir`처럼 값 하나, `--oss`처럼 값 없음)
-뒤에 유틸리티 명령이 오면 경고 없이 넘긴다(예: `codex -c k=v exec`). 그 밖에는 처음 만난 그런 옵션을 경고한다.
-값 개수를 모르는 옵션(`-i` 등)이나 값 자리를 정할 수 없는 경우는 그 자리에서 경고한다. Bash·zsh 외의 셸에서는 `tasty codex launch`를 사용한다.
+뒤에 유틸리티 명령이나 넘김 옵션(`--help`·`-h`·`--version`·`-V`·`--remote`·`--remote-auth-token-env`)이 오면
+경고 없이 넘긴다(예: `codex -c k=v exec`, `codex -c k=v --remote ws://host:port`). 그 밖에는 처음 만난 그런 옵션을 경고한다.
+값 개수를 모르는 옵션(`-i` 등)이나 값 자리를 정할 수 없는 경우는 그 자리에서 판정을 멈춘다. 이때 앞서 기록한 경고가 있으면
+그 경고를 출력하므로, 판정을 멈춘 옵션과 출력한 경고가 다를 수 있다(예: `codex -c k=v -i image.png exec`는 `-i`에서 멈추고
+`-c` 경고를 낸다). Bash·zsh 외의 셸에서는 `tasty codex launch`를 사용한다.
 
 native TUI는 세대별 전용 서버 앞의 loopback relay에 임의 capability token으로 연결한다.
 relay 종료는 등록된 소켓 목록의 락이 poison돼도 남은 소켓을 shutdown하고 연결 스레드를 회수한다.
@@ -458,6 +461,7 @@ full-auto와 approval 또는 sandbox를 함께 지정하면 invalid_params로 �
 
 허용값은 설치된 codex-cli가 받는 값이며 정본은 플러그인 상수 `VALID_APPROVAL_POLICIES`·`VALID_SANDBOX_MODES`(`crates/tasty-plugin-codex/src/handlers.rs`)다.
 호출별 값은 그 상수로 검사한다. `approval`·`sandbox`가 문자열이 아니거나 `full_auto`가 true·false가 아니면 거절한다.
+호출별 인자가 `null`이면 주지 않은 것으로 본다. 저장값이 `null`이거나 빈 문자열이면 inherit과 같이 미설정으로 본다.
 호출별 값이 없는 키는 플러그인 설정을 읽는다. 저장값이 허용값이나 inherit이 아니면(예: 이전 판에서 고른, 지금은 없는 선택지)
 아무것도 붙이지 않고 설정 키·저장값·허용값을 담은 invalid_params로 끝낸다. 설정을 읽지 못하면 그 원인을 담은 오류로 끝낸다.
 이 검사는 워크스페이스·자식 터미널을 만들거나 반환 경로를 준비하기 전에 한다.
@@ -480,10 +484,12 @@ first-run 단계나 사용자가 부르는 용도다. 설정 조회 외의 호�
 - 상수 단계: 실행 경로와 같은 정규화로 항목마다 `status`를 낸다. `ok`(미설정 포함), `invalid`(허용값 밖·타입 오류),
   `conflict`(`auto_bypass`와 승인·샌드박스 설정이 함께 있음), `unreadable`(설정 조회 실패).
 - 설치판 단계: 실행 경로와 같은 함수로 codex를 찾고, `codex --version`과 값마다 `codex -a <값> --help`·`codex -s <값> --help`,
-  토글이 켜졌으면 `codex --dangerously-bypass-approvals-and-sandbox --help`를 실행해 파서가 받는지 본다(`installed`:
+  토글 항목의 `status`가 `ok`이고 토글이 켜졌으면(충돌·무효면 실행하지 않는다) `codex --dangerously-bypass-approvals-and-sandbox --help`를 실행해 파서가 받는지 본다(`installed`:
   `accepted`·`rejected_value`·`rejected_flag`·`unchecked`·`skipped`·`not_applicable`). 모델을 부르지 않는다.
   검사 자식은 새 임시 폴더 아래의 `CODEX_HOME`·`HOME`·`XDG_*`·작업 폴더로 돌고, 끝날 때마다 프로세스 그룹(Windows는 Job)
-  전체를 끝낸 뒤 임시 폴더를 지운다. 실행 한 번은 10초, 호출 전체는 60초 안에 끝난다.
+  전체를 끝낸 뒤 임시 폴더를 지운다. 실행 한 번은 10초 안에 끝난다. 설정 조회부터 설치판 탐색·실행·자식 회수·임시 폴더
+  삭제까지 호출 전체는 60초 안에 끝난다(`--skip-installed`도 같다). 시간이 모자라면 남은 조회·실행을 하지 않고
+  `diagnostics`에 `deadline_exceeded`를 적는다.
 - 이 codex는 플러그인 프로세스의 PATH로 찾은 것이다(응답 `codex.resolved_in: "plugin_process"`). helper는 같은 함수를
   자식 터미널의 PATH로 부르므로, 셸 시작 파일이나 셸 안에서 PATH를 바꾸면 터미널의 codex가 다를 수 있다.
 - `blocking`: 그 항목 때문에 실행이 오류로 끝나거나(상수 단계) 그 설치판이 값을 거절한다. `runnable`은 `blocking` 항목이
