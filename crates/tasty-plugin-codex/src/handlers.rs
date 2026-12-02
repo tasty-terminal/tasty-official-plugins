@@ -2024,7 +2024,9 @@ mod tests {
     /// 고른 값만 넘기고, 고르지 않은 정책은 Codex 자체 설정에 맡긴다.
     #[test]
     fn resolve_policy_args_passes_only_the_chosen_policies() {
-        let cases: &[(&[(&str, &str)], Value, &str)] = &[
+        /// (저장값, 호출별 인자, 기대 결과)
+        type Case<'a> = (&'a [(&'a str, &'a str)], Value, &'a str);
+        let cases: &[Case] = &[
             (&[], json!({}), ""),
             (&[("default_approval_policy", "inherit")], json!({}), ""),
             (&[("default_approval_policy", "")], json!({}), ""),

@@ -577,7 +577,7 @@ fn proposals_are_judged_on_the_state_after_saving() {
     let never = (APPROVAL, Some(json!("never")));
 
     let out = run(
-        &[never.clone()],
+        std::slice::from_ref(&never),
         proposed(json!({ APPROVAL: "untrusted" })),
         &mut fake,
     );
@@ -595,10 +595,10 @@ fn proposals_are_judged_on_the_state_after_saving() {
     assert_eq!(out["save_allowed"], false);
     // 본체 CLI 가 보내는 문자열 꼴도 같다.
     let text = json!({ "proposed": "{\"default_approval_policy\":\"untrusted\"}", "check_installed": false });
-    assert_eq!(run(&[never.clone()], text, &mut fake), out);
+    assert_eq!(run(std::slice::from_ref(&never), text, &mut fake), out);
 
     let out = run(
-        &[never.clone()],
+        std::slice::from_ref(&never),
         proposed(json!({ TOGGLE: true })),
         &mut fake,
     );
