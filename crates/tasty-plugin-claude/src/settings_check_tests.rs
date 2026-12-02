@@ -835,6 +835,48 @@ fn the_real_command_drops_the_host_ipc_variables() {
     }
 }
 
+/// 부모 환경에 호스트 IPC 토큰이 있어도 실제로 띄운 검사 자식은 그 변수를 보지 못한다. 시험
+/// 프로세스의 환경을 바꾸지 않도록 이 시험 실행 파일을 토큰을 넣은 환경으로 다시 띄워 그 안에서
+/// 본다. 같은 환경에서 지우지 않고 띄운 `sh`는 토큰을 보는 것이 대조다.
+#[cfg(unix)]
+#[test]
+fn a_real_probe_child_does_not_see_the_host_token() {
+    const CHILD_MARK: &str = "TASTY_CLAUDE_SETTINGS_CHECK_TOKEN_CHILD";
+    const TOKEN: &str = "parent-token";
+    const SHOW: &str = "printf '%s' \"${TASTY_PLUGIN_TOKEN-unset}\"";
+    if std::env::var_os(CHILD_MARK).is_some() {
+        let plain = std::process::Command::new("sh")
+            .args(["-c", SHOW])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&plain.stdout), TOKEN);
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = super::real::spawn_shell(&format!("{SHOW} > seen"), dir.path());
+        assert!(child.wait(Duration::from_secs(5)));
+        assert_eq!(child.stop(), Some(0));
+        let seen = std::fs::read_to_string(dir.path().join("seen")).unwrap();
+        assert_eq!(seen, "unset");
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "settings_check::tests::a_real_probe_child_does_not_see_the_host_token",
+            "--test-threads=1",
+        ])
+        .env(CHILD_MARK, "1")
+        .env("TASTY_PLUGIN_TOKEN", TOKEN)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("1 passed"), "{stdout}");
+}
+
 /// 셸이 남긴 하위 프로세스가 아직 있는지 본다. 끝난 뒤 init 이 회수할 때까지 잠시 기다린다.
 #[cfg(unix)]
 fn still_running(pid: &str) -> bool {
