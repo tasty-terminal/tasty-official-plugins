@@ -563,11 +563,23 @@ fn respawn_head(surface: u32, session: &str) -> String {
     )
 }
 
-/// 프롬프트 파일을 `--` 뒤 위치 인자로 넘기고 CR 로 끝난다.
-fn assert_positional(text: &str, head: &str) {
-    assert!(
-        text.starts_with(&format!("{head} -- \"$(cat '")) && text.ends_with("')\"\r"),
-        "{text}"
+/// 그 surface 의 프롬프트 파일 하나를 `--` 뒤 위치 인자로 넘기고 CR 로 끝난다.
+/// 파일에는 받은 프롬프트를 그대로 쓴다.
+fn assert_positional(text: &str, head: &str, surface: u32, prompt: &str) {
+    let path = tasty_plugin_agent_common::prompt_file::path_for(
+        &std::env::temp_dir(),
+        "tasty-prompt-",
+        surface,
+    );
+    assert_eq!(
+        text,
+        format!("{head} -- \"$(cat '{}')\"\r", path.display()),
+        "{prompt:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        prompt,
+        "{prompt:?}"
     );
 }
 
@@ -613,7 +625,7 @@ fn respawn_start_uses_the_same_first_prompt_decision() {
         let head = respawn_head(surface, &session);
         match sent_later {
             Some(_) => assert_eq!(text, format!("{head}\r"), "{prompt:?}"),
-            None => assert_positional(&text, &head),
+            None => assert_positional(&text, &head, surface, prompt),
         }
     }
     drop(hook);
@@ -633,7 +645,12 @@ fn respawn_start_uses_the_same_first_prompt_decision() {
             .contains_key(&(1910, crate::first_prompt::FIRST_PROMPT_META_KEY.into()))
     );
     let calls = child_calls(&host, 1910);
-    assert_positional(&sent_text(&calls), &respawn_head(1910, &session_of(&calls)));
+    assert_positional(
+        &sent_text(&calls),
+        &respawn_head(1910, &session_of(&calls)),
+        1910,
+        "mcp",
+    );
     // 첫 프롬프트 기록을 쓰지 못하면 명령을 보내지 않고 경고를 돌려준다.
     let _hook = crate::install::test_settings::install_session_start_hook();
     let host = Host {
