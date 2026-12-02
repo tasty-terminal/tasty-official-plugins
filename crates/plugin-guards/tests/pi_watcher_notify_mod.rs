@@ -92,6 +92,55 @@ fn pi_watcher_headings_cover_every_builtin_language() {
     }
 }
 
+/// The language names of the lines `assert.equal(<call>("<name>"),` in a test source.
+fn asserted_languages(source: &str, call: &str) -> BTreeSet<String> {
+    let prefix = format!("assert.equal({call}(\"");
+    source
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix(prefix.as_str()))
+        .map(|rest| {
+            let (name, after) = rest
+                .split_once('"')
+                .unwrap_or_else(|| panic!("cannot read a language in `{call}`: {rest}"));
+            assert!(
+                after.starts_with("),"),
+                "cannot read a language in `{call}`: {rest}"
+            );
+            name.to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn pi_watcher_heading_tests_expect_every_builtin_language() {
+    let file = "crates/tasty-plugin-pi/tests/ext/messages.test.ts";
+    let source = read(file);
+    for call in ["heading", "queueHeading"] {
+        let names = asserted_languages(&source, call);
+        let want = builtin();
+        assert_eq!(
+            names,
+            want,
+            "the `{call}` assertions in {file} differ from BUILTIN_CODES.\nmissing: {:?}\nextra: {:?}",
+            want.difference(&names).collect::<Vec<_>>(),
+            names.difference(&want).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn the_language_reader_takes_only_whole_heading_calls() {
+    let source = "  assert.equal(heading(\"en\"), EN);\n  assert.equal(queueHeading(\"ko\"), X);\n  assert.equal(heading(locale), EN);\n";
+    assert_eq!(
+        asserted_languages(source, "heading"),
+        BTreeSet::from(["en".to_string()])
+    );
+    assert_eq!(
+        asserted_languages(source, "queueHeading"),
+        BTreeSet::from(["ko".to_string()])
+    );
+}
+
 #[test]
 fn pi_watcher_headings_match_the_claude_mod() {
     let pi = read(&format!("{PI_EXT_DIR}/messages.ts"));

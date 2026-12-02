@@ -1,16 +1,39 @@
 // The pi extension factory: event mapping, runtime replacement and duplicate copies.
 // A new query string loads index.ts as a new module, like pi does on /reload.
 import assert from "node:assert/strict";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { Slot } from "../../src/ext/report.ts";
-import { FakePi, FakeSpawner, GEN, SURFACE, args, drain, fakeCtx, storedSlot, useEnv } from "./support.ts";
+import type { WatchSlot } from "../../src/ext/watch.ts";
+import { MARKER_ENV } from "../../src/ext/watch.ts";
+import {
+  FakePi,
+  FakeSpawner,
+  GEN,
+  Gate,
+  SURFACE,
+  args,
+  drain,
+  fakeCtx,
+  notice,
+  pause,
+  storedSlot,
+  storedWatchSlot,
+  testDir,
+  useEnv,
+  waitFor,
+} from "./support.ts";
 
 type Factory = (pi: FakePi) => void;
 
 let restore: (() => void) | undefined;
-afterEach(() => {
+let removeDir: (() => Promise<void>) | undefined;
+afterEach(async () => {
   restore?.();
   restore = undefined;
+  await removeDir?.();
+  removeDir = undefined;
 });
 
 let copies = 0;
@@ -444,4 +467,221 @@ test("on quit a copy that gets a UI event after the owner gave the slot back sta
     { program: "tasty", args: args("session-end", 2), stdin: ['{"reason":"quit"}'], home: "/parent" },
   ]);
   assert.equal(slot().owner, undefined);
+});
+
+// --- the parent watcher through the factory ---
+
+interface Watched {
+  log: string;
+  watch: () => WatchSlot;
+  gate: () => Gate;
+}
+
+// A parent home in a test folder with an empty notify log. The watcher slot is made by the
+// first factory call; `gate` holds its reads from then on.
+async function watched(vars: Record<string, string | undefined> = {}): Promise<Watched> {
+  const { dir, remove } = await testDir("tasty-pi-index-");
+  removeDir = remove;
+  const home = join(dir, "home");
+  mkdirSync(join(home, "notify"), { recursive: true });
+  const log = join(home, "notify", `${SURFACE}.log`);
+  writeFileSync(log, "");
+  start({ TASTY_PARENT_HOME: home, TASTY_LOCALE: undefined, TASTY_PI_NOTIFY_MOD: undefined, ...vars });
+  let gate: Gate | undefined;
+  const watch = (): WatchSlot => {
+    const found = storedWatchSlot();
+    assert.ok(found);
+    return found;
+  };
+  return {
+    log,
+    watch,
+    gate: () => {
+      if (gate === undefined) {
+        watch().pollMs = 1;
+        gate = new Gate(watch());
+      }
+      return gate;
+    },
+  };
+}
+
+const TUI = fakeCtx({ mode: "tui" });
+
+test("with the report off the watcher still passes notifications on two handlers", async () => {
+  const w = await watched({ TASTY_PI_GEN: undefined });
+  const spawner = new FakeSpawner();
+  const pi = runtime(await load(), spawner);
+  assert.equal(slot().on, false);
+  assert.deepEqual([...pi.handlers.keys()].sort(), ["session_shutdown", "session_start"]);
+  for (const name of ["session_start", "session_shutdown"]) assert.equal(pi.handlers.get(name)?.length, 1, name);
+  const gate = w.gate();
+  pi.fire("session_start", { reason: "startup" }, TUI);
+  await gate.step();
+  assert.equal(process.env[MARKER_ENV], w.log);
+  appendFileSync(w.log, "[info] surface 9: done\n");
+  await gate.step();
+  assert.deepEqual(pi.sent, [notice(w.log, 1, 23, "[info] surface 9: done\n")]);
+  const [result] = pi.fire("session_shutdown", { reason: "quit" });
+  await result;
+  assert.equal(MARKER_ENV in process.env, false);
+  assert.equal(w.watch().timer, undefined);
+  await drain(slot());
+  assert.equal(spawner.calls.length, 0);
+});
+
+test("with the watcher off the report sends what it sent before", async () => {
+  const w = await watched();
+  process.env[MARKER_ENV] = w.log;
+  const spawner = new FakeSpawner();
+  const pi = runtime(await load(), spawner);
+  assert.equal(w.watch().on, false);
+  assert.deepEqual([...pi.handlers.keys()].sort(), [...EVENTS].sort());
+  pi.fire("session_start", { reason: "startup" }, TUI);
+  pi.fire("agent_start");
+  const [result] = pi.fire("session_shutdown", { reason: "quit" });
+  assert.ok(result instanceof Promise);
+  await result;
+  await drain(slot());
+  const home = join(w.log, "..", "..");
+  assert.deepEqual(spawner.sent(), [
+    { program: "tasty", args: args("session-start", 1), stdin: ['{"session_id":"session-1","reason":"startup"}'], home },
+    { program: "tasty", args: args("turn-start", 2), stdin: ["{}"], home },
+    { program: "tasty", args: args("session-end", 3), stdin: ['{"reason":"quit"}'], home },
+  ]);
+  assert.equal(w.watch().owner, undefined);
+  assert.equal(w.watch().releases, 0);
+  assert.equal(process.env[MARKER_ENV], w.log);
+  assert.equal(pi.attempts, 0);
+});
+
+for (const [kind, reuse] of [["/reload", false], ["/new", true]] as const) {
+  test(`after ${kind} the next runtime goes on from the same cursor and the old one sends nothing`, async () => {
+    const w = await watched();
+    const spawner = new FakeSpawner();
+    const factory = await load();
+    const old = runtime(factory, spawner);
+    const gate = w.gate();
+    old.fire("session_start", { reason: "startup" }, TUI);
+    await gate.step();
+    appendFileSync(w.log, "[info] one\n");
+    await gate.step();
+    old.fire("session_shutdown", { reason: kind.slice(1) });
+    assert.equal(MARKER_ENV in process.env, false);
+    assert.equal(w.watch().owner, undefined);
+    await gate.step();
+    appendFileSync(w.log, "[info] two\n");
+    const fresh = runtime(reuse ? factory : await load(), spawner);
+    fresh.fire("session_start", { reason: kind.slice(1) }, TUI);
+    assert.equal(process.env[MARKER_ENV], w.log);
+    await gate.step();
+    assert.deepEqual(old.sent, [notice(w.log, 1, 11, "[info] one\n")]);
+    assert.deepEqual(fresh.sent, [notice(w.log, 2, 22, "[info] two\n")]);
+    assert.equal(old.attempts, 1);
+  });
+}
+
+test("the report slot and the watcher slot keep their own owners and release counts", async () => {
+  const w = await watched();
+  const spawner = new FakeSpawner();
+  const pi = runtime(await load(), spawner);
+  pi.fire("session_start", { reason: "startup" }, fakeCtx({ mode: "print" }));
+  assert.notEqual(slot().owner, undefined);
+  assert.equal(w.watch().owner, undefined);
+  const [result] = pi.fire("session_shutdown", { reason: "quit" });
+  await result;
+  assert.equal(slot().releases, 1);
+  assert.equal(w.watch().releases, 0);
+  const second = runtime(await load(), spawner);
+  const gate = w.gate();
+  second.fire("session_start", { reason: "startup" }, TUI);
+  await gate.step();
+  assert.equal(slot().releases, 1);
+  assert.notEqual(w.watch().owner, undefined);
+  assert.equal(w.watch().armed, true);
+});
+
+test("a first read held back keeps the report order and quit still returns the report wait", async () => {
+  const w = await watched();
+  const spawner = new FakeSpawner();
+  const pi = runtime(await load(), spawner);
+  const gate = w.gate();
+  pi.fire("session_start", { reason: "startup" }, TUI);
+  assert.equal(slot().nextOrd, 2);
+  assert.equal(gate.started, 1);
+  pi.fire("agent_start");
+  pi.fire("agent_settled", { aborted: false });
+  const [result] = pi.fire("session_shutdown", { reason: "quit" });
+  assert.ok(result instanceof Promise);
+  await result;
+  assert.ok(spawner.log.includes("close:4"));
+  await gate.step();
+  assert.equal(w.watch().armed, false);
+  assert.equal(MARKER_ENV in process.env, false);
+  appendFileSync(w.log, "[info] late\n");
+  await pause(20);
+  assert.equal(gate.started, 1);
+  assert.equal(pi.attempts, 0);
+  await drain(slot());
+  assert.deepEqual(spawner.sent().map((c) => [c.args, c.stdin]), [
+    [args("session-start", 1), ['{"session_id":"session-1","reason":"startup"}']],
+    [args("turn-start", 2), ["{}"]],
+    [args("settled", 3), ['{"aborted":false}']],
+    [args("session-end", 4), ['{"reason":"quit"}']],
+  ]);
+});
+
+test("after quit the watcher sends nothing and its timer is gone", async () => {
+  const w = await watched();
+  const spawner = new FakeSpawner();
+  const pi = runtime(await load(), spawner);
+  const gate = w.gate();
+  pi.fire("session_start", { reason: "startup" }, TUI);
+  await gate.step();
+  await waitFor("the next read", () => gate.waiting.length === 1);
+  const [result] = pi.fire("session_shutdown", { reason: "quit" });
+  assert.equal(w.watch().timer, undefined);
+  appendFileSync(w.log, "[info] after quit\n");
+  await gate.step();
+  await result;
+  await pause(20);
+  assert.equal(gate.waiting.length, 0);
+  assert.equal(pi.attempts, 0);
+});
+
+test("a copy whose handlers never run does not keep the final copy from watching", async () => {
+  const w = await watched();
+  const spawner = new FakeSpawner();
+  const silent = runtime(await load(), spawner);
+  const final = runtime(await load(), spawner);
+  const gate = w.gate();
+  final.fire("session_start", { reason: "startup" }, TUI);
+  await gate.step();
+  appendFileSync(w.log, "[info] a\n");
+  await gate.step();
+  assert.deepEqual(final.sent, [notice(w.log, 1, 9, "[info] a\n")]);
+  assert.equal(silent.attempts, 0);
+});
+
+test("a /reload that leaves out the owning copy goes on watching with the other copy", async () => {
+  const w = await watched();
+  const spawner = new FakeSpawner();
+  const owner = runtime(await load(), spawner);
+  const other = runtime(await load(), spawner);
+  const gate = w.gate();
+  owner.fire("session_start", { reason: "startup" }, TUI);
+  other.fire("session_start", { reason: "startup" }, TUI);
+  await gate.step();
+  appendFileSync(w.log, "[info] one\n");
+  await gate.step();
+  owner.fire("session_shutdown", { reason: "reload" });
+  other.fire("session_shutdown", { reason: "reload" });
+  await gate.step();
+  appendFileSync(w.log, "[info] two\n");
+  const kept = runtime(await load(), spawner);
+  kept.fire("session_start", { reason: "reload" }, TUI);
+  await gate.step();
+  assert.deepEqual(owner.sent, [notice(w.log, 1, 11, "[info] one\n")]);
+  assert.deepEqual(kept.sent, [notice(w.log, 2, 22, "[info] two\n")]);
+  assert.equal(other.attempts, 0);
 });
