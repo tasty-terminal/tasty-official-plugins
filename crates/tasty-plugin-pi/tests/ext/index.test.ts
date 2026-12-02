@@ -397,3 +397,51 @@ test("after /new a quit that is the first handler of the new runtime sends sessi
     [args("session-end", 3), ['{"reason":"quit"}']],
   ]);
 });
+
+test("a copy that gets a UI event after the owner gave the slot back stays silent", async () => {
+  start();
+  const spawner = new FakeSpawner();
+  const a = await load();
+  const b = await load();
+  const owner = runtime(a, spawner);
+  const other = runtime(b, spawner);
+  owner.fire("session_start", { reason: "startup" });
+  other.fire("session_start", { reason: "startup" });
+  owner.fire("session_shutdown", { reason: "new" });
+  other.fire("ui_prompt_start", { reason: "ui_prompt", kind: "confirm" });
+  other.fire("ui_prompt_end", { reason: "ui_prompt", kind: "confirm" }, fakeCtx({ idle: true }));
+  other.fire("agent_settled", { aborted: false });
+  const [silent] = other.fire("session_shutdown", { reason: "new" });
+  assert.equal(silent, undefined);
+  const nextOwner = runtime(a, spawner);
+  const nextOther = runtime(b, spawner);
+  nextOwner.fire("session_start", { reason: "new" }, fakeCtx({ sessionId: "session-2" }));
+  nextOther.fire("session_start", { reason: "new" }, fakeCtx({ sessionId: "session-2" }));
+  await drain(slot());
+  assert.deepEqual(spawner.sent(), [
+    { program: "tasty", args: args("session-start", 1), stdin: ['{"session_id":"session-1","reason":"startup"}'], home: "/parent" },
+    { program: "tasty", args: args("session-end", 2), stdin: ['{"reason":"new"}'], home: "/parent" },
+    { program: "tasty", args: args("session-start", 3), stdin: ['{"session_id":"session-2","reason":"new"}'], home: "/parent" },
+  ]);
+});
+
+test("on quit a copy that gets a UI event after the owner gave the slot back stays silent", async () => {
+  start();
+  const spawner = new FakeSpawner();
+  const owner = runtime(await load(), spawner);
+  const other = runtime(await load(), spawner);
+  owner.fire("session_start", { reason: "startup" });
+  other.fire("session_start", { reason: "startup" });
+  const [wait] = owner.fire("session_shutdown", { reason: "quit" });
+  assert.ok(wait instanceof Promise);
+  other.fire("ui_prompt_start", { reason: "ui_prompt", kind: "confirm" });
+  const [silent] = other.fire("session_shutdown", { reason: "quit" });
+  assert.equal(silent, undefined);
+  await wait;
+  await drain(slot());
+  assert.deepEqual(spawner.sent(), [
+    { program: "tasty", args: args("session-start", 1), stdin: ['{"session_id":"session-1","reason":"startup"}'], home: "/parent" },
+    { program: "tasty", args: args("session-end", 2), stdin: ['{"reason":"quit"}'], home: "/parent" },
+  ]);
+  assert.equal(slot().owner, undefined);
+});

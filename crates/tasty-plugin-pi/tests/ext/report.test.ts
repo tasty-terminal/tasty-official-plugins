@@ -316,7 +316,7 @@ test("the quit deadline resolves without waiting for a running CLI and starts no
   assert.equal(slot.counts.discarded, 2);
   spawner.calls[0].child.close(null);
   await drain(slot);
-  const later = self();
+  const later: Instance = { closed: false, epoch: slot.releases };
   turn(slot, later);
   await drain(slot);
   await pause(20);

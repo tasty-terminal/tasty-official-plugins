@@ -143,11 +143,12 @@ export function hookArgs(slot: Slot, event: string, ord: number): string[] {
   return ["pi", "hook", event, "--surface", slot.surface, "--gen", slot.gen, "--ord", String(ord)];
 }
 
-// Whether this instance may report now. The first open instance whose handler runs takes
-// the slot; a closed one never does.
+// Whether this instance may report now. When no instance owns the slot, the first open
+// instance whose handler runs takes it, if it was made after the last release: copies of a
+// runtime whose owner has shut down never take the slot back. A closed instance never does.
 export function claim(slot: Slot, self: Instance): boolean {
   if (!slot.on || self.closed) return false;
-  if (slot.owner === undefined) slot.owner = self;
+  if (slot.owner === undefined && self.epoch === slot.releases) slot.owner = self;
   return slot.owner === self;
 }
 
@@ -172,15 +173,13 @@ export function send(slot: Slot, self: Instance, event: string, fields: () => Re
 }
 
 // Handles session_shutdown of one instance. Every instance closes; only the owner queues
-// session-end and then gives the slot back. When no instance owns the slot, as when
-// session_shutdown is the first handler of a runtime, an instance made after the last
-// release takes it; another copy of the runtime that just gave the slot back does not.
+// session-end and then gives the slot back. Shutdown can take the slot like any other
+// handler, so a runtime whose first handler is session_shutdown still reports its end.
 // For quit the owner returns a promise that settles when the queue is empty or at the
 // quit deadline, whichever comes first.
 export function shutdown(slot: Slot, self: Instance, reason: string): Promise<void> | undefined {
   if (self.closed) return undefined;
-  if (slot.owner === undefined && self.epoch === slot.releases) claim(slot, self);
-  const owner = slot.on && slot.owner === self;
+  const owner = claim(slot, self);
   if (owner) send(slot, self, HOOK_EVENTS.session_shutdown, () => ({ [STDIN_KEYS.reason]: reason }));
   self.closed = true;
   if (owner) {
