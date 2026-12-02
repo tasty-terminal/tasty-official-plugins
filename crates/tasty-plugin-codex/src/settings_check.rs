@@ -123,13 +123,42 @@ pub(crate) fn parse_request(params: &Value, tr: &Translator) -> Result<Request, 
 /// 한 키의 조회 결과. 조회 실패면 오류 문자열.
 pub(crate) type Read = Result<Option<Value>, String>;
 
-/// 세 설정 키를 한 번씩 읽는다.
-pub(crate) fn read_settings<H: HostCall>(host: &H) -> [Read; 3] {
-    KEYS.map(|key| {
-        host.call("settings.get_plugin_setting", json!({ "storage_key": key }))
-            .map(|v| v.get("value").cloned())
-            .map_err(|e| e.to_string())
-    })
+/// 설정 하나를 남은 시간 안에서 읽는 곳.
+pub(crate) trait SettingsSource {
+    /// 호스트 응답을 `limit`까지만 기다린다.
+    fn read(&self, key: &str, limit: Duration) -> Read;
+}
+
+impl<H: HostCall> SettingsSource for H {
+    fn read(&self, key: &str, limit: Duration) -> Read {
+        self.call_within(
+            "settings.get_plugin_setting",
+            json!({ "storage_key": key }),
+            limit,
+        )
+        .map(|v| v.get("value").cloned())
+        .map_err(|e| e.to_string())
+    }
+}
+
+/// 세 설정 키를 호출 기한 안에서 한 번씩 읽는다. 기한에 닿으면 남은 키는 읽지 않고 실패로 두며
+/// 두 번째 값이 true다.
+fn read_settings(
+    source: &dyn SettingsSource,
+    now: &dyn Fn() -> Instant,
+    deadline: Instant,
+    tr: &Translator,
+) -> ([Read; 3], bool) {
+    let mut late = false;
+    let reads = KEYS.map(|key| {
+        let left = deadline.saturating_duration_since(now());
+        if late || left.is_zero() {
+            late = true;
+            return Err(tr.t("codex.settings_check.deadline_exceeded").to_string());
+        }
+        source.read(key, left)
+    });
+    (reads, late || now() >= deadline)
 }
 
 /// 검사하는 설정 키. 응답 항목도 이 순서다.
@@ -392,6 +421,26 @@ fn run_installed(
             }
         }
     };
+    // 정리에 남겨 둔 시간을 뺀, 새 단계를 시작할 수 있는 남은 시간.
+    let time_left = |installed: &dyn Installed| {
+        limits
+            .deadline
+            .checked_duration_since(installed.now())
+            .and_then(|d| d.checked_sub(limits.reserve))
+            .filter(|d| !d.is_zero())
+    };
+    let out_of_time = |stage: &mut InstalledStage| {
+        let detail = tr.t("codex.settings_check.deadline_exceeded").to_string();
+        unchecked(stage, &detail);
+        stage.diagnostics.push(Diagnostic {
+            code: "deadline_exceeded",
+            detail,
+        });
+    };
+    if time_left(&*installed).is_none() {
+        out_of_time(&mut stage);
+        return stage;
+    }
     let path = match installed.locate() {
         Ok(path) => path,
         Err(e) => {
@@ -405,6 +454,10 @@ fn run_installed(
         }
     };
     stage.codex = Some((path, None));
+    if time_left(&*installed).is_none() {
+        out_of_time(&mut stage);
+        return stage;
+    }
     let root = match installed.make_dir() {
         Ok(root) => root,
         Err(e) => {
@@ -535,12 +588,14 @@ fn allowed(i: usize) -> Value {
 
 /// 검사를 끝까지 하고 응답을 만든다. 입력 오류는 [`parse_request`]가 이미 걸렀다.
 pub(crate) fn check(
-    stored: &[Read; 3],
+    source: &dyn SettingsSource,
     request: &Request,
     installed: &mut dyn Installed,
     limits: Limits,
     tr: &Translator,
 ) -> Value {
+    let (stored, late) = read_settings(source, &|| installed.now(), limits.deadline, tr);
+    let stored = &stored;
     let proposed_keys: Vec<usize> = match &request.proposed {
         Some(map) => (0..3).filter(|&i| map.contains_key(KEYS[i])).collect(),
         None => Vec::new(),
@@ -552,11 +607,15 @@ pub(crate) fn check(
     let before = judge(stored);
     let state = judge(&after);
 
-    let stage = if request.check_installed {
+    let mut stage = if request.check_installed && !late {
         run_installed(installed, &state, limits, tr)
     } else {
+        let deadline = tr.t("codex.settings_check.deadline_exceeded");
         InstalledStage {
             items: [0, 1, 2].map(|i| match state.probe_args(i) {
+                Some(_) if request.check_installed => {
+                    InstalledResult::Unchecked(deadline.to_string())
+                }
                 Some(_) => InstalledResult::Skipped,
                 None => InstalledResult::NotApplicable,
             }),
@@ -564,6 +623,12 @@ pub(crate) fn check(
             diagnostics: Vec::new(),
         }
     };
+    if late {
+        stage.diagnostics.push(Diagnostic {
+            code: "deadline_exceeded",
+            detail: tr.t("codex.settings_check.deadline_exceeded").to_string(),
+        });
+    }
 
     let proposal = request.proposed.is_some();
     // 제안의 영향을 받는 키: 제안한 키, 토글을 제안했으면 정책 키, 정책 키를 제안했으면 토글.
@@ -732,21 +797,20 @@ fn item_detail(
 }
 
 /// IPC `codex.settings_check`. 설정을 읽기만 하고 실제 설치판을 격리해 실행한다.
-pub(crate) fn handle_settings_check<H: HostCall>(
-    host: &H,
+pub(crate) fn handle_settings_check(
+    host: &dyn SettingsSource,
     params: &Value,
     tr: &Translator,
 ) -> Result<Value, IpcMethodError> {
     let started = Instant::now();
     let request = parse_request(params, tr)?;
-    let stored = read_settings(host);
     let limits = Limits {
         deadline: started + CALL_DEADLINE,
         run: RUN_LIMIT,
         reserve: CLEANUP_RESERVE,
     };
     Ok(check(
-        &stored,
+        host,
         &request,
         &mut real::System::default(),
         limits,

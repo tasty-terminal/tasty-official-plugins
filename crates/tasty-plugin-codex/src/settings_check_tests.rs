@@ -24,18 +24,42 @@ fn tr() -> Translator {
 struct SettingsHost {
     values: HashMap<&'static str, Option<Value>>,
     methods: RefCell<Vec<String>>,
+    /// 조회가 쓰는 가짜 시간. 상한보다 길면 상한까지 기다리다 실패한다.
+    delays: HashMap<&'static str, Duration>,
+    clock: Rc<Cell<Duration>>,
 }
 
 impl SettingsHost {
     fn with(pairs: &[(&'static str, Option<Value>)]) -> Self {
         Self {
             values: pairs.iter().cloned().collect(),
-            methods: RefCell::default(),
+            ..Self::default()
         }
     }
 }
 
 impl HostCall for SettingsHost {
+    fn call_within(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, PluginError> {
+        let key = params["storage_key"].as_str().unwrap_or("");
+        let delay = self.delays.get(key).copied().unwrap_or_default();
+        if delay >= timeout {
+            self.methods.borrow_mut().push(method.to_string());
+            self.clock.set(self.clock.get() + timeout);
+            return Err(PluginError::HostCall {
+                method: method.to_string(),
+                message: "no response".into(),
+                code: None,
+            });
+        }
+        self.clock.set(self.clock.get() + delay);
+        self.call(method, params)
+    }
+
     fn call(&self, method: &str, params: Value) -> Result<Value, PluginError> {
         self.methods.borrow_mut().push(method.to_string());
         let key = params["storage_key"].as_str().unwrap_or("");
@@ -204,16 +228,21 @@ fn limits(fake: &Fake) -> Limits {
 /// 저장값과 입력으로 검사한다.
 fn run(stored: &[(&'static str, Option<Value>)], params: Value, fake: &mut Fake) -> Value {
     let host = SettingsHost::with(stored);
+    run_with(&host, params, fake)
+}
+
+fn run_with(host: &SettingsHost, params: Value, fake: &mut Fake) -> Value {
+    assert!(Rc::ptr_eq(&host.clock, &fake.clock) || host.delays.is_empty());
     let request = parse_request(&params, &tr()).unwrap();
-    let reads = read_settings(&host);
+    let limits = limits(fake);
+    let out = check(host, &request, fake, limits, &tr());
     assert!(
         host.methods
             .borrow()
             .iter()
             .all(|m| m == "settings.get_plugin_setting")
     );
-    let limits = limits(fake);
-    check(&reads, &request, fake, limits, &tr())
+    out
 }
 
 fn skip() -> Value {
@@ -853,4 +882,56 @@ fn the_cli_row_prints_json_and_takes_proposed_and_skip_installed() {
         .map(|f| (f["name"].as_str().unwrap(), f["type"].as_str().unwrap()))
         .collect();
     assert_eq!(kinds, [("proposed", "string"), ("skip_installed", "bool")]);
+}
+
+/// 설정 조회가 응답 없이 기한을 다 쓰면 남은 키를 읽지 않고 설치판도 실행하지 않는다.
+#[test]
+fn a_settings_read_that_uses_up_the_deadline_ends_the_check() {
+    for params in [json!({}), skip()] {
+        let mut fake = Fake::new(&[]);
+        let mut host = SettingsHost::with(&[(APPROVAL, Some(json!("never")))]);
+        host.clock = fake.clock.clone();
+        host.delays.insert(APPROVAL, Duration::from_secs(3600));
+        let out = run_with(&host, params.clone(), &mut fake);
+        assert_eq!(host.methods.borrow().len(), 1, "{out}");
+        assert!(fake.args().is_empty(), "{out}");
+        assert!(fake.made.borrow().is_none(), "{out}");
+        assert_eq!(out["complete"], false, "{params}: {out}");
+        assert_eq!(out["ok"], false);
+        assert_eq!(out["save_allowed"], false);
+        let codes: Vec<&str> = out["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["code"].as_str().unwrap())
+            .collect();
+        assert_eq!(codes, ["deadline_exceeded"], "{out}");
+        assert!(
+            blocker_codes(&out).contains(&("deadline_exceeded".into(), Value::Null)),
+            "{out}"
+        );
+    }
+}
+
+/// 조회가 기한 직전까지 걸리면 정리 몫을 남기려고 설치판을 찾지도 실행하지도 않는다.
+#[test]
+fn slow_settings_reads_leave_no_time_for_the_installed_check() {
+    let mut fake = Fake::new(&[]);
+    let mut host = SettingsHost::with(&[(APPROVAL, Some(json!("never")))]);
+    host.clock = fake.clock.clone();
+    for key in [APPROVAL, SANDBOX, TOGGLE] {
+        host.delays
+            .insert(key, Duration::from_secs(18) + Duration::from_millis(700));
+    }
+    let out = run_with(&host, json!({}), &mut fake);
+    assert_eq!(host.methods.borrow().len(), 3, "{out}");
+    assert!(fake.args().is_empty(), "{out}");
+    assert!(fake.made.borrow().is_none(), "{out}");
+    assert_eq!(item(&out, APPROVAL)["installed"], "unchecked", "{out}");
+    assert_eq!(out["complete"], false);
+    assert_eq!(out["save_allowed"], false);
+    assert!(
+        blocker_codes(&out).contains(&("deadline_exceeded".into(), Value::Null)),
+        "{out}"
+    );
 }
