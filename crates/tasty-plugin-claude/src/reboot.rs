@@ -836,7 +836,8 @@ mod tests {
             .find("prepare_reboot(host")
             .expect("prepare_reboot call");
         assert_eq!(
-            first_host_use, prepare,
+            first_host_use,
+            prepare + "prepare_reboot(".len(),
             "prepare_reboot 앞에 호스트 호출이 있다"
         );
     }
@@ -939,6 +940,7 @@ mod tests {
                 ("surface.meta.get", "claude-session-id") => json!({ "value": SESSION }),
                 ("surface.meta.get", PROFILE_NAMES_META_KEY) => json!({ "value": self.names_meta }),
                 ("surface.meta.get", PROFILE_META_KEY) => json!({ "value": self.path_meta }),
+                ("surface.meta.get", _) => json!({ "value": null }),
                 ("settings.get_plugin_setting", _) => json!({ "value": self.stored_mode }),
                 ("surface.foreground_process", _) => json!({ "name": "node" }),
                 _ => json!({}),
