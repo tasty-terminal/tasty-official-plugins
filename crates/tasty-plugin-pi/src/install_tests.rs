@@ -1982,3 +1982,210 @@ fn uninstall_without_a_package_or_a_registration_ends_where_it_started() {
     assert_eq!(snapshot(rig.root()), want);
     assert_eq!(rig.fake.calls(), rig.uninstall_calls(Some(&agent)));
 }
+
+/// 사용자 확장·설정·세션·숨김 파일이 든 agent dir. 설정 파일 하나는 서식이 다르다.
+fn full_agent_dir(root: &Path) -> PathBuf {
+    let agent = root.join("agent");
+    for (rel, text) in [
+        (
+            "settings.json",
+            "{\"packages\":[\"npm:other\"],\"theme\":\"dark\"}",
+        ),
+        ("models.json", "{\n\t\"providers\": {}\n}\n"),
+        ("keybindings.json", "[]\r\n"),
+        ("auth.json", "{}"),
+        ("extensions/single.ts", "export default () => {}"),
+        ("extensions/index.ts", "export default () => {}"),
+        ("extensions/folder/index.ts", "export default () => {}"),
+        (
+            "extensions/pkg/package.json",
+            "{\"name\": \"mine\", \"pi\": {\"extensions\": [\"./main.ts\"]}}",
+        ),
+        ("extensions/pkg/main.ts", "export default () => {}"),
+        ("sessions/x.jsonl", "{}\n"),
+        (".hidden", "mine"),
+    ] {
+        let path = agent.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    agent
+}
+
+#[test]
+fn install_and_uninstall_leave_every_file_of_the_agent_directory_as_it_was() {
+    let rig = Rig::new(Vec::new());
+    let agent = full_agent_dir(rig.root());
+    let start = snapshot(&agent);
+    assert_eq!(start.len(), 15, "the agent dir holds what this test made");
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(install_ok(&rig.package_text()));
+    let got = rig.install(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(got, rig.install_reply(Some(&agent), &write_order(), &[]));
+    assert_eq!(snapshot(&agent), start, "after install");
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(uninstall_ok(&rig.package_text()));
+    let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(
+        got,
+        rig.uninstall_reply(Some(&agent), true, &[], &delete_order(), &[], true, &[])
+    );
+    assert_eq!(snapshot(&agent), start, "after uninstall");
+}
+
+#[test]
+fn other_entries_of_the_data_directory_and_unknown_package_files_stay() {
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    std::fs::create_dir_all(rig.data().join("other-dir")).unwrap();
+    std::fs::write(rig.data().join("other-dir").join("x"), "mine").unwrap();
+    std::fs::write(rig.data().join("other.txt"), "mine").unwrap();
+    std::fs::create_dir_all(rig.package()).unwrap();
+    std::fs::write(rig.package().join("notes.md"), "mine").unwrap();
+    let start = snapshot(rig.root());
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(install_ok(&rig.package_text()));
+    let got = rig.install(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(got, rig.install_reply(Some(&agent), &write_order(), &[]));
+    assert_eq!(snapshot(rig.root()), rig.with_package(start.clone()));
+    rig.fake
+        .steps
+        .lock()
+        .unwrap()
+        .extend(uninstall_ok(&rig.package_text()));
+    let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(
+        got,
+        rig.uninstall_reply(
+            Some(&agent),
+            true,
+            &[],
+            &delete_order(),
+            &["notes.md"],
+            false,
+            &[]
+        )
+    );
+    assert_eq!(snapshot(rig.root()), start);
+}
+
+#[cfg(unix)]
+#[test]
+fn links_to_user_files_are_refused_by_install_and_uninstall_and_their_targets_stay() {
+    let cases = [
+        "package dir is a link",
+        "an asset is a link",
+        "an unknown name is a link",
+    ];
+    let trees: Vec<(&str, Refusal)> = refusing_trees()
+        .into_iter()
+        .filter(|(case, _)| cases.contains(case))
+        .collect();
+    assert_eq!(trees.len(), cases.len());
+    for (case, build) in trees {
+        let rig = Rig::new(Vec::new());
+        let agent = rig.agent();
+        let message = build(&rig);
+        let target = rig.root().join("user").join("keep.txt");
+        assert_eq!(std::fs::read(&target).unwrap(), b"user bytes", "{case}");
+        let before = snapshot(rig.root());
+        let got = err_parts(rig.install(json!({ "agent_dir": agent })));
+        assert_eq!(got, (-32000, message.clone()), "{case}: install");
+        let got = err_parts(rig.uninstall(json!({ "agent_dir": agent })));
+        assert_eq!(got, (-32000, message), "{case}: uninstall");
+        assert_eq!(rig.fake.calls(), Vec::new(), "{case}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"user bytes", "{case}");
+        assert_eq!(snapshot(rig.root()), before, "{case}");
+    }
+}
+
+#[test]
+fn changes_between_commands_are_kept_and_each_command_ends_in_a_known_state() {
+    let rig = Rig::new(Vec::new());
+    let agent = rig.agent();
+    let start = snapshot(rig.root());
+    let p = rig.package_text();
+    let mut calls = Vec::new();
+
+    // 처음 install.
+    rig.fake.steps.lock().unwrap().extend(install_ok(&p));
+    let got = rig.install(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(got, rig.install_reply(Some(&agent), &write_order(), &[]));
+    calls.extend(rig.install_calls(Some(&agent)));
+    let installed = rig.with_package(start.clone());
+    assert_eq!(snapshot(rig.root()), installed);
+
+    // 사용자 파일을 더한 뒤 install: 쓰지 않고 pi는 다시 부른다.
+    std::fs::write(rig.package().join("mine.txt"), "mine").unwrap();
+    let mut with_user = installed.clone();
+    with_user.insert(
+        PathBuf::from("data/pi-package/mine.txt"),
+        Node::File(b"mine".to_vec()),
+    );
+    rig.fake.steps.lock().unwrap().extend(install_ok(&p));
+    let got = rig.install(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(got, rig.install_reply(Some(&agent), &[], &[]));
+    calls.extend(rig.install_calls(Some(&agent)));
+    assert_eq!(snapshot(rig.root()), with_user);
+
+    // 자산 하나를 지운 뒤 install: 그 하나만 쓴다.
+    let last_ext = write_order()[write_order().len() - 2];
+    std::fs::remove_file(rig.package().join(last_ext)).unwrap();
+    assert!(!rig.package().join(last_ext).exists());
+    rig.fake.steps.lock().unwrap().extend(install_ok(&p));
+    let got = rig.install(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(got, rig.install_reply(Some(&agent), &[last_ext], &[]));
+    calls.extend(rig.install_calls(Some(&agent)));
+    assert_eq!(snapshot(rig.root()), with_user);
+
+    // 사용자가 pi remove로 등록을 먼저 지운 뒤 uninstall: 자산만 지우고 사용자 파일은 남긴다.
+    rig.fake.steps.lock().unwrap().extend(uninstall_absent(&p));
+    let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(
+        got,
+        rig.uninstall_reply(
+            Some(&agent),
+            false,
+            &[],
+            &delete_order(),
+            &["mine.txt"],
+            false,
+            &[&format!("No matching package found for {p}")]
+        )
+    );
+    calls.extend(rig.uninstall_calls(Some(&agent)));
+    let mut leftover = without_assets(with_user);
+    assert_eq!(snapshot(rig.root()), leftover);
+
+    // 사용자 파일을 지운 뒤 uninstall: 채운 뒤 확인하고 지워 폴더까지 없앤다.
+    std::fs::remove_file(rig.package().join("mine.txt")).unwrap();
+    rig.fake.steps.lock().unwrap().extend(uninstall_absent(&p));
+    let got = rig.uninstall(json!({ "agent_dir": agent })).unwrap();
+    assert_eq!(
+        got,
+        rig.uninstall_reply(
+            Some(&agent),
+            false,
+            &write_order(),
+            &delete_order(),
+            &[],
+            true,
+            &[&format!("No matching package found for {p}")]
+        )
+    );
+    calls.extend(rig.uninstall_calls(Some(&agent)));
+    leftover.remove(Path::new("data/pi-package/mine.txt"));
+    leftover.remove(Path::new("data/pi-package"));
+    assert_eq!(snapshot(rig.root()), leftover);
+    assert_eq!(rig.fake.calls(), calls);
+    assert_eq!(rig.fake.steps_left(), 0);
+}

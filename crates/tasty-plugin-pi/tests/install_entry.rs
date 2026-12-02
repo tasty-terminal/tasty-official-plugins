@@ -1,0 +1,556 @@
+//! Runs the built plugin against a test host, the way Tasty starts it, with a fake `pi` script as
+//! the only `pi` on the plugin's PATH. The fake records what each call received and keeps a
+//! registration file, so `pi.install` and `pi.uninstall` go through the real entry point, the real
+//! process spawning and the real package directory without touching a real pi or the user's files.
+#![cfg(unix)]
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+const WAIT: Duration = Duration::from_secs(20);
+
+/// Kills the plugin if a check fails before it exits on its own.
+struct Plugin(Child);
+
+impl Drop for Plugin {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let killed = self.0.kill();
+            drop(killed);
+            let reaped = self.0.wait();
+            drop(reaped);
+        }
+    }
+}
+
+/// The test folder: the plugin data directory `data`, the fake pi in `bin`, its records in
+/// `fake`, and a home folder.
+struct Rig {
+    dir: tempfile::TempDir,
+}
+
+impl Rig {
+    fn new() -> Self {
+        assert!(
+            std::env::temp_dir().is_absolute(),
+            "the temp dir must be absolute: {}",
+            std::env::temp_dir().display()
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let rig = Self { dir };
+        for sub in ["data", "bin", "fake", "home", "agent", "empty-bin"] {
+            std::fs::create_dir(rig.root().join(sub)).unwrap();
+        }
+        rig.write_fake_pi();
+        rig
+    }
+
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn data(&self) -> PathBuf {
+        self.root().join("data")
+    }
+
+    fn package(&self) -> PathBuf {
+        self.data().join("pi-package")
+    }
+
+    fn package_text(&self) -> String {
+        self.package().to_str().unwrap().to_owned()
+    }
+
+    fn agent(&self) -> PathBuf {
+        self.root().join("agent")
+    }
+
+    fn fake(&self, name: &str) -> PathBuf {
+        self.root().join("fake").join(name)
+    }
+
+    /// A pi that records its argv, cwd, agent dir and whether it got the plugin token, answers
+    /// install, list and remove in the 1.7.0 format, and holds install while `fake/hold` exists
+    /// until `fake/go` appears.
+    fn write_fake_pi(&self) {
+        let fake = self.root().join("fake");
+        let fake = fake.to_str().unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+rec='{fake}/record'
+state='{fake}/registered'
+printf 'argv:' >> "$rec"
+for a in "$@"; do printf ' [%s]' "$a" >> "$rec"; done
+printf '\ncwd: %s\n' "$(pwd)" >> "$rec"
+if [ -n "${{PI_CODING_AGENT_DIR+x}}" ]; then printf 'agent: %s\n' "$PI_CODING_AGENT_DIR" >> "$rec"; else printf 'agent: unset\n' >> "$rec"; fi
+if [ -n "${{TASTY_PLUGIN_TOKEN+x}}" ]; then printf 'token: set\n' >> "$rec"; else printf 'token: unset\n' >> "$rec"; fi
+case "$1" in
+install)
+  if [ -f '{fake}/hold' ]; then
+    printf 'held\n' > '{fake}/held'
+    while [ ! -f '{fake}/go' ]; do sleep 0.02; done
+  fi
+  printf '%s\n' "$2" > "$state"
+  printf 'Installed %s\n' "$2"
+  ;;
+list)
+  if [ -f "$state" ]; then
+    p=$(cat "$state")
+    printf 'User packages:\n  %s\n    %s\n' "$p" "$p"
+  else
+    printf 'No packages installed.\n'
+  fi
+  ;;
+remove)
+  if [ -f "$state" ] && [ "$(cat "$state")" = "$2" ]; then
+    rm "$state"
+    printf 'Removed %s\n' "$2"
+  else
+    printf 'No matching package found for %s\n' "$2" >&2
+    exit 1
+  fi
+  ;;
+esac
+"#
+        );
+        let pi = self.root().join("bin").join("pi");
+        std::fs::write(&pi, script).unwrap();
+        std::fs::set_permissions(&pi, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// The fake pi's records, one block per call.
+    fn record(&self) -> String {
+        std::fs::read_to_string(self.fake("record")).unwrap_or_default()
+    }
+
+    /// The record block of one call with the given agent dir line.
+    fn call(&self, args: &[&str], agent: Option<&Path>) -> String {
+        let mut out = String::from("argv:");
+        for a in args {
+            out.push_str(&format!(" [{a}]"));
+        }
+        out.push_str(&format!("\ncwd: {}\n", self.data().display()));
+        match agent {
+            Some(dir) => out.push_str(&format!("agent: {}\n", dir.display())),
+            None => out.push_str("agent: unset\n"),
+        }
+        out.push_str("token: unset\n");
+        out
+    }
+
+    fn install_record(&self, agent: Option<&Path>) -> String {
+        let p = self.package_text();
+        self.call(&["install", &p, "--no-approve"], agent)
+            + &self.call(&["list", "--no-approve"], agent)
+    }
+
+    fn uninstall_record(&self, agent: Option<&Path>) -> String {
+        let p = self.package_text();
+        self.call(&["remove", &p, "--no-approve"], agent)
+            + &self.call(&["list", "--no-approve"], agent)
+    }
+
+    /// Starts the plugin with this folder's data dir, home and PATH. `agent_env` sets
+    /// PI_CODING_AGENT_DIR in the plugin's environment.
+    fn start(&self, listener: &TcpListener, with_pi: bool, agent_env: Option<&Path>) -> Connection {
+        let port = listener.local_addr().expect("address").port();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tasty-plugin-pi"));
+        for (key, _) in std::env::vars_os() {
+            let name = key.to_string_lossy();
+            if name.starts_with("TASTY_")
+                || ["PI_CODING_AGENT_DIR", "HOME", "USERPROFILE", "PATH"].contains(&name.as_ref())
+            {
+                cmd.env_remove(key);
+            }
+        }
+        let bin = if with_pi { "bin" } else { "empty-bin" };
+        let path = format!("{}:/usr/bin:/bin", self.root().join(bin).display());
+        cmd.env("TASTY_PLUGIN_ID", "com.tasty.pi")
+            .env("TASTY_HOST_IPC_PORT", port.to_string())
+            .env("TASTY_PLUGIN_TOKEN", "test-token")
+            .env("TASTY_HOST_API_VERSION", "1")
+            .env("TASTY_PLUGIN_DIR", env!("CARGO_MANIFEST_DIR"))
+            .env("TASTY_PLUGIN_DATA_DIR", self.data())
+            .env("TASTY_LOCALE", "en")
+            .env("HOME", self.root().join("home"))
+            .env("USERPROFILE", self.root().join("home"))
+            .env("PATH", path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Some(dir) = agent_env {
+            cmd.env("PI_CODING_AGENT_DIR", dir);
+        }
+        let plugin = Plugin(cmd.spawn().expect("start the plugin"));
+        let mut stream = accept(listener);
+        let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
+        read_json(&mut reader);
+        send(&mut stream, &json!({ "auth_ack": { "ok": true } }));
+        let hello = read_json(&mut reader);
+        assert_eq!(hello["event"]["kind"], "hello", "{hello}");
+        Connection {
+            plugin,
+            stream,
+            reader,
+        }
+    }
+
+    /// The files `pi.install` writes: the manifest and every file under `src/ext/`, read from
+    /// disk.
+    fn expected_package(&self) -> BTreeMap<String, Vec<u8>> {
+        let mut out = BTreeMap::from([(
+            "package.json".to_owned(),
+            b"{\"name\": \"tasty-pi\", \"private\": true, \"pi\": {\"extensions\": [\"./index.ts\"]}}\n"
+                .to_vec(),
+        )]);
+        let ext = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join("ext");
+        for entry in std::fs::read_dir(ext).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name().into_string().unwrap();
+            if name.contains(".test.") {
+                continue;
+            }
+            out.insert(name, std::fs::read(entry.path()).unwrap());
+        }
+        assert!(out.contains_key("index.ts"), "{:?}", out.keys());
+        out
+    }
+}
+
+struct Connection {
+    plugin: Plugin,
+    stream: TcpStream,
+    reader: BufReader<TcpStream>,
+}
+
+impl Connection {
+    /// Sends one `ipc.invoke` and reads until its response. A host call from the plugin fails
+    /// the test: package commands make none.
+    fn invoke(&mut self, id: u64, method: &str, params: Value) -> Value {
+        send(
+            &mut self.stream,
+            &json!({ "method": "ipc.invoke", "params": { "method": method, "params": params }, "id": id }),
+        );
+        self.response(id)
+    }
+
+    fn response(&mut self, id: u64) -> Value {
+        loop {
+            let message = read_json(&mut self.reader);
+            if message.get("id").and_then(Value::as_u64) == Some(id) {
+                return message;
+            }
+            assert_ne!(
+                message["event"]["kind"], "ipc_call",
+                "unexpected host call {message}"
+            );
+            // The plugin's acks of the host's results use the ids the host gave them.
+            assert!(
+                message
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .is_none_or(|other| other >= 10_000),
+                "a response to another request: {message}"
+            );
+        }
+    }
+
+    fn shut_down(mut self) {
+        send(
+            &mut self.stream,
+            &json!({ "method": "shutdown", "params": {}, "id": 999 }),
+        );
+        self.response(999);
+        let deadline = Instant::now() + WAIT;
+        while matches!(self.plugin.0.try_wait(), Ok(None)) {
+            assert!(Instant::now() < deadline, "the plugin did not exit");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+fn accept(listener: &TcpListener) -> TcpStream {
+    listener
+        .set_nonblocking(true)
+        .expect("nonblocking listener");
+    let deadline = Instant::now() + WAIT;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).expect("blocking stream");
+                stream.set_read_timeout(Some(WAIT)).expect("read timeout");
+                return stream;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(Instant::now() < deadline, "the plugin did not connect");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => panic!("accept: {e}"),
+        }
+    }
+}
+
+fn read_json(reader: &mut BufReader<TcpStream>) -> Value {
+    let mut line = String::new();
+    let n = reader
+        .read_line(&mut line)
+        .expect("read a line from the plugin");
+    assert!(n > 0, "the plugin closed the connection");
+    serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"))
+}
+
+fn send(stream: &mut TcpStream, message: &Value) {
+    writeln!(stream, "{message}").expect("write to the plugin");
+    stream.flush().expect("flush");
+}
+
+/// Every entry under `dir`: relative path → file bytes, or `None` for a folder.
+fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Option<Vec<u8>>>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let rel = path.strip_prefix(root).unwrap().to_owned();
+            let meta = std::fs::symlink_metadata(&path).unwrap();
+            assert!(!meta.file_type().is_symlink(), "a link at {rel:?}");
+            if meta.is_dir() {
+                out.insert(rel, None);
+                walk(root, &path, out);
+            } else {
+                out.insert(rel, Some(std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+/// The `written` list of a first install: the manifest first, the entry last.
+fn first_written(package: &BTreeMap<String, Vec<u8>>) -> Vec<String> {
+    let mut middle: Vec<String> = package
+        .keys()
+        .filter(|n| *n != "package.json" && *n != "index.ts")
+        .cloned()
+        .collect();
+    middle.sort();
+    let mut out = vec!["package.json".to_owned()];
+    out.extend(middle);
+    out.push("index.ts".to_owned());
+    out
+}
+
+/// Checks the response's `written` against the files and returns it with `written` removed.
+fn split_written(mut result: Value, package: &BTreeMap<String, Vec<u8>>) -> Value {
+    let written: Vec<String> = serde_json::from_value(result["written"].take()).unwrap();
+    assert_eq!(written.first().map(String::as_str), Some("package.json"));
+    assert_eq!(written.last().map(String::as_str), Some("index.ts"));
+    let mut sorted = written.clone();
+    sorted.sort();
+    let mut want = first_written(package);
+    want.sort();
+    assert_eq!(sorted, want, "every package file was written once");
+    result.as_object_mut().unwrap().remove("written");
+    result
+}
+
+#[test]
+fn install_with_an_agent_dir_writes_the_package_and_passes_the_dir_to_pi() {
+    let rig = Rig::new();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+    let mut conn = rig.start(&listener, true, None);
+    let agent = rig.agent();
+    let answer = conn.invoke(1, "pi.install", json!({ "agent_dir": agent }));
+    assert!(answer.get("error").is_none_or(Value::is_null), "{answer}");
+    let package = rig.expected_package();
+    assert_eq!(
+        split_written(answer["result"].clone(), &package),
+        json!({
+            "agent_dir": agent,
+            "agent_dir_source": "argument",
+            "path": rig.package_text(),
+            "pi_stderr": [],
+        })
+    );
+    let on_disk: BTreeMap<String, Vec<u8>> = snapshot(&rig.package())
+        .into_iter()
+        .map(|(rel, bytes)| (rel.to_str().unwrap().to_owned(), bytes.expect("a file")))
+        .collect();
+    assert_eq!(on_disk, package);
+    assert_eq!(rig.record(), rig.install_record(Some(&agent)));
+
+    // uninstall from the same plugin puts the data folder back as it was.
+    let answer = conn.invoke(2, "pi.uninstall", json!({ "agent_dir": agent }));
+    let mut removed = first_written(&package);
+    removed.reverse();
+    let mut result = answer["result"].clone();
+    let got_removed: Vec<String> = serde_json::from_value(result["removed"].take()).unwrap();
+    assert_eq!(got_removed.first().map(String::as_str), Some("index.ts"));
+    assert_eq!(got_removed.last().map(String::as_str), Some("package.json"));
+    let mut sorted = got_removed.clone();
+    sorted.sort();
+    removed.sort();
+    assert_eq!(sorted, removed);
+    result.as_object_mut().unwrap().remove("removed");
+    assert_eq!(
+        result,
+        json!({
+            "agent_dir": agent,
+            "agent_dir_source": "argument",
+            "path": rig.package_text(),
+            "unregistered": true,
+            "restored": [],
+            "kept": [],
+            "folder_removed": true,
+            "pi_stderr": [],
+        }),
+        "{answer}"
+    );
+    assert_eq!(snapshot(&rig.data()), BTreeMap::new());
+    assert_eq!(
+        rig.record(),
+        rig.install_record(Some(&agent)) + &rig.uninstall_record(Some(&agent))
+    );
+    assert!(!rig.fake("registered").exists(), "pi forgot the package");
+    conn.shut_down();
+}
+
+#[test]
+fn without_an_argument_pi_gets_the_agent_dir_of_the_plugin_environment_unchanged() {
+    for agent_env in [true, false] {
+        let rig = Rig::new();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let from_env = rig.root().join("a");
+        let mut conn = rig.start(&listener, true, agent_env.then_some(from_env.as_path()));
+        let answer = conn.invoke(1, "pi.install", json!({}));
+        let package = rig.expected_package();
+        assert_eq!(
+            split_written(answer["result"].clone(), &package),
+            json!({
+                "agent_dir": null,
+                "agent_dir_source": "pi",
+                "path": rig.package_text(),
+                "pi_stderr": [],
+            }),
+            "{answer}"
+        );
+        let agent = agent_env.then_some(from_env.as_path());
+        assert_eq!(
+            rig.record(),
+            rig.install_record(agent),
+            "env set: {agent_env}"
+        );
+        conn.shut_down();
+    }
+}
+
+#[test]
+fn without_pi_on_the_path_install_fails_and_writes_nothing() {
+    let rig = Rig::new();
+    assert!(!Path::new("/usr/bin/pi").exists() && !Path::new("/bin/pi").exists());
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+    let mut conn = rig.start(&listener, false, None);
+    let before = snapshot(rig.root());
+    let answer = conn.invoke(1, "pi.install", json!({ "agent_dir": rig.agent() }));
+    assert_eq!(answer["error_code"], -32000, "{answer}");
+    assert_eq!(
+        answer["error"],
+        "pi was not found on the PATH of the Tasty plugin process. Install pi, or start Tasty with pi on its PATH.",
+        "{answer}"
+    );
+    assert_eq!(snapshot(rig.root()), before);
+    assert!(!rig.package().exists());
+    conn.shut_down();
+}
+
+#[test]
+fn a_held_install_lets_a_hook_answer_and_refuses_a_second_install() {
+    let rig = Rig::new();
+    std::fs::write(rig.fake("hold"), "").unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+    let mut conn = rig.start(&listener, true, None);
+    let agent = rig.agent();
+    send(
+        &mut conn.stream,
+        &json!({ "method": "ipc.invoke", "params": { "method": "pi.install", "params": { "agent_dir": agent } }, "id": 1 }),
+    );
+    let deadline = Instant::now() + WAIT;
+    while !rig.fake("held").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the fake pi did not start install"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // A state report is answered while pi install waits.
+    send(
+        &mut conn.stream,
+        &json!({ "method": "ipc.invoke", "params": { "method": "pi.hook", "params": { "event": "turn-start", "surface": 7, "gen": "0123456789abcdef", "ord": 1 } }, "id": 2 }),
+    );
+    let hook = loop {
+        let message = read_json(&mut conn.reader);
+        assert_ne!(
+            message.get("id").and_then(Value::as_u64),
+            Some(1),
+            "{message}"
+        );
+        if message.get("id").and_then(Value::as_u64) == Some(2) {
+            break message;
+        }
+        let event = &message["event"];
+        if event["kind"] != "ipc_call" {
+            continue;
+        }
+        assert_eq!(event["method"], "surface.meta.get", "{message}");
+        assert_eq!(
+            event["params"],
+            json!({ "surface_id": 7, "key": "pi-gen" }),
+            "{message}"
+        );
+        let call_id = event["call_id"].as_u64().unwrap();
+        send(
+            &mut conn.stream,
+            &json!({ "method": "ipc.result", "params": { "call_id": call_id, "result": { "value": "fedcba9876543210" } }, "id": 10_000 + call_id }),
+        );
+    };
+    assert_eq!(
+        hook["result"],
+        json!({ "ignored": "stale_generation", "host_call_failures": 0 }),
+        "{hook}"
+    );
+    assert!(!rig.fake("go").exists(), "pi install is still held");
+
+    // A second package command is refused at once.
+    let busy = conn.invoke(3, "pi.install", json!({ "agent_dir": agent }));
+    assert_eq!(busy["error_code"], -32000, "{busy}");
+    assert_eq!(
+        busy["error"],
+        "Another pi install or uninstall is still running. Try again when it finishes.",
+        "{busy}"
+    );
+
+    std::fs::write(rig.fake("go"), "").unwrap();
+    let answer = conn.response(1);
+    let package = rig.expected_package();
+    assert_eq!(
+        split_written(answer["result"].clone(), &package),
+        json!({
+            "agent_dir": agent,
+            "agent_dir_source": "argument",
+            "path": rig.package_text(),
+            "pi_stderr": [],
+        }),
+        "{answer}"
+    );
+    assert_eq!(rig.record(), rig.install_record(Some(&agent)));
+    conn.shut_down();
+}
