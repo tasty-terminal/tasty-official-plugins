@@ -5779,51 +5779,72 @@ mod tests {
     }
 
     /// Codex 부모의 결과 경로. 첫 메시지를 SessionStart 뒤 보내도 결과는 그 턴이 끝날 때 한 번이다.
-    /// 첫 제출 없이 끝나면 `exited` 하나, SessionStart 없이 끝나면 결과가 없다.
+    /// 첫 제출 없이 끝나면 `exited` 하나, SessionStart 없이 끝나면 결과가 없다. 로컬 부모와 attach 부모가 같다.
     #[test]
     fn a_codex_parent_gets_the_first_prompt_turn_once_and_no_result_for_a_cancelled_start() {
-        let codex_route = |rig: &HookRig| {
+        let codex_route = |rig: &HookRig, attach: bool| {
+            let binding = if attach {
+                crate::codex_return::Binding::attach("parent-key", "route-1")
+            } else {
+                crate::codex_return::Binding {
+                    receiver_id: "receiver-1".into(),
+                    parent_external: None,
+                    attach: false,
+                }
+            };
             rig.returns
-                .bind_new_child(
-                    HookRig::SURFACE,
-                    &crate::codex_return::Binding {
-                        receiver_id: "receiver-1".into(),
-                        parent_external: None,
-                        attach: false,
-                    },
-                    true,
-                )
+                .bind_new_child(HookRig::SURFACE, &binding, true)
                 .expect("route stored");
         };
-        let statuses = |rig: &HookRig| -> Vec<String> {
-            rig.codex_returns().into_iter().map(|(s, _)| s).collect()
+        // 로컬 부모는 한 차례 송신에서 `codex.deliver` 로 받은 결과, attach 부모는 서버가 맡기 전 쌓인 결과를 센다.
+        let statuses = |rig: &HookRig, attach: bool| -> Vec<String> {
+            if attach {
+                rig.returns
+                    .pending()
+                    .unwrap()
+                    .into_iter()
+                    .map(|o| {
+                        assert_eq!(o["request"]["attach"], true, "{o}");
+                        assert_eq!(o["request"]["route"], "route-1", "{o}");
+                        o["request"]["status"].as_str().unwrap_or("").to_string()
+                    })
+                    .collect()
+            } else {
+                rig.codex_returns().into_iter().map(|(s, _)| s).collect()
+            }
         };
 
-        // SessionStart(첫 메시지 접수)까지 결과 0건, 첫 제출·Stop 뒤 1건.
-        let mut rig = HookRig::with_first_prompt("sess-1", "mcp");
-        codex_route(&rig);
-        rig.start("sess-1", "startup");
-        assert_eq!(rig.count("terminal.tell"), 1);
-        assert!(statuses(&rig).is_empty());
-        rig.event("prompt-submit", "sess-1");
-        rig.run(
-            json!({ "event": "stop", "surface": HookRig::SURFACE, "session": "sess-1",
-            "last_assistant_message": "done" }),
-        );
-        assert_eq!(statuses(&rig), vec!["turn_ended"]);
+        for attach in [false, true] {
+            // SessionStart(첫 메시지 접수)까지 결과 0건, 첫 제출·Stop 뒤 1건.
+            let mut rig = HookRig::with_first_prompt("sess-1", "mcp");
+            codex_route(&rig, attach);
+            rig.start("sess-1", "startup");
+            assert_eq!(rig.count("terminal.tell"), 1, "attach={attach}");
+            assert!(statuses(&rig, attach).is_empty(), "attach={attach}");
+            rig.event("prompt-submit", "sess-1");
+            rig.run(
+                json!({ "event": "stop", "surface": HookRig::SURFACE, "session": "sess-1",
+                "last_assistant_message": "done" }),
+            );
+            assert_eq!(
+                statuses(&rig, attach),
+                vec!["turn_ended"],
+                "attach={attach}"
+            );
 
-        // SessionStart 뒤 첫 제출 없이 같은 세션 session-end.
-        let mut rig = HookRig::with_first_prompt("sess-1", "mcp");
-        codex_route(&rig);
-        rig.start("sess-1", "startup");
-        rig.event("session-end", "sess-1");
-        assert_eq!(statuses(&rig), vec!["exited"]);
+            // SessionStart 뒤 첫 제출 없이 같은 세션 session-end.
+            let mut rig = HookRig::with_first_prompt("sess-1", "mcp");
+            codex_route(&rig, attach);
+            rig.start("sess-1", "startup");
+            rig.event("session-end", "sess-1");
+            assert_eq!(statuses(&rig, attach), vec!["exited"], "attach={attach}");
 
-        // SessionStart 없이 session-end 만.
-        let mut rig = HookRig::with_first_prompt("sess-1", "mcp");
-        codex_route(&rig);
-        rig.event("session-end", "sess-1");
-        assert!(statuses(&rig).is_empty());
-        assert_eq!(rig.count("terminal.tell"), 0);
+            // SessionStart 없이 session-end 만.
+            let mut rig = HookRig::with_first_prompt("sess-1", "mcp");
+            codex_route(&rig, attach);
+            rig.event("session-end", "sess-1");
+            assert!(statuses(&rig, attach).is_empty(), "attach={attach}");
+            assert_eq!(rig.count("terminal.tell"), 0, "attach={attach}");
+        }
     }
 }
