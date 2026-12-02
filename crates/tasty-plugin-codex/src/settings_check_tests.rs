@@ -513,7 +513,15 @@ fn installed_codex_results_are_classified_from_rc_and_the_matching_line() {
     assert_eq!(out["save_allowed"], false);
 
     // rc 0이어도 판 번호가 없으면 확인하지 못한 것이다.
-    for stdout in ["", "\n  \n", "codex-cli\n"] {
+    for stdout in [
+        "",
+        "\n  \n",
+        "codex-cli\n",
+        "wrapper: 0 errors\n",
+        "codex-cli 167\n",
+        "built 2026-12-02\n",
+        "codex-cli .1.2\n",
+    ] {
         let mut fake = Fake::new(&[(&["--version"], Answer::Exit(0, stdout, ""))]);
         let out = run(&[], json!({}), &mut fake);
         assert_eq!(
@@ -1123,4 +1131,24 @@ fn cleanup_past_the_deadline_discards_the_results() {
     let out = run(&[(APPROVAL, Some(json!("never")))], json!({}), &mut fake);
     assert_eq!(item(&out, APPROVAL)["installed"], "accepted", "{out}");
     assert_eq!(out["complete"], true, "{out}");
+}
+
+/// 판 번호는 `숫자.숫자`로 시작하는 낱말이어야 한다. 숫자만 든 다른 문장은 판 번호가 아니다.
+#[test]
+fn a_version_needs_a_dotted_number() {
+    for (stdout, line) in [
+        ("codex-cli 0.167.1\n", Some("codex-cli 0.167.1")),
+        (
+            "warning: x\ncodex-cli v0.168.0-alpha.2\n",
+            Some("codex-cli v0.168.0-alpha.2"),
+        ),
+        ("1.2\n", Some("1.2")),
+        ("wrapper: 0 errors\n", None),
+        ("codex-cli 167\n", None),
+        ("codex-cli 1.\n", None),
+        ("codex-cli .1.2\n", None),
+        ("built 2026-12-02\n", None),
+    ] {
+        assert_eq!(version_line(stdout).as_deref(), line, "{stdout:?}");
+    }
 }

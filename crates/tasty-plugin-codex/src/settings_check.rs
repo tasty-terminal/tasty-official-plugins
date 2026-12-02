@@ -337,12 +337,25 @@ fn classify(args: &[String], ran: &Ran) -> InstalledResult {
     InstalledResult::Unchecked(exit_summary(rc, stdout, stderr))
 }
 
-/// `--version` 출력에서 판 번호가 든 첫 줄. 숫자가 없으면 판 번호를 얻지 못한 것이다.
+/// `--version` 출력에서 판 번호가 든 첫 줄. 판 번호는 `숫자.숫자`로 시작하는 낱말(앞의 `v`는
+/// 허용, 예: `0.167.1`, `v1.2.3-beta`)이고, 그런 낱말이 없으면 판 번호를 얻지 못한 것이다.
 fn version_line(stdout: &str) -> Option<String> {
+    fn is_version(word: &str) -> bool {
+        let word = word.strip_prefix('v').unwrap_or(word);
+        let mut parts = word.splitn(3, '.');
+        let numeric = |p: Option<&str>| {
+            p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        };
+        let major = parts.next();
+        let minor = parts
+            .next()
+            .map(|p| p.split(|c: char| !c.is_ascii_digit()).next().unwrap_or(""));
+        numeric(major) && numeric(minor)
+    }
     stdout
         .lines()
         .map(str::trim)
-        .find(|l| l.chars().any(|c| c.is_ascii_digit()))
+        .find(|l| l.split_whitespace().any(is_version))
         .map(str::to_string)
 }
 
