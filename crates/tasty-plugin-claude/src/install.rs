@@ -1,6 +1,6 @@
 //! ~/.claude/settings.json에 Tasty 훅을 추가·갱신·제거한다.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -68,10 +68,17 @@ fn background_start_command() -> String {
 const BACKGROUND_PAYLOAD_PATTERNS: &str =
     r#"*'"backgroundTaskId":"'*|*'"isAsync":true'*|*'"tool_name":"Monitor"'*"#;
 
+#[cfg(not(test))]
 pub(crate) fn claude_settings_path(tr: &Translator) -> Result<PathBuf> {
     let base = directories::BaseDirs::new()
         .ok_or_else(|| anyhow::anyhow!(tr.t("claude.install.no_home_dir").to_string()))?;
     Ok(base.home_dir().join(".claude").join("settings.json"))
+}
+
+/// 시험은 사용자 설정을 읽거나 쓰지 않는다. 시험이 정한 경로가 없으면 없는 파일을 가리킨다.
+#[cfg(test)]
+pub(crate) fn claude_settings_path(_tr: &Translator) -> Result<PathBuf> {
+    Ok(test_settings::current())
 }
 
 fn entry_matches_marker(entry: &Value, marker: &str) -> bool {
@@ -118,6 +125,122 @@ pub(crate) fn completion_hooks_installed(tr: &Translator) -> Result<bool> {
                 &tasty_hook_marker("stop-failure"),
             ),
     )
+}
+
+/// 첫 SessionStart 에 적용되는 Tasty SessionStart 훅이 이 컴퓨터의 Claude Code 설정이나 붙일 profile 파일에
+/// 있는가. 파일에 적힌 관리 훅의 형태만 본다. Claude 가 그 파일을 실제로 읽고 명령을 실행하는지는 보장하지 않는다.
+/// 사용자 설정을 먼저 보고, 없으면 profile 을 본다. 읽지 못한 파일은 항목이 없는 것으로 보고 사유를 모은다.
+pub(crate) fn session_start_hook_state(
+    profile_file: Option<&str>,
+    tr: &Translator,
+) -> crate::first_prompt::HookState {
+    let mut problems = Vec::new();
+    match claude_settings_path(tr) {
+        Ok(path) => match file_has_startup_hook(&path) {
+            Ok(true) => return crate::first_prompt::HookState::Installed,
+            Ok(false) => {}
+            Err(e) => problems.push(format!("{}: {e}", path.display())),
+        },
+        Err(e) => problems.push(e.to_string()),
+    }
+    if let Some(profile) = profile_file {
+        match file_has_startup_hook(Path::new(profile)) {
+            Ok(true) => return crate::first_prompt::HookState::Installed,
+            Ok(false) => {}
+            Err(e) => problems.push(format!("{profile}: {e}")),
+        }
+    }
+    crate::first_prompt::HookState::Missing { problems }
+}
+
+/// 파일이 없으면 항목이 없는 것이다. 읽기·JSON 해석 오류는 사유로 돌려준다.
+fn file_has_startup_hook(path: &Path) -> std::result::Result<bool, String> {
+    let content = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.to_string()),
+    };
+    let root: Value = serde_json::from_str(&content).map_err(|e| e.to_string())?;
+    Ok(startup_hook_in_value(&root))
+}
+
+/// `hooks.SessionStart` 에 matcher 가 없거나 빈 항목이 있고, 그 항목에 Tasty session-start 명령 훅이 있는가.
+/// 다른 matcher(`resume` 등)에 든 항목은 새 실행의 SessionStart 에 적용되지 않을 수 있어 세지 않는다.
+pub(crate) fn startup_hook_in_value(root: &Value) -> bool {
+    let marker = tasty_hook_marker("session-start");
+    let Some(entries) = root
+        .get("hooks")
+        .and_then(|h| h.get("SessionStart"))
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    entries.iter().any(|entry| {
+        let applies = match entry.get("matcher") {
+            None => true,
+            Some(Value::String(m)) => m.is_empty(),
+            Some(_) => false,
+        };
+        applies
+            && entry
+                .get("hooks")
+                .and_then(Value::as_array)
+                .is_some_and(|hooks| {
+                    hooks.iter().any(|h| {
+                        h.get("type").and_then(Value::as_str) == Some("command")
+                            && h.get("command")
+                                .and_then(Value::as_str)
+                                .is_some_and(|c| c.contains(&marker))
+                    })
+                })
+    })
+}
+
+/// 시험이 쓰는 사용자 설정 경로. 스레드마다 정한다.
+#[cfg(test)]
+pub(crate) mod test_settings {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    thread_local! {
+        static PATH: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    /// 이 스레드의 사용자 설정 경로를 정한다. `None` 이면 없는 파일이다.
+    pub(crate) fn set(path: Option<PathBuf>) {
+        PATH.with(|p| *p.borrow_mut() = path);
+    }
+
+    pub(crate) fn current() -> PathBuf {
+        PATH.with(|p| p.borrow().clone()).unwrap_or_else(|| {
+            std::env::temp_dir()
+                .join("tasty-claude-tests-no-user-settings")
+                .join("settings.json")
+        })
+    }
+
+    /// 이 스레드의 시험 사용자 설정에 Tasty 훅을 설치해 둔다. 값이 사라지면 설정 경로를 되돌리고 폴더를 지운다.
+    pub(crate) struct Installed(#[allow(dead_code)] tempfile::TempDir);
+
+    impl Drop for Installed {
+        fn drop(&mut self) {
+            set(None);
+        }
+    }
+
+    pub(crate) fn install_session_start_hook() -> Installed {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let tr = tasty_plugin_sdk::i18n::Translator::load(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lang"),
+            "en",
+        );
+        let mut root = serde_json::json!({});
+        super::install_hooks_in_value(&mut root, &tr).unwrap();
+        std::fs::write(&path, root.to_string()).unwrap();
+        set(Some(path));
+        Installed(dir)
+    }
 }
 
 /// install 이 바꾼 이벤트. `added` 는 새로 넣은 항목, `updated` 는 기존 Tasty 항목의 matcher 나 명령을
@@ -883,5 +1006,108 @@ mod tests {
             run(monitor, Some("7")),
             format!("{after_agent}claude hook background-start\n{monitor}\n")
         );
+    }
+
+    /// T12: SessionStart 훅 판정. 사용자 설정을 먼저, 붙일 profile 을 다음에 본다(2.7.5 표).
+    #[test]
+    fn session_start_hook_state_reads_user_settings_then_the_profile() {
+        use crate::first_prompt::HookState;
+        let tr = test_translator();
+        let dir = tempfile::tempdir().unwrap();
+        let installed = {
+            let mut v = serde_json::json!({});
+            install_hooks_in_value(&mut v, &tr).unwrap();
+            v.to_string()
+        };
+        let write = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, body).unwrap();
+            path
+        };
+        let user_ok = write("user-ok.json", &installed);
+        let user_empty = write("user-empty.json", r#"{"hooks":{}}"#);
+        let user_bad = write("user-bad.json", "{not json");
+        let user_missing = dir.path().join("user-missing.json");
+        let profile_ok = write("profile-ok.json", &installed);
+        let profile_empty = write("profile-empty.json", "{}");
+        let profile_bad = write("profile-bad.json", "[1,");
+        let profile_missing = dir.path().join("profile-missing.json");
+        let state = |user: &std::path::Path, profile: Option<&std::path::Path>| {
+            test_settings::set(Some(user.to_path_buf()));
+            let profile = profile.map(|p| p.to_string_lossy().into_owned());
+            let got = session_start_hook_state(profile.as_deref(), &tr);
+            test_settings::set(None);
+            got
+        };
+        let problems = |s: HookState| match s {
+            HookState::Missing { problems } => problems,
+            HookState::Installed => panic!("expected missing"),
+        };
+
+        // 1: 사용자 설정에 적용 항목이 있으면 profile 은 무관하다.
+        for profile in [
+            None,
+            Some(profile_empty.as_path()),
+            Some(profile_bad.as_path()),
+            Some(profile_missing.as_path()),
+        ] {
+            assert_eq!(state(&user_ok, profile), HookState::Installed);
+        }
+        // 2: 사용자 설정에 없거나 못 읽어도 profile 에 있으면 설치됨이다.
+        for user in [&user_empty, &user_missing, &user_bad] {
+            assert_eq!(state(user, Some(&profile_ok)), HookState::Installed);
+        }
+        // 3: 둘 다 없으면 미설치이고 덧붙일 사유가 없다.
+        for user in [&user_empty, &user_missing] {
+            for profile in [
+                None,
+                Some(profile_empty.as_path()),
+                Some(profile_missing.as_path()),
+            ] {
+                assert_eq!(problems(state(user, profile)), Vec::<String>::new());
+            }
+        }
+        // 4: 사용자 설정 읽기 오류는 사유로 남는다. 설치됨으로 보지 않는다.
+        let p = problems(state(&user_bad, None));
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert!(p[0].starts_with(&user_bad.display().to_string()), "{p:?}");
+        // 5: 직접 지정한 profile 파일의 해석 오류도 사유로 남는다.
+        let p = problems(state(&user_empty, Some(&profile_bad)));
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert!(
+            p[0].starts_with(&profile_bad.display().to_string()),
+            "{p:?}"
+        );
+        let p = problems(state(&user_bad, Some(&profile_bad)));
+        assert_eq!(p.len(), 2, "{p:?}");
+    }
+
+    /// T12: 다른 matcher 에만 있는 항목, 명령 훅이 아닌 항목은 설치로 보지 않는다.
+    #[test]
+    fn startup_hook_needs_an_empty_matcher_and_a_command_hook() {
+        let marker = tasty_hook_marker("session-start");
+        let entry = |matcher: Option<&str>, kind: &str| {
+            let mut e = serde_json::json!({
+                "hooks": [{ "type": kind, "command": format!("x {marker} y") }]
+            });
+            if let Some(m) = matcher {
+                e["matcher"] = serde_json::json!(m);
+            }
+            serde_json::json!({ "hooks": { "SessionStart": [e] } })
+        };
+        assert!(startup_hook_in_value(&entry(None, "command")));
+        assert!(startup_hook_in_value(&entry(Some(""), "command")));
+        assert!(!startup_hook_in_value(&entry(Some("resume"), "command")));
+        assert!(!startup_hook_in_value(&entry(
+            Some("startup|resume"),
+            "command"
+        )));
+        assert!(!startup_hook_in_value(&entry(None, "prompt")));
+        assert!(!startup_hook_in_value(&serde_json::json!({
+            "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "other" }] }] }
+        })));
+        assert!(!startup_hook_in_value(&serde_json::json!({
+            "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": marker }] }] }
+        })));
     }
 }

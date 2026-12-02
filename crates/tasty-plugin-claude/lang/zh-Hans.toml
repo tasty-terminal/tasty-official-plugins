@@ -112,6 +112,16 @@ commit_failed = "已创建子实例，但无法放行其通知（{}）。其完�
 hooks_missing = "服务器上的 Claude Code 未安装 Tasty Stop 和 StopFailure 钩子，因此此子实例的完成状态可能始终无法报告。在服务器上运行 'tasty claude install'。"
 no_target = "请求未指定此附加父实例的子实例。"
 
+[claude.first_prompt]
+notify_title = "Claude 首个提示"
+rejected = "surface {}：Tasty 无法发送首个提示（{}）。未重新发送。请在会话中自行输入。"
+record_failed = "surface {}：无法处理首个提示记录（{}），因此未发送首个提示。请在会话中自行输入。"
+unknown = "surface {}：无法确定首个提示是否已送达 Claude（{}）。未重新发送。请检查输入框。"
+not_submitted = "surface {}：发送首个提示后 10 秒内 Claude 未报告提交。未重新发送。请检查输入框。提示为斜杠命令或缺少 Tasty UserPromptSubmit 钩子时也会出现此通知。"
+hooks_missing = "Claude Code 未安装 Tasty SessionStart 钩子，因此单词首个提示已放在 Claude 启动命令行中，Claude 可能将其作为子命令运行。运行 'tasty claude install' 以便在会话开始后发送。"
+settings_unreadable = "无法读取的文件：{}"
+record_failed_start = "无法记录首个提示，因此未启动 Claude：{}"
+
 [claude.child]
 unknown_index = "父 Surface {1} 下没有索引为 {0} 的子实例（可用索引：{2}）"
 

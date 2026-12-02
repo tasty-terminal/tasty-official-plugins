@@ -9,6 +9,7 @@ mod background_tasks;
 mod checklist;
 mod codex_return;
 mod error_scan;
+mod first_prompt;
 mod gate;
 mod handlers;
 mod hook;
@@ -396,6 +397,7 @@ impl Plugin for ClaudePlugin {
             self.returns.clone(),
         );
         let pairing_host = host.clone();
+        let first_prompt_texts = first_prompt::Texts::load(&self.translator);
         // 송신 스레드는 응답 상한을 짧게 둔 핸들을 쓴다. 느린 Codex 가 한 요청에 오래 묶어 두지 않는다.
         let mut deliver_host = host.clone();
         deliver_host.timeout = codex_return::DELIVER_CALL_TIMEOUT;
@@ -403,7 +405,15 @@ impl Plugin for ClaudePlugin {
         std::thread::Builder::new()
             .name("claude-stop-pairing".into())
             .spawn(move || {
-                stop_pairing_loop(&state, &scanner, &resume, &pairing, &returns, &pairing_host)
+                stop_pairing_loop(
+                    &state,
+                    &scanner,
+                    &resume,
+                    &pairing,
+                    &returns,
+                    &pairing_host,
+                    &first_prompt_texts,
+                )
             })
             .expect("spawn claude-stop-pairing thread");
         // 등록된 최상위·자식 터미널을 별도 스레드에서 주기적으로 확인한다.
@@ -429,6 +439,7 @@ impl Plugin for ClaudePlugin {
 }
 
 /// 판정이 [`stop_pairing::GATE_DECISION_TIMEOUT`] 안에 모이지 않은 Stop 을 확정한다.
+/// 접수 뒤 제출이 보이지 않은 첫 프롬프트의 알림도 여기서 낸다. 훅 처리 안에서 기다리지 않기 위해서다.
 fn stop_pairing_loop(
     state: &Mutex<ClaudeState>,
     scanner: &Arc<Mutex<ErrorScanner>>,
@@ -436,6 +447,7 @@ fn stop_pairing_loop(
     pairing: &Mutex<stop_pairing::StopPairing>,
     returns: &codex_return::Returns,
     host: &HostHandle,
+    first_prompt_texts: &first_prompt::Texts,
 ) {
     let tail = hook::StopTail {
         state,
@@ -449,6 +461,7 @@ fn stop_pairing_loop(
         std::thread::sleep(STOP_PAIRING_TICK);
         let expired = stop_pairing::lock_pairing(tail.pairing).expire(std::time::Instant::now());
         tail.finish_expired(expired);
+        first_prompt::expire(state, host, first_prompt_texts, std::time::Instant::now());
     }
 }
 

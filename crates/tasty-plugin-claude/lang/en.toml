@@ -123,6 +123,16 @@ commit_failed = "The child was created, but its notifications could not be relea
 hooks_missing = "Claude Code on the server does not have the Tasty Stop and StopFailure hooks installed, so this child's completion may never be reported. Run 'tasty claude install' on the server."
 no_target = "The request did not name a child of this attach parent."
 
+[claude.first_prompt]
+notify_title = "Claude first prompt"
+rejected = "surface {}: Tasty could not send the first prompt ({}). It was not sent again. Type it in the session yourself."
+record_failed = "surface {}: the first prompt record could not be handled ({}), so the first prompt was not sent. Type it in the session yourself."
+unknown = "surface {}: it is unknown whether the first prompt reached Claude ({}). It was not sent again. Check the input box."
+not_submitted = "surface {}: Claude did not report submitting the first prompt within 10 seconds of sending it. It was not sent again. Check the input box. This also appears when the prompt is a slash command or the Tasty UserPromptSubmit hook is missing."
+hooks_missing = "Claude Code does not have the Tasty SessionStart hook installed, so the one-word first prompt was passed on the Claude command line, where Claude may run it as a subcommand. Run 'tasty claude install' so it is sent after the session starts."
+settings_unreadable = "Could not read {}"
+record_failed_start = "The first prompt could not be recorded, so Claude was not started: {}"
+
 [claude.child]
 unknown_index = "no child at index {} under parent surface {} (available indices: {})"
 

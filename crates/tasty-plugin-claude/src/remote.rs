@@ -273,11 +273,9 @@ pub(crate) fn spawn<H: HostCall>(
         }
     }
     crate::handlers::describe_parent(target, &mut out);
+    // 서버가 보낸 사유를 지우지 않고 뒤에 붙인다.
     if let Err(e) = committed {
-        out.insert(
-            "warning".into(),
-            json!(tr.t_fmt("claude.remote.commit_failed", &e)),
-        );
+        crate::first_prompt::append_warning(&mut out, &tr.t_fmt("claude.remote.commit_failed", &e));
     }
     Ok(Value::Object(out))
 }
@@ -611,13 +609,14 @@ pub(crate) fn serve_spawn<H: HostCall>(
                 ))
             })?;
     }
-    crate::handlers::start_claude_with_options(
+    let started = crate::handlers::start_claude_with_options(
         host,
         child,
         prompt,
         profile_file.as_deref(),
         permission_mode.as_deref(),
         &options,
+        tr,
     )?;
     crate::retrack::enable_and_record(host, scanner, child, ScanTarget::Child);
     let done_from = crate::notifications::next_activity_threshold(host, child);
@@ -627,7 +626,10 @@ pub(crate) fn serve_spawn<H: HostCall>(
         obj.insert("parent_external".into(), json!(origin.parent_key));
         obj.insert("requested_session_options".into(), options.json());
         if !matches!(crate::install::completion_hooks_installed(tr), Ok(true)) {
-            obj.insert("warning".into(), json!(tr.t("claude.remote.hooks_missing")));
+            crate::first_prompt::append_warning(obj, tr.t("claude.remote.hooks_missing"));
+        }
+        if let Some(warning) = &started.warning {
+            crate::first_prompt::append_warning(obj, warning);
         }
     }
     Ok(out)

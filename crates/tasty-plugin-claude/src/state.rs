@@ -23,6 +23,9 @@ pub struct ClaudeState {
     activity: HashMap<u32, u64>,
     /// AskUserQuestion 으로 입력을 기다리는 surface. 같은 대기의 두 번째 입력 대기 알림을 거른다.
     asking: std::collections::HashSet<u32>,
+    /// surface → 이 플러그인 실행이 세션 시작 뒤 보낸 첫 프롬프트. 같은 세션의 SessionStart 중복을 거르고
+    /// 제출 대기를 둔다. 그 세션이 끝나거나 다른 세션이 시작하면 지운다.
+    pub(crate) first_prompts: HashMap<u32, crate::first_prompt::Run>,
 }
 
 impl ClaudeState {

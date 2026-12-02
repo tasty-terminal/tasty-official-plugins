@@ -12,7 +12,7 @@ use tasty_plugin_sdk::i18n::Translator;
 use tasty_plugin_agent_common::completion_gate;
 
 use crate::error_scan::ErrorScanner;
-use crate::state::ClaudeState;
+use crate::state::{ClaudeState, lock_state};
 use crate::stop_pairing::{HeldStop, StopKind, StopPairing, lock_pairing};
 
 const PARENT: u32 = 3;
@@ -43,6 +43,18 @@ struct GateHost {
     queued: RefCell<Vec<String>>,
     alive: RefCell<HashSet<u32>>,
     methods: RefCell<Vec<String>>,
+    /// `terminal.tell` 의 결과. 기본은 접수(`sent: true`)다.
+    tell: RefCell<Tell>,
+    /// 첫 프롬프트 기록 쓰기를 거절한다.
+    refuse_first_prompt_set: RefCell<bool>,
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Tell {
+    #[default]
+    Sent,
+    Rejected,
+    NoSent,
 }
 
 impl GateHost {
@@ -85,12 +97,34 @@ impl HostCall for GateHost {
                     .insert(surface("surface"), p["state"].as_str().unwrap().into());
                 json!({})
             }
+            "terminal.tell" if *self.tell.borrow() == Tell::Rejected => {
+                return Err(tasty_plugin_sdk::PluginError::HostCall {
+                    method: method.into(),
+                    message: "refused".into(),
+                    code: Some(-32000),
+                });
+            }
             "terminal.tell" => {
                 // 호스트는 보낸 직후 상태를 active 로 바꾼다.
                 self.states
                     .borrow_mut()
                     .insert(surface("surface"), "active".into());
-                json!({ "ok": true })
+                if *self.tell.borrow() == Tell::NoSent {
+                    json!({ "ok": true })
+                } else {
+                    json!({ "ok": true, "sent": true })
+                }
+            }
+            "surface.meta.set"
+                if *self.refuse_first_prompt_set.borrow()
+                    && p["key"] == crate::first_prompt::FIRST_PROMPT_META_KEY
+                    && p["value"].as_str().is_some_and(|v| v.contains("handled")) =>
+            {
+                return Err(tasty_plugin_sdk::PluginError::HostCall {
+                    method: method.into(),
+                    message: "refused".into(),
+                    code: Some(-32000),
+                });
             }
             "surface.meta.get" => {
                 let key = (
@@ -828,4 +862,157 @@ fn a_monitor_next_to_a_shell_waits_until_only_the_monitor_is_left() {
     let lines = rig.drain();
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(lines[0].contains("(via spawn)"), "{lines:?}");
+}
+
+// ── 첫 프롬프트(T13·T16) ──
+
+impl Rig {
+    /// SessionStart 훅이 설치된 컴퓨터에서 짧은 한 단어(`go`)로 자식을 만든다. 첫 프롬프트는 SessionStart 뒤에
+    /// 보낸다. 자식 세션 id 를 돌려준다.
+    fn spawn_with_first_prompt(&self) -> String {
+        let _hook = crate::install::test_settings::install_session_start_hook();
+        self.spawn();
+        let meta = self.host.meta.borrow();
+        let record: Value = serde_json::from_str(
+            &meta[&(
+                CHILD,
+                crate::first_prompt::FIRST_PROMPT_META_KEY.to_string(),
+            )],
+        )
+        .unwrap();
+        assert_eq!(record["text"], "go");
+        record["session"].as_str().unwrap().to_string()
+    }
+
+    fn state(&self) -> String {
+        self.host
+            .states
+            .borrow()
+            .get(&CHILD)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn count(&self, method: &str) -> usize {
+        self.host
+            .methods
+            .borrow()
+            .iter()
+            .filter(|m| *m == method)
+            .count()
+    }
+}
+
+/// T13: 첫 프롬프트를 SessionStart 뒤 보내도 완료 줄은 그 턴이 끝날 때 한 번이다.
+#[test]
+fn a_first_prompt_sent_after_the_session_starts_still_gives_one_turn_line() {
+    let rig = Rig::new();
+    let sid = rig.spawn_with_first_prompt();
+    let n = rig.host.seq();
+    assert_eq!(rig.done_from_of("claude-idle"), n + 1);
+    rig.hook(
+        "session-start",
+        json!({ "session": sid, "source": "startup" }),
+    );
+    assert_eq!(rig.count("terminal.tell"), 1);
+    assert_eq!(rig.state(), "active");
+    assert_eq!(rig.host.seq(), n + 1);
+    assert!(rig.drain().is_empty(), "첫 메시지 전 완료 줄");
+    rig.hook("prompt-submit", json!({ "session": sid }));
+    rig.hook("stop", json!({ "session": sid }));
+    let lines = rig.drain();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("(via spawn)"), "{lines:?}");
+}
+
+/// T13: 실패 종류별 상태·순번. 거절은 `active` 다음 `idle`, 기록 실패는 `idle` 만, 응답 불명은 `active` 그대로다.
+/// 어느 경우에도 완료 줄은 없다.
+#[test]
+fn a_failed_first_prompt_leaves_the_state_by_its_kind_and_writes_no_line() {
+    // (A) 거절.
+    let rig = Rig::new();
+    let sid = rig.spawn_with_first_prompt();
+    let n = rig.host.seq();
+    *rig.host.tell.borrow_mut() = Tell::Rejected;
+    rig.hook(
+        "session-start",
+        json!({ "session": sid, "source": "startup" }),
+    );
+    assert_eq!(rig.state(), "idle");
+    assert_eq!(rig.host.seq(), n + 1);
+    assert!(rig.drain().is_empty());
+
+    // (B) 기록 실패.
+    let rig = Rig::new();
+    let sid = rig.spawn_with_first_prompt();
+    let n = rig.host.seq();
+    *rig.host.refuse_first_prompt_set.borrow_mut() = true;
+    rig.hook(
+        "session-start",
+        json!({ "session": sid, "source": "startup" }),
+    );
+    assert_eq!(rig.count("terminal.tell"), 0);
+    assert_eq!(rig.state(), "idle");
+    assert_eq!(rig.host.seq(), n);
+    assert!(rig.drain().is_empty());
+
+    // (C) 응답 불명.
+    let rig = Rig::new();
+    let sid = rig.spawn_with_first_prompt();
+    *rig.host.tell.borrow_mut() = Tell::NoSent;
+    rig.hook(
+        "session-start",
+        json!({ "session": sid, "source": "startup" }),
+    );
+    assert_eq!(rig.state(), "active");
+    assert!(rig.drain().is_empty());
+}
+
+/// T16: 끝나는 경우의 완료 줄. SessionStart 없이 끝나면 줄이 없고 기록을 지운다. 접수 뒤 제출 없이 끝나면
+/// 종료 줄 하나, 기록 실패 뒤 끝나면 지금처럼 종료 처리만 한다.
+#[test]
+fn an_ended_first_prompt_run_writes_lines_by_how_far_it_got() {
+    let key = (
+        CHILD,
+        crate::first_prompt::FIRST_PROMPT_META_KEY.to_string(),
+    );
+    // (가) SessionStart 없이 같은 세션 session-end.
+    let rig = Rig::new();
+    let sid = rig.spawn_with_first_prompt();
+    rig.hook("session-end", json!({ "session": "another" }));
+    assert!(
+        rig.host.meta.borrow().contains_key(&key),
+        "다른 세션의 종료"
+    );
+    rig.hook("session-end", json!({ "session": sid }));
+    assert_eq!(rig.count("terminal.tell"), 0);
+    assert!(!rig.host.meta.borrow().contains_key(&key));
+    let gone = rig.drain();
+    assert!(gone.is_empty(), "{gone:?}");
+
+    // (나1) 접수 뒤 제출 없이 session-end.
+    let rig = Rig::new();
+    let sid = rig.spawn_with_first_prompt();
+    rig.hook(
+        "session-start",
+        json!({ "session": sid, "source": "startup" }),
+    );
+    rig.hook("session-end", json!({ "session": sid }));
+    assert!(!rig.host.meta.borrow().contains_key(&key));
+    assert!(lock_state(&rig.state).first_prompts.is_empty());
+    let ended = rig.drain();
+
+    // (나2) 기록 실패 뒤 session-end.
+    let rig = Rig::new();
+    let sid = rig.spawn_with_first_prompt();
+    *rig.host.refuse_first_prompt_set.borrow_mut() = true;
+    rig.hook(
+        "session-start",
+        json!({ "session": sid, "source": "startup" }),
+    );
+    rig.hook("session-end", json!({ "session": sid }));
+    let failed = rig.drain();
+    tracing::info!("T16 lines: ended={ended:?} failed={failed:?}");
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    assert!(failed.is_empty(), "{failed:?}");
 }

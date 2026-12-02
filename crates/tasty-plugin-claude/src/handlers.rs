@@ -21,6 +21,7 @@ use tasty_plugin_sdk::{HostHandle, IpcMethodError, i18n::Translator};
 
 use crate::codex_return::{Binding, ParentTarget, Returns, RouteTo, TerminalParent, parent_target};
 use crate::error_scan::{ErrorScanner, ScanTarget};
+use crate::first_prompt::FirstPromptPlan;
 use crate::reboot::reboot_surface;
 use crate::stop_pairing::StopPairing;
 
@@ -766,41 +767,80 @@ pub(crate) fn handle_launch<H: HostCall>(
         .and_then(|v| v.as_u64())
         .map(|v| v as u32);
 
+    let mut warning = None;
     if let Some(sid) = surface_id {
-        // SessionStart 가 이 표시를 읽어야 하므로 명령보다 먼저 기록한다.
-        record_launch_prompt(host, sid, task.is_some());
-        let cmd = build_launch_command(
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let launch = build_launch_command(
             task.as_deref(),
             profile_file.as_deref(),
             permission_mode.as_deref(),
+            &session_id,
+            || crate::install::session_start_hook_state(profile_file.as_deref(), tr),
         );
-        if let Err(e) = host.call(
-            "surface.send",
-            json!({ "surface_id": sid, "text": format!("{cmd}\r") }),
-        ) {
-            tracing::warn!("surface.send (launch) failed: {e}");
+        warning = launch.plan.as_ref().and_then(|p| p.warning(tr));
+        // SessionStart 가 첫 프롬프트와 표지를 읽어야 하므로 명령보다 먼저 기록한다. 첫 프롬프트를 기록하지
+        // 못하면 첫 프롬프트 없이 Claude 만 뜨지 않도록 실행하지 않는다. surface 는 이미 있으므로 경고로 알린다.
+        let recorded = match launch.plan.as_ref().and_then(FirstPromptPlan::text) {
+            Some(text) => crate::first_prompt::record_pending(host, sid, &session_id, text)
+                .inspect_err(|e| {
+                    tracing::warn!("claude launch s{sid}: failed to record the first prompt: {e}");
+                    warning =
+                        Some(tr.t_fmt("claude.first_prompt.record_failed_start", &e.to_string()));
+                })
+                .is_ok(),
+            None => true,
+        };
+        if recorded {
+            record_launch_prompt(host, sid, task.is_some());
+            if let Err(e) = host.call(
+                "surface.send",
+                json!({ "surface_id": sid, "text": format!("{}\r", launch.text) }),
+            ) {
+                tracing::warn!("surface.send (launch) failed: {e}");
+            }
         }
 
         crate::retrack::enable_and_record(host, scanner, sid, ScanTarget::TopLevel);
         crate::stop_pairing::record_settings_file(host, sid, profile_file.as_deref());
     }
 
-    Ok(json!({
-        "workspace_id": workspace_id,
-        "workspace_name": workspace_name,
-        "surface_id": surface_id,
-    }))
+    let mut out = serde_json::Map::new();
+    out.insert("workspace_id".into(), json!(workspace_id));
+    out.insert("workspace_name".into(), json!(workspace_name));
+    out.insert("surface_id".into(), json!(surface_id));
+    if let Some(warning) = warning {
+        crate::first_prompt::append_warning(&mut out, &warning);
+    }
+    Ok(Value::Object(out))
+}
+
+/// launch 가 셸에 보낼 실행 명령과 그 첫 프롬프트 결정.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LaunchCommand {
+    /// 끝 CR 을 붙이기 전의 명령.
+    pub text: String,
+    /// 작업이 있을 때의 결정. 세션 시작 뒤 보낼 텍스트와 경고를 함께 정한다.
+    pub plan: Option<FirstPromptPlan>,
 }
 
 /// settings 경로·권한 모드를 붙이고, 작업은 그 뒤에 `--`와 함께 Claude의 첫 프롬프트 위치 인자로
 /// 넣은 실행 명령을 만든다. `--`가 있어야 `-`로 시작하는 작업을 Claude가 옵션으로 읽지 않는다.
+/// 짧은 한 단어 작업은 실행 줄에 넣지 않고 `--session-id` 를 붙여, 그 세션의 SessionStart 뒤 보낸다
+/// ([`FirstPromptPlan::decide`]). `hook` 은 그 판단에 쓰는 SessionStart 훅 설치 판정이다.
 /// 빈 작업은 작업이 없는 것과 같은 명령이 된다.
 pub(crate) fn build_launch_command(
     task: Option<&str>,
     profile_file: Option<&str>,
     permission_mode: Option<&str>,
-) -> String {
+    session_id: &str,
+    hook: impl FnOnce() -> crate::first_prompt::HookState,
+) -> LaunchCommand {
+    let task = task.filter(|t| !t.is_empty());
+    let plan = task.map(|t| FirstPromptPlan::decide(t, hook));
     let mut cmd = "claude".to_string();
+    if plan.as_ref().and_then(FirstPromptPlan::text).is_some() {
+        cmd.push_str(&format!(" --session-id {session_id}"));
+    }
     if let Some(path) = profile_file {
         cmd.push_str(&format!(
             " --settings {}",
@@ -808,11 +848,13 @@ pub(crate) fn build_launch_command(
         ));
     }
     cmd.push_str(&permission_mode_flag(permission_mode));
-    if let Some(t) = task.filter(|t| !t.is_empty()) {
+    if let Some(t) = task
+        && plan.as_ref().and_then(FirstPromptPlan::text).is_none()
+    {
         let escaped = crate::session_options::posix_single_quote(t);
         cmd.push_str(&format!(" -- {escaped}"));
     }
-    cmd
+    LaunchCommand { text: cmd, plan }
 }
 
 /// 호스트 terminal.respawn으로 자식을 준비한 뒤 Claude 실행 명령을 보낸다.
@@ -849,12 +891,13 @@ pub(crate) fn handle_respawn(
         tr,
     )?;
 
-    start_claude_in_surface(
+    let warning = start_claude_in_surface(
         host,
         child_surface_id,
         prompt.as_deref(),
         profile_file.as_deref(),
         permission_mode.as_deref(),
+        tr,
     );
 
     // 재실행 뒤 같은 오류도 알릴 수 있도록 중복 기록을 지운다.
@@ -873,6 +916,9 @@ pub(crate) fn handle_respawn(
     out.insert("child_surface_id".into(), json!(child_surface_id));
     out.insert("child_index".into(), json!(child_index));
     describe_parent(&target, &mut out);
+    if let Some(warning) = warning {
+        crate::first_prompt::append_warning(&mut out, &warning);
+    }
     Ok(Value::Object(out))
 }
 
@@ -912,26 +958,41 @@ pub(crate) fn handle_child_profile(
 }
 
 /// 자식 surface에서 Claude를 실행한다. 위치와 관측용 agent id를 환경 변수로 전달하고,
-/// 세션 토큰 발급이 성공했으면 인증 토큰도 붙인다.
-pub(crate) fn start_claude_in_surface(
-    host: &HostHandle,
+/// 세션 토큰 발급이 성공했으면 인증 토큰도 붙인다. 응답에 붙일 경고를 돌려준다. 실행하지 못한 사유도 경고다.
+pub(crate) fn start_claude_in_surface<H: HostCall>(
+    host: &H,
     surface_id: u32,
     prompt: Option<&str>,
     profile_file: Option<&str>,
     permission_mode: Option<&str>,
-) {
-    if let Err(e) = start_claude_with_options(
+    tr: &Translator,
+) -> Option<String> {
+    match start_claude_with_options(
         host,
         surface_id,
         prompt,
         profile_file,
         permission_mode,
         &crate::session_options::SessionOptions::default(),
+        tr,
     ) {
-        tracing::warn!("claude start failed: {}", e.message);
+        Ok(started) => started.warning,
+        Err(e) => {
+            tracing::warn!("claude start failed: {}", e.message);
+            Some(e.message)
+        }
     }
 }
 
+/// Claude 실행 명령을 보낸 결과.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct StartOutcome {
+    /// 응답에 붙일 경고. 짧은 한 단어 첫 프롬프트를 훅이 없어 위치 인자로 넘긴 경우다.
+    pub warning: Option<String>,
+}
+
+/// 짧은 한 단어 첫 프롬프트는 실행 줄에 넣지 않고 세션 시작 뒤 보낸다([`FirstPromptPlan::decide`]).
+/// 그 기록을 쓰지 못하면 실행 명령을 보내지 않고 오류로 돌려준다.
 pub(crate) fn start_claude_with_options<H: HostCall>(
     host: &H,
     surface_id: u32,
@@ -939,12 +1000,26 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
     profile_file: Option<&str>,
     permission_mode: Option<&str>,
     options: &crate::session_options::SessionOptions,
-) -> Result<(), IpcMethodError> {
+    tr: &Translator,
+) -> Result<StartOutcome, IpcMethodError> {
     let session_id = uuid::Uuid::new_v4().to_string();
     options.record(host, surface_id, &session_id)?;
     // Stop 이 부착 게이트 수를 셀 수 있도록 붙인 settings 경로를 남긴다.
     crate::stop_pairing::record_settings_file(host, surface_id, profile_file);
+    let plan = prompt.map(|p| {
+        FirstPromptPlan::decide(crate::first_prompt::spawn_text(p), || {
+            crate::install::session_start_hook_state(profile_file, tr)
+        })
+    });
+    // SessionStart 가 읽으므로 실행 명령보다 먼저 쓴다.
+    if let Some(text) = plan.as_ref().and_then(FirstPromptPlan::text) {
+        crate::first_prompt::record_pending(host, surface_id, &session_id, text).map_err(|e| {
+            IpcMethodError::new(tr.t_fmt("claude.first_prompt.record_failed_start", &e.to_string()))
+        })?;
+    }
     record_launch_prompt(host, surface_id, prompt.is_some());
+    // 위치 인자로 넘길 프롬프트. 세션 시작 뒤 보내는 프롬프트는 실행 줄에 넣지 않는다.
+    let positional = prompt.filter(|_| plan.as_ref().and_then(FirstPromptPlan::text).is_none());
     let agent_id = format!("claude_s{surface_id}");
     let session_token = issue_session_token(host, &agent_id);
     let agent_prefix = match session_token {
@@ -953,7 +1028,7 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
         ),
         None => format!("TASTY_SURFACE_ID={surface_id} TASTY_AGENT_ID={agent_id} "),
     };
-    let mut text = match prompt {
+    let mut text = match positional {
         Some(p) => claude_launch_command_with_prompt(
             surface_id,
             &agent_prefix,
@@ -984,7 +1059,9 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
         json!({ "surface_id": surface_id, "text": text }),
     )
     .map_err(IpcMethodError::from)?;
-    Ok(())
+    Ok(StartOutcome {
+        warning: plan.and_then(|p| p.warning(tr)),
+    })
 }
 
 /// 프롬프트를 실어 실행하는지 기록한다. SessionStart 가 이 표시로 시작 상태를 정한다.
@@ -1131,13 +1208,14 @@ pub(crate) fn handle_spawn<H: HostCall>(
         tr,
     )?;
 
-    start_claude_with_options(
+    let started = start_claude_with_options(
         host,
         child_surface_id,
         prompt.as_deref(),
         profile_file.as_deref(),
         permission_mode.as_deref(),
         &options,
+        tr,
     )?;
 
     // 자식 관계로 추적해 surface가 남는 release도 정리할 수 있게 한다.
@@ -1155,7 +1233,12 @@ pub(crate) fn handle_spawn<H: HostCall>(
         && let Some(warning) = compute_spawn_warning(host, parent_surface_id, tr)
         && let Some(obj) = out.as_object_mut()
     {
-        obj.insert("warning".into(), json!(warning));
+        crate::first_prompt::append_warning(obj, &warning);
+    }
+    if let Some(warning) = started.warning
+        && let Some(obj) = out.as_object_mut()
+    {
+        crate::first_prompt::append_warning(obj, &warning);
     }
 
     // 부모가 자식 상태 전환을 알 수 있도록 완료 훅을 등록한다. Codex 부모는 확정된 턴 결과를 받으므로 등록하지 않는다.
@@ -1436,23 +1519,44 @@ mod tests {
         assert!(both.contains("never reported completion"), "{both}");
     }
 
-    #[test]
-    fn build_launch_command_no_task() {
-        assert_eq!(build_launch_command(None, None, None), "claude");
+    /// launch 조립 시험의 세션 id.
+    const SID: &str = "00000000-0000-4000-8000-000000000001";
+
+    fn installed() -> crate::first_prompt::HookState {
+        crate::first_prompt::HookState::Installed
+    }
+
+    fn missing() -> crate::first_prompt::HookState {
+        crate::first_prompt::HookState::Missing {
+            problems: Vec::new(),
+        }
+    }
+
+    /// SessionStart 훅이 설치된 컴퓨터의 launch 명령.
+    fn launch_text(task: Option<&str>, profile: Option<&str>, mode: Option<&str>) -> String {
+        build_launch_command(task, profile, mode, SID, installed).text
     }
 
     #[test]
+    fn build_launch_command_no_task() {
+        assert_eq!(launch_text(None, None, None), "claude");
+    }
+
+    /// 짧은 한 단어 작업은 실행 줄에 넣지 않고 세션 id 를 붙인다. 작업은 SessionStart 뒤 보낸다.
+    #[test]
     fn build_launch_command_with_simple_task() {
+        let cmd = build_launch_command(Some("fix"), None, None, SID, installed);
+        assert_eq!(cmd.text, format!("claude --session-id {SID}"));
         assert_eq!(
-            build_launch_command(Some("fix"), None, None),
-            "claude -- fix"
+            cmd.plan.as_ref().and_then(FirstPromptPlan::text),
+            Some("fix")
         );
     }
 
     #[test]
     fn build_launch_command_with_spaces_gets_escaped() {
         assert_eq!(
-            build_launch_command(Some("fix the bug"), None, None),
+            launch_text(Some("fix the bug"), None, None),
             "claude -- 'fix the bug'"
         );
     }
@@ -1461,7 +1565,7 @@ mod tests {
     #[test]
     fn build_launch_command_quotes_the_task_for_posix_shells() {
         assert_eq!(
-            build_launch_command(Some("it's $HOME & !x; a|b"), None, None),
+            launch_text(Some("it's $HOME & !x; a|b"), None, None),
             r"claude -- 'it'\''s $HOME & '\!'x; a|b'"
         );
     }
@@ -1477,7 +1581,7 @@ mod tests {
     #[test]
     fn build_launch_command_with_profile_appends_quoted_settings_path() {
         assert_eq!(
-            build_launch_command(None, Some("/home/user/profile.json"), None),
+            launch_text(None, Some("/home/user/profile.json"), None),
             format!("claude --settings {PROFILE_ARG}")
         );
     }
@@ -1485,15 +1589,15 @@ mod tests {
     #[test]
     fn build_launch_command_with_task_and_profile_appends_both() {
         assert_eq!(
-            build_launch_command(Some("fix"), Some("/home/user/profile.json"), None),
-            format!("claude --settings {PROFILE_ARG} -- fix")
+            launch_text(Some("fix"), Some("/home/user/profile.json"), None),
+            format!("claude --session-id {SID} --settings {PROFILE_ARG}")
         );
     }
 
     #[test]
     fn build_launch_command_with_task_profile_and_mode_puts_flags_before_the_prompt() {
         assert_eq!(
-            build_launch_command(
+            launch_text(
                 Some("fix the bug"),
                 Some("/home/user/profile.json"),
                 Some("plan")
@@ -1502,46 +1606,87 @@ mod tests {
         );
     }
 
-    /// Claude reads a word that starts with '-' as an option unless it comes after `--`.
+    /// Claude reads a word that starts with '-' as an option unless it comes after `--`. A short word
+    /// is sent after the session starts; a task with a space stays after the separator.
     #[test]
     fn build_launch_command_keeps_a_task_that_looks_like_an_option_after_the_separator() {
-        assert_eq!(build_launch_command(Some("-x"), None, None), "claude -- -x");
         assert_eq!(
-            build_launch_command(Some("--task x"), None, None),
+            launch_text(Some("-x"), None, None),
+            format!("claude --session-id {SID}")
+        );
+        assert_eq!(
+            launch_text(Some("--task x"), None, None),
             "claude -- '--task x'"
+        );
+        assert_eq!(
+            build_launch_command(Some("-x"), None, None, SID, missing).text,
+            "claude -- -x"
         );
     }
 
     #[test]
     fn build_launch_command_passes_the_task_text_unchanged() {
+        let cmd = build_launch_command(Some("mcp"), None, None, SID, installed);
+        assert_eq!(cmd.text, format!("claude --session-id {SID}"));
         assert_eq!(
-            build_launch_command(Some("mcp"), None, None),
-            "claude -- mcp"
+            cmd.plan,
+            Some(FirstPromptPlan::AfterSessionStart { text: "mcp".into() })
         );
+    }
+
+    /// 세션 시작 뒤 보내지 않는 작업은 기존 인용 규칙으로 `--` 뒤에 둔다.
+    #[test]
+    fn build_launch_command_keeps_the_positional_cases_quoted() {
+        let thirty_three = "a".repeat(33);
+        let emoji = "😀".repeat(32);
+        for (task, expected) in [
+            ("!mcp", r"claude -- ''\!'mcp'".to_string()),
+            (thirty_three.as_str(), format!("claude -- {thirty_three}")),
+            ("mcp\n", "claude -- 'mcp\n'".to_string()),
+            (emoji.as_str(), format!("claude -- '{emoji}'")),
+            ("ab\u{15}cd", "claude -- 'ab\u{15}cd'".to_string()),
+        ] {
+            let cmd = build_launch_command(Some(task), None, None, SID, installed);
+            assert_eq!(cmd.text, expected, "{task:?}");
+            assert_eq!(
+                cmd.plan,
+                Some(FirstPromptPlan::Positional {
+                    hooks_missing: None
+                }),
+                "{task:?}"
+            );
+        }
+        for task in ["a".repeat(32), "가".repeat(32)] {
+            assert_eq!(
+                launch_text(Some(&task), None, None),
+                format!("claude --session-id {SID}"),
+                "{task:?}"
+            );
+        }
+    }
+
+    /// 훅이 없으면 짧은 한 단어도 지금처럼 위치 인자로 넘기고 경고를 남긴다.
+    #[test]
+    fn build_launch_command_without_the_hook_keeps_the_word_positional() {
+        let cmd = build_launch_command(Some("fix"), None, None, SID, missing);
+        assert_eq!(cmd.text, "claude -- fix");
+        assert!(cmd.plan.unwrap().warning(&test_translator()).is_some());
     }
 
     #[test]
     fn build_launch_command_with_an_empty_task_matches_no_task() {
-        assert_eq!(build_launch_command(Some(""), None, None), "claude");
+        assert_eq!(launch_text(Some(""), None, None), "claude");
         assert_eq!(
-            build_launch_command(Some(""), Some("/home/user/profile.json"), Some("plan")),
+            launch_text(Some(""), Some("/home/user/profile.json"), Some("plan")),
             format!("claude --settings {PROFILE_ARG} --permission-mode plan")
         );
     }
 
-    /// launch 가 부르는 호스트 호출을 순서대로 기록한다. 표지 기록만 실패시킬 수 있다.
+    /// launch 가 부르는 호스트 호출을 순서대로 기록한다. 표지 기록이나 첫 프롬프트 기록을 실패시킬 수 있다.
     struct LaunchHost {
         calls: std::cell::RefCell<Vec<(String, Value)>>,
         fail_launch_mark: bool,
-    }
-
-    impl LaunchHost {
-        fn new(fail_launch_mark: bool) -> Self {
-            Self {
-                calls: std::cell::RefCell::new(Vec::new()),
-                fail_launch_mark,
-            }
-        }
+        fail_first_prompt: bool,
     }
 
     impl HostCall for LaunchHost {
@@ -1552,8 +1697,10 @@ mod tests {
         ) -> Result<Value, tasty_plugin_sdk::PluginError> {
             let is_mark = method.starts_with("surface.meta.")
                 && params["key"] == crate::session_start::LAUNCH_PROMPT_META_KEY;
+            let is_first = method == "surface.meta.set"
+                && params["key"] == crate::first_prompt::FIRST_PROMPT_META_KEY;
             self.calls.borrow_mut().push((method.to_string(), params));
-            if is_mark && self.fail_launch_mark {
+            if (is_mark && self.fail_launch_mark) || (is_first && self.fail_first_prompt) {
                 return Err(tasty_plugin_sdk::PluginError::HostCall {
                     method: method.to_string(),
                     message: "meta write refused".to_string(),
@@ -1567,16 +1714,29 @@ mod tests {
         }
     }
 
-    fn launch_calls(params: Value, fail_launch_mark: bool) -> (Value, Vec<(String, Value)>) {
-        let host = LaunchHost::new(fail_launch_mark);
+    fn launch_calls_with(
+        params: Value,
+        fail_launch_mark: bool,
+        fail_first_prompt: bool,
+    ) -> (Value, Vec<(String, Value)>) {
+        let _settings = crate::install::test_settings::install_session_start_hook();
+        let host = LaunchHost {
+            calls: std::cell::RefCell::new(Vec::new()),
+            fail_launch_mark,
+            fail_first_prompt,
+        };
         let scanner = Arc::new(Mutex::new(ErrorScanner::new()));
         let out = handle_launch(&scanner, &host, &params, None, &test_translator()).unwrap();
         (out, host.calls.into_inner())
     }
 
+    fn launch_calls(params: Value, fail_launch_mark: bool) -> (Value, Vec<(String, Value)>) {
+        launch_calls_with(params, fail_launch_mark, false)
+    }
+
     /// 표지 기록과 명령 이외의 호출: 권한 기본값 조회, 워크스페이스 생성, 전송 뒤의 감시·settings 기록.
     fn expected_launch_calls(mark: (&str, Value), text: &str) -> Vec<(String, Value)> {
-        vec![
+        let mut calls = vec![
             (
                 "settings.get_plugin_setting".to_string(),
                 json!({ "storage_key": "default_permission_mode" }),
@@ -1590,6 +1750,14 @@ mod tests {
                 "surface.send".to_string(),
                 json!({ "surface_id": 9, "text": text }),
             ),
+        ];
+        calls.extend(launch_tail_calls());
+        calls
+    }
+
+    /// 전송 여부와 상관없이 마지막에 오는 감시·settings 기록.
+    fn launch_tail_calls() -> Vec<(String, Value)> {
+        vec![
             (
                 "surface.meta.set".to_string(),
                 json!({ "surface_id": 9, "key": "claude-scan-target", "value": "top-level" }),
@@ -1605,9 +1773,46 @@ mod tests {
         ]
     }
 
+    /// 짧은 한 단어 작업을 실은 launch 의 기대 호출. 첫 프롬프트 기록이 표지와 명령보다 앞이고, 명령에는 같은
+    /// 세션 id 가 있다.
+    fn assert_first_prompt_launch(calls: &[(String, Value)], task: &str) {
+        let record = &calls[2];
+        assert_eq!(record.0, "surface.meta.set");
+        assert_eq!(record.1["key"], crate::first_prompt::FIRST_PROMPT_META_KEY);
+        let value: Value = serde_json::from_str(record.1["value"].as_str().unwrap()).unwrap();
+        let session = value["session"].as_str().unwrap().to_string();
+        assert_eq!(
+            value,
+            json!({ "session": session, "state": "pending", "text": task })
+        );
+        let mut expected = expected_launch_calls(
+            (
+                "surface.meta.set",
+                json!({ "surface_id": 9, "key": "claude-launch-prompt", "value": "1" }),
+            ),
+            &format!("claude --session-id {session}\r"),
+        );
+        expected.insert(2, record.clone());
+        assert_eq!(calls, expected);
+    }
+
     #[test]
     fn launch_with_a_task_marks_the_prompt_before_sending_the_command() {
-        let (_, calls) = launch_calls(json!({ "task": "fix" }), false);
+        let (out, calls) = launch_calls(json!({ "task": "fix" }), false);
+        assert_first_prompt_launch(&calls, "fix");
+        assert_eq!(
+            out,
+            json!({ "workspace_id": 5, "workspace_name": "claude", "surface_id": 9 })
+        );
+    }
+
+    /// 32자 한 단어도 세션 시작 뒤 보낸다. 공백 있는 작업은 지금처럼 위치 인자다.
+    #[test]
+    fn launch_sends_a_short_word_after_the_session_starts_and_keeps_others_positional() {
+        let word = "a".repeat(32);
+        let (_, calls) = launch_calls(json!({ "task": word }), false);
+        assert_first_prompt_launch(&calls, &word);
+        let (_, calls) = launch_calls(json!({ "task": "fix the bug" }), false);
         assert_eq!(
             calls,
             expected_launch_calls(
@@ -1615,7 +1820,7 @@ mod tests {
                     "surface.meta.set",
                     json!({ "surface_id": 9, "key": "claude-launch-prompt", "value": "1" }),
                 ),
-                "claude -- fix\r",
+                "claude -- 'fix the bug'\r",
             )
         );
     }
@@ -1650,11 +1855,63 @@ mod tests {
         );
     }
 
+    /// 표지 기록만 실패하면 지금처럼 명령을 보낸다. 첫 프롬프트 기록은 남아 SessionStart 가 보낸다.
     #[test]
     fn launch_still_sends_the_command_when_the_prompt_mark_fails() {
         let (out, calls) = launch_calls(json!({ "task": "fix" }), true);
+        assert_first_prompt_launch(&calls, "fix");
         assert_eq!(
-            calls,
+            out,
+            json!({ "workspace_id": 5, "workspace_name": "claude", "surface_id": 9 })
+        );
+    }
+
+    /// 첫 프롬프트를 기록하지 못하면 표지도 명령도 보내지 않고, 만든 surface 와 경고를 돌려준다.
+    #[test]
+    fn launch_does_not_start_claude_when_the_first_prompt_record_fails() {
+        let (out, calls) = launch_calls_with(json!({ "task": "fix" }), false, true);
+        assert_eq!(
+            calls[2].1["key"],
+            crate::first_prompt::FIRST_PROMPT_META_KEY
+        );
+        assert!(!calls.iter().any(|(m, _)| m == "surface.send"), "{calls:?}");
+        assert!(
+            !calls
+                .iter()
+                .any(|(_, p)| p["key"] == crate::session_start::LAUNCH_PROMPT_META_KEY),
+            "{calls:?}"
+        );
+        let mut expected = calls[..3].to_vec();
+        expected.extend(launch_tail_calls());
+        assert_eq!(calls, expected);
+        assert_eq!(out["surface_id"], 9);
+        assert!(
+            out["warning"]
+                .as_str()
+                .is_some_and(|w| w.contains("meta write refused")),
+            "{out}"
+        );
+    }
+
+    /// 훅이 없는 컴퓨터의 launch 는 짧은 한 단어도 위치 인자로 보내고 경고를 붙인다.
+    #[test]
+    fn launch_without_the_session_start_hook_warns_and_keeps_the_word_positional() {
+        let host = LaunchHost {
+            calls: std::cell::RefCell::new(Vec::new()),
+            fail_launch_mark: false,
+            fail_first_prompt: false,
+        };
+        let scanner = Arc::new(Mutex::new(ErrorScanner::new()));
+        let out = handle_launch(
+            &scanner,
+            &host,
+            &json!({ "task": "fix" }),
+            None,
+            &test_translator(),
+        )
+        .unwrap();
+        assert_eq!(
+            host.calls.into_inner(),
             expected_launch_calls(
                 (
                     "surface.meta.set",
@@ -1663,10 +1920,7 @@ mod tests {
                 "claude -- fix\r",
             )
         );
-        assert_eq!(
-            out,
-            json!({ "workspace_id": 5, "workspace_name": "claude", "surface_id": 9 })
-        );
+        assert!(out["warning"].as_str().is_some(), "{out}");
     }
 
     /// 권한 기본 설정만 반환하는 시험용 호스트.
@@ -1689,7 +1943,7 @@ mod tests {
     #[test]
     fn build_launch_command_with_permission_mode_appends_flag() {
         assert_eq!(
-            build_launch_command(None, None, Some("acceptEdits")),
+            launch_text(None, None, Some("acceptEdits")),
             "claude --permission-mode acceptEdits"
         );
     }
@@ -1698,7 +1952,7 @@ mod tests {
     #[test]
     fn build_launch_command_with_profile_and_permission_mode_fixes_order() {
         assert_eq!(
-            build_launch_command(None, Some("/home/u/p.json"), Some("plan")),
+            launch_text(None, Some("/home/u/p.json"), Some("plan")),
             if cfg!(windows) {
                 "claude --settings /home/u/p.json --permission-mode plan"
             } else {

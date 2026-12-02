@@ -1554,3 +1554,129 @@ fn the_server_child_runs_with_its_own_session_token() {
         lines[0]
     );
 }
+
+fn first_prompt_server_host() -> Host {
+    Host::new(|method, params| match method {
+        "session.issue" => Ok(json!({ "token": "mock-token" })),
+        "terminal.parent" if params["surface"] == json!(40) => {
+            Ok(json!({ "parent_external": "attach:o3", "status": "active" }))
+        }
+        "terminal.parent" => Ok(json!({ "parent_surface_id": 5, "status": "active" })),
+        "terminal.spawn" => Ok(json!({ "child_surface_id": 40, "child_index": 0, "pane_id": 6 })),
+        "terminal.children" => Ok(json!({ "children": [{ "surface_id": 40, "index": 0 }] })),
+        _ => Ok(json!({})),
+    })
+}
+
+fn server_spawn_mcp(host: &Host) -> Value {
+    crate::handlers::handle_spawn(
+        &scanner(),
+        &Returns::new(None),
+        host,
+        &origin_params(json!({ "prompt": "mcp" })),
+        None,
+        &tr(),
+    )
+    .unwrap()
+}
+
+/// T8: 서버 spawn 도 로컬과 같은 결정을 쓴다. 짧은 한 단어는 실행 줄에 넣지 않고 첫 프롬프트 기록에 남긴다.
+#[test]
+fn the_server_records_a_short_word_for_the_session_start() {
+    let _hook = crate::install::test_settings::install_session_start_hook();
+    let host = first_prompt_server_host();
+    let out = server_spawn_mcp(&host);
+    assert!(out.get("warning").is_none(), "{out}");
+    let sets = host.params_of("surface.meta.set");
+    let options = sets
+        .iter()
+        .find(|p| p["key"] == json!(crate::session_options::META_KEY))
+        .unwrap();
+    let session: Value = serde_json::from_str(options["value"].as_str().unwrap()).unwrap();
+    let session = session["session"].as_str().unwrap();
+    let record = sets
+        .iter()
+        .find(|p| p["key"] == json!(crate::first_prompt::FIRST_PROMPT_META_KEY))
+        .unwrap();
+    assert_eq!(record["surface_id"], json!(40));
+    assert_eq!(
+        serde_json::from_str::<Value>(record["value"].as_str().unwrap()).unwrap(),
+        json!({ "session": session, "state": "pending", "text": "mcp" })
+    );
+    let lines = host.params_of("surface.send");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(
+        lines[0]["text"],
+        json!(format!(
+            "TASTY_SURFACE_ID=40 TASTY_AGENT_ID=claude_s40 TASTY_SESSION_TOKEN=mock-token claude --session-id {session}\r"
+        ))
+    );
+}
+
+/// T8: 서버에 훅이 없으면 완료 훅 사유와 첫 프롬프트 사유가 이 순서로 한 경고에 든다.
+#[test]
+fn the_server_warning_keeps_the_completion_and_first_prompt_reasons() {
+    let host = first_prompt_server_host();
+    let out = server_spawn_mcp(&host);
+    let tr = tr();
+    assert_eq!(
+        out["warning"],
+        json!(format!(
+            "{}\n{}",
+            tr.t("claude.remote.hooks_missing"),
+            tr.t("claude.first_prompt.hooks_missing")
+        ))
+    );
+    assert!(
+        host.params_of("surface.meta.set")
+            .iter()
+            .all(|p| p["key"] != json!(crate::first_prompt::FIRST_PROMPT_META_KEY))
+    );
+}
+
+/// T8b: client 는 서버가 보낸 경고 뒤에 commit 실패 사유를 붙인다. 서버의 두 사유가 사라지지 않는다.
+#[test]
+fn the_client_appends_a_commit_failure_to_the_server_warning() {
+    let (_d, returns) = store();
+    let host = Host::new(|method, params| match method {
+        "attach.agent_target" => {
+            if params.get("workspace") == Some(&json!(2))
+                || params.get("surface_id") == Some(&json!(15))
+            {
+                Ok(json!({
+                    "remote": true, "capable": true, "workspace": 2,
+                    "anchor_surface_id": 12,
+                    "child": params.get("surface_id") == Some(&json!(15)),
+                }))
+            } else {
+                Ok(json!({ "remote": false }))
+            }
+        }
+        "attach.agent_call" => Ok(json!({
+            "call_id": 7,
+            "result": {
+                "child_surface_id": 99, "child_index": 0, "requested_session_options": {},
+                "warning": "server hooks\nfirst prompt",
+            },
+            "children": [{ "surface_id": 15, "remote_surface_id": 99, "index": 2 }],
+        })),
+        "attach.agent_commit" => fail(-32000, "commit gone"),
+        "terminal.children" => Ok(json!({ "children": [{ "surface_id": 15, "index": 2 }] })),
+        "hook.list" => Ok(json!([])),
+        _ => Ok(json!({})),
+    });
+    let out = crate::handlers::handle_spawn(
+        &scanner(),
+        &returns,
+        &host,
+        &spawn_params(json!({})),
+        None,
+        &tr(),
+    )
+    .unwrap();
+    let warning = out["warning"].as_str().unwrap();
+    let lines: Vec<_> = warning.split('\n').collect();
+    assert_eq!(lines.len(), 3, "{warning}");
+    assert_eq!(&lines[..2], ["server hooks", "first prompt"]);
+    assert!(lines[2].contains("commit gone"), "{warning}");
+}

@@ -44,25 +44,48 @@ pub(crate) fn keep_turn_state_across_compaction(calls: &mut Vec<HostCall>) {
 /// 그 실행의 SessionStart 가 읽고 지운다. 그 세션은 시작하자마자 프롬프트를 처리하므로 idle 로 두지 않는다.
 pub(crate) const LAUNCH_PROMPT_META_KEY: &str = "claude-launch-prompt";
 
+/// SessionStart 가 첫 프롬프트 기록을 어떻게 처리했는지. 시작 상태를 정한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FirstPromptStart {
+    /// 첫 프롬프트 기록이 없다. 표지대로 정한다.
+    None,
+    /// 같은 세션의 첫 프롬프트를 확보했다. 곧 보내므로 표지를 읽지 못했어도 active 로 둔다.
+    Taken,
+    /// 기록을 처리하지 못해 보내지 않는다. 입력을 기다리므로 idle 로 둔다.
+    Failed,
+}
+
 /// 입력 대기로 시작한 세션은 첫 Stop 전에도 idle 로 기록한다. 그래야 기존 세션 agent task 처럼
 /// idle 을 기다리는 소비자가 사용자 턴 없이 진행한다. 완료 훅(`claude-idle`)·화면 알림·
 /// telemetry 는 턴이 끝난 것이 아니므로 만들지 않는다. 상태 값만 바꾼다.
 /// 프롬프트를 실어 실행한 세션은 곧 그 턴이 시작되므로 active 로 둔다. idle 을 거치면
 /// spawn 노드처럼 idle 을 완료로 보는 소비자가 프롬프트를 처리하기 전에 끝난다.
+/// 세션 시작 뒤 보낼 첫 프롬프트를 확보했으면 표지와 상관없이 active, 그 기록을 처리하지 못했으면 idle 이다.
+/// 어느 쪽이든 표지가 있으면 지운다.
 pub(crate) fn session_start_state<H: HostCallSink>(
     calls: &mut Vec<HostCall>,
     host: &H,
     surface_id: u32,
     source: Option<&str>,
+    first_prompt: FirstPromptStart,
 ) {
     if !session_start_waits_for_input(source) {
         return;
     }
-    if crate::stop_pairing::meta_value(host, surface_id, LAUNCH_PROMPT_META_KEY).is_some() {
+    let marked =
+        crate::stop_pairing::meta_value(host, surface_id, LAUNCH_PROMPT_META_KEY).is_some();
+    if marked {
         calls.push(HostCall::MetaUnset {
             surface_id,
             key: LAUNCH_PROMPT_META_KEY,
         });
+    }
+    let active = match first_prompt {
+        FirstPromptStart::Taken => true,
+        FirstPromptStart::Failed => false,
+        FirstPromptStart::None => marked,
+    };
+    if active {
         return;
     }
     for call in calls.iter_mut() {

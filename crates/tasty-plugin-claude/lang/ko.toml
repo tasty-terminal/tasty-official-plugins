@@ -111,6 +111,16 @@ commit_failed = "자식은 만들었지만 알림 전달을 시작하지 못했�
 hooks_missing = "서버의 Claude Code에 Tasty Stop·StopFailure 훅이 설치돼 있지 않아 이 자식의 완료가 보고되지 않을 수 있습니다. 서버에서 'tasty claude install'을 실행하세요."
 no_target = "요청이 이 attach 부모의 자식을 지정하지 않았습니다."
 
+[claude.first_prompt]
+notify_title = "Claude 첫 프롬프트"
+rejected = "surface {}: Tasty가 첫 프롬프트를 보내지 못했습니다({}). 다시 보내지 않았습니다. 세션에 직접 입력하세요."
+record_failed = "surface {}: 첫 프롬프트 기록을 처리하지 못해({}) 첫 프롬프트를 보내지 않았습니다. 세션에 직접 입력하세요."
+unknown = "surface {}: 첫 프롬프트가 Claude에 전달됐는지 알 수 없습니다({}). 다시 보내지 않았습니다. 입력란을 확인하세요."
+not_submitted = "surface {}: 첫 프롬프트를 보낸 뒤 10초 안에 Claude가 제출을 보고하지 않았습니다. 다시 보내지 않았습니다. 입력란을 확인하세요. 프롬프트가 슬래시 명령이거나 Tasty UserPromptSubmit 훅이 없어도 이 알림이 납니다."
+hooks_missing = "Claude Code에 Tasty SessionStart 훅이 설치돼 있지 않아 한 단어 첫 프롬프트를 Claude 실행 줄에 넘겼습니다. Claude가 이를 서브커맨드로 실행할 수 있습니다. 세션 시작 뒤 보내려면 'tasty claude install'을 실행하세요."
+settings_unreadable = "읽지 못한 파일: {}"
+record_failed_start = "첫 프롬프트를 기록하지 못해 Claude를 실행하지 않았습니다: {}"
+
 [claude.child]
 unknown_index = "인덱스 {}인 자식이 부모 surface {} 아래에 없습니다(사용 가능한 인덱스: {})."
 

@@ -15,6 +15,10 @@ struct Host {
     meta: Mutex<HashMap<(u32, String), String>>,
     /// 자식 surface 번호를 이 값만큼 옮긴다. 시험마다 다르게 두면 프롬프트 파일 경로가 겹치지 않는다.
     child_offset: u32,
+    /// 이 키의 `surface.meta.set` 을 거절한다.
+    fail_meta_set: Option<&'static str>,
+    /// `terminal.children` 이 돌려줄 idle 자식 수.
+    idle_children: u32,
 }
 
 impl HostCall for Host {
@@ -27,6 +31,13 @@ impl HostCall for Host {
             "terminal.spawn" => Ok(
                 json!({"child_surface_id": 100 + self.child_offset as usize + calls.iter().filter(|(m, _)| m == method).count(), "index": 0}),
             ),
+            "surface.meta.set" if self.fail_meta_set == Some(key.as_str()) => {
+                Err(tasty_plugin_sdk::PluginError::HostCall {
+                    method: method.into(),
+                    message: "meta write refused".into(),
+                    code: None,
+                })
+            }
             "surface.meta.set" => {
                 self.meta
                     .lock()
@@ -44,7 +55,9 @@ impl HostCall for Host {
             "settings.get_plugin_setting" => Ok(json!({})),
             "session.issue" => Ok(json!({"token": "mock-token"})),
             "surface.send" | "hook.set" => Ok(json!({})),
-            "terminal.children" => Ok(json!({"children": []})),
+            "terminal.children" => Ok(json!({"children": (0..self.idle_children)
+                .map(|i| json!({"surface_id": 500 + i, "index": i, "state": "idle"}))
+                .collect::<Vec<_>>()})),
             "hook.list" => Ok(json!([])),
             other => panic!("unexpected host call {other}: {params}"),
         }
@@ -308,6 +321,292 @@ fn dash_and_newline_prompts_reach_the_mock_cli_after_the_separator() {
     for (args, expected) in argv.iter().zip(["-x", "--task x", "mcp", "hi"]) {
         assert_eq!(args, &vec!["--permission-mode", "plan", "--", expected]);
     }
+}
+
+/// 이 시험 사용자 설정에는 SessionStart 훅이 없다(시험 기본값). 그래서 위 시험의 짧은 한 단어도 위치 인자다.
+/// 훅이 있으면 짧은 한 단어는 실행 줄에 넣지 않고 세션 시작 뒤 보낸다. 공백 있는 프롬프트는 그대로 위치 인자다.
+#[cfg(unix)]
+#[test]
+fn short_words_reach_the_mock_cli_without_a_positional_prompt_when_the_hook_is_installed() {
+    let _hook = crate::install::test_settings::install_session_start_hook();
+    let dir = tempfile::tempdir().unwrap();
+    let executable = dir.path().join("claude");
+    tasty_test_support::write_executable(
+        &executable,
+        "#!/usr/bin/python3\nimport json,sys\nprint(json.dumps(sys.argv[1:]))\n",
+    )
+    .unwrap();
+    let host = Host {
+        child_offset: 1100,
+        ..Host::default()
+    };
+    let prompts = ["-x", "--task x", "mcp\n", "hi\n"];
+    for prompt in prompts {
+        let out = spawn(&host, json!({"prompt": prompt, "permission_mode": "plan"})).unwrap();
+        assert!(out.get("warning").is_none(), "{out}");
+    }
+    let commands: Vec<_> = host
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "surface.send")
+        .map(|(_, p)| p["text"].as_str().unwrap().to_string())
+        .collect();
+    let argv = run_mock_child_commands(&host, dir.path(), &commands);
+    assert_eq!(argv[0], vec!["--permission-mode", "plan"]);
+    assert_eq!(argv[1], vec!["--permission-mode", "plan", "--", "--task x"]);
+    assert_eq!(argv[2], vec!["--permission-mode", "plan"]);
+    assert_eq!(argv[3], vec!["--permission-mode", "plan"]);
+    let meta = host.meta.lock().unwrap();
+    for (child, text) in [
+        (1201, Some("-x")),
+        (1202, None),
+        (1203, Some("mcp")),
+        (1204, Some("hi")),
+    ] {
+        let record = meta.get(&(child, crate::first_prompt::FIRST_PROMPT_META_KEY.into()));
+        assert_eq!(
+            record.map(|r| serde_json::from_str::<Value>(r).unwrap()["text"].clone()),
+            text.map(|t| json!(t)),
+            "child {child}"
+        );
+    }
+}
+
+/// spawn 이 자식 surface 에 한 호출(meta 쓰기·지우기·명령)의 (호출, 키) 목록.
+fn child_calls(host: &Host, child: u32) -> Vec<(String, Value)> {
+    host.calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, p)| {
+            (m.starts_with("surface.meta.set") || m == "surface.meta.unset" || m == "surface.send")
+                && p["surface_id"] == child
+        })
+        .cloned()
+        .collect()
+}
+
+fn position(calls: &[(String, Value)], method: &str, key: &str) -> usize {
+    calls
+        .iter()
+        .position(|(m, p)| m == method && (key.is_empty() || p["key"] == key))
+        .unwrap_or_else(|| panic!("{method} {key} missing: {calls:?}"))
+}
+
+/// T6: 짧은 한 단어 spawn. 세션 옵션 → 첫 프롬프트 기록 → 표지 → 명령 순서이고, 명령에는 같은 세션 id 만 있다.
+#[test]
+fn spawn_records_a_short_word_for_the_session_start_before_sending_the_command() {
+    let _hook = crate::install::test_settings::install_session_start_hook();
+    for (offset, prompt, text) in [
+        (1200, "-x", "-x"),
+        (1210, "mcp", "mcp"),
+        (1220, "MCP", "MCP"),
+        (1230, "code", "code"),
+        (1240, "mcp\n", "mcp"),
+    ] {
+        let host = Host {
+            child_offset: offset,
+            ..Host::default()
+        };
+        let out = spawn(&host, json!({"prompt": prompt, "model": "opus"})).unwrap();
+        assert!(out.get("warning").is_none(), "{out}");
+        let child = 101 + offset;
+        let calls = child_calls(&host, child);
+        let options = position(&calls, "surface.meta.set", META_KEY);
+        let record = position(
+            &calls,
+            "surface.meta.set",
+            crate::first_prompt::FIRST_PROMPT_META_KEY,
+        );
+        let mark = position(
+            &calls,
+            "surface.meta.set",
+            crate::session_start::LAUNCH_PROMPT_META_KEY,
+        );
+        let send = position(&calls, "surface.send", "");
+        assert!(
+            options < record && record < mark && mark < send,
+            "{calls:?}"
+        );
+        let session: Value =
+            serde_json::from_str(calls[options].1["value"].as_str().unwrap()).unwrap();
+        let session = session["session"].as_str().unwrap().to_string();
+        let record: Value =
+            serde_json::from_str(calls[record].1["value"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            record,
+            json!({"session": session, "state": "pending", "text": text})
+        );
+        assert_eq!(
+            calls[send].1["text"],
+            format!(
+                "TASTY_SURFACE_ID={child} TASTY_AGENT_ID=claude_s{child} TASTY_SESSION_TOKEN=mock-token claude --session-id {session} --model opus\r"
+            ),
+            "{prompt:?}"
+        );
+    }
+}
+
+/// T7: 첫 프롬프트 기록을 쓰지 못하면 claude 를 띄우지 않는다. 대조: 같은 호스트에서 기록이 되면 명령 1건.
+#[test]
+fn spawn_does_not_start_claude_when_the_first_prompt_record_fails() {
+    let _hook = crate::install::test_settings::install_session_start_hook();
+    let host = Host {
+        child_offset: 1300,
+        fail_meta_set: Some(crate::first_prompt::FIRST_PROMPT_META_KEY),
+        ..Host::default()
+    };
+    let err = spawn(&host, json!({"prompt": "mcp"})).unwrap_err();
+    assert!(err.message.contains("meta write refused"), "{err:?}");
+    assert!(
+        child_calls(&host, 1401)
+            .iter()
+            .all(|(m, _)| m != "surface.send")
+    );
+    // 위치 인자 프롬프트는 첫 프롬프트 기록을 쓰지 않으므로 같은 호스트에서도 뜬다.
+    spawn(&host, json!({"prompt": "fix the bug"})).unwrap();
+    assert_eq!(
+        child_calls(&host, 1402)
+            .iter()
+            .filter(|(m, _)| m == "surface.send")
+            .count(),
+        1
+    );
+    let host = Host {
+        child_offset: 1310,
+        ..Host::default()
+    };
+    spawn(&host, json!({"prompt": "mcp"})).unwrap();
+    assert_eq!(
+        child_calls(&host, 1411)
+            .iter()
+            .filter(|(m, _)| m == "surface.send")
+            .count(),
+        1
+    );
+}
+
+/// T7b: 표지만 쓰지 못하면 지금처럼 경고 로그만 남기고 명령을 보낸다. 첫 프롬프트 기록은 남는다.
+#[test]
+fn spawn_still_starts_claude_when_only_the_prompt_mark_fails() {
+    let _hook = crate::install::test_settings::install_session_start_hook();
+    let host = Host {
+        child_offset: 1400,
+        fail_meta_set: Some(crate::session_start::LAUNCH_PROMPT_META_KEY),
+        ..Host::default()
+    };
+    let out = spawn(&host, json!({"prompt": "mcp"})).unwrap();
+    assert!(out.get("warning").is_none(), "{out}");
+    let calls = child_calls(&host, 1501);
+    assert_eq!(calls.iter().filter(|(m, _)| m == "surface.send").count(), 1);
+    assert!(
+        host.meta
+            .lock()
+            .unwrap()
+            .contains_key(&(1501, crate::first_prompt::FIRST_PROMPT_META_KEY.into()))
+    );
+}
+
+/// 훅이 없으면 짧은 한 단어도 위치 인자로 보내고 응답 경고에 이유를 싣는다. 공백 있는 프롬프트에는 새 경고가 없다.
+#[test]
+fn spawn_without_the_session_start_hook_keeps_the_word_positional_and_warns() {
+    let host = Host {
+        child_offset: 1500,
+        ..Host::default()
+    };
+    let out = spawn(&host, json!({"prompt": "mcp"})).unwrap();
+    let warning = out["warning"].as_str().unwrap();
+    assert!(warning.contains("tasty claude install"), "{warning}");
+    let calls = child_calls(&host, 1601);
+    assert!(
+        calls
+            .iter()
+            .all(|(_, p)| p["key"] != crate::first_prompt::FIRST_PROMPT_META_KEY),
+        "{calls:?}"
+    );
+    assert!(
+        calls[position(&calls, "surface.send", "")].1["text"]
+            .as_str()
+            .unwrap()
+            .contains("-- \"$(cat '"),
+        "{calls:?}"
+    );
+    let out = spawn(&host, json!({"prompt": "fix the bug"})).unwrap();
+    assert!(out.get("warning").is_none(), "{out}");
+}
+
+/// respawn 이 쓰는 실행 함수도 같은 결정을 쓴다(T9 respawn 사례).
+#[test]
+fn respawn_start_uses_the_same_first_prompt_decision() {
+    let thirty_two = "a".repeat(32);
+    let thirty_three = "a".repeat(33);
+    let cases: [(&str, Option<&str>); 5] = [
+        ("mcp", Some("mcp")),
+        ("!mcp", None),
+        (thirty_two.as_str(), Some(thirty_two.as_str())),
+        (thirty_three.as_str(), None),
+        ("mcp\n", Some("mcp")),
+    ];
+    let hook = crate::install::test_settings::install_session_start_hook();
+    for (i, (prompt, sent_later)) in cases.iter().enumerate() {
+        let surface = 1900 + i as u32;
+        let host = Host::default();
+        let warning = crate::handlers::start_claude_in_surface(
+            &host,
+            surface,
+            Some(prompt),
+            None,
+            None,
+            &tr(),
+        );
+        assert_eq!(warning, None, "{prompt:?}");
+        let calls = child_calls(&host, surface);
+        let text = calls[position(&calls, "surface.send", "")].1["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let record = host
+            .meta
+            .lock()
+            .unwrap()
+            .get(&(surface, crate::first_prompt::FIRST_PROMPT_META_KEY.into()))
+            .map(|r| serde_json::from_str::<Value>(r).unwrap()["text"].clone());
+        assert_eq!(record, sent_later.map(|t| json!(t)), "{prompt:?}");
+        assert_eq!(
+            text.contains("-- \"$(cat '"),
+            sent_later.is_none(),
+            "{text}"
+        );
+    }
+    drop(hook);
+    // 훅이 없으면 짧은 한 단어도 위치 인자이고 경고가 있다.
+    let host = Host::default();
+    let warning =
+        crate::handlers::start_claude_in_surface(&host, 1910, Some("mcp"), None, None, &tr());
+    assert!(warning.is_some_and(|w| w.contains("tasty claude install")));
+    assert!(
+        !host
+            .meta
+            .lock()
+            .unwrap()
+            .contains_key(&(1910, crate::first_prompt::FIRST_PROMPT_META_KEY.into()))
+    );
+    // 첫 프롬프트 기록을 쓰지 못하면 명령을 보내지 않고 경고를 돌려준다.
+    let _hook = crate::install::test_settings::install_session_start_hook();
+    let host = Host {
+        fail_meta_set: Some(crate::first_prompt::FIRST_PROMPT_META_KEY),
+        ..Host::default()
+    };
+    let warning =
+        crate::handlers::start_claude_in_surface(&host, 1911, Some("mcp"), None, None, &tr());
+    assert!(warning.is_some_and(|w| w.contains("meta write refused")));
+    assert!(
+        child_calls(&host, 1911)
+            .iter()
+            .all(|(m, _)| m != "surface.send")
+    );
 }
 
 /// POSIX shells need the brackets quoted; Git Bash on Windows reads the same rule.
@@ -612,5 +911,24 @@ fn spawn_issues_the_child_session_with_the_agent_namespaces() {
         lines[0].contains("TASTY_SESSION_TOKEN=mock-token "),
         "{}",
         lines[0]
+    );
+}
+
+/// T8b(로컬): 자식 수 경고와 첫 프롬프트 경고가 둘 다 이 순서로 남는다.
+#[test]
+fn spawn_keeps_the_child_count_warning_and_the_first_prompt_warning() {
+    let host = Host {
+        child_offset: 1700,
+        idle_children: 7,
+        ..Host::default()
+    };
+    let out = spawn(&host, json!({"prompt": "mcp"})).unwrap();
+    let warning = out["warning"].as_str().unwrap();
+    let (census, first) = warning.rsplit_once('\n').unwrap();
+    assert!(census.contains("Idle children"), "{warning}");
+    assert_eq!(
+        first,
+        tr().t("claude.first_prompt.hooks_missing"),
+        "{warning}"
     );
 }
