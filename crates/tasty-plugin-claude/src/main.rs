@@ -9,6 +9,8 @@ mod background_tasks;
 mod checklist;
 mod codex_return;
 mod error_scan;
+#[cfg(test)]
+mod ext_cli_contrast_tests;
 mod first_prompt;
 mod gate;
 mod handlers;

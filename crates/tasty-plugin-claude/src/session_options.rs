@@ -12,6 +12,11 @@ pub(crate) const META_KEY: &str = "claude-session-options";
 /// The CLI help omits ultracode; the official CLI reference documents it since 2.1.203.
 const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultracode"];
 
+#[cfg(test)]
+pub(crate) fn efforts() -> &'static [&'static str] {
+    EFFORTS
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SessionOptions {
     pub model: Option<String>,
