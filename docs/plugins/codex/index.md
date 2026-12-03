@@ -67,7 +67,8 @@ POSIX는 `if [ -n "$TASTY_CODEX_GEN" ] && [ -n "$TASTY_SURFACE_ID" ]; then … |
 플러그인은 `--gen`이 그 surface의 현재 세대일 때만 훅을 적용한다. 세대가 없거나(셸 통합을 거치지 않고 직접 실행한
 `codex`, 공유 daemon) 지난 세대이면 `ignored`로 답하고 상태·메타데이터·턴 보고를 바꾸지 않는다.
 thread ID를 실어 온 훅이 세대의 thread와 다르면 세대의 소유 서버가 그 thread로의 전환을 확인할 때만
-세대를 옮기고, 세대의 thread가 비었으면 소유 서버가 그 thread를 확인할 때만 묶는다(아래
+세대를 옮기고(다른 thread의 SessionEnd는 서버 조회 없이 무시한다), 세대의 thread가 비었으면 소유
+서버가 그 thread를 확인할 때만 묶는다(아래
 [세션 실행](#세션-실행-전용-app-server)의 대화 전환). 확인하지 못한 훅은 `ignored`다. Codex 도구가
 실행한 중첩 `codex exec`는 세대 값을 물려받지만 그 thread는 소유 서버에 없으므로 이렇게 무시된다.
 실패 진단은 [CLI 훅 실패 기록](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/cli-structure.md#에이전트-훅-전달-실패-기록)을 따른다.
@@ -236,9 +237,7 @@ Codex 0.154에서 두 훅의 시점은 다음과 같다(측정: app-server 로�
   처음 묶는다. SessionStart는 그 thread가 서버의 `thread/loaded/list`에 있을 때, thread ID가 있는
   그 밖의 훅(SessionEnd 제외)은 `thread/read`가 `active`일 때 묶는다. 확인하지 못한 훅은 아래 표와
   같은 이유 값으로 무시되고 상태를 바꾸지 않으므로, 비운 세대에 늦게 온 이전 thread의 Stop도
-  무시된다. Codex 0.167.1에서 새 대화의 SessionStart·UserPromptSubmit·Stop이 실행되는 동안 그
-  thread는 로드 목록에 있고 `active`였고, 도구가 실행한 중첩 `codex exec`의 thread는 부모 서버에서
-  `notLoaded`였다(측정: 로컬 모델 스텁으로 돌린 app-server 턴과 훅 안의 조회). 재개한 세대는 열 때
+  무시된다. 재개한 세대는 열 때
   thread가 정해지므로 이 확인을 거치지 않는다. 정본은 `src/handlers.rs`의 `verify_adopt`와
   `src/delivery/mod.rs`의 `owned_thread_loaded`, 시험은
   `an_empty_session_ignores_the_hooks_of_a_thread_its_owned_server_does_not_show`·
@@ -247,6 +246,10 @@ Codex 0.154에서 두 훅의 시점은 다음과 같다(측정: app-server 로�
   SessionStart가 오기 전(첫 턴 전)이나 unload 뒤 첫 턴 전이 보통 그렇다. 다만 native 선택 경로는
   첫 턴 전에도 이 meta를 기록한다([터미널 세션 복원](#터미널-세션-복원)의 `session-bind`).
   정본은 `src/reboot.rs`의 `fetch_session_id`다.
+
+Codex 0.167.1에서 새 대화의 SessionStart·UserPromptSubmit·Stop이 실행되는 동안 그
+thread는 로드 목록에 있고 `active`였고, 도구가 실행한 중첩 `codex exec`의 thread는 부모 서버에서
+`notLoaded`였다(측정: 로컬 모델 스텁으로 돌린 app-server 턴과 훅 안의 조회).
 
 같은 TUI에서 대화를 바꾸면(`/new`, `/resume`, 이미 연 대화로 돌아가기) 다른 thread의 훅이 온다.
 같은 서버에 이미 로드된 대화로 돌아가면 SessionStart 없이 UserPromptSubmit부터 온다. 훅은 따로
