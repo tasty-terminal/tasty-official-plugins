@@ -72,7 +72,10 @@ impl BackgroundTasks {
     /// 끝난 작업을 알린다. 세션이 바뀌거나 끝나면 이전 작업은 이어지지 않는다.
     pub fn track(&mut self, event: &str, surface_id: u32, params: &Value) {
         match event {
-            "stop" => self.sync_with_stop(surface_id, params.get("background_tasks")),
+            "stop" => self.sync_with_stop(
+                surface_id,
+                params.get(crate::hook::STOP_BACKGROUND_TASKS_KEY),
+            ),
             "prompt-submit" => {
                 let ended = self.notified(surface_id, params.get("prompt").and_then(Value::as_str));
                 if ended > 0 {
@@ -120,7 +123,9 @@ pub(crate) fn ended_tasks(event: &str, params: &Value) -> Option<EndedTask> {
             (!ids.is_empty()).then(|| Box::new(move |id: &str| ids.iter().any(|i| i == id)) as _)
         }
         "stop" => {
-            let left = params.get("background_tasks").and_then(unfinished_tasks)?;
+            let left = params
+                .get(crate::hook::STOP_BACKGROUND_TASKS_KEY)
+                .and_then(unfinished_tasks)?;
             Some(Box::new(move |id: &str| !left.contains_key(id)))
         }
         "session-start" | "session-end" => Some(Box::new(|_: &str| true)),

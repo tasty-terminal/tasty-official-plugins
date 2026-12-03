@@ -22,6 +22,12 @@ use crate::stop_pairing::{Expired, Settled, StopKind, StopPairing, lock_pairing}
 /// [`crate::reboot::resume_command_line`] 다.
 pub(crate) const RESTORE_COMMAND_META_KEY: &str = "restore.command";
 
+/// Stop 훅 입력에서 아직 끝나지 않은 백그라운드 작업 목록을 담는 키. Claude Code 의 Stop payload 키와 같다.
+pub(crate) const STOP_BACKGROUND_TASKS_KEY: &str = "background_tasks";
+
+/// Notification 훅 입력에서 알림 유형을 담는 키. Claude Code 의 Notification payload 키와 같다.
+pub(crate) const NOTIFICATION_TYPE_KEY: &str = "notification_type";
+
 /// surface meta 키 — 직전 턴이 API 에러로 끝났을 때 그 에러 종류(Claude Code
 /// `StopFailure` payload 의 `error`: `overloaded` · `rate_limit` · `server_error` …).
 /// `stop-failure` 가 쓰고 새 턴(`prompt-submit`/`session-start`/`active`)과
@@ -301,7 +307,7 @@ pub(crate) fn handle_claude_hook<H: HostCallSink>(
         }));
     }
     let message = params.get("message").and_then(|v| v.as_str());
-    let notification_type = params.get("notification_type").and_then(|v| v.as_str());
+    let notification_type = params.get(NOTIFICATION_TYPE_KEY).and_then(|v| v.as_str());
     let error = params.get("error").and_then(|v| v.as_str());
     let agent_id = params.get("agent_id").and_then(|v| v.as_str());
     let now_ms = now_ms();
@@ -674,7 +680,7 @@ fn background_wait<H: HostCallSink>(
     params: &Value,
 ) -> Option<(String, crate::monitor_tasks::MonitorIds, Vec<Value>)> {
     let items = params
-        .get("background_tasks")
+        .get(STOP_BACKGROUND_TASKS_KEY)
         .and_then(pending_background_tasks)?;
     let pending = pending_summary(&items)?;
     let monitors = crate::monitor_tasks::recorded(host, surface_id);
@@ -803,7 +809,9 @@ pub(crate) fn is_subagent_stop_failure(event: &str, agent_id: Option<&str>) -> b
 /// 판정 경로는 [`background_wait`] 이고, 이 함수는 시험이 같은 해석과 요약을 보는 데 쓴다.
 #[cfg(test)]
 fn background_work_pending(params: &Value) -> Option<String> {
-    pending_summary(&pending_background_tasks(params.get("background_tasks")?)?)
+    pending_summary(&pending_background_tasks(
+        params.get(STOP_BACKGROUND_TASKS_KEY)?,
+    )?)
 }
 
 /// 끝나지 않은 `background_tasks` 항목의 요약. 항목의 종류(subagent·shell 등)는 가리지 않는다. 항목이 없으면 `None` 이다.
