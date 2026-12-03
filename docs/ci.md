@@ -171,10 +171,10 @@ The claude and codex plugins hand options, values, and subcommand names to the e
 the plugin keeps passing after the external CLI drops or renames one of them. The
 contrast tests compare them with an installed CLI instead.
 
-They are `#[ignore]` tests behind an environment variable, and no CI job runs them: the
-runners have no `claude` or `codex`, and a job installs nothing on a runner (see [What
-the runners need](#what-the-runners-need)). Run them on a machine with the CLI on `PATH`
-before a release and after the external CLI is updated.
+They are `#[ignore]` tests behind an environment variable, and no CI job runs them: no
+job assumes a runner has `claude` or `codex`, and a job installs nothing on a runner (see
+[What the runners need](#what-the-runners-need)). Run them on a machine with the CLI on
+`PATH` before a release and after the external CLI is updated.
 
 | Plugin | Gate | Command |
 |---|---|---|
@@ -192,7 +192,7 @@ Each file holds the installed version the tests last passed on (`CHECKED_VERSION
 another installed version the tests still run, and a passing test prints a line that
 asks for the constant to be updated.
 
-The tests were run on Linux x64 only. The claude tests that read the notification types
+The tests are confirmed on Linux x64 only. The claude tests that read the notification types
 and the hook input keys need the single-file `claude` executable; with another kind of
 install they end as a reading failure.
 
