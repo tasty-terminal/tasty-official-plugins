@@ -188,6 +188,11 @@ fn start_proxy(cmd: Command, timeout: Duration) -> Result<(ProxyStream, ProxyGua
 
 const PROXY_ARGS: [&str; 2] = ["app-server", "proxy"];
 
+#[cfg(test)]
+pub(crate) fn proxy_args() -> [&'static str; 2] {
+    PROXY_ARGS
+}
+
 fn proxy_command(
     codex_home: Option<&std::path::Path>,
     execution: Option<&crate::execution::CodexExecution>,

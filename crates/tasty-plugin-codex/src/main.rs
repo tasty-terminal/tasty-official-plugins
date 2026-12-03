@@ -13,6 +13,8 @@ mod delivery;
 mod execution;
 #[cfg(all(test, target_os = "linux"))]
 mod execution_probe_tests;
+#[cfg(test)]
+mod ext_cli_contrast_tests;
 mod handlers;
 mod ids;
 mod install;

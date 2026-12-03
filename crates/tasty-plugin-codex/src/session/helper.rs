@@ -433,7 +433,7 @@ fn ws_ready() -> ReadyProbe<'static> {
 }
 
 #[cfg(test)]
-fn server_command(opened: &Opened) -> Command {
+pub(crate) fn server_command(opened: &Opened) -> Command {
     server_command_with(opened, Command::new("codex"))
 }
 
@@ -695,6 +695,34 @@ impl SessionCommands<'_> {
         supply_herdr_env(&mut cmd);
         cmd
     }
+}
+
+/// [`SessionCommands::tui`]가 native 갈래에서 조립하는 TUI 인자. PATH에 `codex`가 있어야 한다.
+#[cfg(test)]
+pub(crate) fn native_tui_args(url: &str, native: super::native_args::NativeArgs) -> Vec<String> {
+    let execution = tasty_utils::execution::ExecutionContext::capture("codex").expect("codex");
+    let opened = Opened {
+        generation: "0123456789abcdef".into(),
+        state_dir: PathBuf::new(),
+        listen: String::new(),
+        token_file: None,
+    };
+    let args = Args {
+        native: Some(native),
+        ..Args::default()
+    };
+    let commands = SessionCommands {
+        execution: &execution,
+        opened: &opened,
+        args: &args,
+        token: None,
+        prompt: None,
+    };
+    commands
+        .tui(url, &std::sync::Mutex::new(None))
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
 }
 
 /// Codex는 `HERDR_ENV=1`이면 네이티브 복사가 성공해도 OSC 52 터미널 전달을 함께 시도한다. 그래야

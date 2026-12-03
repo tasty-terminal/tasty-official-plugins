@@ -646,6 +646,11 @@ const PERMISSION_CONFIG_KEYS: &[&str] = &[
     "sandbox_workspace_write",
 ];
 
+#[cfg(test)]
+pub(crate) fn permission_config_keys() -> &'static [&'static str] {
+    PERMISSION_CONFIG_KEYS
+}
+
 /// Whether the `config` object of a thread request holds a non-null permission key.
 fn is_permission_config(config: &serde_json::Map<String, Value>) -> bool {
     PERMISSION_CONFIG_KEYS
