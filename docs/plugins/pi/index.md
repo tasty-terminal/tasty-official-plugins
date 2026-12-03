@@ -85,7 +85,7 @@ pi 확장(`src/ext/index.ts`)은 pi 이벤트를 여섯 가지 보고로 바꿔 
 - **켜지는 조건**: 보고는 Tasty가 띄운 pi에서만 켜진다. surface와 세대가 환경에 있어야 한다(`report.ts`의 `slotOf`). 사용자가 직접 친 pi나 pi의 bash 도구가 띄운 중첩 pi처럼 세대가 없는 pi는 상태를 보고하지 않는다. 확장은 세대 변수를 읽은 뒤 환경에서 지워, pi가 이후에 실행하는 명령이 그 값을 보지 않게 한다(시험 `a well-formed surface and generation turn reporting on and remove the generation variable`, `a missing or malformed value turns reporting off and still removes the generation variable`).
 - **보내기**: 보고는 처리기가 돈 순서대로 순번을 받고 `tasty` CLI를 한 번에 하나씩 실행한다(`report.ts`의 `send`). 보고 하나의 시간 상한은 `REPORT_TIMEOUT_MS`, pi 종료 때 남은 보고를 기다리는 전체 상한은 `QUIT_DEADLINE_MS`다(`shutdown`).
 - **받기**: 처리기 `src/hook.rs`의 `handle_hook`은 세대와 보고 순번으로 낡은 보고를 버리고, 이벤트에 따라 자식 상태를 쓰고 완료 훅을 발화한다. 판정 순서는 그 파일의 모듈 주석, surface meta 키는 `ORDER_META_KEY`·`DIALOG_META_KEY`·`SESSION_META_KEY`·`LAUNCH_PROMPT_META_KEY`·`ACTIVITY_SEQ_META_KEY`(`notify.rs`)·`GENERATION_META_KEY`(`start.rs`)다. 경우별 동작은 `src/hook_tests.rs`가 고정한다.
-- **입력 대기**: 입력 대기(`needs_input`)는 확장 UI 대화가 열렸을 때만 생긴다. 대화가 열린 채 끝난 턴은 대화가 닫힐 때 알린다(`a_turn_inside_an_open_dialog_keeps_waiting_and_reports_its_end_when_the_dialog_closes`).
+- **입력 대기**: 입력 대기(`needs_input`)는 확장 UI 대화가 열렸을 때만 생긴다. 대화가 열린 채 끝난 턴은, 대화가 닫힐 때 pi가 쉬고 있으면 그때 알린다(`a_turn_inside_an_open_dialog_keeps_waiting_and_reports_its_end_when_the_dialog_closes`). 닫힐 때 pi가 다시 실행 중이면 `active`만 쓰고 알리지 않는다. 미뤄 둔 알림은 그 뒤의 `settled` 보고에서 나가고, 그 보고가 오지 않으면 나가지 않는다(`a_running_close_without_a_next_turn_leaves_the_held_end_undelivered_until_a_settled_comes`).
 - **시작 직후 상태**: 프롬프트 없이 띄운 pi는 그 세대의 첫 시작 보고에서 `idle`이 된다. 프롬프트를 주고 띄운 pi는 시작 보고가 `idle`을 쓰지 않는다. 그 뒤는 보통의 보고 규칙을 따른다. 첫 턴이 시작되면 `active`이고, 첫 턴 도중에도 확장 대화가 열리면 `needs_input`이 된다(`the_first_startup_report_writes_idle_only_without_a_marker_of_this_generation`, `the_first_turn_consumes_the_marker_and_until_then_a_closed_dialog_reads_as_active`).
 - **확장 시험**: `tests/ext/report.test.ts`·`index.test.ts`·`cli.test.ts`.
 
@@ -96,7 +96,7 @@ pi 확장(`src/ext/index.ts`)은 pi 이벤트를 여섯 가지 보고로 바꿔 
 - 프롬프트 없이 spawn한 자식은 첫 시작 보고에서 `idle`이 되므로 `spawn-wait`가 그때 끝난다.
 - 성공 상태는 확장 보고만 쓰는 값이다. 확장이 실리지 않은 자식에서는 pi가 턴을 끝내도 `spawn-wait`·`tell-wait`가 성공으로 끝나지 않는다. 자식 surface가 닫히면 실패로 끝난다.
 - 첫 메시지를 pi가 턴 없이 처리하면(확장 명령 등) `active`가 남고 `spawn-wait`가 끝나지 않는다(`closing_a_held_dialog_before_the_first_turn_writes_active_and_reports_nothing`이 관련 경우를 고정한다).
-- 호스트는 등록된 자식에 입력을 보낼 때 이전 `idle`·`needs_input`을 지운다. 부모 없이 launch로 띄운 surface에 tell하면 이전 `idle`이 남아 `tell-wait`가 곧바로 끝날 수 있다(매니페스트 `tell-wait` 위 주석).
+- 호스트는 등록된 자식에 입력을 보낼 때 이전 `idle`·`needs_input`을 지운다. 매니페스트 `tell-wait` 위 주석이 말하는 범위는 등록된 자식까지다. 부모 없이 launch로 띄운 surface처럼 등록된 자식이 아닌 대상에서는 이전 `idle`이 지워지지 않아 `tell-wait`가 곧바로 끝날 수 있다. 이 경우는 호스트 동작이고 실행으로 확인하지 않았다.
 
 ## 부모 pi의 알림 전달
 
@@ -138,7 +138,7 @@ agent dir은 pi가 정한다. `--agent-dir <폴더>`를 주면 그 값이 pi에 
 
 오류 문구의 정본은 `lang/*.toml`의 `[pi.install]`이다. 문구가 다시 부를지를 말해 준다.
 
-- `pi_failed`: pi 명령이 실패했다. pi가 찍은 내용이 문구에 실린다.
+- `pi_failed`: pi 명령이 실패했다. pi가 찍은 내용이 문구에 실린다. pi를 부르기 전에 패키지 폴더에 쓴 자산은 남는다.
 - `pi_timeout`: pi가 시간 안에 끝나지 않아 멈췄다. pi가 설정을 이미 바꿨을 수 있으니 같은 명령을 다시 부른다.
 - `busy`: 다른 install·uninstall이 도는 중이다. 한 번에 하나만 처리한다.
 - `not_registered`·`not_unregistered`·`verify_failed`: pi 명령은 끝났지만 `pi list`로 확인하지 못했다. uninstall은 이때 아무것도 지우지 않는다.
@@ -147,14 +147,14 @@ agent dir은 pi가 정한다. `--agent-dir <폴더>`를 주면 그 값이 pi에 
 
 ### 호출자
 
-`install`·`uninstall`은 사용자 CLI뿐 아니라 다른 플러그인과 `pi` 호출 권한이 있는 에이전트 세션(pi 자식, Claude 자식)도 부를 수 있다. 플러그인은 호출자를 가리지 않는다(`src/main.rs`의 `route`, 매니페스트에 호출자 제한 선언이 없다). 호출자가 `--agent-dir`로 고른 agent dir에서 pi가 실행되어 그 `settings.json`에 등록·해제가 일어난다. 플러그인이 직접 쓰는 곳은 패키지 폴더뿐이다. 호출자별 권한 판정은 호스트가 한다([plugins 개념](https://github.com/tasty-terminal/tasty/blob/develop/docs/concepts/plugins.md)).
+`install`·`uninstall`은 사용자 CLI뿐 아니라 다른 플러그인과 `pi` 호출 권한이 있는 에이전트 세션(pi 자식, Claude 자식)도 부를 수 있다. 플러그인은 호출자를 가리지 않는다(`src/main.rs`의 `route`, 매니페스트에 호출자 제한 선언이 없다). pi 패키지 명령은 플러그인 데이터 폴더를 작업 폴더로 삼아 실행된다. 호출자가 `--agent-dir`로 고른 agent dir은 `PI_CODING_AGENT_DIR`로 pi에 전달되고(`child_env`), pi가 그 agent dir의 `settings.json`에 등록·해제를 쓴다. 플러그인이 직접 쓰는 곳은 패키지 폴더뿐이다. 호출자별 권한 판정은 호스트가 한다([plugins 개념](https://github.com/tasty-terminal/tasty/blob/develop/docs/concepts/plugins.md)).
 
 ## 한계와 보장 밖
 
 ### pi 판
 
 - 확장 API는 pi 1.7.0에서 확인했다(매니페스트 머리 주석, `sdk.test.ts`의 판 단언). 다른 판에서 이벤트 이름이나 동작이 다르면 상태 보고와 알림 전달이 조용히 빠질 수 있다.
-- 패키지 명령은 1.7.0에서 install·list·remove가 도는 것을 확인했다. `NO_APPROVE` 플래그가 없는 판(0.74.0에서 관측)에서는 `tasty pi install`·`uninstall`이 `pi_failed`로 끝나고 아무것도 바꾸지 않는다.
+- 패키지 명령은 1.7.0에서 install·list·remove가 도는 것을 확인했다. `NO_APPROVE` 플래그가 없는 판(0.74.0에서 관측)에서는 `tasty pi install`·`uninstall`이 `pi_failed`로 끝난다. 그 관측에서 agent dir(`settings.json`의 등록 포함)은 바뀌지 않았다. 패키지 폴더는 pi를 부르기 전에 쓰므로 install은 자산을 쓴 채로, uninstall은 빠진 자산을 채운 채로 끝난다(`install.rs`의 `install`·`uninstall`, 시험 `a_failing_pi_install_reports_its_exit_code_and_messages_and_skips_the_list`).
 
 ### 상태 보고
 
