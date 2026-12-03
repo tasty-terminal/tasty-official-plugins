@@ -1,11 +1,11 @@
 manifest_version = 1
 id = "com.tasty.image"
 name = "Image"
-version = "0.2.16"
+version = "0.2.17"
 description = "Image surface viewer / paint canvas"
 api_version = "1"
 lang_dir = "lang"
-min_tasty_version = "0.14.1"
+min_tasty_version = "0.15.0"
 
 [entry]
 type = "process"

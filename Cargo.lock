@@ -2311,7 +2311,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-agent-stream"
-version = "0.2.12"
+version = "0.2.13"
 dependencies = [
  "anyhow",
  "directories",
@@ -2327,7 +2327,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-claude"
-version = "0.3.34"
+version = "0.3.35"
 dependencies = [
  "anyhow",
  "directories",
@@ -2350,7 +2350,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-clipboard-viewer"
-version = "0.2.12"
+version = "0.2.13"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2374,7 +2374,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-codex"
-version = "0.3.49"
+version = "0.3.50"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -2396,7 +2396,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-git-viewer"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "anyhow",
  "egui",
@@ -2421,7 +2421,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-html"
-version = "0.2.12"
+version = "0.2.13"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -2433,7 +2433,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-image"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2474,7 +2474,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-markdown"
-version = "0.2.15"
+version = "0.2.16"
 dependencies = [
  "ammonia",
  "anyhow",
@@ -2502,7 +2502,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-pi"
-version = "0.1.34"
+version = "0.1.35"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
