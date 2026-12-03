@@ -580,11 +580,16 @@ fn shows_resume_usage(ran: &Ran) -> bool {
         .any(|line| line.starts_with("Usage: codex resume"))
 }
 
+/// The configuration loaded and `exec` stopped at the missing prompt.
+fn reached_the_prompt_check(ran: &Ran) -> bool {
+    ran.code == Some(1) && ran.both().contains(REACHED)
+}
+
 /// The controls every strict-config probe shares: a known key reaches the prompt check, an
 /// unknown key is named, and a different configuration error does not reach it either.
 fn config_probe_controls(cli: &Cli) {
     let known = cli.config_probe(&sv(&["approval_policy=never"]));
-    control(known.both().contains(REACHED), || {
+    control(reached_the_prompt_check(&known), || {
         format!(
             "a known key does not reach the prompt check: {}",
             known.describe()
@@ -961,7 +966,7 @@ fn relay_permission_config_keys_are_known_to_the_installed_cli() {
     let mut differences = Vec::new();
     for key in keys {
         let ran = cli.config_probe(&permission_sample(key));
-        if !ran.both().contains(REACHED) {
+        if !reached_the_prompt_check(&ran) {
             differences.push(format!("{key}: {}", ran.describe()));
         }
     }
@@ -1051,12 +1056,18 @@ fn every_assembled_tui_argv_is_accepted() {
                 refused.describe()
             )
         });
-        for option in ["--remote", "--remote-auth-token-env"] {
-            if let Some(value) = after(option)
-                && value.is_none_or(|v| v.starts_with('-'))
-            {
-                differences.push(format!("{name}: {option} has no value: {args:?}"));
-            }
+        match after("--remote") {
+            Some(Some(address)) if address == URL => {}
+            _ => differences.push(format!(
+                "{name}: --remote does not carry the address: {args:?}"
+            )),
+        }
+        if let Some(value) = after("--remote-auth-token-env")
+            && value.is_none_or(|v| v.starts_with('-'))
+        {
+            differences.push(format!(
+                "{name}: --remote-auth-token-env has no value: {args:?}"
+            ));
         }
         let ran = cli.run(&with(&args, &["--help"]));
         let shown = if sample.resume {
@@ -1161,7 +1172,7 @@ fn config_overrides_in_the_tui_argv_are_known_to_the_installed_cli() {
     let mut differences = Vec::new();
     for item in items {
         let ran = cli.config_probe(std::slice::from_ref(&item));
-        if !ran.both().contains(REACHED) {
+        if !reached_the_prompt_check(&ran) {
             differences.push(format!("{item}: {}", ran.describe()));
         }
     }
