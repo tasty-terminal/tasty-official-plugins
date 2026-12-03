@@ -40,8 +40,47 @@ pub(crate) const NATIVE_COMMANDS: &[&str] = &[
     "help",
 ];
 
+/// Options that leave the whole invocation to the native CLI. `parse` returns at the option
+/// and never reads the token after it.
+pub(crate) const HANDOVER_OPTIONS: &[&str] = &[
+    "--help",
+    "-h",
+    "--version",
+    "-V",
+    "--remote",
+    "--remote-auth-token-env",
+];
+
+const APPROVAL: &str = "-a";
+const SANDBOX: &str = "-s";
+const MODEL: &str = "-m";
+const CD: &str = "-C";
+
+/// Policy and model options that take one value: each accepted name and the short name it
+/// is recorded under.
+pub(crate) const POLICY_OPTIONS: &[(&str, &str)] = &[
+    (APPROVAL, APPROVAL),
+    ("--ask-for-approval", APPROVAL),
+    (SANDBOX, SANDBOX),
+    ("--sandbox", SANDBOX),
+    (MODEL, MODEL),
+    ("--model", MODEL),
+];
+
+/// The option that turns off approvals and the sandbox. No value.
+pub(crate) const BYPASS_OPTION: &str = "--dangerously-bypass-approvals-and-sandbox";
+
+/// Options of `codex resume` that take no value. Kept only after `resume`.
+pub(crate) const RESUME_ONLY_FLAGS: &[&str] = &["--last", "--all", "--include-non-interactive"];
+
+/// TUI options that take no value and are replayed on restore.
+pub(crate) const TUI_FLAGS: &[&str] = &["--no-alt-screen", "--search"];
+
+/// Working directory options that take one value, recorded as an absolute path under `-C`.
+pub(crate) const CD_OPTIONS: &[&str] = &[CD, "--cd"];
+
 /// Options before the subcommand that take one value (`codex --help` Options, codex-cli 0.167.1).
-const ONE_VALUE_OPTIONS: &[&str] = &[
+pub(crate) const ONE_VALUE_OPTIONS: &[&str] = &[
     "-c",
     "--config",
     "--enable",
@@ -53,7 +92,7 @@ const ONE_VALUE_OPTIONS: &[&str] = &[
 ];
 
 /// Options before the subcommand that take no value (`codex --help` Options, codex-cli 0.167.1).
-const FLAG_OPTIONS: &[&str] = &[
+pub(crate) const FLAG_OPTIONS: &[&str] = &[
     "--strict-config",
     "--oss",
     "--approve-for-me",
@@ -93,11 +132,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<NativeArgs>, String> {
         } else {
             (arg.as_str(), None)
         };
-        if matches!(
-            key,
-            "--help" | "-h" | "--version" | "-V" | "--remote" | "--remote-auth-token-env"
-        ) || (!has_position && NATIVE_COMMANDS.contains(&key))
-        {
+        if HANDOVER_OPTIONS.contains(&key) || (!has_position && NATIVE_COMMANDS.contains(&key)) {
             return Ok(None);
         }
         if !has_position && key == "resume" {
@@ -113,12 +148,10 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<NativeArgs>, String> {
             i += 1;
             continue;
         }
-        let policy = match key {
-            "-a" | "--ask-for-approval" => Some("-a"),
-            "-s" | "--sandbox" => Some("-s"),
-            "-m" | "--model" => Some("-m"),
-            _ => None,
-        };
+        let policy = POLICY_OPTIONS
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, canonical)| *canonical);
         if let Some(canonical) = policy {
             let value = if let Some(value) = inline {
                 value.to_owned()
@@ -129,20 +162,20 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<NativeArgs>, String> {
                     None => return fail(&warning, format!("missing value after {key}")),
                 }
             };
-            if canonical == "-m" {
+            if canonical == MODEL {
                 out.tui.extend([canonical.to_owned(), value.clone()]);
             }
             out.policy.extend([canonical.to_owned(), value.clone()]);
             out.restore.extend([canonical.to_owned(), value]);
-        } else if key == "--dangerously-bypass-approvals-and-sandbox" {
+        } else if key == BYPASS_OPTION {
             out.policy.push(arg.clone());
             out.restore.push(arg.clone());
-        } else if matches!(key, "--last" | "--all" | "--include-non-interactive") && resume {
+        } else if RESUME_ONLY_FLAGS.contains(&key) && resume {
             out.tui.push(arg.clone());
-        } else if matches!(key, "--no-alt-screen" | "--search") {
+        } else if TUI_FLAGS.contains(&key) {
             out.tui.push(arg.clone());
             out.restore.push(arg.clone());
-        } else if matches!(key, "-C" | "--cd") {
+        } else if CD_OPTIONS.contains(&key) {
             let value = if let Some(value) = inline {
                 value.to_owned()
             } else {
@@ -156,8 +189,8 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<NativeArgs>, String> {
                 Ok(path) => path.to_string_lossy().into_owned(),
                 Err(e) => return fail(&warning, e.to_string()),
             };
-            out.tui.extend(["-C".into(), absolute.clone()]);
-            out.restore.extend(["-C".into(), absolute]);
+            out.tui.extend([CD.into(), absolute.clone()]);
+            out.restore.extend([CD.into(), absolute]);
         } else if ONE_VALUE_OPTIONS.contains(&key) {
             // The value is this token's inline part or the next token. A missing value or
             // one that looks like an option cannot be placed, so stop here.
@@ -181,21 +214,13 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<NativeArgs>, String> {
     if let Some(warning) = warning {
         return Err(warning);
     }
-    for flag in [
-        "-a",
-        "-s",
-        "-m",
-        "--dangerously-bypass-approvals-and-sandbox",
-    ] {
+    for flag in [APPROVAL, SANDBOX, MODEL, BYPASS_OPTION] {
         if out.policy.iter().filter(|a| a.as_str() == flag).count() > 1 {
             return Err(format!("duplicate option {flag}"));
         }
     }
-    if out
-        .policy
-        .iter()
-        .any(|a| a == "--dangerously-bypass-approvals-and-sandbox")
-        && out.policy.iter().any(|a| a == "-a" || a == "-s")
+    if out.policy.iter().any(|a| a == BYPASS_OPTION)
+        && out.policy.iter().any(|a| a == APPROVAL || a == SANDBOX)
     {
         return Err("conflicting permission options".into());
     }
@@ -355,6 +380,99 @@ mod tests {
                 "fork" => assert!(got.is_err(), "{got:?}"),
                 _ => assert_eq!(got, Ok(None), "{name}"),
             }
+        }
+    }
+
+    /// Each option constant drives the branch of `parse` it names, with its value count.
+    #[test]
+    fn every_option_constant_takes_its_own_branch() {
+        let policy_names: Vec<&str> = POLICY_OPTIONS.iter().map(|(name, _)| *name).collect();
+        let groups: [&[&str]; 8] = [
+            HANDOVER_OPTIONS,
+            &policy_names,
+            &[BYPASS_OPTION],
+            RESUME_ONLY_FLAGS,
+            TUI_FLAGS,
+            CD_OPTIONS,
+            ONE_VALUE_OPTIONS,
+            FLAG_OPTIONS,
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for name in groups.iter().flat_map(|group| group.iter()) {
+            assert!(name.starts_with('-'), "{name}");
+            assert!(seen.insert(*name), "{name} is in two groups");
+        }
+        for name in ["resume", "fork"] {
+            assert!(!NATIVE_COMMANDS.contains(&name), "{name}");
+        }
+
+        for &name in HANDOVER_OPTIONS {
+            assert_eq!(parse(&s(&[name])), Ok(None), "{name}");
+        }
+        for &(name, canonical) in POLICY_OPTIONS {
+            let got = parse(&s(&[name, "v"])).unwrap().unwrap();
+            assert_eq!(got.policy, s(&[canonical, "v"]), "{name}");
+            assert_eq!(got.restore, got.policy, "{name}");
+            let tui: &[&str] = if canonical == MODEL {
+                &[MODEL, "v"]
+            } else {
+                &[]
+            };
+            assert_eq!(got.tui, s(tui), "{name}");
+            assert_eq!(
+                parse(&s(&[name])),
+                Err(format!("missing value after {name}")),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            parse(&s(&[BYPASS_OPTION, "p"])),
+            Ok(Some(interactive(
+                &["p"],
+                &[BYPASS_OPTION],
+                &[BYPASS_OPTION]
+            )))
+        );
+        for &name in RESUME_ONLY_FLAGS {
+            assert_eq!(
+                parse(&s(&["resume", name])),
+                Ok(Some(interactive(&["resume", name], &[], &[]))),
+                "{name}"
+            );
+            assert!(parse(&s(&[name])).is_err(), "{name}");
+        }
+        for &name in TUI_FLAGS {
+            assert_eq!(
+                parse(&s(&[name, "p"])),
+                Ok(Some(interactive(&[name, "p"], &[], &[name]))),
+                "{name}"
+            );
+        }
+        for &name in CD_OPTIONS {
+            let dir = std::path::absolute("d").unwrap();
+            let dir = dir.to_string_lossy().into_owned();
+            assert_eq!(
+                parse(&s(&[name, "d"])),
+                Ok(Some(interactive(
+                    &[CD, dir.as_str()],
+                    &[],
+                    &[CD, dir.as_str()]
+                ))),
+                "{name}"
+            );
+            assert_eq!(
+                parse(&s(&[name])),
+                Err(format!("missing value after {name}")),
+                "{name}"
+            );
+        }
+        for &name in ONE_VALUE_OPTIONS {
+            assert_eq!(parse(&s(&[name, "v", "exec"])), Ok(None), "{name}");
+            assert_eq!(parse(&s(&[name, "exec"])), Err(unsupported(name)), "{name}");
+        }
+        for &name in FLAG_OPTIONS {
+            assert_eq!(parse(&s(&[name, "exec"])), Ok(None), "{name}");
+            assert_eq!(parse(&s(&[name, "p"])), Err(unsupported(name)), "{name}");
         }
     }
 
