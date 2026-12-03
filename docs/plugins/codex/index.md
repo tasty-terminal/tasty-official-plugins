@@ -296,6 +296,8 @@ Codex 도구 안의 실행, 비대화형 stdin, `command codex`, 유틸리티 �
 유틸리티 명령은 codex-cli 0.167.1의 Commands 이름(alias `e`·`a` 포함, `resume`·`fork` 제외)으로 정한 고정 목록이며 정본은
 `src/session/native_args.rs`의 `NATIVE_COMMANDS`다. 설치된 codex의 목록을 실행 때 읽지 않으므로 다른 판에서 생기거나 없어진 명령은 반영되지 않는다. codex처럼 첫 위치 인자가 그 이름과 정확히 같을 때만 넘기고,
 `doctor=x`처럼 `=`가 붙은 단어나 Commands에 없는 `mcp-server`는 프롬프트로 본다.
+이 목록과 플러그인이 codex에 넘기는 옵션·값은 opt-in 시험(`TASTY_CODEX_CONTRAST=1`, `src/ext_cli_contrast_tests.rs`)이
+설치된 codex와 대조한다. 실행 방법은 [CI 문서](../../ci.md#external-cli-contrast-tests)에 있다.
 셸 통합으로 실행한 TUI에도 [복사 전달](#세션-실행-전용-app-server)의 `HERDR_ENV` 보충이
 적용된다. install이 만드는 스크립트는 바뀌지 않고 실행 중인 Codex에는 소급되지 않는다.
 

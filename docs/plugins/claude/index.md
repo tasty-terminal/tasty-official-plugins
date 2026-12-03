@@ -466,6 +466,8 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 
 유형 목록 확인 판: claude 2.1.334.
 
+이 유형 목록과 훅 입력 키, 플러그인이 Claude Code에 넘기는 옵션·권한 모드·effort 값은 opt-in 시험(`TASTY_CLAUDE_CONTRAST=1`, `src/ext_cli_contrast_tests.rs`)이 설치된 claude와 대조한다. 실행 방법은 [CI 문서](../../ci.md#external-cli-contrast-tests)에 있다.
+
 - `notification_type`이 없으면 `needs_input`으로 처리한다. 유형 필드가 생기기 전 버전과 같은 동작이다.
 - 목록에 없는 값은 상태를 바꾸지 않고 plugin 로그에 경고를 남긴다. 입력 대기가 아닌 새 유형을 `needs_input`으로 받으면 `spawn`/`tell` 대기 노드와 `--depends-on` 후속 작업이 자식 턴 도중에 진행된다. 입력 대기 유형이 새로 생기면 이 표와 코드 목록에 추가한다.
 - 이 표는 `hook.rs`의 `NOTIFICATION_EFFECTS`와 같은 목록이다. plugin 크레이트 테스트가 유형과 상태를 양방향으로 비교한다.

@@ -138,7 +138,7 @@ Each runner needs:
 
 | Platform | Job | What runs |
 |---|---|---|
-| `linux-x64` | `check` on `[X64-check]` | `scripts/check.sh test`: every test of every workspace crate that is not `#[ignore]` (the eight `#[ignore]` tests of `tasty-plugin-codex` and the two WebKitGTK tests do not run here) |
+| `linux-x64` | `check` on `[X64-check]` | `scripts/check.sh test`: every test of every workspace crate that is not `#[ignore]` (the opt-in `#[ignore]` tests of `tasty-plugin-claude` and `tasty-plugin-codex` and the two WebKitGTK tests do not run here; see [External CLI contrast tests](#external-cli-contrast-tests)) |
 | `linux-x64` | `check`, step "test (linux, webview layout)" | The two `#[ignore]` WebKitGTK tests of `tasty-plugin-markdown` under `xvfb-run`, with the same commands as tasty's `crossplatform-check.yml`. As in tasty, a failure is reported but does not fail the job yet |
 | `windows-x64` | `test` on `[self-hosted, Windows, X64]` | `scripts/check.sh lint`, then `scripts/check.sh test --lib --bins --no-fail-fast`, then `cargo test --locked -p plugin-guards` |
 | `macos-arm64` | `test` on `[self-hosted, macOS, ARM64]` | `scripts/check.sh lint`, then `scripts/check.sh test --lib --bins --no-fail-fast`, then `cargo test --locked -p plugin-guards`, then `cargo test --locked -p repo-gates` with `strip-cfg-test` from `scripts/install-judge.sh` |
@@ -163,6 +163,38 @@ The `check` job checks that the WebKitGTK 4.1 development files are installed on
 runner. The `tasty-plugin-markdown` Linux dev-dependencies (`webkit2gtk`, `gtk`,
 `javascriptcore-rs`) link against them. The `build` job and the `package` job of
 `release.yml` need no extra packages, because they build no dev-dependencies.
+
+### External CLI contrast tests
+
+The claude and codex plugins hand options, values, and subcommand names to the external
+`claude` and `codex` CLIs. A test that compares those only with expectations written in
+the plugin keeps passing after the external CLI drops or renames one of them. The
+contrast tests compare them with an installed CLI instead.
+
+They are `#[ignore]` tests behind an environment variable, and no CI job runs them: the
+runners have no `claude` or `codex`, and a job installs nothing on a runner (see [What
+the runners need](#what-the-runners-need)). Run them on a machine with the CLI on `PATH`
+before a release and after the external CLI is updated.
+
+| Plugin | Gate | Command |
+|---|---|---|
+| claude | `TASTY_CLAUDE_CONTRAST=1` | `TASTY_CLAUDE_CONTRAST=1 cargo test -p tasty-plugin-claude --locked -- --ignored --nocapture ext_cli_contrast` |
+| codex | `TASTY_CODEX_CONTRAST=1` | `TASTY_CODEX_CONTRAST=1 cargo test -p tasty-plugin-codex --locked -- --ignored --nocapture ext_cli_contrast` |
+
+What each test compares, and how it reads the installed CLI, is in
+`crates/tasty-plugin-claude/src/ext_cli_contrast_tests.rs` and
+`crates/tasty-plugin-codex/src/ext_cli_contrast_tests.rs`. The module comment of each
+file states which runs the tests make and how a failure message tells a reading method
+that no longer works from a list that changed. No run calls a model, and every run uses
+a private home under a temporary directory.
+
+Each file holds the installed version the tests last passed on (`CHECKED_VERSION`). On
+another installed version the tests still run, and a passing test prints a line that
+asks for the constant to be updated.
+
+The tests were run on Linux x64 only. The claude tests that read the notification types
+and the hook input keys need the single-file `claude` executable; with another kind of
+install they end as a reading failure.
 
 ## Actions and cache
 
