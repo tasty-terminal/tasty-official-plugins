@@ -54,9 +54,6 @@ use tasty_plugin_sdk::{
 const PLUGIN_ID: &str = "com.tasty.claude";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// 폴링 사이의 대기 시간. 한 회차의 IPC 처리 시간은 별도로 걸린다.
-const ERROR_SCAN_INTERVAL: Duration = Duration::from_millis(800);
-
 /// 보류한 Stop 의 시간 초과를 확인하는 간격. 확정이 이만큼 늦어질 수 있다.
 const STOP_PAIRING_TICK: Duration = Duration::from_millis(250);
 
@@ -481,39 +478,23 @@ fn stop_pairing_loop(
 }
 
 fn error_scan_loop(scanner: Arc<Mutex<ErrorScanner>>, host: HostHandle, idle_template: String) {
+    // 회차마다 메서드별 호출 수를 세어 다음 회차까지 쉴 시간을 정한다. 시작 복원도 한 회차로 센다.
+    let counting = error_scan::pace::CountingHost::new(&host);
+    let mut pace = error_scan::pace::Pace::default();
+    let start = std::time::Instant::now();
     // 재시작 전부터 있던 Claude 터미널을 다시 감시한다.
-    let restored = retrack::retrack(&host, &scanner);
+    let restored = retrack::retrack(&counting, &scanner);
     tracing::info!("claude retrack: {restored} surface(s) watched again after start");
-    let restored = idle_check::restore_all(&scanner, &host);
+    let restored = idle_check::restore_all(&scanner, &counting);
     tracing::info!("claude idle check: {restored} check(s) restored after start");
+    pace.record(start, &counting.take_counts());
+    let mut gap = pace.gap(std::time::Instant::now());
     loop {
-        std::thread::sleep(ERROR_SCAN_INTERVAL);
-        // 부모가 건 idle 체크. 오류 감시 대상이 아닌 surface(원격 mirror 등)도 여기서 본다.
-        crate::error_scan::idle::run_idle_checks(
-            &scanner,
-            &host,
-            &idle_template,
-            std::time::Instant::now(),
-        );
-        // 대상 목록을 복사한 뒤 잠금을 풀고, 개별 스캔 때 다시 잠근다.
-        // poison은 lock_scanner가 한 번 보고하고 내부 상태를 계속 사용한다.
-        let surfaces = crate::error_scan::lock_scanner(&scanner).enabled_snapshot();
-        if !surfaces.is_empty() {
-            crate::error_scan::lock_scanner(&scanner)
-                .refresh_no_output_notice(&host, std::time::Instant::now());
-        }
-        for (sid, target) in surfaces {
-            // 등록 경로별 조회 결과로 제거 여부를 판단한다. 대상이 없으면 여기서 감시에서 뺀다.
-            if !crate::error_scan::keep_watching(&scanner, &host, sid, target) {
-                continue;
-            }
-            let mut scanner = crate::error_scan::lock_scanner(&scanner);
-            // 끝 시각이 지난 무출력 선언을 먼저 끝낸다. 정지 판정은 조용하지 않은 surface 에서 일찍 돌아가 만료를 놓친다.
-            scanner.release_expired(&host, sid, crate::error_scan::unix_now_ms());
-            // 반환된 오류 문구는 시험에서만 사용한다.
-            scanner.scan_one(&host, sid);
-        }
-        crate::error_scan::lock_scanner(&scanner).prune_quiet(crate::error_scan::unix_now_ms());
+        std::thread::sleep(gap);
+        let start = std::time::Instant::now();
+        error_scan::scan_round(&scanner, &counting, &idle_template, start);
+        pace.record(start, &counting.take_counts());
+        gap = pace.gap(std::time::Instant::now());
     }
 }
 

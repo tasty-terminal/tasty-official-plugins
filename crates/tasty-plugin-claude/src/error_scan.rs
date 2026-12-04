@@ -11,6 +11,7 @@
 //! 새 턴에서는 중복 알림 기록과 정지 관측을 초기화하되 알림 간격 제한은 유지한다.
 
 pub(crate) mod idle;
+pub(crate) mod pace;
 pub(crate) mod quiet;
 
 use std::collections::HashMap;
@@ -1498,6 +1499,36 @@ pub(crate) fn keep_watching<H: HostCall>(
             false
         }
     }
+}
+
+/// 감시 회차 하나. idle 체크를 판정하고, 감시 대상마다 생존을 확인한 뒤 선언 만료와 출력을 본다. `now` 는 idle 관측에
+/// 기록하는 회차 시작 시각이다. 회차 사이의 간격은 감시 루프가 [`pace::Pace`] 로 정한다.
+pub(crate) fn scan_round<H: HostCall>(
+    scanner: &std::sync::Mutex<ErrorScanner>,
+    host: &H,
+    idle_template: &str,
+    now: Instant,
+) {
+    // 부모가 건 idle 체크. 오류 감시 대상이 아닌 surface(원격 mirror 등)도 여기서 본다.
+    idle::run_idle_checks(scanner, host, idle_template, now);
+    // 대상 목록을 복사한 뒤 잠금을 풀고, 개별 스캔 때 다시 잠근다.
+    // poison은 lock_scanner가 한 번 보고하고 내부 상태를 계속 사용한다.
+    let surfaces = lock_scanner(scanner).enabled_snapshot();
+    if !surfaces.is_empty() {
+        lock_scanner(scanner).refresh_no_output_notice(host, Instant::now());
+    }
+    for (sid, target) in surfaces {
+        // 등록 경로별 조회 결과로 제거 여부를 판단한다. 대상이 없으면 여기서 감시에서 뺀다.
+        if !keep_watching(scanner, host, sid, target) {
+            continue;
+        }
+        let mut scanner = lock_scanner(scanner);
+        // 끝 시각이 지난 무출력 선언을 먼저 끝낸다. 정지 판정은 조용하지 않은 surface 에서 일찍 돌아가 만료를 놓친다.
+        scanner.release_expired(host, sid, unix_now_ms());
+        // 반환된 오류 문구는 시험에서만 사용한다.
+        scanner.scan_one(host, sid);
+    }
+    lock_scanner(scanner).prune_quiet(unix_now_ms());
 }
 
 #[cfg(test)]
@@ -3144,7 +3175,7 @@ mod tests {
         assert!(scan_target_is_alive(&broken, 4, ScanTarget::Child));
     }
 
-    /// 폴링 루프(`main.rs::error_scan_loop`)의 생존 대조 tick 을 루프와 같은 [`keep_watching`] 으로 돌린다.
+    /// 감시 회차([`scan_round`])의 생존 대조 tick 을 루프와 같은 [`keep_watching`] 으로 돌린다.
     fn liveness_tick<H: HostCall>(scanner: &mut ErrorScanner, host: &H) {
         let shared = std::sync::Mutex::new(std::mem::take(scanner));
         let targets = lock_scanner(&shared).enabled_snapshot();

@@ -642,7 +642,7 @@ API 오류에서 실제 이벤트를 받은 실험까지 완료한 것은 아니
 
 `error_scan.rs`는 추적 중인 surface의 `surface.read_since_scan_mark` 결과를 읽고 알려진 오류 패턴을 찾는다. 패턴은 `API Error`, `Output blocked by content filtering policy`, `overloaded_error`, `rate_limit_error`, `Internal Server Error`, `network error`, `Bad Request`다. 매칭되면 `claude-error`를 발생시킨다. 같은 오류 텍스트의 반복 알림은 생략하며 새 턴 신호(`prompt-submit`/`session-start`/`active`, 압축 뒤의 `session-start`는 제외)에서 이 기록을 초기화한다.
 
-회차 사이에는 800ms를 기다린다. 파일·IPC·잠금 대기 시간은 별도이므로 800ms 안에 감지한다는 보장은 아니다.
+회차 사이에는 800ms 이상 쉰다. 호스트는 플러그인의 호출을 메서드별로 세므로, 한 회차에 같은 메서드를 많이 부르면(감시 대상이 많을 때 등) 그만큼 쉬는 시간을 늘린다. 늘리는 폭은 5초까지이고, 그 상한 때문에 다 쉬지 못한 몫은 다음 회차들을 늦춘다. 시작 복원도 한 회차로 센다. 규칙은 `error_scan/pace.rs`의 `Pace`이고 시험은 `error_scan/pace_tests.rs`의 `children_stay_under_the_call_budget_per_minute`·`a_debt_is_paid_over_the_next_rounds` 등이다. 파일·IPC·잠금 대기 시간은 별도이므로 쉬는 시간 안에 감지한다는 보장은 아니다.
 
 `claude launch`의 top-level surface와 `claude spawn`/`claude respawn`의 자식 surface를 모두 추적한다.
 등록할 때 등록 경로를 surface meta `claude-scan-target`(`top-level`·`child`)에 남긴다.
@@ -827,7 +827,7 @@ surface 전체 선언은 작업 종료나 대기가 아닌 Stop으로 끝나지 
 - 거절(아무것도 기록하지 않음): `--caller-surface` 없음·대상과 같음은 `invalid params`(-32602), 대상 상태를 읽지 못함은 일반 오류, 대상이 `exited`이거나 상태가 없음·Claude surface가 아님(오류 감시 대상, `claude-session-id` meta, 원격 자식 연결이 모두 없음)은 `invalid params`. 등록을 meta에 남길 때 호스트가 대상 surface 부재로 거절하면(판정은 `gone::rejects`) `exited`와 같이 거절하고 체크를 남기지 않는다(시험 `a_manual_registration_whose_meta_write_finds_the_surface_gone_is_rejected`).
 - 자동 등록: `tell`은 메시지를 보낸 뒤 보내기 **전** 시각과, 로컬 대상이면 보내기 전에 정한 완료 문턱(아래 생명주기)으로 건다(보내기 실패면 걸지 않고, 받을 부모가 없거나 자기 자신에게 보낸 tell이면 걸지 않는다). `spawn`·`respawn`은 `--prompt`로 일을 준 물리 surface 부모에게만 건다. 짧은 한 단어 프롬프트를 세션 시작 뒤 보내도 같은 체크다. Codex 부모, 부모 없는 자식, 프롬프트 없이 띄운 자식, `child-profile`·`reboot`, 결과불명으로 늦게 묶인 원격 spawn에는 걸지 않는다. 서버 쪽(원격 출처) 호출은 걸지 않고 client가 건다.
 
-**시간.** 등록 시각을 기준으로 감시 회차(약 0.8초)마다 `terminal.state`를 묻는다. `active`면 근거(`evidence`)와 관계없이 기준 시각을 그때로 옮긴다. `pty_not_started`·`observation_unavailable`(원격 mirror 포함)도 같다. 마지막 기준 시각 뒤 120초가 지나고 그 회차의 상태가 `active`·`exited`가 아니면(`idle`·`needs_input`·`stale` 등) 줄을 쓴다. 120초는 고정값이며 설정이 없다. 호스트의 `CHILD_OUTPUT_SILENCE`(120초 무출력)·훅 침묵(300초)과 다른 값이므로, 마지막 출력부터 줄까지의 시간은 120초보다 길 수 있다. 백그라운드 작업 대기(대기 Stop 기록)와 끝나지 않은 surface 전체 무출력 선언이 있는 동안은 `active`처럼 기준 시각을 옮긴다. Monitor만 남긴 Stop은 대기로 기록하지 않으므로 기준 시각을 옮기지 않는다. 그 조용함은 위 무출력 알림 규칙이 맡는다(Monitor 예외 포함).
+**시간.** 등록 시각을 기준으로 감시 회차마다 `terminal.state`를 묻는다. 관측은 회차마다이므로 회차 간격(위 "PTY 에러 스캔 (`claude-error`) 범위" 절)이 대상 수에 따라 길어지면 두 관측 사이의 짧은 `active`는 보지 못할 수 있다. `active`면 근거(`evidence`)와 관계없이 기준 시각을 그때로 옮긴다. `pty_not_started`·`observation_unavailable`(원격 mirror 포함)도 같다. 마지막 기준 시각 뒤 120초가 지나고 그 회차의 상태가 `active`·`exited`가 아니면(`idle`·`needs_input`·`stale` 등) 줄을 쓴다. 120초는 고정값이며 설정이 없다. 호스트의 `CHILD_OUTPUT_SILENCE`(120초 무출력)·훅 침묵(300초)과 다른 값이므로, 마지막 출력부터 줄까지의 시간은 120초보다 길 수 있다. 백그라운드 작업 대기(대기 Stop 기록)와 끝나지 않은 surface 전체 무출력 선언이 있는 동안은 `active`처럼 기준 시각을 옮긴다. Monitor만 남긴 Stop은 대기로 기록하지 않으므로 기준 시각을 옮기지 않는다. 그 조용함은 위 무출력 알림 규칙이 맡는다(Monitor 예외 포함).
 
 **줄.** `[warning] surface <N>: idle check — no active state for <초>s and no finished-turn signal (state now: <상태>). The check has ended; look into the child, and if it should keep working, register a new check with: tasty claude idle-check --surface <N>`. 입력 대기·턴 종료·오류 줄과 문구와 종류(`IdleCheck`)가 다르다.
 
@@ -841,14 +841,14 @@ surface 전체 선언은 작업 종료나 대기가 아닌 Stop으로 끝나지 
 | 원격 자식의 턴 결과 기록(`turn_ended`·`turn_failed`) | 결과에 실린 route 토큰을 이 client가 발급한 시각(그 결과를 낳은 `spawn`·`tell`을 보낸 시각)이 체크 등록 시각 이후인 체크만 끝낸다. 토큰 기록이 없는 결과는 끝내지 않는다. 원격 자식 종료(`exited`)는 모두 끝낸다 |
 | 백그라운드 작업을 기다리는 Stop·StopFailure(남은 작업이 모두 Monitor인 Stop·StopFailure는 대기가 아니라 위의 확정 턴 종료다), 게이트가 block한 Stop, 판정을 기다리는 Stop, `subagent-stop`, 서브에이전트의 StopFailure | 끝내지 않는다 |
 | 대상 `exited`, surface 없음, `kill`·release로 추적 끝남, `respawn` | 줄 없이 지운다 |
-| `terminal.state` 조회 실패 | 호스트가 대상 surface 부재로 거절하면 위의 surface 없음으로 본다(`idle::observe`). 그 밖의 실패는 비활동으로 세지 않는다. 그 회차는 쓰지 않고 다음 회차에 다시 묻는다. 실패가 이어지면 플러그인 로그에 약 1분마다 warn을 남긴다 |
+| `terminal.state` 조회 실패 | 호스트가 대상 surface 부재로 거절하면 위의 surface 없음으로 본다(`idle::observe`). 그 밖의 실패는 비활동으로 세지 않는다. 그 회차는 쓰지 않고 다음 회차에 다시 묻는다. 실패가 이어지면 플러그인 로그에 75회차마다(대상이 적으면 약 1분) warn을 남긴다 |
 | 부모 로그 쓰기 실패 | 전달로 보지 않는다. 체크를 남기고 30초 뒤 조건(여전히 120초 동안 `active` 없음)을 다시 확인해 쓴다. 그 사이 `active`가 오면 처음부터 센다. 성공한 한 번만 끝낸다. 실패마다 플러그인 로그에 warn을 남긴다 |
 
 실행 중인 대상에 보낸 `tell`의 메시지가 진행 중이던 턴에 흡수돼 다음 턴이 열리지 않으면, 그 턴이 끝난 뒤 120초에 idle 줄이 한 번 온다(완료 줄은 턴 종료 두 번 알림의 첫 줄로 이미 왔다). 흡수된 메시지와 다음 턴으로 넘어간 메시지는 Stop의 활동 순번으로 구별되지 않는다. 그래서 다음 턴을 기다리지 않고 체크를 끝내는 거짓 해제 대신, 부모가 자식을 살펴보게 하는 거짓 idle 한 줄을 택했다. 부모는 완료 줄과 함께 보고 판단한다. 원격 자식은 결과를 받은 시각이 아니라 그 결과의 지시를 보낸 시각으로 비교하므로, 다시 등록한 뒤 늦게 도착한 앞 지시의 결과는 새 체크를 끝내지 않는다. 그 대신 다시 건 수동 체크는 그 뒤에 보낸 지시의 결과로만 끝난다. 원격 결과의 재전송(`duplicate`)과 거절은 체크를 끝내지 않는다.
 
 **재시작.** 체크는 대상 surface meta `claude-idle-checks`(`{"checks":[{caller, id, origin, registered_ms, done_from?, twice?, running?, skipped_seq?, skipped_turn?}]}`)에 남긴다. `done_from`·`twice`는 `tell`의 완료 문턱이고, `running`은 보낼 때 대상이 턴을 진행 중이었음을 뜻한다. `skipped_seq`·`skipped_turn`은 앞 턴의 끝으로 건너뛴 첫 끝의 활동 순번과 `prompt_id` 해시다. 플러그인이 다시 시작되면 모든 surface의 이 meta로 체크를 되살리고 되살린 시각부터 120초를 다시 센다. 대상이 `exited`이거나 surface가 없으면 버린다. 시작한 뒤 되살리기 전에 받은 확정 완료는 되살릴 등록에 먼저 적용해, 끝난 등록은 되살리지 않고 meta에서도 지운다. 되살린 체크의 등록 시각은 플러그인 프로세스가 시작한 시각이다. 그래서 되살리기 전에 받았지만 되살린 뒤 확정된 완료(게이트 판정을 기다리던 Stop 등)도 그 체크를 끝낸다.
 
-끝난 체크는 meta에서 지운다. 줄을 쓰기 전에 meta에서 그 체크를 먼저 지우고, 지우지 못하면 줄을 쓰지 않고 다음 회차(약 0.8초 뒤)에 다시 한다. 그래서 줄을 쓴 등록은 재시작 뒤 되살아나지 않는다. 부모 로그 쓰기가 실패하면 체크를 meta에 다시 남긴다. 확정 완료·대상 종료 뒤의 meta 쓰기가 실패하면 체크는 메모리에서 끝내고, meta는 다음 회차마다 다시 쓴다. 다만 호스트가 대상 surface 부재로 meta 쓰기를 거절하면 다시 쓰지 않고 그 대상의 체크를 모두 지우며 부모에게 줄을 쓰지 않는다. 상태 조회가 surface 부재를 알린 경우도 meta를 쓰지 않고 지운다. 지울 때 플러그인 로그에 info 한 줄을 남긴다. 판정은 `gone::rejects`이고 시험은 `idle_tests.rs`의 `a_gone_target_is_not_retried`·`two_parents_of_a_gone_target_get_no_line` 등이다. meta 쓰기 실패 warn은 대상별로 처음 한 번과 그 뒤 연속 실패 75번마다 한 줄이다. 완료 이력은 메모리에만 두며, 등록과 복원 사이의 경합을 가리는 데만 쓰므로 5분이 지나거나 대상당 8개·대상 256개를 넘으면 오래된 것부터 지운다. 다만 시작 복원을 마치기 전에는 모든 대상의 이력을, `tell`을 보내고 그 체크를 등록하기 전에는 그 대상의 이력을 지우지 않고, 복원·등록이 끝나면 이 상한으로 돌아간다.
+끝난 체크는 meta에서 지운다. 줄을 쓰기 전에 meta에서 그 체크를 먼저 지우고, 지우지 못하면 줄을 쓰지 않고 다음 회차에 다시 한다. 그래서 줄을 쓴 등록은 재시작 뒤 되살아나지 않는다. 부모 로그 쓰기가 실패하면 체크를 meta에 다시 남긴다. 확정 완료·대상 종료 뒤의 meta 쓰기가 실패하면 체크는 메모리에서 끝내고, meta는 다음 회차마다 다시 쓴다. 다만 호스트가 대상 surface 부재로 meta 쓰기를 거절하면 다시 쓰지 않고 그 대상의 체크를 모두 지우며 부모에게 줄을 쓰지 않는다. 상태 조회가 surface 부재를 알린 경우도 meta를 쓰지 않고 지운다. 지울 때 플러그인 로그에 info 한 줄을 남긴다. 판정은 `gone::rejects`이고 시험은 `idle_tests.rs`의 `a_gone_target_is_not_retried`·`two_parents_of_a_gone_target_get_no_line` 등이다. meta 쓰기 실패 warn은 대상별로 처음 한 번과 그 뒤 연속 실패 75번마다 한 줄이다. 완료 이력은 메모리에만 두며, 등록과 복원 사이의 경합을 가리는 데만 쓰므로 5분이 지나거나 대상당 8개·대상 256개를 넘으면 오래된 것부터 지운다. 다만 시작 복원을 마치기 전에는 모든 대상의 이력을, `tell`을 보내고 그 체크를 등록하기 전에는 그 대상의 이력을 지우지 않고, 복원·등록이 끝나면 이 상한으로 돌아간다.
 
 한계(surface meta와 부모 로그는 원자적으로 묶을 수 없어, 저장 실패와 플러그인 종료가 겹친 경우에 남는다):
 

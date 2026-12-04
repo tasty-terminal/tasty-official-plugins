@@ -40,7 +40,8 @@ pub(crate) const IDLE_CHECK_WAIT: Duration = Duration::from_secs(120);
 /// 부모 로그 쓰기에 실패한 체크를 다시 시도하기까지 기다리는 시간.
 pub(crate) const DELIVERY_RETRY: Duration = Duration::from_secs(30);
 
-/// 상태 조회 실패를 경고로 남기는 간격(회차 수). 감시 회차는 약 0.8초다.
+/// 상태 조회 실패를 경고로 남기는 간격(회차 수). 감시 회차 간격은 최소 0.8초이고, 대상이 많으면 길어진다
+/// ([`super::pace`]).
 const STATE_ERROR_WARN_EVERY: u32 = 75;
 /// meta 쓰기 실패를 경고로 남기는 간격(대상별 연속 실패 수). 실패한 meta 는 회차마다 다시 쓴다. 대상 surface 부재
 /// 거절은 실패로 세지 않고 다시 쓰지 않는다.
