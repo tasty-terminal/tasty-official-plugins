@@ -3632,10 +3632,14 @@ mod tests {
     fn remote_document_does_not_inline_images_from_the_local_disk() {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("tasty-md-remote-img-{}-{seq}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let img = dir.join("pic.png");
+        let dir = tempfile::Builder::new()
+            .prefix(&format!(
+                "tasty-md-remote-img-{}-{seq}-",
+                std::process::id()
+            ))
+            .tempdir()
+            .expect("시험 폴더 생성");
+        let img = dir.path().join("pic.png");
         std::fs::write(&img, b"\x89PNG\r\n\x1a\n").unwrap();
         let source = format!("![pic]({})", img.display());
         let html = remote_document(&source, None, RemoteView::default());
@@ -3643,7 +3647,7 @@ mod tests {
             !html.contains("data:image/png;base64"),
             "로컬 파일을 끌어오면 안 된다"
         );
-        let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시(테스트 결과 무관).
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     #[test]

@@ -119,13 +119,28 @@ fn create_without_file_yields_no_snapshot() {
     assert_eq!(res.snapshot, None);
 }
 
+/// `tasty-md-<tag>-` 로 시작하는 시험 전용 폴더. 정상 경로는 시험 끝에서 `close`로 지우고,
+/// 패닉으로 풀리면 drop 이 지운다.
+fn md_scratch(tag: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("tasty-md-{tag}-"))
+        .tempdir()
+        .expect("시험 폴더 생성")
+}
+
 /// 확인 기준을 초과한 파일만 대용량으로 판정한다.
 #[test]
 fn file_exceeds_limit_gates_over_only() {
-    let dir = std::env::temp_dir();
-    let big = dir.join(format!("tasty-md-big-{}.md", std::process::id()));
-    let exact = dir.join(format!("tasty-md-exact-{}.md", std::process::id()));
-    let small = dir.join(format!("tasty-md-small-{}.md", std::process::id()));
+    let dir = md_scratch("limit");
+    let big = dir
+        .path()
+        .join(format!("tasty-md-big-{}.md", std::process::id()));
+    let exact = dir
+        .path()
+        .join(format!("tasty-md-exact-{}.md", std::process::id()));
+    let small = dir
+        .path()
+        .join(format!("tasty-md-small-{}.md", std::process::id()));
     std::fs::write(&big, vec![b'x'; LARGE_FILE_LIMIT_BYTES as usize + 1]).unwrap();
     std::fs::write(&exact, vec![b'x'; LARGE_FILE_LIMIT_BYTES as usize]).unwrap();
     std::fs::write(&small, vec![b'x'; 500 * 1024]).unwrap();
@@ -140,15 +155,16 @@ fn file_exceeds_limit_gates_over_only() {
     // 없는 파일 → None (게이트 통과, 로드 시 error 표시).
     assert_eq!(file_exceeds_limit("\0nonexistent-md-for-test"), None);
 
-    let _ = std::fs::remove_file(&big); // best-effort 정리 — 실패 무시(테스트 결과 무관).
-    let _ = std::fs::remove_file(&exact); // best-effort 정리 — 실패 무시.
-    let _ = std::fs::remove_file(&small); // best-effort 정리 — 실패 무시.
+    dir.close().expect("시험 폴더 정리 실패");
 }
 
 /// deferred 문서는 [열기] 확정(`resume_load`) 전까지 read 를 보류한다.
 #[test]
 fn deferred_doc_holds_read_until_resume() {
-    let path = std::env::temp_dir().join(format!("tasty-md-deferred-{}.md", std::process::id()));
+    let dir = md_scratch("deferred");
+    let path = dir
+        .path()
+        .join(format!("tasty-md-deferred-{}.md", std::process::id()));
     std::fs::write(&path, b"# hello deferred").unwrap();
     let mut doc = MdDoc::new_deferred(Some(path.to_string_lossy().into_owned()));
     assert!(doc.pending_large);
@@ -157,14 +173,16 @@ fn deferred_doc_holds_read_until_resume() {
     doc.resume_load();
     assert!(!doc.pending_large);
     assert!(doc.content.contains("hello deferred"));
-    // best-effort 정리 — 실패해도 테스트 결과에 영향 없음.
-    let _ = std::fs::remove_file(&path);
+    dir.close().expect("시험 폴더 정리 실패");
 }
 
 /// 파일이 삭제되면 다시 읽을 때 load_error에 기록한다.
 #[test]
 fn force_reload_detects_external_deletion_as_error() {
-    let path = std::env::temp_dir().join(format!("tasty-md-delpoll-{}.md", std::process::id()));
+    let dir = md_scratch("delpoll");
+    let path = dir
+        .path()
+        .join(format!("tasty-md-delpoll-{}.md", std::process::id()));
     std::fs::write(&path, b"# hello poll").unwrap();
     let mut doc = MdDoc::new(Some(path.to_string_lossy().into_owned()));
     // 정상 로드 baseline.
@@ -178,9 +196,7 @@ fn force_reload_detects_external_deletion_as_error() {
         doc.load_error.is_some(),
         "삭제가 error 상태로 감지되어야 한다"
     );
-
-    // best-effort 정리 — 이미 삭제되었을 수 있음.
-    let _ = std::fs::remove_file(&path);
+    dir.close().expect("시험 폴더 정리 실패");
 }
 
 #[test]
@@ -267,8 +283,10 @@ fn content_result(
 fn remote_create_never_reads_the_local_file() {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path =
-        std::env::temp_dir().join(format!("tasty-md-remote-{}-{seq}.md", std::process::id()));
+    let dir = md_scratch("remote");
+    let path = dir
+        .path()
+        .join(format!("tasty-md-remote-{}-{seq}.md", std::process::id()));
     std::fs::write(&path, b"# local content").unwrap();
     let mut p = MarkdownPlugin::new(Translator::default());
     let res = mirror_create(&mut p, 5, &path.to_string_lossy());
@@ -294,7 +312,7 @@ fn remote_create_never_reads_the_local_file() {
     assert_eq!(resp["ok"], json!(true));
     assert!(p.docs[&5].content.is_empty());
 
-    let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시(테스트 결과 무관).
+    dir.close().expect("시험 폴더 정리 실패");
 }
 
 #[test]
@@ -981,19 +999,23 @@ fn set_url_without_a_path_omits_the_label() {
     assert!(params.get("label").is_none());
 }
 
-fn temp_md(tag: &str, body: &[u8]) -> std::path::PathBuf {
+/// 시험 전용 폴더 안에 `body`를 쓴 `.md` 파일. 폴더는 시험 끝에 `close`로 지운다.
+fn temp_md(tag: &str, body: &[u8]) -> (tempfile::TempDir, std::path::PathBuf) {
     static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("tasty-md-{tag}-{}-{seq}.md", std::process::id()));
+    let dir = md_scratch(tag);
+    let path = dir
+        .path()
+        .join(format!("tasty-md-{tag}-{}-{seq}.md", std::process::id()));
     std::fs::write(&path, body).unwrap();
-    path
+    (dir, path)
 }
 
 /// 읽은 원문은 앞 BOM까지 그대로 저장한다. BOM은 그릴 때만 하나 뗀다.
 #[test]
 fn reading_keeps_leading_boms_in_the_stored_source() {
     for body in ["\u{FEFF}\u{FEFF}# Title\n", "\u{FEFF}"] {
-        let path = temp_md("bom", body.as_bytes());
+        let (dir, path) = temp_md("bom", body.as_bytes());
         let mut doc = MdDoc::new(Some(path.to_string_lossy().into_owned()));
         assert!(doc.load_error.is_none());
         assert!(!doc.content.is_empty());
@@ -1002,7 +1024,7 @@ fn reading_keeps_leading_boms_in_the_stored_source() {
         doc.force_reload();
         assert!(doc.load_error.is_none());
         assert_eq!(doc.content, body);
-        let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시(테스트 결과 무관).
+        dir.close().expect("시험 폴더 정리 실패");
 
         let mut remote = MdDoc::new_remote("/r/bom.md".into());
         remote.remote.as_mut().unwrap().pending = Some(1);
@@ -1014,7 +1036,7 @@ fn reading_keeps_leading_boms_in_the_stored_source() {
 /// 확인을 기다리거나 취소한 문서는 파일이 바뀌어도 감시로 읽지 않는다.
 #[test]
 fn watch_does_not_read_a_document_waiting_for_the_large_file_answer() {
-    let path = temp_md("watch-pending", b"# changed while pending");
+    let (dir, path) = temp_md("watch-pending", b"# changed while pending");
     let mut p = MarkdownPlugin::new(Translator::default());
     p.docs.insert(
         7,
@@ -1023,13 +1045,13 @@ fn watch_does_not_read_a_document_waiting_for_the_large_file_answer() {
     p.watch_reload(&json!({ "surface": 7 })).unwrap();
     assert!(p.docs[&7].pending_large);
     assert!(p.docs[&7].content.is_empty());
-    let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시(테스트 결과 무관).
+    dir.close().expect("시험 폴더 정리 실패");
 }
 
 /// 명시적 reload는 확인을 다시 거친다. 파일이 기준 아래로 줄었으면 바로 읽는다.
 #[test]
 fn explicit_reload_reads_a_pending_document_that_is_now_small() {
-    let path = temp_md("reload-pending", b"# now small");
+    let (dir, path) = temp_md("reload-pending", b"# now small");
     let mut p = MarkdownPlugin::new(Translator::default());
     p.docs.insert(
         8,
@@ -1041,7 +1063,7 @@ fn explicit_reload_reads_a_pending_document_that_is_now_small() {
     assert_eq!(resp["deferred"], json!(false));
     assert!(!p.docs[&8].pending_large);
     assert!(p.docs[&8].content.contains("now small"));
-    let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시(테스트 결과 무관).
+    dir.close().expect("시험 폴더 정리 실패");
 }
 
 #[test]
@@ -1096,20 +1118,20 @@ fn reload_step_applies_the_large_file_gate() {
 /// [열기]를 고르면 이후 reload에서 다시 묻지 않도록 기록한다.
 #[test]
 fn resume_load_remembers_the_confirmation() {
-    let path = temp_md("confirm", b"# confirmed body");
+    let (dir, path) = temp_md("confirm", b"# confirmed body");
     let mut doc = MdDoc::new_deferred(Some(path.to_string_lossy().into_owned()));
     assert!(!doc.large_confirmed);
     doc.resume_load();
     assert!(doc.large_confirmed);
     assert!(doc.content.contains("confirmed body"));
-    let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시(테스트 결과 무관).
+    dir.close().expect("시험 폴더 정리 실패");
 }
 
 /// 읽어 둔 문서가 커져 확인을 묻는 동안 이전 내용을 보이고, 취소하면 그때 비운다.
 /// [열기]로 닫히면 새 내용이 남는다.
 #[test]
 fn a_grown_document_keeps_old_content_until_the_answer() {
-    let path = temp_md("grown", b"# old body");
+    let (dir, path) = temp_md("grown", b"# old body");
     let file = path.to_string_lossy().into_owned();
     let mut p = MarkdownPlugin::new(Translator::default());
     p.docs.insert(9, MdDoc::new(Some(file.clone())));
@@ -1129,13 +1151,13 @@ fn a_grown_document_keeps_old_content_until_the_answer() {
     p.docs.get_mut(&9).unwrap().resume_load();
     p.on_large_confirm_closed(9);
     assert!(p.docs[&9].content.contains("new body"));
-    let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시(테스트 결과 무관).
+    dir.close().expect("시험 폴더 정리 실패");
 }
 
 /// 확인 요청 표시는 팝업이 열리기 전부터 서고, 팝업이 닫히면([열기]·취소 모두) 내린다.
 #[test]
 fn the_confirm_request_mark_is_set_before_the_popup_and_cleared_on_close() {
-    let path = temp_md("asking", b"# body");
+    let (dir, path) = temp_md("asking", b"# body");
     let mut p = MarkdownPlugin::new(Translator::default());
     p.docs.insert(
         11,
@@ -1145,13 +1167,13 @@ fn the_confirm_request_mark_is_set_before_the_popup_and_cleared_on_close() {
     assert!(p.confirm.is_empty(), "팝업은 아직 열리지 않았다");
     p.on_large_confirm_closed(11);
     assert!(!p.docs[&11].confirm_requested);
-    let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시(테스트 결과 무관).
+    dir.close().expect("시험 폴더 정리 실패");
 }
 
 /// 파일을 읽지 않고 사용자 확인을 기다리면 reload 응답이 그 사실을 알린다.
 #[test]
 fn reload_reports_whether_the_read_was_deferred() {
-    let path = temp_md("deferred-resp", b"# small");
+    let (dir, path) = temp_md("deferred-resp", b"# small");
     let file = path.to_string_lossy().into_owned();
     let mut p = MarkdownPlugin::new(Translator::default());
     // 확인 팝업이 아직 닫히지 않은 대기 문서는 읽지 않는다.
@@ -1163,7 +1185,7 @@ fn reload_reports_whether_the_read_was_deferred() {
     p.docs.insert(13, MdDoc::new(Some(file)));
     let resp = p.markdown_reload(&json!({ "surface": 13 })).unwrap();
     assert_eq!(resp["deferred"], json!(false));
-    let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시(테스트 결과 무관).
+    dir.close().expect("시험 폴더 정리 실패");
 }
 
 fn deferred_state_document(source: &str, load_error: Option<&str>, large_deferred: bool) -> String {
@@ -1225,7 +1247,7 @@ fn the_deferred_state_carries_an_open_file_button() {
 /// 버튼은 취소한 대기 문서를 명시적 reload 경로로 보낸다. 대기 상태가 아닌 문서는 다시 읽지 않는다.
 #[test]
 fn the_open_file_button_reloads_only_a_deferred_document() {
-    let path = temp_md("open-deferred", b"# small now");
+    let (dir, path) = temp_md("open-deferred", b"# small now");
     let file = path.to_string_lossy().into_owned();
     let mut p = MarkdownPlugin::new(Translator::default());
     p.docs.insert(14, MdDoc::new_deferred(Some(file.clone())));
@@ -1241,7 +1263,7 @@ fn the_open_file_button_reloads_only_a_deferred_document() {
     std::fs::write(&path, b"# changed").unwrap();
     p.open_deferred_local(15);
     assert!(p.docs[&15].content.contains("small now"));
-    let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시(테스트 결과 무관).
+    dir.close().expect("시험 폴더 정리 실패");
 }
 
 /// 처음 열 때와 취소한 뒤에는 대기 상태를, 커진 파일을 묻는 동안에는 이전 내용을 보인다.
@@ -1770,7 +1792,7 @@ fn reload_origin_maps_explicit_to_an_explicit_reload() {
 /// 공통 새로고침, `markdown.reload`, 대기 문서의 열기 버튼은 로컬 문서를 명시적 새로고침으로 다시 싣는다.
 #[test]
 fn explicit_local_reloads_push_an_explicit_reload() {
-    let path = temp_md("explicit-kind", b"# body");
+    let (dir, path) = temp_md("explicit-kind", b"# body");
     let file = path.to_string_lossy().into_owned();
     let mut p = MarkdownPlugin::new(Translator::default());
 
@@ -1799,14 +1821,14 @@ fn explicit_local_reloads_push_an_explicit_reload() {
         [(3, SetUrlKind::ExplicitReload)],
         "open button"
     );
-    let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시(테스트 결과 무관).
+    dir.close().expect("시험 폴더 정리 실패");
 }
 
 /// 감시·테마·생성·대용량 취소·mirror 변경 통지·주소칸 결과의 다시 그리기는 일반 요청이다.
 #[test]
 fn non_explicit_redraws_push_plain() {
     use SetUrlKind::Plain;
-    let path = temp_md("plain-kind", b"# body");
+    let (dir, path) = temp_md("plain-kind", b"# body");
     let file = path.to_string_lossy().into_owned();
     let mut p = MarkdownPlugin::new(Translator::default());
 
@@ -1843,7 +1865,7 @@ fn non_explicit_redraws_push_plain() {
         false,
     );
     assert_eq!(take_pushed(&p), [(5, Plain)], "address entry");
-    let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시(테스트 결과 무관).
+    dir.close().expect("시험 폴더 정리 실패");
 }
 
 fn reply(surface_id: u32, request_id: u64, ok: bool) -> Value {
