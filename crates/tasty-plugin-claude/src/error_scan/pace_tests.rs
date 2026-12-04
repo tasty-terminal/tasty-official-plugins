@@ -281,6 +281,16 @@ fn children_stay_under_the_call_budget_per_minute() {
     }
 }
 
+/// 자식마다 부모가 두 명이어도 상태 조회가 목표 이하다.
+#[test]
+fn two_parents_per_child_stay_under_the_budget() {
+    let host = SimHost::new(30, Duration::ZERO);
+    let (rounds, _) = simulate(&host, 2, &no_extra);
+    let maxima = window_maxima(&host);
+    assert_all_at_most("30 children, 2 parents", &maxima, 630);
+    assert_rule_bound(&host, &rounds);
+}
+
 /// 쉬는 시간은 어떤 입력에서도 0.8초 이상, 0.8초 + 5초 이하다. 지난 시계와 빈 회차에서도 패닉하지 않는다.
 #[test]
 fn the_round_gap_adds_at_most_five_seconds() {

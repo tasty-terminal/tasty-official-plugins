@@ -452,6 +452,44 @@ fn each_parent_owns_its_own_check() {
     assert!(checks(&scanner).is_empty());
 }
 
+/// 같은 대상에 체크를 건 부모 둘은 한 회차에 상태 조회 하나를 함께 쓴다. 기한과 전달은 체크마다 따로 판정한다.
+#[test]
+fn two_parents_of_one_target_share_one_state_query() {
+    test_log::take();
+    let host = FakeHost::new("idle");
+    let t0 = Instant::now();
+    let scanner = registered(&host, t0);
+    register(&scanner, &host, 4, t0 + secs(10));
+    host.calls.borrow_mut().clear();
+    let steps = run_idle_checks(&scanner, &host, TEMPLATE, t0 + secs(120));
+    assert_eq!(host.count("terminal.state"), 1);
+    assert_eq!(
+        steps
+            .iter()
+            .map(|(p, s)| (p.caller, s.clone()))
+            .collect::<Vec<_>>(),
+        vec![(PARENT, Step::Delivered), (4, Step::Waiting)]
+    );
+    assert_eq!(
+        test_log::take().iter().map(|l| l.0).collect::<Vec<_>>(),
+        vec![PARENT]
+    );
+    host.calls.borrow_mut().clear();
+    let steps = run_idle_checks(&scanner, &host, TEMPLATE, t0 + secs(130));
+    assert_eq!(host.count("terminal.state"), 1);
+    assert_eq!(
+        steps
+            .iter()
+            .map(|(p, s)| (p.caller, s.clone()))
+            .collect::<Vec<_>>(),
+        vec![(4, Step::Delivered)]
+    );
+    assert_eq!(
+        test_log::take().iter().map(|l| l.0).collect::<Vec<_>>(),
+        vec![4]
+    );
+}
+
 /// 기대 결과 11(상태 조회 실패): 조회 실패는 비활동으로 세지 않는다. 실패가 이어지는 동안은 쓰지 않고, 조회가
 /// 다시 되면 그 결과로 판정한다.
 #[test]

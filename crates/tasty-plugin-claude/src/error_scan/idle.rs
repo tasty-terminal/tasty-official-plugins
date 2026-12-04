@@ -1,7 +1,8 @@
 //! 부모가 등록하는 Claude 자식의 idle 체크.
 //!
 //! 체크 하나는 (대상 surface, 받을 부모 surface) 한 쌍에 하나다. 등록 시각부터 대상의 `terminal.state` 를 감시 회차마다
-//! 묻고, `active` 를 볼 때마다 기준 시각을 그때로 옮긴다. 근거(evidence)는 가리지 않는다. 마지막 `active` 뒤
+//! 대상당 한 번 묻고(같은 대상의 체크는 그 결과를 함께 쓴다), `active` 를 볼 때마다 기준 시각을 그때로 옮긴다.
+//! 근거(evidence)는 가리지 않는다. 마지막 `active` 뒤
 //! [`IDLE_CHECK_WAIT`] 가 지나도록 그 체크의 작업이 끝났다는 확정 완료가 없으면 부모 완료 로그에 idle 줄 하나를 쓰고
 //! 체크를 끝낸다.
 //!
@@ -1091,7 +1092,8 @@ impl ErrorScanner {
     }
 }
 
-/// 감시 회차 하나. 쓰지 못한 meta 를 다시 쓰고, 체크마다 잠금을 풀고 상태를 물은 뒤 다시 잠가 반영한다.
+/// 감시 회차 하나. 쓰지 못한 meta 를 다시 쓰고, 대상마다 한 번 잠금을 풀고 상태를 묻는다. 그 결과를 그 대상의 체크마다
+/// 다시 잠가 반영한다. 기한·전달은 체크마다 따로 판정한다.
 pub(crate) fn run_idle_checks<H: HostCall>(
     scanner: &Mutex<ErrorScanner>,
     host: &H,
@@ -1103,10 +1105,19 @@ pub(crate) fn run_idle_checks<H: HostCall>(
         guard.idle_retry_saves(host);
         guard.idle.probes()
     };
+    // 체크는 대상 순으로 정렬돼 있어 같은 대상의 체크가 이어진다.
+    let mut seen: Option<(u32, Observation)> = None;
     probes
         .into_iter()
         .map(|probe| {
-            let observation = observe(host, probe.target);
+            let observation = match &seen {
+                Some((target, observation)) if *target == probe.target => observation.clone(),
+                _ => {
+                    let observation = observe(host, probe.target);
+                    seen = Some((probe.target, observation.clone()));
+                    observation
+                }
+            };
             let step = lock_scanner(scanner).idle_step(host, probe, observation, now, template);
             (probe, step)
         })
