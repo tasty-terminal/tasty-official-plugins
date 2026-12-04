@@ -111,6 +111,8 @@ file = "File"
 file_hint = "path to markdown file"
 
 [markdown.settings]
+zoom = "Default zoom"
+zoom_suffix = "%"
 allow_remote = "Allow remote content"
 
 [markdown.cli.sub.reload]

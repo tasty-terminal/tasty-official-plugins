@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.markdown"
 name = "Markdown Viewer"
-version = "0.2.18"
+version = "0.2.19"
 description = "Markdown viewer surface (webview)"
 api_version = "1"
 # WebView에는 set_context가 오지 않으므로 테마·단축키 변경 이벤트로 문서를 다시 만든다.
@@ -115,6 +115,17 @@ kind = "font_override"
 id = "font"
 label_key = "settings.appearance.font_override"
 storage_key = "markdown"
+
+# 화면을 처음 열 때와 확대 되돌리기 때 쓰는 배율. 확대·축소 요청은 이 값을 바꾸지 않는다.
+[[contributes.settings_pages.items]]
+kind = "number"
+id = "zoom"
+label_key = "markdown.settings.zoom"
+storage_key = "zoom"
+default = 100.0
+min = 25.0
+max = 500.0
+suffix_key = "markdown.settings.zoom_suffix"
 
 [[contributes.settings_pages.items]]
 kind = "toggle"

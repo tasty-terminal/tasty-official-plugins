@@ -110,6 +110,8 @@ file = "文件"
 file_hint = "Markdown 文件路径"
 
 [markdown.settings]
+zoom = "默认缩放"
+zoom_suffix = "%"
 allow_remote = "允许远程内容"
 
 [markdown.cli.sub.reload]

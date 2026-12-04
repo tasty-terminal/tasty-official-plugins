@@ -110,6 +110,8 @@ file = "ファイル"
 file_hint = "マークダウンファイルのパス"
 
 [markdown.settings]
+zoom = "既定のズーム"
+zoom_suffix = "%"
 allow_remote = "リモートコンテンツを許可"
 
 [markdown.cli.sub.reload]
