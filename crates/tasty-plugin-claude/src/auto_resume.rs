@@ -385,10 +385,20 @@ pub(crate) struct Texts {
 pub(crate) fn run_loop<H: HostCall>(table: Arc<Mutex<ResumeTable>>, host: H, texts: Texts) {
     loop {
         std::thread::sleep(TICK);
-        let due = lock_table(&table).take_due(Instant::now());
-        for (surface_id, pending, attempts) in due {
-            process_due(&table, &host, &texts, surface_id, pending, attempts);
-        }
+        run_tick(&table, &host, &texts, Instant::now());
+    }
+}
+
+/// 만기 스레드의 tick 하나. 만기 예약이 있으면 설정을 한 번 읽고 그 tick 의 예약들이 함께 쓴다.
+/// 미루지 않고 끝낼 예약(보냄·상한 알림·취소)은 [`process_due`] 가 그 직전에 설정을 다시 읽는다.
+fn run_tick<H: HostCall>(table: &Mutex<ResumeTable>, host: &H, texts: &Texts, now: Instant) {
+    let due = lock_table(table).take_due(now);
+    if due.is_empty() {
+        return;
+    }
+    let settings = read_settings(host);
+    for (surface_id, pending, attempts) in due {
+        process_due(table, host, texts, settings, surface_id, pending, attempts);
     }
 }
 
@@ -396,13 +406,22 @@ fn process_due<H: HostCall>(
     table: &Mutex<ResumeTable>,
     host: &H,
     texts: &Texts,
+    settings: Settings,
     surface_id: u32,
     pending: Pending,
     attempts: u32,
 ) {
     let now = Instant::now();
-    let facts = gather_facts(host, surface_id, &pending, attempts, now);
-    match judge(&facts) {
+    let mut facts = gather_facts(host, settings, surface_id, &pending, attempts, now);
+    let mut verdict = judge(&facts);
+    // tick 의 설정은 앞 예약을 처리하는 동안 바뀌었거나, tick 첫 조회가 실패해 기본값(꺼짐)일 수 있다.
+    // 예약을 끝내는 판정(보냄·상한 알림·취소) 직전에 다시 읽어 판정한다. 끝내는 판정은 예약마다 한 번이다.
+    // 미룸은 다음 만기에 다시 판정하므로 tick 의 값을 쓴다.
+    if !matches!(verdict, Verdict::Defer) {
+        facts.settings = read_settings(host);
+        verdict = judge(&facts);
+    }
+    match verdict {
         Verdict::Send => send(table, host, texts, surface_id, &pending),
         Verdict::Defer => {
             tracing::info!("claude auto-resume s{surface_id}: user is typing, deferring");
@@ -421,6 +440,7 @@ fn process_due<H: HostCall>(
 
 fn gather_facts<H: HostCall>(
     host: &H,
+    settings: Settings,
     surface_id: u32,
     pending: &Pending,
     attempts: u32,
@@ -450,7 +470,7 @@ fn gather_facts<H: HostCall>(
         None => (true, Some(Duration::ZERO)),
     };
     DueFacts {
-        settings: read_settings(host),
+        settings,
         attempts,
         state,
         foreground_name,
@@ -1043,6 +1063,151 @@ mod tests {
         let mut due = t.take_due(now + Duration::from_secs(1));
         assert_eq!(due.len(), 1);
         due.remove(0).1
+    }
+
+    /// 설정은 `enabled` 를 따르고(처음 `failures` 번은 조회를 거절한다), 나머지 조회는 보낼 수 있는
+    /// 상태를 돌려준다. `typing` 이면 입력 중으로 답하고, `disable_on_tell` 이면 `terminal.tell` 을 받을 때
+    /// 자동 재개를 끈다(앞 예약을 보내는 동안 사용자가 끈 경우).
+    struct ScriptedHost {
+        enabled: std::sync::atomic::AtomicBool,
+        failures: std::sync::atomic::AtomicU32,
+        typing: bool,
+        disable_on_tell: bool,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl ScriptedHost {
+        fn new(typing: bool, disable_on_tell: bool, failures: u32) -> Self {
+            Self {
+                enabled: std::sync::atomic::AtomicBool::new(true),
+                failures: std::sync::atomic::AtomicU32::new(failures),
+                typing,
+                disable_on_tell,
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn count(&self, method: &str) -> usize {
+            let calls = self.calls.lock().expect("calls");
+            calls.iter().filter(|m| *m == method).count()
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().expect("calls").clone()
+        }
+    }
+
+    impl HostCall for ScriptedHost {
+        fn call(
+            &self,
+            method: &str,
+            params: serde_json::Value,
+        ) -> Result<serde_json::Value, tasty_plugin_sdk::PluginError> {
+            use std::sync::atomic::Ordering;
+            self.calls.lock().expect("calls").push(method.to_string());
+            if method == "settings.get_plugin_setting"
+                && self
+                    .failures
+                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .is_ok()
+            {
+                return Err(tasty_plugin_sdk::PluginError::HostCall {
+                    method: method.to_string(),
+                    message: "mock: refused".to_string(),
+                    code: None,
+                });
+            }
+            match (method, params["storage_key"].as_str()) {
+                ("settings.get_plugin_setting", Some(ENABLED_KEY)) => {
+                    Ok(json!({ "value": self.enabled.load(Ordering::SeqCst) }))
+                }
+                ("settings.get_plugin_setting", _) => Ok(json!({ "value": null })),
+                ("terminal.state", _) => Ok(json!({ "state": "idle" })),
+                ("surface.foreground_process", _) => Ok(json!({ "name": "claude", "pid": 9 })),
+                ("surface.is_typing", _) => {
+                    Ok(json!({ "typing": self.typing, "idle_seconds": 1e6 }))
+                }
+                ("terminal.tell", _) => {
+                    if self.disable_on_tell {
+                        self.enabled.store(false, Ordering::SeqCst);
+                    }
+                    Ok(json!({}))
+                }
+                _ => Ok(json!({})),
+            }
+        }
+    }
+
+    fn schedule_due(table: &Mutex<ResumeTable>, surfaces: &[u32], now: Instant) {
+        for &surface in surfaces {
+            lock_table(table).schedule(surface, "overloaded", now, Duration::from_secs(1), Some(9));
+        }
+    }
+
+    /// 한 tick 에 미뤄지는 만기 예약이 여럿이어도 설정은 키마다 한 번만 읽는다. 미룸은 만기마다
+    /// 되풀이되는 경로다.
+    #[test]
+    fn due_items_in_one_tick_read_the_settings_once() {
+        let table = Mutex::new(ResumeTable::default());
+        let host = ScriptedHost::new(true, false, 0);
+        let now = Instant::now();
+        schedule_due(&table, &[7, 8, 9], now);
+        run_tick(&table, &host, &texts(), now + Duration::from_secs(1));
+        let calls = host.calls();
+        assert_eq!(host.count("terminal.tell"), 0, "all deferred: {calls:?}");
+        assert_eq!(
+            host.count("settings.get_plugin_setting"),
+            3,
+            "one read per key: {calls:?}"
+        );
+        assert_eq!(host.count("terminal.state"), 3, "every due item is judged");
+
+        // 만기 예약이 없는 tick 은 설정을 읽지 않는다.
+        host.calls.lock().expect("calls").clear();
+        run_tick(&table, &host, &texts(), now + Duration::from_secs(2));
+        assert!(host.calls().is_empty());
+    }
+
+    /// 같은 tick 의 앞 예약을 보내는 동안 자동 재개가 꺼지면 뒤 예약은 보내지 않는다.
+    #[test]
+    fn a_setting_changed_during_the_tick_stops_the_next_send() {
+        let table = Mutex::new(ResumeTable::default());
+        let host = ScriptedHost::new(false, true, 0);
+        let now = Instant::now();
+        schedule_due(&table, &[7, 8], now);
+        run_tick(&table, &host, &texts(), now + Duration::from_secs(1));
+        let calls = host.calls();
+        assert_eq!(
+            host.count("terminal.tell"),
+            1,
+            "only the first due item is sent: {calls:?}"
+        );
+        assert_eq!(
+            host.count("settings.get_plugin_setting"),
+            9,
+            "tick read + one re-read per finished item: {calls:?}"
+        );
+    }
+
+    /// tick 첫 설정 조회가 실패해 꺼짐으로 읽혀도, 예약을 버리기 전에 다시 읽어 회복된 값을 따른다.
+    #[test]
+    fn a_failed_tick_read_does_not_cancel_the_due_items() {
+        let table = Mutex::new(ResumeTable::default());
+        let host = ScriptedHost::new(false, false, 3);
+        let now = Instant::now();
+        schedule_due(&table, &[7, 8], now);
+        run_tick(&table, &host, &texts(), now + Duration::from_secs(1));
+        let calls = host.calls();
+        assert_eq!(
+            host.count("terminal.tell"),
+            2,
+            "both due items are sent: {calls:?}"
+        );
+        assert_eq!(
+            host.count("settings.get_plugin_setting"),
+            9,
+            "failed tick read + one re-read per finished item: {calls:?}"
+        );
     }
 
     #[test]
