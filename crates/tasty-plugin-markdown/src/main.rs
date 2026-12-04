@@ -14,6 +14,7 @@ mod mirror_events;
 mod popup;
 mod refresh;
 mod render;
+mod zoom;
 
 /// 팝업 아이콘의 빌드 시점 SVG 변환 결과. 0..24 좌표의 경로를
 /// baked_icon::draw에서 크기에 맞춰 그린다.
@@ -44,7 +45,7 @@ use popup::{
     FILE_PICKER_RESULT_EVENT, FileOpenState, FilePickerResultWire, LargeFileConfirm, PickerStart,
 };
 #[cfg(test)]
-use refresh::{RefreshAction, RefreshTarget, refresh_action};
+use refresh::{RefreshAction, SurfaceTarget, refresh_action};
 #[cfg(any(unix, windows))]
 use tasty_plugin_sdk::EguiMeshPopup;
 
@@ -90,6 +91,9 @@ const THEME_CHANGED_EVENT: &str = "theme.changed";
 const HOST_SHORTCUT_CHANGED_EVENT: &str = "command.host_shortcut_changed";
 /// 사용자가 공통 새로고침을 실행했다. 모든 구독자에게 가므로 자기 문서인 surface 만 처리한다.
 const REFRESH_REQUESTED_EVENT: &str = "surface.refresh_requested";
+/// 사용자가 markdown 문서에서 확대·축소·되돌리기를 실행했다. host 는 설정 값을 바꾸지 않고 이 요청만
+/// 보내므로 문서의 임시 배율을 이 plugin 이 바꾼다. 모든 구독자에게 가므로 자기 문서인 surface 만 처리한다.
+const ZOOM_REQUESTED_EVENT: &str = "surface.zoom_requested";
 /// debug 빌드에서 값이 있으면 파일 감시 워커를 띄우지 않는다. 검증 전용이며 release 는 이 값을 읽지 않는다.
 const DEBUG_NO_WATCH_ENV: &str = "TASTY_DEBUG_MARKDOWN_NO_WATCH";
 /// 문서 내 검색 바를 여는 host 단축키 동작.
@@ -228,6 +232,9 @@ struct MdDoc {
     confirm_requested: bool,
     /// 원격 문서 상태. file_path는 표시용 원격 경로이며 로컬에서 읽지 않는다.
     remote: Option<RemoteDoc>,
+    /// 이 화면의 임시 배율(%). host 가 받아들인 마지막 `webview.set_zoom` 값이고, 없으면 설정 배율이다.
+    /// 설정 값과 snapshot 에는 넣지 않는다([`MarkdownPlugin::apply_zoom_request`]).
+    temp_zoom: Option<f64>,
 }
 
 /// attach mirror 문서의 원격 조회 상태.
@@ -303,6 +310,7 @@ impl MdDoc {
             large_confirmed: false,
             confirm_requested: false,
             remote: None,
+            temp_zoom: None,
         }
     }
 
@@ -318,6 +326,7 @@ impl MdDoc {
             large_confirmed: false,
             confirm_requested: false,
             remote: Some(RemoteDoc::default()),
+            temp_zoom: None,
         }
     }
 
@@ -440,6 +449,7 @@ impl MdDoc {
             large_confirmed: false,
             confirm_requested: true,
             remote: None,
+            temp_zoom: None,
         }
     }
 
@@ -565,12 +575,18 @@ fn show_large_confirm(
     )
 }
 
-fn subscribe_events(bus: &BusHandle) {
-    for key in [
+/// `on_start` 에서 구독하는 이벤트. 매니페스트 `event_subscribe` 와 같은 목록이다.
+fn subscribed_events() -> [&'static str; 4] {
+    [
         THEME_CHANGED_EVENT,
         HOST_SHORTCUT_CHANGED_EVENT,
         REFRESH_REQUESTED_EVENT,
-    ] {
+        ZOOM_REQUESTED_EVENT,
+    ]
+}
+
+fn subscribe_events(bus: &BusHandle) {
+    for key in subscribed_events() {
         if let Err(e) = bus.subscribe(key) {
             tracing::warn!("markdown: {key} subscribe failed: {e}");
         }
@@ -749,7 +765,7 @@ impl Plugin for MarkdownPlugin {
             .retain(|_, owner| *owner != PickerOwner::Popup(iid));
     }
 
-    /// 파일 피커 결과, 테마 변경과 미러 문서 이벤트를 처리한다.
+    /// 파일 피커 결과, 테마 변경, 새로고침·확대 요청과 미러 문서 이벤트를 처리한다.
     fn on_event(&mut self, ctx: EventDispatchCtx) {
         match ctx.envelope.key.as_str() {
             FILE_PICKER_RESULT_EVENT => {
@@ -771,6 +787,7 @@ impl Plugin for MarkdownPlugin {
                 self.reload_all_webviews()
             }
             REFRESH_REQUESTED_EVENT => self.on_refresh_requested(&ctx.envelope.payload),
+            ZOOM_REQUESTED_EVENT => self.on_zoom_requested(&ctx.envelope.payload),
             MIRROR_CONTENT_RESULT_EVENT => self.on_mirror_content_result(ctx.envelope.payload),
             MIRROR_CHANGED_EVENT => self.on_mirror_changed(&ctx.envelope.payload),
             _ => {}

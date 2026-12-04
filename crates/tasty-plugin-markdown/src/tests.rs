@@ -1535,7 +1535,7 @@ fn a_refresh_signal_rereads_only_its_own_local_document() {
 #[test]
 fn a_refresh_signal_on_a_mirror_document_asks_the_server_as_the_user() {
     let remote = MdDoc::new_remote("/r/notes.md".into());
-    let target = RefreshTarget {
+    let target = SurfaceTarget {
         surface_id: 3,
         kind: "markdown",
     };
@@ -2020,4 +2020,327 @@ fn the_reply_to_a_refetch_after_an_address_move_is_plain() {
     assert_eq!(take_pushed(&p), [(1, Plain)], "right after the request");
     p.on_mirror_content_result(reply(1, 42, true));
     assert_eq!(take_pushed(&p), [(1, Plain)], "reply");
+}
+
+// 확대·축소 요청(`surface.zoom_requested`)과 임시 배율.
+
+/// 대역 host 가 메서드 이름으로 만드는 오류.
+type HostFailure = fn(&str) -> PluginError;
+
+/// host 호출을 순서대로 적는 대역. `fail` 이 있으면 호출을 적은 뒤 그 오류를 돌려준다.
+#[derive(Default)]
+struct ZoomHost {
+    calls: std::cell::RefCell<Vec<(String, Value)>>,
+    fail: std::cell::Cell<Option<HostFailure>>,
+}
+
+impl zoom::HostCall for ZoomHost {
+    fn call(&self, method: &str, params: Value) -> Result<Value, PluginError> {
+        self.calls
+            .borrow_mut()
+            .push((method.to_string(), params.clone()));
+        if let Some(fail) = self.fail.get() {
+            return Err(fail(method));
+        }
+        Ok(json!({ "zoom": params["zoom"] }))
+    }
+}
+
+impl ZoomHost {
+    fn take(&self) -> Vec<(String, Value)> {
+        std::mem::take(&mut *self.calls.borrow_mut())
+    }
+
+    /// 지금까지 보낸 `webview.set_zoom` 의 (surface, zoom) 를 꺼낸다. 다른 메서드가 섞이면 실패한다.
+    fn take_zooms(&self) -> Vec<(u64, Value)> {
+        self.take()
+            .into_iter()
+            .map(|(method, params)| {
+                assert_eq!(method, "webview.set_zoom", "{params}");
+                (
+                    params["surface_id"].as_u64().unwrap(),
+                    params["zoom"].clone(),
+                )
+            })
+            .collect()
+    }
+}
+
+fn set_zoom_refused(method: &str) -> PluginError {
+    PluginError::HostCall {
+        method: method.to_string(),
+        message: "mock: refused".to_string(),
+        code: Some(-32602),
+    }
+}
+
+fn set_zoom_timed_out(method: &str) -> PluginError {
+    PluginError::HostCallTimeout {
+        method: method.to_string(),
+        timeout: std::time::Duration::from_secs(5),
+    }
+}
+
+fn set_zoom_host_closed(_: &str) -> PluginError {
+    PluginError::HostClosed
+}
+
+fn zoom_req(surface_id: u32, change: &str, zoom: Value) -> Value {
+    json!({
+        "surface_id": surface_id,
+        "kind": "markdown",
+        "change": change,
+        "trigger": "shortcut",
+        "zoom": zoom,
+    })
+}
+
+fn zoom_plugin(ids: &[u32]) -> MarkdownPlugin {
+    let mut p = MarkdownPlugin::new(Translator::default());
+    for id in ids {
+        p.docs.insert(*id, MdDoc::new(None));
+    }
+    p
+}
+
+/// 요청은 그 화면의 임시 배율에 누적되고 payload 배율은 시작점으로만 쓴다. 다른 화면에는 영향이 없다.
+/// 플러그인이 부르는 host 메서드는 `webview.set_zoom` 뿐이다(설정 쓰기 0건).
+#[test]
+fn zoom_requests_accumulate_per_surface_and_only_call_set_zoom() {
+    let host = ZoomHost::default();
+    let mut p = zoom_plugin(&[1, 2]);
+    p.apply_zoom_request(&host, &zoom_req(1, "in", json!(100.0)));
+    p.apply_zoom_request(&host, &zoom_req(1, "in", json!(100.0)));
+    p.apply_zoom_request(&host, &zoom_req(2, "out", json!(100.0)));
+    let calls = host.take();
+    let settings_calls = calls
+        .iter()
+        .filter(|(m, p)| m.starts_with("settings.") || p.to_string().contains("plugin_settings"))
+        .count();
+    let set_zoom_calls = calls
+        .iter()
+        .filter(|(m, _)| m == "webview.set_zoom")
+        .count();
+    assert_eq!((settings_calls, set_zoom_calls), (0, 3), "{calls:?}");
+    assert_eq!(
+        calls,
+        [
+            (
+                "webview.set_zoom".to_string(),
+                json!({ "surface_id": 1, "zoom": 110.0 })
+            ),
+            (
+                "webview.set_zoom".to_string(),
+                json!({ "surface_id": 1, "zoom": 120.0 })
+            ),
+            (
+                "webview.set_zoom".to_string(),
+                json!({ "surface_id": 2, "zoom": 90.0 })
+            ),
+        ]
+    );
+    assert_eq!(p.docs[&1].temp_zoom, Some(120.0));
+    assert_eq!(p.docs[&2].temp_zoom, Some(90.0));
+
+    // 되돌리기는 임시 배율을 놓고 설정 배율로(null) 돌려보낸다. 다음 요청은 payload 에서 시작한다.
+    p.apply_zoom_request(&host, &zoom_req(1, "reset", json!(120.0)));
+    assert_eq!(host.take_zooms(), [(1, Value::Null)]);
+    assert_eq!(p.docs[&1].temp_zoom, None);
+    p.apply_zoom_request(&host, &zoom_req(1, "in", json!(100.0)));
+    assert_eq!(host.take_zooms(), [(1, json!(110.0))]);
+    assert_eq!(p.docs[&2].temp_zoom, Some(90.0), "다른 화면은 그대로");
+}
+
+/// host 가 되돌리기를 기록하기 전에 만든 확대 요청은 옛 배율을 담을 수 있다. 계약상 한계라
+/// 그 payload 에서 시작한다.
+#[test]
+fn an_in_made_before_the_reset_was_recorded_starts_from_its_payload() {
+    let host = ZoomHost::default();
+    let mut p = zoom_plugin(&[1]);
+    p.apply_zoom_request(&host, &zoom_req(1, "in", json!(140.0)));
+    p.apply_zoom_request(&host, &zoom_req(1, "reset", json!(150.0)));
+    p.apply_zoom_request(&host, &zoom_req(1, "in", json!(150.0)));
+    assert_eq!(
+        host.take_zooms(),
+        [(1, json!(150.0)), (1, Value::Null), (1, json!(160.0))]
+    );
+}
+
+/// 배율은 WebView 범위(25..=500)에서 멈추고, 끝에서도 같은 값을 다시 보낸다.
+#[test]
+fn zoom_stops_at_the_webview_range() {
+    let host = ZoomHost::default();
+    let mut p = zoom_plugin(&[1, 2, 3, 4]);
+    for _ in 0..50 {
+        p.apply_zoom_request(&host, &zoom_req(1, "in", json!(100.0)));
+    }
+    let sent = host.take_zooms();
+    assert_eq!(sent.len(), 50);
+    assert_eq!(sent[48..], [(1, json!(500.0)), (1, json!(500.0))]);
+    p.apply_zoom_request(&host, &zoom_req(1, "out", json!(500.0)));
+    assert_eq!(host.take_zooms(), [(1, json!(490.0))]);
+
+    for _ in 0..50 {
+        p.apply_zoom_request(&host, &zoom_req(2, "out", json!(100.0)));
+    }
+    assert_eq!(host.take_zooms().last(), Some(&(2, json!(25.0))));
+    assert_eq!(p.docs[&2].temp_zoom, Some(25.0));
+
+    // payload 가 범위 밖이어도 보내는 값은 범위 안이다.
+    p.apply_zoom_request(&host, &zoom_req(3, "in", json!(600.0)));
+    p.apply_zoom_request(&host, &zoom_req(4, "out", json!(10.0)));
+    assert_eq!(host.take_zooms(), [(3, json!(500.0)), (4, json!(25.0))]);
+}
+
+/// payload 배율이 명시적 null 이면 100 에서 시작한다.
+#[test]
+fn a_null_payload_zoom_starts_from_100() {
+    let host = ZoomHost::default();
+    let mut p = zoom_plugin(&[1, 2]);
+    p.apply_zoom_request(&host, &zoom_req(1, "in", Value::Null));
+    p.apply_zoom_request(&host, &zoom_req(2, "out", Value::Null));
+    assert_eq!(host.take_zooms(), [(1, json!(110.0)), (2, json!(90.0))]);
+}
+
+/// 다른 kind·이 plugin 이 모르는 화면·깨진 payload 는 호출 없이 무시하고 임시 배율도 그대로 둔다.
+#[test]
+fn foreign_or_malformed_zoom_requests_are_ignored() {
+    let host = ZoomHost::default();
+    let mut p = zoom_plugin(&[1]);
+    let ignored = [
+        json!({ "surface_id": 1, "kind": "html", "change": "in", "trigger": "shortcut", "zoom": 100.0 }),
+        zoom_req(9, "in", json!(100.0)),
+        zoom_req(1, "sideways", json!(100.0)),
+        json!({ "kind": "markdown", "change": "in", "trigger": "shortcut", "zoom": 100.0 }),
+        json!({ "surface_id": u64::from(u32::MAX) + 1, "kind": "markdown", "change": "in", "zoom": 100.0 }),
+        json!({ "surface_id": 1, "kind": 7, "change": "in", "trigger": "shortcut", "zoom": 100.0 }),
+        json!({ "surface_id": 1, "kind": "markdown", "trigger": "shortcut", "zoom": 100.0 }),
+        json!({ "surface_id": 1, "kind": "markdown", "change": "in", "trigger": "shortcut" }),
+        zoom_req(1, "in", json!("100")),
+    ];
+    for payload in &ignored {
+        p.apply_zoom_request(&host, payload);
+        assert!(host.take().is_empty(), "{payload}");
+        assert_eq!(p.docs[&1].temp_zoom, None, "{payload}");
+    }
+    // 대조: 같은 화면의 올바른 요청은 호출 하나를 낸다. 모르는 trigger 값은 계산에 쓰지 않는다.
+    p.apply_zoom_request(
+        &host,
+        &json!({ "surface_id": 1, "kind": "markdown", "change": "in", "trigger": "gesture", "zoom": 100.0 }),
+    );
+    assert_eq!(host.take_zooms(), [(1, json!(110.0))]);
+}
+
+/// host 가 `webview.set_zoom` 을 받아들이지 않으면(거절·응답 시간 초과·연결 종료) 임시 배율은 그대로다.
+/// 다음 요청은 같은 값부터 다시 계산한다. 되돌리기가 실패해도 임시 배율이 남는다.
+#[test]
+fn a_failed_set_zoom_keeps_the_temporary_zoom() {
+    let host = ZoomHost::default();
+    let mut p = zoom_plugin(&[1]);
+    p.apply_zoom_request(&host, &zoom_req(1, "in", json!(100.0)));
+    assert_eq!(host.take_zooms(), [(1, json!(110.0))]);
+    assert_eq!(p.docs[&1].temp_zoom, Some(110.0));
+    for fail in [
+        set_zoom_refused as HostFailure,
+        set_zoom_timed_out,
+        set_zoom_host_closed,
+    ] {
+        host.fail.set(Some(fail));
+        p.apply_zoom_request(&host, &zoom_req(1, "in", json!(100.0)));
+        p.apply_zoom_request(&host, &zoom_req(1, "reset", json!(110.0)));
+        assert_eq!(host.take_zooms(), [(1, json!(120.0)), (1, Value::Null)]);
+        assert_eq!(p.docs[&1].temp_zoom, Some(110.0));
+        host.fail.set(None);
+    }
+    p.apply_zoom_request(&host, &zoom_req(1, "in", json!(100.0)));
+    assert_eq!(host.take_zooms(), [(1, json!(120.0))]);
+    assert_eq!(p.docs[&1].temp_zoom, Some(120.0));
+}
+
+/// `webview.set_zoom` 인자에는 `zoom` 키가 null 이어도 들어간다.
+#[test]
+fn set_zoom_params_always_carry_the_zoom_key() {
+    assert_eq!(
+        zoom::set_zoom_params(3, Some(110.0)),
+        json!({ "surface_id": 3, "zoom": 110.0 })
+    );
+    let reset = zoom::set_zoom_params(3, None);
+    assert_eq!(reset, json!({ "surface_id": 3, "zoom": null }));
+    assert!(reset.as_object().unwrap().contains_key("zoom"));
+}
+
+/// 임시 배율은 문서와 함께 없어지고, 새로고침·원문 갱신처럼 같은 문서를 고치는 경로에서는 남는다.
+#[test]
+fn the_temporary_zoom_lives_and_dies_with_its_document() {
+    let host = ZoomHost::default();
+    let dir = md_scratch("zoom");
+    let file = dir.path().join("a.md");
+    std::fs::write(&file, "before").unwrap();
+    let mut p = MarkdownPlugin::new(Translator::default());
+    p.docs
+        .insert(1, MdDoc::new(Some(file.to_string_lossy().into_owned())));
+    let mut remote = MdDoc::new_remote("/r/notes.md".into());
+    remote.remote.as_mut().unwrap().pending = Some(8);
+    p.docs.insert(2, remote);
+    p.apply_zoom_request(&host, &zoom_req(1, "in", json!(100.0)));
+    p.apply_zoom_request(&host, &zoom_req(2, "out", json!(100.0)));
+
+    std::fs::write(&file, "after").unwrap();
+    p.on_refresh_requested(&json!({ "surface_id": 1, "kind": "markdown", "trigger": "shortcut" }));
+    p.on_mirror_content_result(
+        json!({ "surface_id": 2, "request_id": 8, "ok": true, "source": "# new" }),
+    );
+    assert_eq!(p.docs[&1].content, "after");
+    assert_eq!(p.docs[&2].content, "# new");
+    assert_eq!(p.docs[&1].temp_zoom, Some(110.0));
+    assert_eq!(p.docs[&2].temp_zoom, Some(90.0));
+
+    assert_eq!(host.take_zooms(), [(1, json!(110.0)), (2, json!(90.0))]);
+
+    // 닫힌 문서의 요청은 무시하고, 같은 id 로 다시 만든 문서는 설정 배율에서 시작한다.
+    p.destroy_surface(1);
+    p.apply_zoom_request(&host, &zoom_req(1, "in", json!(100.0)));
+    assert!(host.take().is_empty());
+    let _ = p.create_surface(SurfaceCreateCtx {
+        surface_id: 1,
+        kind: "markdown".into(),
+        cwd: None,
+        params: json!({ "surface_id": 1, "kind": "markdown", "params": {} }),
+    });
+    assert_eq!(p.docs[&1].temp_zoom, None);
+    p.apply_zoom_request(&host, &zoom_req(1, "in", json!(100.0)));
+    assert_eq!(host.take_zooms(), [(1, json!(110.0))]);
+}
+
+/// host 핸들을 받기 전(on_start 전)의 요청은 무시한다.
+#[test]
+fn a_zoom_request_before_start_is_dropped() {
+    let mut p = zoom_plugin(&[1]);
+    p.on_zoom_requested(&zoom_req(1, "in", json!(100.0)));
+    assert_eq!(p.docs[&1].temp_zoom, None);
+}
+
+/// 실행 중 구독 목록과 매니페스트 `event_subscribe` 가 같고, zoom 요청이 둘 다에 있다.
+#[test]
+fn runtime_subscriptions_match_the_manifest() {
+    let m = tasty_plugin_manifest::Manifest::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")))
+        .expect("manifest");
+    let mut declared: Vec<&str> = m.event_subscribe.iter().map(String::as_str).collect();
+    let mut subscribed = subscribed_events().to_vec();
+    declared.sort_unstable();
+    subscribed.sort_unstable();
+    assert_eq!(subscribed, declared);
+    assert!(subscribed.contains(&"surface.zoom_requested"));
+}
+
+/// 플러그인이 자르는 범위가 host 가 `webview.set_zoom` 값을 자르는 범위와 같다.
+#[test]
+fn zoom_range_matches_the_host_webview_range() {
+    assert_eq!(
+        (zoom::ZOOM_MIN, zoom::ZOOM_MAX),
+        (
+            tasty_plugin_manifest::WEBVIEW_ZOOM_MIN,
+            tasty_plugin_manifest::WEBVIEW_ZOOM_MAX
+        )
+    );
 }

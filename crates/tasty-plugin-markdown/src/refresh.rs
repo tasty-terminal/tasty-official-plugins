@@ -7,15 +7,16 @@ use crate::{
     MarkdownPlugin, MdDoc, REFRESH_REQUESTED_EVENT, ReloadOrigin, RemoteRequester, SetUrlKind,
 };
 
-/// 새로고침 신호가 가리키는 surface 와 그 kind.
+/// surface 이벤트 payload 가 가리키는 surface 와 그 kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RefreshTarget<'a> {
+pub(crate) struct SurfaceTarget<'a> {
     pub(crate) surface_id: u32,
     pub(crate) kind: &'a str,
 }
 
-fn refresh_target(payload: &Value) -> Option<RefreshTarget<'_>> {
-    Some(RefreshTarget {
+/// payload 의 `surface_id`(u32)·`kind` 를 읽는다. 없거나 타입이 틀리면 `None`.
+pub(crate) fn surface_target(payload: &Value) -> Option<SurfaceTarget<'_>> {
+    Some(SurfaceTarget {
         surface_id: u32::try_from(payload.get("surface_id")?.as_u64()?).ok()?,
         kind: payload.get("kind")?.as_str()?,
     })
@@ -32,7 +33,7 @@ pub(crate) enum RefreshAction {
     Local,
 }
 
-pub(crate) fn refresh_action(target: RefreshTarget<'_>, doc: Option<&MdDoc>) -> RefreshAction {
+pub(crate) fn refresh_action(target: SurfaceTarget<'_>, doc: Option<&MdDoc>) -> RefreshAction {
     match doc {
         _ if target.kind != "markdown" => RefreshAction::Ignore,
         None => RefreshAction::Ignore,
@@ -46,7 +47,7 @@ impl MarkdownPlugin {
     /// 원격 문서는 서버 원문을 사용자 출처로 다시 요청하고, 로컬 문서는 문서 안 새로고침과 같은
     /// 대용량 확인을 거쳐 파일을 다시 읽는다.
     pub(crate) fn on_refresh_requested(&mut self, payload: &Value) {
-        let Some(target) = refresh_target(payload) else {
+        let Some(target) = surface_target(payload) else {
             tracing::warn!("markdown: malformed {REFRESH_REQUESTED_EVENT} event");
             return;
         };

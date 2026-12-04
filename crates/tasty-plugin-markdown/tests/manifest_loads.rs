@@ -39,3 +39,16 @@ fn markdown_kind_declares_mirror_content_and_bed_focus() {
         }
     );
 }
+
+/// 확대·축소 요청을 받도록 구독을 선언한다.
+#[test]
+fn markdown_subscribes_to_zoom_requests() {
+    let m = Manifest::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR"))).expect("load");
+    assert!(
+        m.event_subscribe
+            .iter()
+            .any(|k| k == "surface.zoom_requested"),
+        "{:?}",
+        m.event_subscribe
+    );
+}
