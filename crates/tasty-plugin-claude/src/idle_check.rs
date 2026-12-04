@@ -88,6 +88,12 @@ pub(crate) fn handle_idle_check<H: HostCall>(
         Origin::Manual,
         Owner::at(registered_at),
     );
+    if registered.gone {
+        // 등록을 남기는 동안 surface 가 닫혔다. 끝난 터미널과 같이 거절한다. 체크는 남지 않았다.
+        return Err(IpcMethodError::invalid_params(
+            &tr.t_fmt("claude.idle_check.not_running", &target.to_string()),
+        ));
+    }
     Ok(json!({
         "registered": !registered.completed,
         "id": registered.id,
@@ -254,7 +260,7 @@ pub(crate) fn after_remote_receive<H: HostCall>(
     lock_scanner(scanner).idle_complete(host, surface, finish);
 }
 
-/// 재시작 뒤 모든 surface 의 meta 에서 남은 체크를 되살린다. 끝난 터미널의 체크는 버린다.
+/// 재시작 뒤 모든 surface 의 meta 에서 남은 체크를 되살린다. 끝난 터미널과 없는 surface 의 체크는 버린다.
 /// 마치면(실패해도) 이력 보호를 푼다([`crate::error_scan::idle::IdleChecks::end_restore`]).
 pub(crate) fn restore_all<H: HostCall>(scanner: &Mutex<ErrorScanner>, host: &H) -> usize {
     let restored = restore_surfaces(scanner, host);
@@ -282,14 +288,20 @@ fn restore_surfaces<H: HostCall>(scanner: &Mutex<ErrorScanner>, host: &H) -> usi
     ids.into_iter()
         .map(|id| {
             let n = lock_scanner(scanner).idle_restore(host, id, now);
-            if n > 0
-                && crate::error_scan::idle::observe(host, id)
-                    == crate::error_scan::idle::Observation::Exited
-            {
-                lock_scanner(scanner).idle_drop(host, id);
+            if n == 0 {
                 return 0;
             }
-            n
+            match crate::error_scan::idle::observe(host, id) {
+                crate::error_scan::idle::Observation::Exited => {
+                    lock_scanner(scanner).idle_drop(host, id);
+                    0
+                }
+                crate::error_scan::idle::Observation::Gone => {
+                    lock_scanner(scanner).idle_forget_gone(id);
+                    0
+                }
+                _ => n,
+            }
         })
         .sum()
 }

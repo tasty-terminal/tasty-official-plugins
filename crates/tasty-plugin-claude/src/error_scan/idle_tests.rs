@@ -27,6 +27,8 @@ struct FakeHost {
     meta_fails: RefCell<u32>,
     /// 메서드별로 정한 거절 문구. 정한 메서드는 무엇을 물어도 이 문구로 실패한다.
     rejects: RefCell<HashMap<&'static str, String>>,
+    /// `terminal.parent` 가 부모 관계 없음(`status: "none"`)을 답한다.
+    released: RefCell<bool>,
     calls: RefCell<Vec<(String, Value)>>,
 }
 
@@ -38,6 +40,7 @@ impl FakeHost {
             meta: RefCell::new(HashMap::new()),
             meta_fails: RefCell::new(0),
             rejects: RefCell::new(HashMap::new()),
+            released: RefCell::new(false),
             calls: RefCell::new(Vec::new()),
         }
     }
@@ -52,6 +55,24 @@ impl FakeHost {
 
     fn reject(&self, method: &'static str, message: impl Into<String>) {
         self.rejects.borrow_mut().insert(method, message.into());
+    }
+
+    /// 지금까지 idle meta 를 쓴(set·unset) 수.
+    fn idle_writes(&self) -> usize {
+        self.calls
+            .borrow()
+            .iter()
+            .filter(|(m, p)| {
+                matches!(m.as_str(), "surface.meta.set" | "surface.meta.unset")
+                    && p["key"] == IDLE_CHECK_META_KEY
+            })
+            .count()
+    }
+
+    /// idle meta 쓰기(set·unset)를 `message` 로 거절한다.
+    fn reject_idle_meta(&self, message: &str) {
+        self.reject("surface.meta.set", message);
+        self.reject("surface.meta.unset", message);
     }
 
     /// 지금까지 `method` 를 부른 수.
@@ -131,6 +152,9 @@ impl HostCall for FakeHost {
                 }
             },
             "surface.locate" => json!({ "exists": *self.exists.borrow() }),
+            "terminal.parent" => json!({
+                "status": if *self.released.borrow() { "none" } else { "active" }
+            }),
             "surface.meta.set" => {
                 let value = params["value"].as_str().unwrap_or_default().to_string();
                 self.meta.borrow_mut().insert((sid, key), value);
@@ -1257,4 +1281,207 @@ fn a_replayed_skipped_stop_before_the_restore_keeps_the_check() {
         );
         assert_eq!(host.idle_meta(), None, "keyed={keyed}");
     }
+}
+
+/// 대상 surface 부재로 거절하는 문구(호스트 공용 문구).
+fn gone_message(method: &str) -> String {
+    tasty_utils::target::unowned_target_message("surface", TARGET.into(), method)
+}
+
+/// kill 뒤처럼 체크를 지운 대상의 meta 쓰기가 대상 부재로 거절되면 다시 쓰지 않는다.
+#[test]
+fn a_gone_target_is_not_retried() {
+    let host = FakeHost::new("idle");
+    let scanner = registered(&host, Instant::now());
+    host.reject_idle_meta(&gone_message("surface.meta.unset"));
+    lock_scanner(&scanner).idle_drop(&host, TARGET);
+    assert!(!lock_scanner(&scanner).idle_unsaved(TARGET));
+    assert_eq!(lock_scanner(&scanner).idle_meta_errors(TARGET), 0);
+    host.calls.borrow_mut().clear();
+    lock_scanner(&scanner).idle_retry_saves(&host);
+    assert_eq!(host.count("surface.meta.unset"), 0);
+}
+
+/// 대상 부재가 아닌 실패는 다음 회차에 다시 쓰고, 성공하면 정상으로 돌아온다.
+#[test]
+fn a_transient_failure_is_retried() {
+    let host = FakeHost::new("idle");
+    let scanner = registered(&host, Instant::now());
+    host.reject_idle_meta("timeout");
+    lock_scanner(&scanner).idle_drop(&host, TARGET);
+    assert!(lock_scanner(&scanner).idle_unsaved(TARGET));
+    host.calls.borrow_mut().clear();
+    lock_scanner(&scanner).idle_retry_saves(&host);
+    assert_eq!(host.count("surface.meta.unset"), 1);
+    host.rejects.borrow_mut().clear();
+    lock_scanner(&scanner).idle_retry_saves(&host);
+    assert!(!lock_scanner(&scanner).idle_unsaved(TARGET));
+    assert_eq!(lock_scanner(&scanner).idle_meta_errors(TARGET), 0);
+    assert_eq!(host.idle_meta(), None);
+}
+
+/// 두 부모의 체크가 있는 대상이 줄을 쓰기 직전에 사라지면 두 체크 모두 지우고 어느 부모에게도 쓰지 않는다.
+#[test]
+fn two_parents_of_a_gone_target_get_no_line() {
+    test_log::take();
+    let host = FakeHost::new("idle");
+    let t0 = Instant::now();
+    let scanner = registered(&host, t0);
+    register(&scanner, &host, 4, t0);
+    host.reject_idle_meta(&gone_message("surface.meta.set"));
+    assert!(tick(&scanner, &host, t0 + secs(120)).is_empty());
+    assert!(checks(&scanner).is_empty());
+    assert!(!lock_scanner(&scanner).idle_unsaved(TARGET));
+    host.calls.borrow_mut().clear();
+    assert!(tick(&scanner, &host, t0 + secs(121)).is_empty());
+    assert_eq!(host.idle_writes(), 0);
+}
+
+/// 상태를 `idle` 로 본 직후 닫힌 대상은 줄 없이 끝난다. 대상 부재가 아닌 실패면 지금처럼 체크를 남기고 다시 한다.
+#[test]
+fn a_target_closed_before_delivery_gets_no_line() {
+    test_log::take();
+    let host = FakeHost::new("idle");
+    let t0 = Instant::now();
+    let scanner = registered(&host, t0);
+    host.reject_idle_meta(&gone_message("surface.meta.unset"));
+    let steps = run_idle_checks(&scanner, &host, TEMPLATE, t0 + secs(120));
+    assert_eq!(
+        steps.iter().map(|(_, s)| s.clone()).collect::<Vec<_>>(),
+        vec![Step::Dropped]
+    );
+    assert!(test_log::take().is_empty());
+    assert!(checks(&scanner).is_empty());
+
+    let host = FakeHost::new("idle");
+    let scanner = registered(&host, t0);
+    host.reject_idle_meta("timeout");
+    let steps = run_idle_checks(&scanner, &host, TEMPLATE, t0 + secs(120));
+    assert_eq!(
+        steps.iter().map(|(_, s)| s.clone()).collect::<Vec<_>>(),
+        vec![Step::DeliveryFailed]
+    );
+    assert!(test_log::take().is_empty());
+    assert_eq!(checks(&scanner).len(), 1);
+}
+
+/// 체크 하나를 지우고 나머지를 `surface.meta.set` 으로 쓰는 경로도 대상 부재면 같은 정리를 한다.
+#[test]
+fn a_gone_set_is_classified_like_unset() {
+    let host = FakeHost::new("idle");
+    let t0 = Instant::now();
+    let scanner = registered(&host, t0);
+    register(&scanner, &host, 4, t0);
+    host.reject_idle_meta(&gone_message("surface.meta.set"));
+    let probe = lock_scanner(&scanner).idle.probes()[0];
+    host.calls.borrow_mut().clear();
+    let step = lock_scanner(&scanner).idle_step(&host, probe, Observation::Exited, t0, TEMPLATE);
+    assert_eq!(step, Step::Dropped);
+    assert_eq!(host.count("surface.meta.set"), 1, "남은 체크를 쓰려 했다");
+    assert!(checks(&scanner).is_empty());
+    assert!(!lock_scanner(&scanner).idle_unsaved(TARGET));
+    assert_eq!(lock_scanner(&scanner).idle_meta_errors(TARGET), 0);
+    host.calls.borrow_mut().clear();
+    lock_scanner(&scanner).idle_retry_saves(&host);
+    assert_eq!(host.idle_writes(), 0);
+}
+
+/// 상태 조회가 대상 부재를 알리면 meta 를 쓰지 않고 그 대상의 체크를 모두 지운다. 같은 회차의 다음 체크는 버린다.
+/// 대조: `exited` 는 지금처럼 meta 를 지운다.
+#[test]
+fn a_gone_observation_drops_every_check_without_a_meta_write() {
+    let host = FakeHost::new("idle");
+    let t0 = Instant::now();
+    let scanner = registered(&host, t0);
+    register(&scanner, &host, 4, t0);
+    host.reject_as_gone("terminal.state", TARGET.into());
+    host.calls.borrow_mut().clear();
+    let steps = run_idle_checks(&scanner, &host, TEMPLATE, t0 + secs(1));
+    assert_eq!(
+        steps.iter().map(|(_, s)| s.clone()).collect::<Vec<_>>(),
+        vec![Step::Dropped, Step::Stale]
+    );
+    assert_eq!(host.idle_writes(), 0);
+    assert!(checks(&scanner).is_empty());
+    assert!(!lock_scanner(&scanner).idle_unsaved(TARGET));
+
+    let host = FakeHost::new("exited");
+    let scanner = registered(&host, t0);
+    register(&scanner, &host, 4, t0);
+    host.calls.borrow_mut().clear();
+    run_idle_checks(&scanner, &host, TEMPLATE, t0 + secs(1));
+    assert!(host.idle_writes() >= 1);
+    assert!(checks(&scanner).is_empty());
+}
+
+/// 오류 감시가 호스트의 대상 부재 거절로 추적을 끝내면 idle 체크도 meta 를 쓰지 않고 지운다. 대조: 부모 관계만
+/// 끊긴 정상 응답(release)은 지금처럼 meta 를 지운다.
+#[test]
+fn a_gone_watched_target_is_released_without_an_idle_meta_write() {
+    let host = FakeHost::new("idle");
+    let scanner = registered(&host, Instant::now());
+    lock_scanner(&scanner).enable(TARGET, ScanTarget::Child);
+    host.reject_as_gone("terminal.parent", TARGET.into());
+    host.calls.borrow_mut().clear();
+    assert!(!crate::error_scan::keep_watching(
+        &scanner,
+        &host,
+        TARGET,
+        ScanTarget::Child
+    ));
+    assert!(!lock_scanner(&scanner).is_enabled(TARGET));
+    assert!(checks(&scanner).is_empty());
+    assert!(!lock_scanner(&scanner).idle_unsaved(TARGET));
+    assert_eq!(host.idle_writes(), 0);
+
+    let host = FakeHost::new("idle");
+    let scanner = registered(&host, Instant::now());
+    lock_scanner(&scanner).enable(TARGET, ScanTarget::Child);
+    *host.released.borrow_mut() = true;
+    host.calls.borrow_mut().clear();
+    assert!(!crate::error_scan::keep_watching(
+        &scanner,
+        &host,
+        TARGET,
+        ScanTarget::Child
+    ));
+    assert!(checks(&scanner).is_empty());
+    assert_eq!(host.idle_writes(), 1);
+}
+
+/// 부모 로그 쓰기에 실패한 뒤 체크를 meta 에 되돌리려다 대상 부재로 거절되면 줄을 다시 시도하지 않고 대상을 지운다.
+/// 대조: 되돌리기에 성공하면 지금처럼 30초 뒤 다시 쓴다.
+#[test]
+fn a_gone_recovery_write_after_a_failed_parent_log_drops_the_target() {
+    test_log::take();
+    let host = FakeHost::new("idle");
+    let t0 = Instant::now();
+    let scanner = registered(&host, t0);
+    // 체크가 하나라 줄 앞의 쓰기는 unset 이고, 되돌리기는 set 이다.
+    host.reject("surface.meta.set", gone_message("surface.meta.set"));
+    test_log::fail_next(1);
+    let steps = run_idle_checks(&scanner, &host, TEMPLATE, t0 + secs(120));
+    test_log::fail_next(0);
+    assert_eq!(
+        steps.iter().map(|(_, s)| s.clone()).collect::<Vec<_>>(),
+        vec![Step::Dropped]
+    );
+    assert!(checks(&scanner).is_empty());
+    assert!(!lock_scanner(&scanner).idle_unsaved(TARGET));
+    assert!(test_log::take().is_empty());
+
+    let host = FakeHost::new("idle");
+    let scanner = registered(&host, t0);
+    test_log::fail_next(1);
+    let now = t0 + secs(120);
+    let steps = run_idle_checks(&scanner, &host, TEMPLATE, now);
+    test_log::fail_next(0);
+    assert_eq!(
+        steps.iter().map(|(_, s)| s.clone()).collect::<Vec<_>>(),
+        vec![Step::DeliveryFailed]
+    );
+    let s = lock_scanner(&scanner);
+    let check = s.idle.checks.get(&(TARGET, PARENT)).expect("check kept");
+    assert_eq!(check.retry_at, Some(now + DELIVERY_RETRY));
+    assert_eq!(check.delivery_failures, 1);
 }

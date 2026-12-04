@@ -31,6 +31,8 @@ struct TargetHost<'a> {
     idle_meta: RefCell<Option<String>>,
     /// `surface.list` 을 실패시킨다.
     list_fails: RefCell<bool>,
+    /// idle meta 쓰기(set·unset)를 이 문구로 거절한다.
+    idle_meta_rejects: Option<String>,
     calls: RefCell<Vec<(String, Value)>>,
 }
 
@@ -43,6 +45,7 @@ impl TargetHost<'_> {
             on_tell: None,
             idle_meta: RefCell::new(None),
             list_fails: RefCell::new(false),
+            idle_meta_rejects: None,
             calls: RefCell::new(Vec::new()),
         }
     }
@@ -50,6 +53,24 @@ impl TargetHost<'_> {
     fn called(&self, method: &str) -> bool {
         self.calls.borrow().iter().any(|(m, _)| m == method)
     }
+
+    /// `terminal.state` 를 처음 부른 뒤 idle meta 를 쓴(set·unset) 수.
+    fn idle_writes_after_state(&self) -> usize {
+        self.calls
+            .borrow()
+            .iter()
+            .skip_while(|(m, _)| m != "terminal.state")
+            .filter(|(m, p)| {
+                matches!(m.as_str(), "surface.meta.set" | "surface.meta.unset")
+                    && p["key"] == IDLE_CHECK_META_KEY
+            })
+            .count()
+    }
+}
+
+/// 대상 `CHILD` 의 surface 부재로 `method` 를 거절하는 호스트 공용 문구.
+fn gone_message(method: &str) -> String {
+    tasty_utils::target::unowned_target_message("surface", CHILD.into(), method)
 }
 
 fn host_error(method: &str, message: &str) -> tasty_plugin_sdk::PluginError {
@@ -66,6 +87,12 @@ impl HostCall for TargetHost<'_> {
             .borrow_mut()
             .push((method.to_string(), params.clone()));
         let idle_key = params["key"] == IDLE_CHECK_META_KEY;
+        if idle_key
+            && matches!(method, "surface.meta.set" | "surface.meta.unset")
+            && let Some(message) = &self.idle_meta_rejects
+        {
+            return Err(host_error(method, message));
+        }
         match method {
             "terminal.tell" if !self.tell_fails => {
                 if let Some(f) = &self.on_tell {
@@ -638,4 +665,88 @@ fn the_tell_path_returns_the_target_history_to_its_limits() {
             s.idle.history_len(CHILD)
         );
     }
+}
+
+/// 시작 복원은 상태 조회가 surface 부재를 알린 대상의 체크도 되살리지 않는다. 그 뒤 meta 는 쓰지 않는다.
+/// 대조: `exited` 는 meta 를 지운다.
+#[test]
+fn the_start_restore_skips_gone_targets() {
+    let stored = r#"{"checks":[{"caller":3,"id":1,"origin":"tell","registered_ms":1}]}"#;
+    let state_gone: &'static str = Box::leak(gone_message("terminal.state").into_boxed_str());
+    let host = TargetHost {
+        state: Err(state_gone),
+        ..TargetHost::new("idle")
+    };
+    *host.idle_meta.borrow_mut() = Some(stored.to_string());
+    let scanner = Mutex::new(ErrorScanner::new());
+    assert_eq!(restore_all(&scanner, &host), 0);
+    assert!(checks(&scanner).is_empty());
+    assert_eq!(host.idle_writes_after_state(), 0);
+
+    let host = TargetHost::new("exited");
+    *host.idle_meta.borrow_mut() = Some(stored.to_string());
+    let scanner = Mutex::new(ErrorScanner::new());
+    assert_eq!(restore_all(&scanner, &host), 0);
+    assert_eq!(host.idle_writes_after_state(), 1);
+}
+
+/// 복원한 체크를 meta 에 남기려다 대상 부재로 거절되면, 뒤이은 상태 조회가 일시 오류여도 되살린 수에 넣지 않는다.
+#[test]
+fn a_restore_whose_meta_write_finds_the_surface_gone_counts_nothing() {
+    let stored = r#"{"checks":[{"caller":3,"id":1,"origin":"tell","registered_ms":1}]}"#;
+    let host = TargetHost {
+        state: Err("ipc timeout"),
+        idle_meta_rejects: Some(gone_message("surface.meta.set")),
+        ..TargetHost::new("idle")
+    };
+    *host.idle_meta.borrow_mut() = Some(stored.to_string());
+    let scanner = Mutex::new(ErrorScanner::new());
+    assert_eq!(restore_all(&scanner, &host), 0);
+    assert!(checks(&scanner).is_empty());
+    assert!(!lock_scanner(&scanner).idle_unsaved(CHILD));
+
+    let host = TargetHost {
+        state: Err("ipc timeout"),
+        ..TargetHost::new("idle")
+    };
+    *host.idle_meta.borrow_mut() = Some(stored.to_string());
+    let scanner = Mutex::new(ErrorScanner::new());
+    assert_eq!(restore_all(&scanner, &host), 1);
+}
+
+/// 수동 등록을 meta 에 남기려다 대상 부재로 거절되면 끝난 터미널과 같이 거절하고 체크를 남기지 않는다.
+/// 대조: 쓰기에 성공하면 등록한다. headless 모양의 거절(`Surface 7 not found`)은 대상 부재가 아니라 등록하고 다시
+/// 쓸 차례로 남긴다.
+#[test]
+fn a_manual_registration_whose_meta_write_finds_the_surface_gone_is_rejected() {
+    let params = json!({ "surface": CHILD, "caller_surface": PARENT });
+    let host = TargetHost {
+        idle_meta_rejects: Some(gone_message("surface.meta.set")),
+        ..TargetHost::new("idle")
+    };
+    let scanner = Mutex::new(ErrorScanner::new());
+    let err = handle_idle_check(&scanner, &host, &params, &tr()).unwrap_err();
+    assert!(
+        err.message.contains("no running terminal"),
+        "{}",
+        err.message
+    );
+    assert!(checks(&scanner).is_empty());
+    assert!(!lock_scanner(&scanner).idle_unsaved(CHILD));
+
+    let host = TargetHost::new("idle");
+    let scanner = Mutex::new(ErrorScanner::new());
+    let resp = handle_idle_check(&scanner, &host, &params, &tr()).expect("registered");
+    assert_eq!(resp["registered"], true);
+    assert_eq!(checks(&scanner).len(), 1);
+
+    let host = TargetHost {
+        idle_meta_rejects: Some(format!("Surface {CHILD} not found")),
+        ..TargetHost::new("idle")
+    };
+    let scanner = Mutex::new(ErrorScanner::new());
+    let resp = handle_idle_check(&scanner, &host, &params, &tr()).expect("registered");
+    assert_eq!(resp["registered"], true);
+    assert_eq!(checks(&scanner).len(), 1);
+    assert!(lock_scanner(&scanner).idle_unsaved(CHILD));
 }

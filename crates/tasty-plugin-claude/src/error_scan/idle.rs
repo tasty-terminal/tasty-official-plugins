@@ -13,10 +13,13 @@
 //! - 상태 조회 실패는 비활동으로 세지 않는다. 그 회차에는 줄을 쓰지 않는다.
 //! - 줄을 쓰기 전에 meta 에서 그 체크를 먼저 지운다. 지우지 못하면 쓰지 않고 다음 회차에 다시 한다. 그래서 쓴 줄의
 //!   등록은 재시작 뒤 되살아나지 않는다. 부모 로그 쓰기에 실패하면 체크와 meta 를 되돌리고 [`DELIVERY_RETRY`] 뒤에
-//!   조건을 다시 확인해 쓴다.
+//!   조건을 다시 확인해 쓴다. 호스트가 대상 surface 부재로 meta 쓰기를 거절하면([`crate::gone::rejects`]) 줄을 쓰지
+//!   않고 그 대상의 체크를 모두 지운다.
 //! - 백그라운드 작업 대기(대기 Stop 기록)와 surface 전체 무출력 선언(`claude quiet`)이 있는 동안은 `active` 처럼
 //!   기준 시각을 옮긴다. 그 동안의 조용함은 기존 무출력 알림 규칙이 맡는다.
-//! - 등록은 대상 surface meta [`IDLE_CHECK_META_KEY`] 에 남긴다. 쓰지 못한 meta 는 다음 회차에 다시 쓴다. 플러그인이
+//! - 등록은 대상 surface meta [`IDLE_CHECK_META_KEY`] 에 남긴다. 쓰지 못한 meta 는 다음 회차에 다시 쓴다. 대상 surface
+//!   부재로 거절된 meta 는 다시 쓰지 않고 그 대상의 체크를 지운다([`MetaWrite::Gone`]). 상태 조회가 surface 부재를
+//!   알린 체크([`Observation::Gone`])도 meta 를 쓰지 않고 지운다. 플러그인이
 //!   다시 시작되면 남은 등록만 되살리고 그 시각부터 [`IDLE_CHECK_WAIT`] 를 다시 센다. 되살리기 전에 받은 확정 완료는
 //!   되살릴 등록에 먼저 적용한다.
 
@@ -39,7 +42,8 @@ pub(crate) const DELIVERY_RETRY: Duration = Duration::from_secs(30);
 
 /// 상태 조회 실패를 경고로 남기는 간격(회차 수). 감시 회차는 약 0.8초다.
 const STATE_ERROR_WARN_EVERY: u32 = 75;
-/// meta 쓰기 실패를 경고로 남기는 간격(대상별 연속 실패 수). 실패한 meta 는 회차마다 다시 쓴다.
+/// meta 쓰기 실패를 경고로 남기는 간격(대상별 연속 실패 수). 실패한 meta 는 회차마다 다시 쓴다. 대상 surface 부재
+/// 거절은 실패로 세지 않고 다시 쓰지 않는다.
 const META_ERROR_WARN_EVERY: u32 = 75;
 
 /// 대상의 연속 meta 쓰기 실패가 이미 `failures` 번일 때 이번 실패를 경고로 남기는가. 처음 한 번과 그 뒤
@@ -298,7 +302,7 @@ pub(crate) struct IdleChecks {
     checks: HashMap<(u32, u32), Check>,
     /// 대상별 최근 확정 완료(받은 시각, 완료). 보내기와 등록 사이, 시작과 복원 사이에 온 완료를 새 등록에 적용한다.
     history: HashMap<u32, VecDeque<(Instant, Finish)>>,
-    /// 쓰지 못한 meta 의 대상. 다음 회차에 다시 쓴다.
+    /// 쓰지 못한 meta 의 대상. 다음 회차에 다시 쓴다. 대상 surface 부재로 거절된 대상은 넣지 않는다.
     unsaved: HashSet<u32>,
     /// 대상별 연속 meta 쓰기 실패 수. 경고를 [`META_ERROR_WARN_EVERY`] 번마다 한 줄로 줄인다.
     meta_errors: HashMap<u32, u32>,
@@ -322,6 +326,18 @@ pub(crate) struct Registered {
     pub replaced: Option<u64>,
     /// 등록 시각 뒤의 완료를 이미 받아 체크를 바로 끝냈다.
     pub completed: bool,
+    /// 등록을 meta 에 남기려다 호스트가 대상 surface 부재로 거절했다. 체크는 남지 않는다.
+    pub gone: bool,
+}
+
+/// idle meta 쓰기의 결과.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MetaWrite {
+    Saved,
+    /// 호스트가 대상 surface 부재로 거절했다([`crate::gone::rejects`]). 다시 쓰지 않는다.
+    Gone,
+    /// 그 밖의 실패. 다음 회차에 다시 쓴다.
+    Failed,
 }
 
 /// 감시 회차에 판정할 체크 하나.
@@ -402,6 +418,7 @@ impl IdleChecks {
                 id,
                 replaced,
                 completed: true,
+                gone: false,
             };
         }
         let replaced = self.checks.insert((target, caller), check).map(|c| c.id);
@@ -409,6 +426,7 @@ impl IdleChecks {
             id,
             replaced,
             completed: false,
+            gone: false,
         }
     }
 
@@ -686,11 +704,17 @@ pub(crate) fn idle_line(template: &str, target: u32, quiet: Duration, state: &st
 /// 기한이 지난 체크의 처리.
 enum Due {
     Step(Step),
-    Deliver { quiet: Duration, state: String },
+    /// 상태 조회가 surface 부재를 알렸다. meta 를 쓰지 않고 대상의 체크를 모두 지운다.
+    Gone,
+    Deliver {
+        quiet: Duration,
+        state: String,
+    },
 }
 
 impl ErrorScanner {
-    /// 체크를 등록하고 meta 에 남긴다.
+    /// 체크를 등록하고 meta 에 남긴다. 호스트가 대상 surface 부재로 meta 쓰기를 거절하면 방금 넣은 체크까지 지우고
+    /// [`Registered::gone`] 을 참으로 돌려준다.
     pub(crate) fn idle_register<H: HostCall>(
         &mut self,
         host: &H,
@@ -699,7 +723,11 @@ impl ErrorScanner {
         origin: Origin,
         owner: Owner,
     ) -> Registered {
-        let registered = self.idle.register(target, caller, origin, owner);
+        let mut registered = self.idle.register(target, caller, origin, owner);
+        if self.save_idle(host, target) == MetaWrite::Gone {
+            registered.gone = true;
+            return registered;
+        }
         tracing::info!(
             "claude idle check s{target}→s{caller}: registered #{} ({}){}{}",
             registered.id,
@@ -714,7 +742,6 @@ impl ErrorScanner {
                 ""
             }
         );
-        self.save_idle(host, target);
         registered
     }
 
@@ -740,13 +767,13 @@ impl ErrorScanner {
         }
     }
 
-    /// meta 를 쓴다. 실패하면 `false`.
+    /// meta 를 쓴다. 대상 surface 부재 거절은 실패로 세지 않는다.
     fn write_idle_meta<H: HostCall>(
         &mut self,
         host: &H,
         target: u32,
         value: Option<String>,
-    ) -> bool {
+    ) -> MetaWrite {
         let result = match value {
             Some(value) => host.call(
                 "surface.meta.set",
@@ -764,8 +791,9 @@ impl ErrorScanner {
                         "claude idle check s{target}: {IDLE_CHECK_META_KEY} written after {failures} failed attempt(s)"
                     );
                 }
-                true
+                MetaWrite::Saved
             }
+            Err(e) if crate::gone::rejects(&e, target) => MetaWrite::Gone,
             Err(e) => {
                 let failures = self.idle.meta_errors.entry(target).or_default();
                 if meta_failure_warns(*failures) {
@@ -775,7 +803,7 @@ impl ErrorScanner {
                     );
                 }
                 *failures += 1;
-                false
+                MetaWrite::Failed
             }
         }
     }
@@ -786,13 +814,50 @@ impl ErrorScanner {
         self.idle.meta_errors.get(&target).copied().unwrap_or(0)
     }
 
-    /// 대상의 체크를 meta 에 남긴다. 실패하면 다음 회차에 다시 쓴다.
-    fn save_idle<H: HostCall>(&mut self, host: &H, target: u32) {
+    /// 시험용 — 대상의 meta 를 다시 쓸 차례로 남겨 두었는가.
+    #[cfg(test)]
+    pub(crate) fn idle_unsaved(&self, target: u32) -> bool {
+        self.idle.unsaved.contains(&target)
+    }
+
+    /// 대상의 체크를 meta 에 남긴다. 실패하면 다음 회차에 다시 쓴다. 대상 surface 부재로 거절되면 다시 쓰지 않고 그
+    /// 대상의 체크를 모두 지운다([`Self::idle_forget_gone`]).
+    fn save_idle<H: HostCall>(&mut self, host: &H, target: u32) -> MetaWrite {
         let value = self.idle.meta_value(target, None);
-        if self.write_idle_meta(host, target, value) {
-            self.idle.unsaved.remove(&target);
+        let written = self.write_idle_meta(host, target, value);
+        match written {
+            MetaWrite::Saved => {
+                self.idle.unsaved.remove(&target);
+            }
+            MetaWrite::Failed => {
+                self.idle.unsaved.insert(target);
+            }
+            MetaWrite::Gone => self.idle_forget_gone(target),
+        }
+        written
+    }
+
+    /// 없어진 surface 의 체크를 meta 를 쓰지 않고 모두 지운다. 다시 쓸 meta 와 실패 수도 지운다. 지운 체크가 있으면
+    /// info 한 줄을 남긴다.
+    pub(crate) fn idle_forget_gone(&mut self, target: u32) {
+        let mut parents: Vec<u32> = self
+            .idle
+            .checks
+            .keys()
+            .filter(|(t, _)| *t == target)
+            .map(|(_, caller)| *caller)
+            .collect();
+        parents.sort_unstable();
+        let dropped = self.idle.drop_target(target);
+        self.idle.unsaved.remove(&target);
+        if dropped > 0 {
+            tracing::info!(
+                "claude idle check s{target}: surface is gone — dropped {dropped} check(s) of parent(s) {parents:?} without writing {IDLE_CHECK_META_KEY}"
+            );
         } else {
-            self.idle.unsaved.insert(target);
+            tracing::debug!(
+                "claude idle check s{target}: surface is gone — {IDLE_CHECK_META_KEY} is not written again"
+            );
         }
     }
 
@@ -849,19 +914,20 @@ impl ErrorScanner {
             self.idle.checks.insert((target, stored.caller), check);
             restored += 1;
         }
-        if restored > 0 {
-            tracing::info!(
-                "claude idle check s{target}: restored {restored} check(s) — counting {}s again from now",
-                IDLE_CHECK_WAIT.as_secs()
-            );
-        }
         if ended > 0 {
             tracing::info!(
                 "claude idle check s{target}: {ended} stored check(s) ended by a finished turn before the restore"
             );
         }
-        if restored > 0 || ended > 0 {
-            self.save_idle(host, target);
+        if (restored > 0 || ended > 0) && self.save_idle(host, target) == MetaWrite::Gone {
+            // 되살린 체크는 surface 부재 정리가 이미 지웠다.
+            return 0;
+        }
+        if restored > 0 {
+            tracing::info!(
+                "claude idle check s{target}: restored {restored} check(s) — counting {}s again from now",
+                IDLE_CHECK_WAIT.as_secs()
+            );
         }
         restored
     }
@@ -898,6 +964,10 @@ impl ErrorScanner {
                 self.save_idle(host, probe.target);
                 Step::Dropped
             }
+            Due::Gone => {
+                self.idle_forget_gone(probe.target);
+                Step::Dropped
+            }
             Due::Step(step) => step,
             Due::Deliver { quiet, state } => {
                 self.idle_deliver(host, probe, quiet, &state, now, template)
@@ -923,20 +993,17 @@ impl ErrorScanner {
                 check.state_errors = 0;
                 return Due::Step(Step::Waiting);
             }
-            Observation::Exited | Observation::Gone => {
+            Observation::Exited => {
                 tracing::info!(
-                    "claude idle check s{}→s{}: target {} — check #{} dropped",
+                    "claude idle check s{}→s{}: target exited — check #{} dropped",
                     probe.target,
                     probe.caller,
-                    if observation == Observation::Gone {
-                        "surface is gone"
-                    } else {
-                        "exited"
-                    },
                     probe.id
                 );
                 return Due::Step(Step::Dropped);
             }
+            // 없는 surface 의 체크는 모두 한 번에 지운다. 로그는 그 정리가 남긴다.
+            Observation::Gone => return Due::Gone,
             Observation::Error(e) => {
                 if check.state_errors % STATE_ERROR_WARN_EVERY == 0 {
                     tracing::warn!(
@@ -965,6 +1032,7 @@ impl ErrorScanner {
     }
 
     /// 기한이 지난 체크의 줄을 쓴다. meta 에서 먼저 지워야 쓴다. 쓰기에 실패하면 meta 를 되돌리고 나중에 다시 쓴다.
+    /// 호스트가 대상 surface 부재로 meta 쓰기를 거절하면 줄을 쓰지 않고 그 대상의 체크를 모두 지운다.
     fn idle_deliver<H: HostCall>(
         &mut self,
         host: &H,
@@ -975,9 +1043,15 @@ impl ErrorScanner {
         template: &str,
     ) -> Step {
         let rest = self.idle.meta_value(probe.target, Some(probe.caller));
-        if !self.write_idle_meta(host, probe.target, rest) {
+        match self.write_idle_meta(host, probe.target, rest) {
+            MetaWrite::Saved => {}
             // 지우지 못한 채 쓰면 재시작 뒤 같은 등록이 다시 알린다. 다음 회차에 다시 한다.
-            return Step::DeliveryFailed;
+            MetaWrite::Failed => return Step::DeliveryFailed,
+            // 상태를 본 직후 닫혔다. 살아 있는 자식의 조용함이 아니므로 줄을 쓰지 않는다.
+            MetaWrite::Gone => {
+                self.idle_forget_gone(probe.target);
+                return Step::Dropped;
+            }
         }
         let line = idle_line(template, probe.target, quiet, state);
         match crate::notice::append(probe.caller, NoticeKind::IdleCheck, &line) {
@@ -1006,8 +1080,10 @@ impl ErrorScanner {
                         DELIVERY_RETRY.as_secs()
                     );
                 }
-                // 체크가 남았으므로 meta 에도 다시 남긴다.
-                self.save_idle(host, probe.target);
+                // 체크가 남았으므로 meta 에도 다시 남긴다. 그 사이 surface 가 없어졌으면 체크는 이미 지워졌다.
+                if self.save_idle(host, probe.target) == MetaWrite::Gone {
+                    return Step::Dropped;
+                }
                 Step::DeliveryFailed
             }
         }

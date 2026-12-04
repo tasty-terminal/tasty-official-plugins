@@ -704,6 +704,14 @@ impl ErrorScanner {
         self.disable_and_report(surface_id, "");
     }
 
+    /// 호스트가 surface 부재를 알린 대상의 추적을 끝낸다. [`Self::stop_tracking`] 과 같되 idle 체크는 meta 를 쓰지 않고
+    /// 지운다([`Self::idle_forget_gone`]). 없는 surface 의 meta 쓰기는 같은 거절만 돌려받는다.
+    pub(crate) fn stop_tracking_gone<H: HostCall>(&mut self, host: &H, surface_id: u32) {
+        self.drop_quiet(host, surface_id);
+        self.idle_forget_gone(surface_id);
+        self.disable_and_report(surface_id, "surface is gone — ");
+    }
+
     /// 추적 목록에서 빼고, 추적하던 surface 였으면 남은 추적 수를 info 로 남긴다. `why` 는 로그 앞머리다.
     fn disable_and_report(&mut self, surface_id: u32, why: &str) {
         let was_tracked = self.enabled.contains_key(&surface_id);
@@ -1481,8 +1489,12 @@ pub(crate) fn keep_watching<H: HostCall>(
 ) -> bool {
     match scan_target_liveness(host, surface_id, target) {
         Liveness::Alive => true,
-        Liveness::Released | Liveness::Gone => {
+        Liveness::Released => {
             lock_scanner(scanner).stop_tracking(host, surface_id);
+            false
+        }
+        Liveness::Gone => {
+            lock_scanner(scanner).stop_tracking_gone(host, surface_id);
             false
         }
     }
