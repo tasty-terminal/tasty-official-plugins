@@ -665,10 +665,10 @@ API 오류에서 실제 이벤트를 받은 실험까지 완료한 것은 아니
 
 | 대상 | 등록 | 추적 유지 판단 |
 |------|------|-----------|
-| top-level (`launch`) | child registry에 없음 | `surface.locate`를 조회한다. 대상 부재를 포함해 조회 오류가 나도 추적을 유지한다 |
-| 자식 (`spawn`/`respawn`) | 호스트 child registry | `terminal.parent`로 부모·자식 관계를 확인한다. 관계 없음은 추적을 해제하고 그 밖의 조회 오류는 유지한다 |
+| top-level (`launch`) | child registry에 없음 | `surface.locate`를 조회한다. 없는 surface(`exists: false`)와 호스트의 대상 부재 거절은 추적을 해제하고 그 밖의 조회 오류는 유지한다 |
+| 자식 (`spawn`/`respawn`) | 호스트 child registry | `terminal.parent`로 부모·자식 관계를 확인한다. 관계 없음과 호스트의 대상 부재 거절은 추적을 해제하고 그 밖의 조회 오류는 유지한다 |
 
-`terminal.release`는 surface를 남기고 부모·자식 관계와 soft 점유만 해제하므로 자식은 surface 존재만으로 판단하지 않는다. `claude kill`은 호스트의 `terminal.kill` 응답에 `killed`를 더해 돌려준다. 응답에 `killed_surface_id`가 있을 때만 `killed: true`로 답하고 해당 추적을 즉시 해제한다. 원격으로 넘긴 kill(`forwarded`)은 `killed: false`로 답하며, surface가 남아 있으므로 추적을 유지한다. 일반 조회 오류로 추적을 지우면 다시 등록할 기회가 없어 오류 시에는 유지하는 쪽을 택한다.
+`terminal.release`는 surface를 남기고 부모·자식 관계와 soft 점유만 해제하므로 자식은 surface 존재만으로 판단하지 않는다. `claude kill`은 호스트의 `terminal.kill` 응답에 `killed`를 더해 돌려준다. 응답에 `killed_surface_id`가 있을 때만 `killed: true`로 답하고 해당 추적을 즉시 해제한다. 원격으로 넘긴 kill(`forwarded`)은 `killed: false`로 답하며, surface가 남아 있으므로 추적을 유지한다. 일반 조회 오류로 추적을 지우면 다시 등록할 기회가 없어 오류 시에는 유지하는 쪽을 택한다. 다만 호스트가 그 surface가 없다고 거절한 조회는 예외로, 다음 폴링에서 바로 해제한다. 판정은 `scan_target_liveness`와 대상 부재 판별 `gone::rejects`(`crates/tasty-plugin-claude/src/gone.rs`)가 정하고, 시험은 같은 파일과 `error_scan.rs`의 `a_gone_child_is_not_alive`·`another_surface_gone_keeps_tracking` 등이다. 추적을 해제하면 플러그인 로그에 남은 추적 수와 함께 info 한 줄을 남긴다.
 
 `surface.read_since_scan_mark`는 에이전트의 `tasty set mark`·`read since-mark`·`parse-since-mark`와 별도의 커서를 사용한다. 읽을 때마다 해당 커서만 전진하며, 다음 호출에는 그 이후 출력이 온다. 스캐너는 응답의 `text`와 함께 연속성 키(`stream`·`cursor`·`next_cursor`·`skipped`)와 출처 정보(`text_origins`)도 읽는다([`read_since_scan_mark`](https://github.com/tasty-terminal/tasty/blob/develop/docs/reference/api.md), 아래 "재그리기 출력").
 
@@ -841,7 +841,7 @@ surface 전체 선언은 작업 종료나 대기가 아닌 Stop으로 끝나지 
 | 원격 자식의 턴 결과 기록(`turn_ended`·`turn_failed`) | 결과에 실린 route 토큰을 이 client가 발급한 시각(그 결과를 낳은 `spawn`·`tell`을 보낸 시각)이 체크 등록 시각 이후인 체크만 끝낸다. 토큰 기록이 없는 결과는 끝내지 않는다. 원격 자식 종료(`exited`)는 모두 끝낸다 |
 | 백그라운드 작업을 기다리는 Stop·StopFailure(남은 작업이 모두 Monitor인 Stop·StopFailure는 대기가 아니라 위의 확정 턴 종료다), 게이트가 block한 Stop, 판정을 기다리는 Stop, `subagent-stop`, 서브에이전트의 StopFailure | 끝내지 않는다 |
 | 대상 `exited`, surface 없음, `kill`·release로 추적 끝남, `respawn` | 줄 없이 지운다 |
-| `terminal.state` 조회 실패 | 비활동으로 세지 않는다. 그 회차는 쓰지 않고 다음 회차에 다시 묻는다. 실패가 이어지면 플러그인 로그에 약 1분마다 warn을 남긴다 |
+| `terminal.state` 조회 실패 | 호스트가 대상 surface 부재로 거절하면 위의 surface 없음으로 본다(`idle::observe`). 그 밖의 실패는 비활동으로 세지 않는다. 그 회차는 쓰지 않고 다음 회차에 다시 묻는다. 실패가 이어지면 플러그인 로그에 약 1분마다 warn을 남긴다 |
 | 부모 로그 쓰기 실패 | 전달로 보지 않는다. 체크를 남기고 30초 뒤 조건(여전히 120초 동안 `active` 없음)을 다시 확인해 쓴다. 그 사이 `active`가 오면 처음부터 센다. 성공한 한 번만 끝낸다. 실패마다 플러그인 로그에 warn을 남긴다 |
 
 실행 중인 대상에 보낸 `tell`의 메시지가 진행 중이던 턴에 흡수돼 다음 턴이 열리지 않으면, 그 턴이 끝난 뒤 120초에 idle 줄이 한 번 온다(완료 줄은 턴 종료 두 번 알림의 첫 줄로 이미 왔다). 흡수된 메시지와 다음 턴으로 넘어간 메시지는 Stop의 활동 순번으로 구별되지 않는다. 그래서 다음 턴을 기다리지 않고 체크를 끝내는 거짓 해제 대신, 부모가 자식을 살펴보게 하는 거짓 idle 한 줄을 택했다. 부모는 완료 줄과 함께 보고 판단한다. 원격 자식은 결과를 받은 시각이 아니라 그 결과의 지시를 보낸 시각으로 비교하므로, 다시 등록한 뒤 늦게 도착한 앞 지시의 결과는 새 체크를 끝내지 않는다. 그 대신 다시 건 수동 체크는 그 뒤에 보낸 지시의 결과로만 끝난다. 원격 결과의 재전송(`duplicate`)과 거절은 체크를 끝내지 않는다.

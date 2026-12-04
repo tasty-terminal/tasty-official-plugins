@@ -656,7 +656,8 @@ pub(crate) fn parse_meta(raw: &str) -> Vec<Stored> {
         .unwrap_or_default()
 }
 
-/// 대상의 지금 상태를 읽는다. 조회에 실패하면 surface 가 남았는지 확인해 없는 surface 와 조회 오류를 가른다.
+/// 대상의 지금 상태를 읽는다. 호스트가 대상 surface 부재로 거절하면([`crate::gone::rejects`]) 바로 없는 surface 다.
+/// 그 밖의 조회 실패는 surface 가 남았는지 확인해 없는 surface 와 조회 오류를 가른다.
 pub(crate) fn observe<H: HostCall>(host: &H, target: u32) -> Observation {
     match host.call("terminal.state", json!({ "surface": target })) {
         Ok(reply) => match reply.get("state").and_then(Value::as_str) {
@@ -665,8 +666,10 @@ pub(crate) fn observe<H: HostCall>(host: &H, target: u32) -> Observation {
             Some(s) => Observation::NotActive(s.to_ascii_lowercase()),
             None => Observation::Error(format!("terminal.state reply without state: {reply}")),
         },
+        Err(e) if crate::gone::rejects(&e, target) => Observation::Gone,
         Err(e) => match host.call("surface.locate", json!({ "surface_id": target })) {
             Ok(r) if r.get("exists").and_then(Value::as_bool) == Some(false) => Observation::Gone,
+            Err(locate) if crate::gone::rejects(&locate, target) => Observation::Gone,
             _ => Observation::Error(e.to_string()),
         },
     }

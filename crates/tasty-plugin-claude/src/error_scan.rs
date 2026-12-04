@@ -6,7 +6,8 @@
 //!
 //! launch·spawn·respawn에서 등록하고 폴링 중 대상 상태를 확인한다.
 //! 자식은 surface 존재와 별도로 부모 관계를 확인해 release된 대상도 정리한다.
-//! TopLevel 조회 오류는 대상 부재 오류까지 추적 유지로 처리하는 한계가 있다.
+//! 호스트가 대상 surface 부재로 거절한 조회([`crate::gone::rejects`])는 두 경로 모두 정리하고,
+//! 그 밖의 조회 오류는 추적을 유지한다([`scan_target_liveness`]).
 //! 새 턴에서는 중복 알림 기록과 정지 관측을 초기화하되 알림 간격 제한은 유지한다.
 
 pub(crate) mod idle;
@@ -700,7 +701,19 @@ impl ErrorScanner {
     pub fn stop_tracking<H: HostCall>(&mut self, host: &H, surface_id: u32) {
         self.drop_quiet(host, surface_id);
         self.idle_drop(host, surface_id);
+        self.disable_and_report(surface_id, "");
+    }
+
+    /// 추적 목록에서 빼고, 추적하던 surface 였으면 남은 추적 수를 info 로 남긴다. `why` 는 로그 앞머리다.
+    fn disable_and_report(&mut self, surface_id: u32, why: &str) {
+        let was_tracked = self.enabled.contains_key(&surface_id);
         self.disable(surface_id);
+        if was_tracked {
+            tracing::info!(
+                "claude scan s{surface_id}: {why}stopped watching ({} surface(s) left)",
+                self.enabled.len()
+            );
+        }
     }
 
     pub fn disable(&mut self, surface_id: u32) {
@@ -1415,25 +1428,63 @@ pub(crate) fn saved_wait_from_meta<H: HostCall>(host: &H, surface_id: u32) -> Op
     SavedWait::parse(reply.get("value")?.as_str()?)
 }
 
-/// 폴링 중 추적 유지 여부를 확인한다. 조회 오류는 추적을 유지하도록 true로 처리한다.
-/// TopLevel은 대상 부재를 오류로 돌려받아도 유지한다. Child는 정상 응답의 status=none이면 제거한다.
+/// 폴링 중 생존 조회의 판정.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Liveness {
+    /// 추적을 유지한다. 대상 부재가 아닌 조회 오류도 여기다.
+    Alive,
+    /// 정상 응답이 대상이 없거나 부모 관계가 끊겼다고 답했다(release, headless 의 없는 surface).
+    Released,
+    /// 호스트가 대상 surface 부재로 조회를 거절했다([`crate::gone::rejects`]).
+    Gone,
+}
+
+/// 폴링 중 추적 유지 여부를 등록 경로별로 확인한다. 대상 부재 거절은 [`Liveness::Gone`], 그 밖의 조회 오류는 일시
+/// 오류로 보고 추적을 유지한다. Child 는 surface 존재가 아니라 부모 관계(`terminal.parent`)로 본다.
+pub(crate) fn scan_target_liveness<H: HostCall>(
+    host: &H,
+    surface_id: u32,
+    target: ScanTarget,
+) -> Liveness {
+    let alive = match target {
+        ScanTarget::TopLevel => host
+            .call("surface.locate", json!({ "surface_id": surface_id }))
+            .map(|r| r.get("exists").and_then(|v| v.as_bool()) != Some(false)),
+        // surface를 남기는 release도 감지하도록 부모 관계를 확인한다.
+        ScanTarget::Child => host
+            .call("terminal.parent", json!({ "surface": surface_id }))
+            .map(|r| r.get("status").and_then(|v| v.as_str()) != Some("none")),
+    };
+    match alive {
+        Ok(true) => Liveness::Alive,
+        Ok(false) => Liveness::Released,
+        Err(e) if crate::gone::rejects(&e, surface_id) => Liveness::Gone,
+        Err(_) => Liveness::Alive,
+    }
+}
+
+/// [`scan_target_liveness`] 가 추적 유지로 판정했는가.
 pub(crate) fn scan_target_is_alive<H: HostCall>(
     host: &H,
     surface_id: u32,
     target: ScanTarget,
 ) -> bool {
-    match target {
-        ScanTarget::TopLevel => host
-            .call("surface.locate", json!({ "surface_id": surface_id }))
-            .ok()
-            .and_then(|r| r.get("exists").and_then(|v| v.as_bool()))
-            .unwrap_or(true),
-        // surface를 남기는 release도 감지하도록 부모 관계를 확인한다.
-        ScanTarget::Child => host
-            .call("terminal.parent", json!({ "surface": surface_id }))
-            .ok()
-            .map(|r| r.get("status").and_then(|v| v.as_str()) != Some("none"))
-            .unwrap_or(true),
+    scan_target_liveness(host, surface_id, target) == Liveness::Alive
+}
+
+/// 감시 루프의 생존 확인 한 단계. 조회는 잠금 밖에서 하고, 추적을 유지하지 않으면 잠가서 추적을 끝낸 뒤 `false` 다.
+pub(crate) fn keep_watching<H: HostCall>(
+    scanner: &std::sync::Mutex<ErrorScanner>,
+    host: &H,
+    surface_id: u32,
+    target: ScanTarget,
+) -> bool {
+    match scan_target_liveness(host, surface_id, target) {
+        Liveness::Alive => true,
+        Liveness::Released | Liveness::Gone => {
+            lock_scanner(scanner).stop_tracking(host, surface_id);
+            false
+        }
     }
 }
 
@@ -3081,13 +3132,139 @@ mod tests {
         assert!(scan_target_is_alive(&broken, 4, ScanTarget::Child));
     }
 
-    /// 폴링 루프(`main.rs::error_scan_loop`)의 생존 대조 tick 을 재현한다.
+    /// 폴링 루프(`main.rs::error_scan_loop`)의 생존 대조 tick 을 루프와 같은 [`keep_watching`] 으로 돌린다.
     fn liveness_tick<H: HostCall>(scanner: &mut ErrorScanner, host: &H) {
-        for (sid, target) in scanner.enabled_snapshot() {
-            if !scan_target_is_alive(host, sid, target) {
-                scanner.disable(sid);
-            }
+        let shared = std::sync::Mutex::new(std::mem::take(scanner));
+        let targets = lock_scanner(&shared).enabled_snapshot();
+        for (sid, target) in targets {
+            keep_watching(&shared, host, sid, target);
         }
+        *scanner = shared
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+
+    /// 메서드마다 정한 결과를 돌려주는 호스트. 정하지 않은 메서드는 시험을 멈춘다.
+    struct ReplyHost(Vec<(&'static str, Result<serde_json::Value, String>)>);
+
+    impl ReplyHost {
+        /// `method` 가 surface `id` 부재로 거절되는 호스트.
+        fn gone(method: &'static str, id: u64) -> Self {
+            Self(vec![(
+                method,
+                Err(tasty_utils::target::unowned_target_message(
+                    "surface", id, method,
+                )),
+            )])
+        }
+
+        fn failing(method: &'static str, message: &str) -> Self {
+            Self(vec![(method, Err(message.to_string()))])
+        }
+    }
+
+    impl HostCall for ReplyHost {
+        fn call(
+            &self,
+            method: &str,
+            _params: serde_json::Value,
+        ) -> Result<serde_json::Value, tasty_plugin_sdk::PluginError> {
+            let (_, reply) = self
+                .0
+                .iter()
+                .find(|(m, _)| *m == method)
+                .unwrap_or_else(|| panic!("unexpected host call: {method}"));
+            reply
+                .clone()
+                .map_err(|message| tasty_plugin_sdk::PluginError::HostCall {
+                    method: method.to_string(),
+                    message,
+                    code: Some(-32602),
+                })
+        }
+    }
+
+    /// 사라진 자식: `terminal.parent` 가 대상 부재로 거절되면 추적을 끝낸다.
+    #[test]
+    fn a_gone_child_is_not_alive() {
+        let host = ReplyHost::gone("terminal.parent", 7);
+        assert!(!scan_target_is_alive(&host, 7, ScanTarget::Child));
+        assert_eq!(
+            scan_target_liveness(&host, 7, ScanTarget::Child),
+            Liveness::Gone
+        );
+    }
+
+    /// 사라진 top-level: `surface.locate` 가 대상 부재로 거절되면 추적을 끝낸다.
+    #[test]
+    fn a_gone_top_level_is_not_alive() {
+        let host = ReplyHost::gone("surface.locate", 7);
+        assert!(!scan_target_is_alive(&host, 7, ScanTarget::TopLevel));
+        assert_eq!(
+            scan_target_liveness(&host, 7, ScanTarget::TopLevel),
+            Liveness::Gone
+        );
+    }
+
+    /// 대상 부재가 아닌 조회 오류는 두 경로 모두 추적을 유지한다.
+    #[test]
+    fn a_transient_error_keeps_tracking() {
+        let child = ReplyHost::failing("terminal.parent", "connection reset");
+        assert!(scan_target_is_alive(&child, 7, ScanTarget::Child));
+        let top = ReplyHost::failing("surface.locate", "connection reset");
+        assert!(scan_target_is_alive(&top, 7, ScanTarget::TopLevel));
+    }
+
+    /// 다른 surface(70)의 부재 거절은 7 의 부재가 아니다.
+    #[test]
+    fn another_surface_gone_keeps_tracking() {
+        let child = ReplyHost::gone("terminal.parent", 70);
+        assert!(scan_target_is_alive(&child, 7, ScanTarget::Child));
+        let top = ReplyHost::gone("surface.locate", 70);
+        assert!(scan_target_is_alive(&top, 7, ScanTarget::TopLevel));
+    }
+
+    /// headless 모양의 정상 응답(`status: "none"`, `exists: false`)도 추적을 끝낸다.
+    #[test]
+    fn headless_shaped_replies_end_tracking() {
+        let child = ReplyHost(vec![(
+            "terminal.parent",
+            Ok(json!({ "parent_surface_id": null, "status": "none" })),
+        )]);
+        assert!(!scan_target_is_alive(&child, 7, ScanTarget::Child));
+        assert_eq!(
+            scan_target_liveness(&child, 7, ScanTarget::Child),
+            Liveness::Released
+        );
+        let top = ReplyHost(vec![("surface.locate", Ok(json!({ "exists": false })))]);
+        assert!(!scan_target_is_alive(&top, 7, ScanTarget::TopLevel));
+        assert_eq!(
+            scan_target_liveness(&top, 7, ScanTarget::TopLevel),
+            Liveness::Released
+        );
+    }
+
+    /// 감시 루프 한 단계: 사라진 대상은 그 자리에서 감시 목록에서 빠지고, 일시 오류의 대상은 남는다.
+    #[test]
+    fn one_round_drops_a_gone_target() {
+        let scanner = std::sync::Mutex::new(ErrorScanner::new());
+        lock_scanner(&scanner).enable(7, ScanTarget::Child);
+        let transient = ReplyHost::failing("terminal.parent", "connection reset");
+        assert!(keep_watching(&scanner, &transient, 7, ScanTarget::Child));
+        assert!(
+            lock_scanner(&scanner)
+                .enabled_snapshot()
+                .iter()
+                .any(|(sid, _)| *sid == 7)
+        );
+        let gone = ReplyHost::gone("terminal.parent", 7);
+        assert!(!keep_watching(&scanner, &gone, 7, ScanTarget::Child));
+        assert!(
+            !lock_scanner(&scanner)
+                .enabled_snapshot()
+                .iter()
+                .any(|(sid, _)| *sid == 7)
+        );
     }
 
     #[test]

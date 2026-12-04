@@ -25,6 +25,8 @@ struct FakeHost {
     meta: RefCell<HashMap<(u32, String), String>>,
     /// 다음 idle meta 쓰기(set·unset) 몇 번을 실패시킨다.
     meta_fails: RefCell<u32>,
+    /// 메서드별로 정한 거절 문구. 정한 메서드는 무엇을 물어도 이 문구로 실패한다.
+    rejects: RefCell<HashMap<&'static str, String>>,
     calls: RefCell<Vec<(String, Value)>>,
 }
 
@@ -35,8 +37,30 @@ impl FakeHost {
             exists: RefCell::new(true),
             meta: RefCell::new(HashMap::new()),
             meta_fails: RefCell::new(0),
+            rejects: RefCell::new(HashMap::new()),
             calls: RefCell::new(Vec::new()),
         }
+    }
+
+    /// `method` 를 surface `id` 부재로 거절한다(호스트 공용 문구).
+    fn reject_as_gone(&self, method: &'static str, id: u64) {
+        self.reject(
+            method,
+            tasty_utils::target::unowned_target_message("surface", id, method),
+        );
+    }
+
+    fn reject(&self, method: &'static str, message: impl Into<String>) {
+        self.rejects.borrow_mut().insert(method, message.into());
+    }
+
+    /// 지금까지 `method` 를 부른 수.
+    fn count(&self, method: &str) -> usize {
+        self.calls
+            .borrow()
+            .iter()
+            .filter(|(m, _)| m == method)
+            .count()
     }
 
     fn set_state(&self, state: &'static str) {
@@ -77,6 +101,13 @@ impl HostCall for FakeHost {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
+        if let Some(message) = self.rejects.borrow().get(method) {
+            return Err(tasty_plugin_sdk::PluginError::HostCall {
+                method: method.to_string(),
+                message: message.clone(),
+                code: Some(-32602),
+            });
+        }
         if matches!(method, "surface.meta.set" | "surface.meta.unset")
             && key == IDLE_CHECK_META_KEY
             && *self.meta_fails.borrow() > 0
@@ -474,6 +505,50 @@ fn an_exited_or_missing_target_drops_the_check_without_a_line() {
     *host.exists.borrow_mut() = false;
     assert!(tick(&scanner, &host, t0 + secs(200)).is_empty());
     assert!(checks(&scanner).is_empty());
+}
+
+/// 상태 조회와 존재 확인이 모두 대상 부재로 거절되면 surface 가 없다.
+#[test]
+fn idle_observe_reports_gone_for_a_rejected_target() {
+    let host = FakeHost::new("idle");
+    host.reject_as_gone("terminal.state", TARGET.into());
+    host.reject_as_gone("surface.locate", TARGET.into());
+    assert_eq!(observe(&host, TARGET), Observation::Gone);
+}
+
+/// 상태 조회가 대상 부재로 거절되면 존재를 다시 묻지 않는다. 일시 오류면 묻는다.
+#[test]
+fn a_rejected_state_does_not_ask_locate() {
+    let host = FakeHost::new("idle");
+    host.reject_as_gone("terminal.state", TARGET.into());
+    assert_eq!(observe(&host, TARGET), Observation::Gone);
+    assert_eq!(host.count("surface.locate"), 0);
+
+    let host = FakeHost::new("idle");
+    host.fail_state();
+    observe(&host, TARGET);
+    assert_eq!(host.count("surface.locate"), 1);
+}
+
+/// 대상 부재가 아닌 상태 조회 실패는 조회 오류다. 다른 surface(70)의 부재 거절도 그렇다.
+#[test]
+fn a_transient_state_error_is_still_an_error() {
+    let host = FakeHost::new("idle");
+    host.fail_state();
+    assert!(matches!(observe(&host, TARGET), Observation::Error(_)));
+
+    host.reject_as_gone("surface.locate", 70);
+    assert!(matches!(observe(&host, TARGET), Observation::Error(_)));
+}
+
+/// 상태 조회는 일시 오류인데 뒤이은 존재 확인이 같은 surface 부재로 거절되면 surface 가 없다.
+#[test]
+fn a_rejected_locate_after_a_transient_state_error_is_gone() {
+    let host = FakeHost::new("idle");
+    host.fail_state();
+    host.reject_as_gone("surface.locate", TARGET.into());
+    assert_eq!(observe(&host, TARGET), Observation::Gone);
+    assert_eq!(host.count("surface.locate"), 1);
 }
 
 /// 추적을 끝내는 경로(kill·release)는 그 대상의 체크도 지운다.

@@ -13,6 +13,7 @@ mod error_scan;
 mod ext_cli_contrast_tests;
 mod first_prompt;
 mod gate;
+mod gone;
 mod handlers;
 mod hook;
 mod idle_check;
@@ -41,7 +42,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use error_scan::{ErrorScanner, scan_target_is_alive};
+use error_scan::ErrorScanner;
 use handlers::*;
 use serde_json::{Value, json};
 use state::ClaudeState;
@@ -502,9 +503,8 @@ fn error_scan_loop(scanner: Arc<Mutex<ErrorScanner>>, host: HostHandle, idle_tem
                 .refresh_no_output_notice(&host, std::time::Instant::now());
         }
         for (sid, target) in surfaces {
-            // 등록 경로별 조회 결과로 제거 여부를 판단한다. 조회 실패 처리도 경로마다 다르다.
-            if !scan_target_is_alive(&host, sid, target) {
-                crate::error_scan::lock_scanner(&scanner).stop_tracking(&host, sid);
+            // 등록 경로별 조회 결과로 제거 여부를 판단한다. 대상이 없으면 여기서 감시에서 뺀다.
+            if !crate::error_scan::keep_watching(&scanner, &host, sid, target) {
                 continue;
             }
             let mut scanner = crate::error_scan::lock_scanner(&scanner);
