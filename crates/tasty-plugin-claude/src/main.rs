@@ -17,6 +17,7 @@ mod gone;
 mod handlers;
 mod hook;
 mod idle_check;
+mod input_default;
 mod install;
 mod monitor_tasks;
 mod notice;
@@ -390,18 +391,10 @@ impl Plugin for ClaudePlugin {
     }
 
     fn on_start(&mut self, host: HostHandle, _bus: tasty_plugin_sdk::BusHandle) {
-        let input_host = host.clone();
-        std::thread::Builder::new()
-            .name("claude-input-default".into())
-            .spawn(move || {
-                if let Err(error) = input_host.call(
-                    "settings.initialize_input_rule",
-                    serde_json::json!({ "app": "claude", "shift_enter_newline": true }),
-                ) {
-                    tracing::warn!("could not register Claude input default: {error}");
-                }
-            })
-            .expect("spawn claude-input-default thread");
+        // 이 플러그인의 다른 스레드를 띄우기 전에 응답을 기다려 부른다. 예산 안에 응답을 받았으면 호출 줄은
+        // on_start 반환 전에 나갔다. 기다리는 범위와 예외(예산을 넘긴 뒤의 송신)는 함수 문서에 있고, 결과는 함수
+        // 안에서 로그로 남긴다.
+        input_default::register_input_default_within_limit(host.clone());
         let (state, scanner, resume, pairing, returns) = (
             self.state.clone(),
             self.scanner.clone(),
