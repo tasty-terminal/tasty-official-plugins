@@ -532,9 +532,65 @@ fn main() -> anyhow::Result<()> {
     tasty_plugin_sdk::run(ImagePlugin::new(tr))
 }
 
+/// 시험 전용 임시 폴더. main.rs 와 doc.rs 시험이 함께 쓴다.
+#[cfg(test)]
+mod scratch {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// 만든 순간부터 소유하는 `tasty-image-<what>-<pid>-<n>` 폴더. 정상 경로는 `close`로 지우고 그
+    /// 결과를 돌려준다. `close` 없이 풀리면(패닉) drop 이 지우되 실패는 버린다.
+    pub(crate) struct ScratchDir {
+        path: Option<PathBuf>,
+    }
+
+    impl ScratchDir {
+        /// 새 폴더를 만든다. 같은 이름이 이미 있으면 그 폴더는 건드리지 않고 다음 번호로 만든다.
+        pub(crate) fn new(what: &str) -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            for _ in 0..1000 {
+                let path = std::env::temp_dir().join(format!(
+                    "tasty-image-{what}-{}-{}",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                ));
+                match std::fs::create_dir(&path) {
+                    Ok(()) => return Self { path: Some(path) },
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => panic!("시험 폴더 {} 생성 실패: {e}", path.display()),
+                }
+            }
+            panic!("시험 폴더 이름 tasty-image-{what}-* 를 1000번 안에 얻지 못했다")
+        }
+
+        pub(crate) fn path(&self) -> &Path {
+            self.path.as_deref().expect("닫지 않은 폴더여야 한다")
+        }
+
+        pub(crate) fn join(&self, name: impl AsRef<Path>) -> PathBuf {
+            self.path().join(name)
+        }
+
+        /// 폴더를 지우고 그 결과를 돌려준다. 그 뒤 drop 은 다시 지우지 않는다.
+        pub(crate) fn close(mut self) -> std::io::Result<()> {
+            let path = self.path.take().expect("닫지 않은 폴더여야 한다");
+            std::fs::remove_dir_all(path)
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            if let Some(path) = self.path.take() {
+                let _ = std::fs::remove_dir_all(path); // 패닉 경로 best-effort — 실패는 버린다.
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::ScratchDir;
 
     #[test]
     fn surface_param_file_reads_nested_and_flat() {
@@ -571,14 +627,11 @@ mod tests {
         assert_eq!(err.code, -32602);
     }
 
-    /// 같은 프로세스의 재호출도 구분하는 시험용 임시 PNG 경로.
-    fn probe_path(what: &str) -> std::path::PathBuf {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        std::env::temp_dir().join(format!(
-            "tasty-image-{what}-{}-{}.png",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ))
+    /// 시험 전용 폴더와 그 안의 PNG 경로. 폴더는 시험 끝에 `close`로 지운다.
+    fn probe_path(what: &str) -> (ScratchDir, std::path::PathBuf) {
+        let dir = ScratchDir::new(what);
+        let path = dir.join(format!("{what}.png"));
+        (dir, path)
     }
 
     /// 새 캔버스를 경로를 주어 저장하면 그 경로를 호스트에 한 번 알릴 경로로 남겨야 한다.
@@ -595,7 +648,7 @@ mod tests {
             .get_mut(&1)
             .expect("문서가 있어야 한다")
             .ensure_loaded();
-        let path = probe_path("saveas-host");
+        let (dir, path) = probe_path("saveas-host");
         let file = path.to_string_lossy().into_owned();
 
         p.image_save(&json!({ "surface": 1, "path": file }))
@@ -612,13 +665,12 @@ mod tests {
             None,
             "같은 경로를 두 번 알리지 않아야 한다"
         );
-        let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 같은 폴더에 PNG 두 장을 둔 시험용 폴더와 첫 파일 경로.
-    fn two_image_dir(what: &str) -> (std::path::PathBuf, String, String) {
-        let dir = probe_path(what).with_extension("");
-        std::fs::create_dir_all(&dir).expect("시험 폴더 생성 실패");
+    fn two_image_dir(what: &str) -> (ScratchDir, String, String) {
+        let dir = ScratchDir::new(what);
         let first = dir.join("a.png");
         let second = dir.join("b.png");
         for (path, rgb) in [(&first, [255, 0, 0]), (&second, [0, 0, 255])] {
@@ -659,7 +711,7 @@ mod tests {
         let doc = p.docs.get_mut(&1).expect("문서가 있어야 한다");
         assert_eq!(doc.file_path.as_deref(), Some(second.as_str()));
         assert_eq!(doc.take_path_for_host().as_deref(), Some(second.as_str()));
-        let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 편집 중 next/prev 는 거절한다. 문서 경로·위치가 바뀌면 이후 저장이 다른 파일에 쓰고,
@@ -684,17 +736,17 @@ mod tests {
         assert_eq!(doc.file_path.as_deref(), Some(first.as_str()));
         assert_eq!(doc.current_index, 0);
         assert_eq!(doc.take_path_for_host(), None);
-        let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 파일을 연 문서를 다른 경로로 내보내는 저장은 문서 경로를 바꾸지 않으므로 호스트에 알리지 않는다.
     #[test]
     fn exporting_an_opened_file_to_another_path_does_not_move_the_surface() {
-        let src = probe_path("export-src");
+        let (dir, src) = probe_path("export-src");
         image::RgbImage::from_pixel(4, 4, image::Rgb([255, 0, 0]))
             .save(&src)
             .expect("probe png 저장 실패");
-        let dst = probe_path("export-dst");
+        let dst = dir.join("export-dst.png");
         let mut p = ImagePlugin::new(Translator::default());
         p.create_surface(SurfaceCreateCtx {
             surface_id: 1,
@@ -715,20 +767,13 @@ mod tests {
             Some(src.to_string_lossy().as_ref())
         );
         assert_eq!(doc.take_path_for_host(), None);
-        let _ = std::fs::remove_file(&src); // best-effort 정리 — 실패 무시.
-        let _ = std::fs::remove_file(&dst); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 파일을 연 서피스에서 새 캔버스를 만든 뒤 경로 없이 저장하면 원래 파일을 덮어쓰지 않아야 한다.
     #[test]
     fn saving_a_new_canvas_without_a_path_leaves_the_opened_file_intact() {
-        // 같은 프로세스의 재호출도 구분하도록 단조 카운터를 붙인다.
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "tasty-image-newcanvas-save-{}-{}.png",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+        let (dir, path) = probe_path("newcanvas-save");
         image::RgbImage::from_pixel(4, 4, image::Rgb([255, 0, 0]))
             .save(&path)
             .expect("probe png 저장 실패");
@@ -752,14 +797,14 @@ mod tests {
             (4, 4),
             "원래 파일이 새 캔버스로 덮어써지지 않아야 한다"
         );
-        let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 경로 없는 `image.save` 도 비-PNG 문서를 옆 `.png` 로 쓰고 문서를 옮기며, 그 파일이 이미
     /// 있으면 -32602 로 거절하고 아무 파일도 바꾸지 않는다.
     #[test]
     fn saving_a_jpg_without_a_path_follows_the_png_beside_it_rule() {
-        let png = probe_path("ipc-save-jpg");
+        let (dir, png) = probe_path("ipc-save-jpg");
         let jpg = png.with_extension("jpg");
         image::RgbImage::from_pixel(4, 4, image::Rgb([255, 0, 0]))
             .save(&jpg)
@@ -788,8 +833,7 @@ mod tests {
         assert_eq!(doc.take_path_for_host(), None);
         assert_eq!(std::fs::read(&png).expect("png 읽기"), png_bytes);
         assert_eq!(std::fs::read(&jpg).expect("jpg 읽기"), jpg_bytes);
-        let _ = std::fs::remove_file(&jpg); // best-effort 정리 — 실패 무시.
-        let _ = std::fs::remove_file(&png); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     #[test]
@@ -935,7 +979,7 @@ mod tests {
         }
 
         /// 이미지를 연 보기 모드 문서. 돌려준 폴더는 시험 끝에 지운다.
-        fn loaded_doc(what: &str) -> (std::path::PathBuf, ImageDoc) {
+        fn loaded_doc(what: &str) -> (ScratchDir, ImageDoc) {
             let (dir, first, _second) = two_image_dir(what);
             let mut doc = ImageDoc::new(Some(first));
             doc.ensure_loaded();
@@ -977,7 +1021,7 @@ mod tests {
             let out = rig.frame(vec![request(3, EditRequestWire::Paste)], &mut image);
             assert!(floating(&rig.doc), "떠 있는 선택으로 붙어야 한다");
             assert_eq!(out, vec![(3, EditResultWire::Acted, None)]);
-            let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+            dir.close().expect("시험 폴더 정리 실패");
         }
 
         #[test]
@@ -988,7 +1032,7 @@ mod tests {
             let out = rig.frame(vec![request(4, paste_text("/tmp/a.png"))], &mut image);
             assert!(floating(&rig.doc), "텍스트와 함께 든 이미지도 붙어야 한다");
             assert_eq!(out, vec![(4, EditResultWire::Acted, None)]);
-            let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+            dir.close().expect("시험 폴더 정리 실패");
         }
 
         #[test]
@@ -1001,7 +1045,7 @@ mod tests {
             });
             assert!(!rig.doc.is_editing(), "문서가 바뀌지 않아야 한다");
             assert_eq!(out, vec![(5, EditResultWire::NotActed, None)]);
-            let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+            dir.close().expect("시험 폴더 정리 실패");
         }
 
         #[test]
@@ -1011,7 +1055,7 @@ mod tests {
             rig.frame(Vec::new(), &mut no_read);
             let out = rig.frame(vec![request(6, EditRequestWire::Cut)], &mut no_read);
             assert_eq!(out, vec![(6, EditResultWire::NotActed, None)]);
-            let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+            dir.close().expect("시험 폴더 정리 실패");
         }
 
         #[test]
@@ -1082,7 +1126,7 @@ mod tests {
                 selection.texture.is_some(),
                 "붙인 선택을 같은 패스에서 그려야 한다"
             );
-            let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+            dir.close().expect("시험 폴더 정리 실패");
         }
 
         /// 회신을 모르는 호스트는 내용 없는 Paste 를 보낸다. 그 입력에 Paste 가 있을 때만 이미지를 붙인다.
@@ -1108,7 +1152,7 @@ mod tests {
                 floating(&rig.doc),
                 "떠 있는 선택으로 편집 모드에 들어가야 한다"
             );
-            let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+            dir.close().expect("시험 폴더 정리 실패");
         }
 
         #[test]
@@ -1248,7 +1292,7 @@ mod tests {
             rig.frame(Vec::new(), &mut no_read);
             assert!(!rig.doc.is_editing());
             assert_last_ring_inside_the_surface(&rig);
-            let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+            dir.close().expect("시험 폴더 정리 실패");
         }
 
         #[test]
@@ -1260,7 +1304,7 @@ mod tests {
             rig.frame(Vec::new(), &mut no_read);
             assert!(rig.doc.is_editing());
             assert_last_ring_inside_the_surface(&rig);
-            let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+            dir.close().expect("시험 폴더 정리 실패");
         }
 
         /// 보기 모드 캔버스는 표면과 좌우가 같다. 툴바 행 끝의 여백이 행과 중앙 패널을 표면 밖으로 늘리면
@@ -1299,7 +1343,7 @@ mod tests {
                 "캔버스 {:?}의 좌우가 표면 {surface:?}과 같아야 한다",
                 canvas.rect
             );
-            let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+            dir.close().expect("시험 폴더 정리 실패");
         }
 
         /// 표면 포커스를 가진 프레임 하나를 SDK 프레임 경로로 그리고 보낸 mesh 를 돌려준다. 출력이 직전과
@@ -1443,7 +1487,7 @@ mod tests {
             // 뗌이 없어 egui 가 반복으로 표시하는 누름도 그 프레임의 누름이다.
             let again = look.frame(&mut rig, fit, key_press(key));
             assert!(again, "{key}: 다시 누른 프레임에 눌림 덮개가 다시 있다");
-            let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+            dir.close().expect("시험 폴더 정리 실패");
         }
 
         #[test]
@@ -1480,19 +1524,20 @@ mod tests {
                 Long,
             }
 
-            /// 시험 하나가 쓰는 문서와 표면. 폴더는 drop 에서 지운다.
+            /// 시험 하나가 쓰는 문서와 표면. 폴더는 시험 끝에 `close`로 지운다.
             struct Case {
                 rig: Rig,
-                dir: std::path::PathBuf,
+                dir: ScratchDir,
                 mode: Mode,
                 name: Name,
                 scale: f32,
                 lang: &'static str,
             }
 
-            impl Drop for Case {
-                fn drop(&mut self) {
-                    let _ = std::fs::remove_dir_all(&self.dir); // best-effort 정리 — 실패 무시.
+            impl Case {
+                /// 시험 폴더를 지우고 그 결과를 돌려준다.
+                fn close(self) -> std::io::Result<()> {
+                    self.dir.close()
                 }
             }
 
@@ -1512,9 +1557,8 @@ mod tests {
             }
 
             /// 긴 이름(W 100자) PNG 두 장 폴더의 첫 장을 연 문서.
-            fn long_name_doc(what: &str) -> (std::path::PathBuf, ImageDoc) {
-                let dir = probe_path(what).with_extension("");
-                std::fs::create_dir_all(&dir).expect("시험 폴더 생성 실패");
+            fn long_name_doc(what: &str) -> (ScratchDir, ImageDoc) {
+                let dir = ScratchDir::new(what);
                 let stem = "W".repeat(100);
                 let first = dir.join(format!("{stem}-a.png"));
                 let second = dir.join(format!("{stem}-b.png"));
@@ -1715,6 +1759,7 @@ mod tests {
                                     let s = shot(c.rig.ctx());
                                     check(&c, &s);
                                 }
+                                c.close().expect("시험 폴더 정리 실패");
                             }
                         }
                     }
@@ -1869,15 +1914,21 @@ mod tests {
                 for mode in [Mode::View, Mode::Edit] {
                     for scale in SCALES {
                         for lang in LANGS {
-                            boundary_case(&mut case("tb-w1", mode, Name::Short, scale, lang, 1.0));
+                            let mut c = case("tb-w1", mode, Name::Short, scale, lang, 1.0);
+                            boundary_case(&mut c);
+                            c.close().expect("시험 폴더 정리 실패");
                         }
                     }
                     // 배율 1.2 의 긴 Fit 문구.
                     for lang in ["ja", "zh-Hans"] {
-                        boundary_case(&mut case("tb-w1", mode, Name::Short, 1.2, lang, 1.0));
+                        let mut c = case("tb-w1", mode, Name::Short, 1.2, lang, 1.0);
+                        boundary_case(&mut c);
+                        c.close().expect("시험 폴더 정리 실패");
                     }
                     // 물리 픽셀을 ppp 로 나눈 화면 폭은 1/32 로 반올림된다.
-                    boundary_case(&mut case("tb-w1", mode, Name::Short, 1.0, "en", 1.25));
+                    let mut c = case("tb-w1", mode, Name::Short, 1.0, "en", 1.25);
+                    boundary_case(&mut c);
+                    c.close().expect("시험 폴더 정리 실패");
                 }
             }
 
@@ -1887,18 +1938,12 @@ mod tests {
                 theme: Theme,
                 tr: Translator,
                 doc: ImageDoc,
-                dir: std::path::PathBuf,
+                dir: ScratchDir,
                 time: f64,
             }
 
-            impl Drop for Bench {
-                fn drop(&mut self) {
-                    let _ = std::fs::remove_dir_all(&self.dir); // best-effort 정리 — 실패 무시.
-                }
-            }
-
             impl Bench {
-                fn new(dir: std::path::PathBuf, doc: ImageDoc, scale: f32, lang: &str) -> Self {
+                fn new(dir: ScratchDir, doc: ImageDoc, scale: f32, lang: &str) -> Self {
                     let ctx = egui::Context::default();
                     install_fonts(&ctx);
                     Self {
@@ -1938,6 +1983,11 @@ mod tests {
                 fn settle(&mut self, width: f32) -> egui::FullOutput {
                     self.run(width, Vec::new());
                     self.run(width, Vec::new())
+                }
+
+                /// 시험 폴더를 지우고 그 결과를 돌려준다.
+                fn close(self) -> std::io::Result<()> {
+                    self.dir.close()
                 }
             }
 
@@ -1988,6 +2038,7 @@ mod tests {
                                 one,
                             );
                         }
+                        b.close().expect("시험 폴더 정리 실패");
                     }
                 }
             }
@@ -2109,6 +2160,7 @@ mod tests {
                                     next.zoom_w(&b.theme),
                                     "{what}: 다음 프레임"
                                 );
+                                b.close().expect("시험 폴더 정리 실패");
                             }
                         }
                     }
@@ -2211,6 +2263,7 @@ mod tests {
                         }
                     }
                     assert_eq!(stops, want, "{c}: Tab 순서 (그린 역할 {:?})", s.roles());
+                    c.close().expect("시험 폴더 정리 실패");
                 }
             }
 
@@ -2242,6 +2295,7 @@ mod tests {
                         "{c}: 폭 {w}에서도 포커스 유지"
                     );
                 }
+                c.close().expect("시험 폴더 정리 실패");
             }
 
             /// T7: 모드를 바꾸는 클릭 프레임은 이전 모드로, 그다음 첫 프레임은 새 모드의 배치로 그린다.
@@ -2254,7 +2308,9 @@ mod tests {
                     let edit_w1 = {
                         let mut e = case("tb-switch-e", Mode::Edit, Name::Short, 1.0, "en", 1.0);
                         settle(&mut e.rig, 800);
-                        shot(e.rig.ctx()).probe.one_line_width
+                        let w1 = shot(e.rig.ctx()).probe.one_line_width;
+                        e.close().expect("시험 폴더 정리 실패");
+                        w1
                     };
                     if width == 512 {
                         assert!(
@@ -2323,6 +2379,7 @@ mod tests {
                         back.roles()
                     );
                     rows(&c, &back, false, true);
+                    c.close().expect("시험 폴더 정리 실패");
                 }
             }
 
@@ -2458,6 +2515,7 @@ mod tests {
                             );
                         }
                     }
+                    b.close().expect("시험 폴더 정리 실패");
                 }
             }
         }

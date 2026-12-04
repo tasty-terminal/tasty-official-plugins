@@ -1069,6 +1069,7 @@ pub(crate) fn fill_circle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::ScratchDir;
 
     #[test]
     fn blank_doc_starts_in_edit_mode_after_load() {
@@ -1132,14 +1133,11 @@ mod tests {
         img.save(path).expect("probe png 저장 실패");
     }
 
-    fn probe_png_path(what: &str) -> PathBuf {
-        // 시간 해상도에 의존하지 않도록 PID와 단조 카운터로 시험 파일명을 구분한다.
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        std::env::temp_dir().join(format!(
-            "tasty-image-{what}-{}-{:?}.png",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ))
+    /// 시험 전용 폴더와 그 안의 PNG 경로. 폴더는 시험 끝에 `close`로 지운다.
+    fn probe_png_path(what: &str) -> (ScratchDir, PathBuf) {
+        let dir = ScratchDir::new(what);
+        let path = dir.join(format!("{what}.png"));
+        (dir, path)
     }
 
     fn first_pixel(doc: &ImageDoc) -> Color32 {
@@ -1152,7 +1150,7 @@ mod tests {
     /// 편집 중이 아니면 외부 변경을 바로 반영해야 한다.
     #[test]
     fn an_external_change_is_applied_at_once_when_not_editing() {
-        let path = probe_png_path("apply");
+        let (dir, path) = probe_png_path("apply");
         write_probe_png(&path, [255, 0, 0]);
         let mut doc = ImageDoc::new(Some(path.to_string_lossy().into_owned()));
         doc.ensure_loaded();
@@ -1164,13 +1162,13 @@ mod tests {
             "편집 중이 아니면 곧바로 반영한다"
         );
         assert_eq!(first_pixel(&doc).g(), 255, "두 번째 세대가 보여야 한다");
-        let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 편집 중에는 기존 이미지를 유지하고, 편집이 끝나면 미룬 변경을 읽어야 한다.
     #[test]
     fn an_external_change_during_an_edit_is_deferred_not_lost() {
-        let path = probe_png_path("defer");
+        let (dir, path) = probe_png_path("defer");
         write_probe_png(&path, [255, 0, 0]);
         let mut doc = ImageDoc::new(Some(path.to_string_lossy().into_owned()));
         doc.ensure_loaded();
@@ -1194,13 +1192,13 @@ mod tests {
             255,
             "편집을 끝내면 미뤄 둔 파일 변경을 반영해야 한다"
         );
-        let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 외부 변경을 받은 적이 없으면 편집 종료 때 다시 읽지 않는다.
     #[test]
     fn leaving_an_edit_without_a_pending_change_does_not_reload() {
-        let path = probe_png_path("nopending");
+        let (dir, path) = probe_png_path("nopending");
         write_probe_png(&path, [255, 0, 0]);
         let mut doc = ImageDoc::new(Some(path.to_string_lossy().into_owned()));
         doc.ensure_loaded();
@@ -1214,13 +1212,13 @@ mod tests {
             255,
             "외부 변경 기록이 없으면 편집 종료 때 다시 읽지 않아야 한다"
         );
-        let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 파일을 연 문서에서 새 캔버스를 만들면 원래 파일 경로를 저장 대상으로 쓰지 않아야 한다.
     #[test]
     fn a_new_canvas_does_not_keep_the_open_file_as_its_save_path() {
-        let path = probe_png_path("newcanvas");
+        let (dir, path) = probe_png_path("newcanvas");
         write_probe_png(&path, [255, 0, 0]);
         let mut doc = ImageDoc::new(Some(path.to_string_lossy().into_owned()));
         doc.ensure_loaded();
@@ -1237,24 +1235,24 @@ mod tests {
             doc.dir_images.is_empty(),
             "새 캔버스에서 원래 폴더의 이전·다음 이미지로 넘어가지 않아야 한다"
         );
-        let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
-    /// 같은 이름 `.png` 가 없는 JPG 문서의 쓸 경로를 만든다. 반환: (jpg, 옆 png).
-    fn probe_jpg(what: &str) -> (PathBuf, PathBuf) {
-        let png = probe_png_path(what);
+    /// 같은 이름 `.png` 가 없는 JPG 문서의 쓸 경로를 만든다. 반환: (시험 폴더, jpg, 옆 png).
+    fn probe_jpg(what: &str) -> (ScratchDir, PathBuf, PathBuf) {
+        let (dir, png) = probe_png_path(what);
         let jpg = png.with_extension("jpg");
         image::RgbImage::from_pixel(4, 4, image::Rgb([255, 0, 0]))
             .save(&jpg)
             .expect("probe jpg 저장 실패");
-        (jpg, png)
+        (dir, jpg, png)
     }
 
     /// 비-PNG 문서의 Save 는 옆의 같은 이름 `.png` 에 쓰고 문서를 그 파일로 옮긴다.
     /// 원본 JPG 는 그대로이고, 화면은 편집이 반영된 `.png` 를 보여 준다.
     #[test]
     fn toolbar_save_of_a_jpg_writes_a_png_beside_it_and_moves_the_document() {
-        let (jpg, png) = probe_jpg("save-jpg");
+        let (dir, jpg, png) = probe_jpg("save-jpg");
         let jpg_bytes = std::fs::read(&jpg).expect("jpg 읽기");
         let mut doc = ImageDoc::new(Some(jpg.to_string_lossy().into_owned()));
         doc.ensure_loaded();
@@ -1285,14 +1283,13 @@ mod tests {
             jpg_bytes,
             "원본 JPG 는 바뀌지 않아야 한다"
         );
-        let _ = std::fs::remove_file(&jpg); // best-effort 정리 — 실패 무시.
-        let _ = std::fs::remove_file(&png); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 같은 이름 `.png` 가 이미 있으면 덮어쓰지 않고 경로 입력 팝업을 연다. 편집은 그대로다.
     #[test]
     fn toolbar_save_of_a_jpg_does_not_overwrite_an_existing_png() {
-        let (jpg, png) = probe_jpg("save-jpg-exists");
+        let (dir, jpg, png) = probe_jpg("save-jpg-exists");
         write_probe_png(&png, [0, 255, 0]);
         let png_bytes = std::fs::read(&png).expect("png 읽기");
         let jpg_s = jpg.to_string_lossy().into_owned();
@@ -1323,8 +1320,7 @@ mod tests {
         assert_eq!(doc.file_path.as_deref(), Some(jpg_s.as_str()));
         assert_eq!(doc.take_path_for_host(), None);
         assert_eq!(std::fs::read(&png).expect("png 읽기"), png_bytes);
-        let _ = std::fs::remove_file(&jpg); // best-effort 정리 — 실패 무시.
-        let _ = std::fs::remove_file(&png); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 다음 빈 이름은 `-1` 부터 이미 있는 이름을 건너뛴다.
@@ -1338,7 +1334,7 @@ mod tests {
             next_free_png_path(&taken.to_string_lossy()),
             dir.join("diagram-2.png").to_string_lossy()
         );
-        let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// stem 범위는 폴더와 확장자를 뺀 파일 이름 부분이고 글자 단위다.
@@ -1372,7 +1368,7 @@ mod tests {
         doc.reload_from_disk();
         assert!(doc.original_image.is_some());
         assert_eq!(doc.load_failure, None);
-        let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 픽셀이 없는 PNG. 상한 판정은 IHDR 의 크기로 픽셀을 펼치기 전에 끝난다.
@@ -1457,7 +1453,7 @@ mod tests {
             doc.load_failure,
             Some(LoadFailure::TooLarge(Some([MAX_IMAGE_SIDE + 1, 1])))
         );
-        let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 읽기 권한이 없는 파일은 권한 실패로 나눈다.
@@ -1471,20 +1467,18 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).expect("chmod");
         // root 는 권한과 관계없이 읽으므로 이 판정을 할 수 없다.
         if std::fs::File::open(&path).is_ok() {
-            let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+            dir.close().expect("시험 폴더 정리 실패");
             return;
         }
         let mut doc = ImageDoc::new(Some(path.to_string_lossy().into_owned()));
         doc.ensure_loaded();
         assert_eq!(doc.load_failure, Some(LoadFailure::Permission));
-        let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 이 시험만 쓰는 빈 폴더. 대소문자만 다른 파일명이 다른 시험과 겹치지 않게 한다.
-    fn probe_dir(what: &str) -> PathBuf {
-        let dir = probe_png_path(what).with_extension("");
-        std::fs::create_dir_all(&dir).expect("시험 폴더 생성");
-        dir
+    fn probe_dir(what: &str) -> ScratchDir {
+        ScratchDir::new(what)
     }
 
     /// 확장자가 대문자인 PNG 문서도 자기 파일에 쓰고, 소문자 사본을 만들거나 문서를 옮기지 않는다.
@@ -1509,12 +1503,12 @@ mod tests {
             before,
             "자기 파일에 편집을 써야 한다"
         );
-        let names: Vec<_> = std::fs::read_dir(&dir)
+        let names: Vec<_> = std::fs::read_dir(dir.path())
             .expect("폴더 읽기")
             .map(|e| e.expect("항목").file_name())
             .collect();
         assert_eq!(names, vec![std::ffi::OsString::from("IMG.PNG")]);
-        let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 확장자가 대문자인 비-PNG 문서는 같은 이름의 소문자 `.png` 를 대상으로 한다.
@@ -1530,13 +1524,13 @@ mod tests {
             doc.save_target(),
             SaveTarget::Write(dir.join("IMG.png").to_string_lossy().into_owned())
         );
-        let _ = std::fs::remove_dir_all(&dir); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 판단 뒤 쓰기 전에 옆 `.png` 가 생겼으면 덮어쓰지 않고 Exists 로 끝난다.
     #[test]
     fn a_png_created_after_the_decision_is_not_overwritten() {
-        let (jpg, png) = probe_jpg("save-race");
+        let (dir, jpg, png) = probe_jpg("save-race");
         let mut doc = ImageDoc::new(Some(jpg.to_string_lossy().into_owned()));
         doc.ensure_loaded();
         let png_s = png.to_string_lossy().into_owned();
@@ -1549,25 +1543,24 @@ mod tests {
             Err(SaveFailure::Exists(png_s.clone()))
         );
         assert_eq!(std::fs::read(&png).expect("png 읽기"), other);
-        let _ = std::fs::remove_file(&jpg); // best-effort 정리 — 실패 무시.
-        let _ = std::fs::remove_file(&png); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// PNG 문서는 자기 파일에 쓴다. 파일이 이미 있는 것이 정상이다.
     #[test]
     fn a_png_document_saves_over_its_own_file() {
-        let path = probe_png_path("save-own");
+        let (dir, path) = probe_png_path("save-own");
         write_probe_png(&path, [255, 0, 0]);
         let file = path.to_string_lossy().into_owned();
         let doc = ImageDoc::new(Some(file.clone()));
         assert_eq!(doc.save_target(), SaveTarget::Write(file));
-        let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     /// 붙여넣기 단축키는 클립보드 이미지를 떠 있는 선택으로 붙이고, 이미지가 아니면 무시한다.
     #[test]
     fn paste_shortcut_floats_a_clipboard_image_and_ignores_other_content() {
-        let path = probe_png_path("paste");
+        let (dir, path) = probe_png_path("paste");
         write_probe_png(&path, [255, 0, 0]);
         let mut doc = ImageDoc::new(Some(path.to_string_lossy().into_owned()));
         doc.ensure_loaded();
@@ -1586,7 +1579,7 @@ mod tests {
             }
             _ => panic!("떠 있는 선택이어야 한다"),
         }
-        let _ = std::fs::remove_file(&path); // best-effort 정리 — 실패 무시.
+        dir.close().expect("시험 폴더 정리 실패");
     }
 
     #[test]
