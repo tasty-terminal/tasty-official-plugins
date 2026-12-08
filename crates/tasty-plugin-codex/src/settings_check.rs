@@ -16,11 +16,11 @@ use crate::handlers::{
     VALID_APPROVAL_POLICIES, VALID_SANDBOX_MODES, normalize_stored, normalize_toggle,
 };
 
-/// 응답 형식 표시. 본체 계약이 정해지면 맞춘다.
+/// 응답 형식 표시. 이 플러그인이 정한 형식이고 맞출 본체 계약은 없다.
 pub(crate) const FORMAT: &str = "draft-1";
 /// 설치판이 값을 거절하면 저장을 막는다. 이 판단은 여기 한 곳에서 정한다.
 pub(crate) const INSTALLED_REJECTION_BLOCKS: bool = true;
-/// 설정 조회부터 마지막 정리까지 한 호출의 기한. 호스트가 응답을 기다리는 시간보다 짧다.
+/// 설정 조회부터 마지막 정리까지 한 호출의 기한. 호스트가 namespace 요청의 응답을 기다리는 기한보다 짧다.
 pub(crate) const CALL_DEADLINE: Duration = Duration::from_secs(60);
 /// 설치판 실행 한 번의 상한.
 pub(crate) const RUN_LIMIT: Duration = Duration::from_secs(10);
