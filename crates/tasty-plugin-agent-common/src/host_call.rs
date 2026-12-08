@@ -36,6 +36,19 @@ impl HostCall for HostHandle {
     }
 }
 
+/// 실행 줄을 보낸 호출(`surface.send`)의 오류가 "줄이 가지 않았다"를 확정하는지.
+///
+/// 호스트가 오류로 답한 것과, SDK의 `HostHandle::call_with_id`가 줄을 쓰기 전에 돌려주는 잠금 실패만
+/// 확정이다. 연결 종료·쓰기 오류·응답 시간 초과는 호스트가 줄을 이미 받았을 수 있다. 고정한 SDK 커밋을
+/// 옮기면 `call_with_id`가 오류를 돌려주는 자리를 다시 본다.
+pub fn line_not_sent(error: &tasty_plugin_sdk::PluginError) -> bool {
+    use tasty_plugin_sdk::PluginError;
+    matches!(
+        error,
+        PluginError::HostCall { .. } | PluginError::LockPoisoned(_)
+    )
+}
+
 /// surface.locate의 exists를 읽는다. 조회 실패 시 완료 알림 훅을 다시 등록하지 않도록 false로 처리한다.
 pub fn surface_is_alive<H: HostCall>(host: &H, surface_id: u32) -> bool {
     host.call("surface.locate", json!({ "surface_id": surface_id }))
@@ -179,5 +192,34 @@ mod tests {
             json!({ "id": 2, "command": "c" }),
         ];
         assert_eq!(siblings_to_unset(&hooks, "c"), vec![2]);
+    }
+
+    /// 줄이 가지 않았다고 확정하는 오류는 호스트의 오류 응답과 쓰기 전 잠금 실패뿐이다.
+    #[test]
+    fn only_a_host_refusal_and_a_poisoned_lock_confirm_the_line_was_not_sent() {
+        use tasty_plugin_sdk::PluginError;
+        let not_sent = [
+            PluginError::HostCall {
+                method: "surface.send".into(),
+                message: "no such surface".into(),
+                code: None,
+            },
+            PluginError::LockPoisoned("host writer"),
+        ];
+        for error in &not_sent {
+            assert!(line_not_sent(error), "{error}");
+        }
+        let unknown = [
+            PluginError::HostClosed,
+            PluginError::HostCallTimeout {
+                method: "surface.send".into(),
+                timeout: std::time::Duration::from_secs(1),
+            },
+            PluginError::Io(std::io::Error::other("broken pipe")),
+            PluginError::Json(serde_json::from_str::<Value>("{").unwrap_err()),
+        ];
+        for error in &unknown {
+            assert!(!line_not_sent(error), "{error}");
+        }
     }
 }
