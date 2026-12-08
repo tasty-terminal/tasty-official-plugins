@@ -27,6 +27,8 @@ pub(crate) enum Fail {
     Closed,
     /// 호스트가 거절했다. SDK처럼 메서드 자리에 `call#<id>`가 든다.
     Rejected(u64, &'static str, i32),
+    /// SDK가 줄을 쓰기 전에 돌려주는 잠금 실패.
+    Poisoned,
 }
 
 impl Fail {
@@ -42,6 +44,7 @@ impl Fail {
                 timeout: std::time::Duration::from_secs(5),
             },
             Self::Closed => PluginError::HostClosed,
+            Self::Poisoned => PluginError::LockPoisoned("host writer"),
             Self::Rejected(id, message, code) => PluginError::HostCall {
                 method: format!("call#{id}"),
                 message: (*message).to_owned(),
@@ -212,10 +215,10 @@ fn call(method: &str, params: Value) -> (String, Value) {
     (method.to_owned(), params)
 }
 
-/// 고정 폴더 안에서 이 시험 프로세스가 쓰는 프롬프트 파일 경로. 제품 함수와 따로 만든다.
+/// 고정 폴더 안에서 이 시험 프로세스가 고정 세대로 쓰는 프롬프트 파일 경로. 제품 함수와 따로 만든다.
 fn prompt_path(dir: &Path, surface: u32) -> String {
     dir.join(format!(
-        "tasty-pi-prompt-{}-{surface}.txt",
+        "tasty-pi-prompt-{}-{surface}-{GEN}.txt",
         std::process::id()
     ))
     .to_str()
@@ -227,9 +230,10 @@ fn launch_line(prompt: Option<&str>) -> String {
     match prompt {
         None => format!("( set +a; exec env TASTY_PI_GEN={GEN} pi --session-id {SID} )\r"),
         Some(path) => format!(
-            "( set +a; unset __tasty_pi_prompt; __tasty_pi_prompt=\"$(cat -- {} && printf .)\" && \
-             exec env TASTY_PI_GEN={GEN} pi --session-id {SID} -- \"${{__tasty_pi_prompt%.}}\" )\r",
-            quote(path)
+            "( set +a; unset __tasty_pi_prompt; __tasty_pi_prompt=\"$(cat -- {file} && printf .)\" && \
+             {{ rm -f -- {file} || :; \
+             exec env TASTY_PI_GEN={GEN} pi --session-id {SID} -- \"${{__tasty_pi_prompt%.}}\"; }} )\r",
+            file = quote(path)
         ),
     }
 }
@@ -247,9 +251,9 @@ fn spawn_line(token: Option<&str>, prompt: Option<&str>) -> String {
     match prompt {
         None => format!("( set +a; {env} )\r"),
         Some(path) => format!(
-            "( set +a; unset __tasty_pi_prompt; __tasty_pi_prompt=\"$(cat -- {} && printf .)\" && \
-             {env} -- \"${{__tasty_pi_prompt%.}}\" )\r",
-            quote(path)
+            "( set +a; unset __tasty_pi_prompt; __tasty_pi_prompt=\"$(cat -- {file} && printf .)\" && \
+             {{ rm -f -- {file} || :; {env} -- \"${{__tasty_pi_prompt%.}}\"; }} )\r",
+            file = quote(path)
         ),
     }
 }
@@ -783,8 +787,11 @@ fn a_relative_temp_dir_becomes_one_absolute_path_for_the_file_and_the_line() {
             let elsewhere = tempfile::tempdir().unwrap();
             let cd = format!("cd {}", quote(elsewhere.path().to_str().unwrap()));
             for shell in shells() {
+                // 줄은 읽은 파일을 지우므로 실행마다 다시 둔다.
+                std::fs::write(&path, b"hello\n").unwrap();
                 let got = run(shell, &cd, &text).pi.expect("pi ran");
                 assert_eq!(got.args, args(&[b"--", b"hello\n"]), "{entry} {shell}");
+                assert!(!Path::new(&path).exists(), "{entry} {shell}");
             }
         }
     }
@@ -1564,29 +1571,35 @@ fn an_unknown_spawn_send_outcome_keeps_the_arm() {
     }
 }
 
-/// 처리기가 쓴 프롬프트 파일은 소유자만 읽고 쓸 수 있다. 진입점마다 출력 경로가 비어 있어 새로 만드는 경우와
-/// 같은 경로에 남아 있던 0644 파일을 바꾸는 경우를 모두 본다. 앞 경우는 umask 022에서, 뒤 경우는 umask 077에서도
-/// 일반 쓰기와 구별된다. 정리는 오래된 pi 파일만 지우고, 같은 폴더의 Claude·Codex 파일과 아직 새 pi 파일은 남긴다.
+/// 처리기가 새로 만든 프롬프트 파일은 소유자만 읽고 쓸 수 있다(umask 022에서도 일반 쓰기와 구별된다). 만든 뒤의
+/// 정리는 오래된 pi 파일만 지우고, 같은 폴더의 Claude·Codex 파일과 아직 새 pi 파일은 남긴다.
+///
+/// 같은 경로에 파일이 이미 있으면(`taken`) 요청은 쓰기 오류로 끝난다. 있던 파일의 내용과 권한은 그대로이고
+/// 실행 줄을 보내지 않으며, 그 파일이 오래됐어도 이 요청이 정리로 먼저 지우지 않는다.
 #[cfg(unix)]
 #[test]
 fn the_handler_writes_owner_only_prompt_files_and_sweeps_only_old_pi_files() {
     use std::os::unix::fs::PermissionsExt;
     let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-    for ((entry, base, key), reuse) in entries()
+    let age = |path: &Path| {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+    };
+    // taken: 같은 경로에 파일이 없음 / 새 파일이 있음 / 오래된 파일이 있음.
+    for ((entry, base, key), taken) in entries()
         .into_iter()
-        .flat_map(|e| [(e.clone(), false), (e, true)])
+        .flat_map(|e| [(e.clone(), None), (e.clone(), Some(false)), (e, Some(true))])
     {
         let dir = tempfile::tempdir().unwrap();
         let put = |name: &str, aged: bool| {
             let path = dir.path().join(name);
             std::fs::write(&path, "x").unwrap();
             if aged {
-                std::fs::File::options()
-                    .write(true)
-                    .open(&path)
-                    .unwrap()
-                    .set_modified(old)
-                    .unwrap();
+                age(&path);
             }
         };
         put("tasty-pi-prompt-1-2.txt", true);
@@ -1594,42 +1607,175 @@ fn the_handler_writes_owner_only_prompt_files_and_sweeps_only_old_pi_files() {
         put("tasty-prompt-1-2.txt", true);
         put("tasty-codex-prompt-1-2.txt", true);
         let path = prompt_path(dir.path(), surface_of(entry));
-        if reuse {
+        if let Some(aged) = taken {
             std::fs::write(&path, "left over").unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            if aged {
+                age(Path::new(&path));
+            }
         } else {
             assert!(!Path::new(&path).exists(), "{entry}");
         }
         let mut params = base.clone();
         params[key] = json!("hello");
         let host = full_entry_host(entry);
-        run_entry(entry, &host, params, &Fixed::in_dir(dir.path())).expect("started");
+        let outcome = run_entry(entry, &host, params, &Fixed::in_dir(dir.path()));
+        let sends = host
+            .calls()
+            .iter()
+            .filter(|c| c.0 == "surface.send")
+            .count();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600, "{entry} reuse {reuse}");
-        assert_eq!(
-            std::fs::read(&path).unwrap(),
-            b"hello",
-            "{entry} reuse {reuse}"
-        );
+        let own_name = Path::new(&path)
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let mut want = vec![
+            "tasty-codex-prompt-1-2.txt".to_owned(),
+            "tasty-pi-prompt-1-3.txt".to_owned(),
+            "tasty-prompt-1-2.txt".to_owned(),
+            own_name,
+        ];
+        if taken.is_some() {
+            let err = outcome.expect_err("the path is taken");
+            assert!(
+                err.message
+                    .starts_with(&format!("Could not write the prompt file {path}: ")),
+                "{entry} taken {taken:?}: {}",
+                err.message
+            );
+            assert_eq!(sends, 0, "{entry} taken {taken:?}");
+            assert_eq!(mode, 0o644, "{entry} taken {taken:?}");
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                b"left over",
+                "{entry} taken {taken:?}"
+            );
+            // 만들지 못한 요청은 정리에 닿지 않는다.
+            want.push("tasty-pi-prompt-1-2.txt".to_owned());
+        } else {
+            outcome.expect("started");
+            assert_eq!(sends, 1, "{entry}: 대조");
+            assert_eq!(mode, 0o600, "{entry}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"hello", "{entry}");
+        }
         let mut names: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         names.sort();
-        let mut want = vec![
-            "tasty-codex-prompt-1-2.txt".to_owned(),
-            "tasty-pi-prompt-1-3.txt".to_owned(),
-            "tasty-prompt-1-2.txt".to_owned(),
-            Path::new(&path)
-                .file_name()
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .to_owned(),
-        ];
         want.sort();
-        assert_eq!(names, want, "{entry} reuse {reuse}");
+        assert_eq!(names, want, "{entry} taken {taken:?}");
     }
+}
+
+/// 실행 줄이 가지 않은 실행의 프롬프트 파일은 바로 지운다: 파일을 쓴 뒤 줄을 보내기 전에 실패했거나, 호스트가
+/// 줄을 거절했거나, SDK가 쓰기 전에 실패한 경우다. 줄이 갔거나 갔는지 알 수 없으면 셸이 읽고 지울 몫으로 남긴다.
+#[test]
+fn the_prompt_file_is_removed_only_when_the_line_certainly_did_not_go() {
+    let cases: [(Option<Fail>, bool); 6] = [
+        (None, true),
+        (Some(Fail::Refused("not sent", Some(-32602))), false),
+        (Some(Fail::Rejected(4, "gone", -32000)), false),
+        (Some(Fail::Poisoned), false),
+        (Some(Fail::Timeout), true),
+        (Some(Fail::Closed), true),
+    ];
+    for (entry, base, key) in entries() {
+        for (fail, kept) in cases.clone() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut params = base.clone();
+            params[key] = json!("hello");
+            let mut host = full_entry_host(entry);
+            if let Some(fail) = fail.clone() {
+                host = host.fail("surface.send", fail);
+            }
+            let outcome = run_entry(entry, &host, params, &Fixed::in_dir(dir.path()));
+            assert_eq!(outcome.is_ok(), fail.is_none(), "{entry} kept {kept}");
+            assert!(
+                sent_text(&host).contains("cat -- "),
+                "{entry}: 줄을 보내려 했다"
+            );
+            let path = prompt_path(dir.path(), surface_of(entry));
+            assert_eq!(Path::new(&path).exists(), kept, "{entry} kept {kept}");
+            if !kept {
+                assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "{entry}");
+            }
+        }
+    }
+    // launch는 파일을 쓴 뒤 세대를 적는다. 그 호출이 실패하면 줄을 보내지 않고 파일도 남기지 않는다.
+    let dir = tempfile::tempdir().unwrap();
+    let host = workspace_host().fail("surface.meta.set", Fail::Refused("no meta", None));
+    launch(
+        &host,
+        json!({ "task": "hello" }),
+        &Fixed::in_dir(dir.path()),
+    )
+    .expect_err("meta fails");
+    assert!(host.calls().iter().all(|c| c.0 != "surface.send"));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// 잠금 실패는 줄을 쓰기 전에 돌아오므로 거절로 돌려준다(결과 미확정 문구가 아니다).
+#[test]
+fn a_poisoned_lock_on_send_is_reported_as_not_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = workspace_host().fail("surface.send", Fail::Poisoned);
+    let err = launch(&host, json!({}), &Fixed::in_dir(dir.path())).expect_err("not sent");
+    assert_eq!(err.message, "mutex poisoned: host writer");
+}
+
+/// 시작 정리는 TTL을 넘긴 pi 프롬프트 파일만 지운다. 폴더는 프롬프트를 쓸 때와 같은 방법으로 정한다.
+#[test]
+fn the_start_sweep_removes_only_stale_pi_prompt_files() {
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let base = tempfile::tempdir().unwrap();
+    let dir = base.path().join("rel-tmp");
+    std::fs::create_dir(&dir).unwrap();
+    for (name, aged) in [
+        ("tasty-pi-prompt-1-2-00.txt", true),
+        ("tasty-pi-prompt-1-3-00.txt", false),
+        ("tasty-prompt-1-2-00.txt", true),
+    ] {
+        let path = dir.join(name);
+        std::fs::write(&path, "x").unwrap();
+        if aged {
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+    }
+    let names = || {
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+
+    // 폴더를 정하지 못하면 아무것도 지우지 않고 지나간다.
+    crate::start::sweep_prompts_at_start(&Fixed {
+        generation: Some(GEN),
+        dir: PathBuf::from("rel-tmp"),
+        cwd: None,
+    });
+    assert_eq!(names().len(), 3);
+
+    crate::start::sweep_prompts_at_start(&Fixed {
+        generation: Some(GEN),
+        dir: PathBuf::from("rel-tmp"),
+        cwd: Some(base.path().to_owned()),
+    });
+    assert_eq!(
+        names(),
+        ["tasty-pi-prompt-1-3-00.txt", "tasty-prompt-1-2-00.txt"]
+    );
 }
 
 // ---- 제품 진입점 ----

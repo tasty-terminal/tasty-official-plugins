@@ -56,9 +56,10 @@ const EXPECTED_MTIME_SITES: &[(&str, usize)] = &[
     // The install tests move the package files' mtime back through a write handle (write(true))
     // to check that an install with the same bytes does not write them again.
     ("crates/tasty-plugin-pi/src/install_tests.rs", 1),
-    // The prompt sweep test moves old prompt files' mtime back through a write handle
-    // (write(true)) so that the sweep takes them as stale.
-    ("crates/tasty-plugin-pi/src/start_tests.rs", 1),
+    // The prompt sweep tests (the sweep after a write and the sweep at start) move old
+    // prompt files' mtime back through a write handle (write(true)) so that the sweep takes
+    // them as stale.
+    ("crates/tasty-plugin-pi/src/start_tests.rs", 2),
 ];
 
 /// The Rust sources under crates/ as (relative path, LF text), test code included.

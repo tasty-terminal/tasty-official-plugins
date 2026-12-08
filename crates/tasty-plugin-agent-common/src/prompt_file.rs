@@ -14,15 +14,6 @@ pub const SUFFIX: &str = ".txt";
 /// 파일을 이미 읽었는지는 확인하지 않으므로 아직 사용할 파일이 지워지지 않는다는 보장은 아니다.
 pub const TTL: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// {prefix}{pid}-{surface_id}{SUFFIX} 형태의 파일 경로.
-/// 접두어 뒤에 PID를 넣어 이전 버전의 PID 없는 파일도 같은 정리 패턴에 포함한다.
-pub fn path_for(dir: &Path, prefix: &str, surface_id: u32) -> PathBuf {
-    dir.join(format!(
-        "{prefix}{}-{surface_id}{SUFFIX}",
-        std::process::id()
-    ))
-}
-
 /// {prefix}{pid}-{surface_id}-{run}{SUFFIX} 형태의 파일 경로.
 ///
 /// `run`은 그 실행만의 값이다(세션 id, 세대, 난수). 같은 surface를 다시 띄워도 경로가 달라, 이전 실행의
@@ -159,34 +150,6 @@ impl Drop for PromptFile {
                 self.path.display()
             );
         }
-    }
-}
-
-/// 이전 파일을 지우고 내용을 쓴다. Unix에서는 새 파일에 0600 모드를 지정한다.
-/// mode는 기존 파일을 열 때 권한을 바꾸지 않으므로 먼저 삭제를 시도한다.
-pub fn write(path: &Path, content: &str) -> std::io::Result<()> {
-    // Opening and writing below remain authoritative, including when the old file cannot be removed.
-    if let Err(error) = std::fs::remove_file(path)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::debug!(%error, "could not remove the previous prompt file before writing");
-    }
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
-        file.write_all(content.as_bytes())
-    }
-    #[cfg(not(unix))]
-    {
-        // Windows 에는 mode 개념이 없다 — 임시 디렉터리의 ACL 을 따른다.
-        std::fs::write(path, content)
     }
 }
 

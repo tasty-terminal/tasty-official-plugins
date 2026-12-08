@@ -20,8 +20,8 @@ use std::sync::Arc;
 use serde_json::Value;
 use tasty_plugin_agent_common::host_call::HostCall;
 use tasty_plugin_sdk::{
-    IpcMethodCtx, IpcMethodError, Plugin, PluginEnv, SurfaceCreateCtx, SurfaceResult,
-    i18n::Translator,
+    BusHandle, HostHandle, IpcMethodCtx, IpcMethodError, Plugin, PluginEnv, SurfaceCreateCtx,
+    SurfaceResult, i18n::Translator,
 };
 
 const PLUGIN_ID: &str = "com.tasty.pi";
@@ -84,6 +84,11 @@ impl Plugin for PiPlugin {
 
     fn version(&self) -> &str {
         PLUGIN_VERSION
+    }
+
+    fn on_start(&mut self, _host: HostHandle, _bus: BusHandle) {
+        // 셸이 읽지 못한 채 TTL을 넘긴 프롬프트 파일을 지운다.
+        start::sweep_prompts_at_start(&start::OsFresh);
     }
 
     fn create_surface(&mut self, _ctx: SurfaceCreateCtx) -> SurfaceResult {

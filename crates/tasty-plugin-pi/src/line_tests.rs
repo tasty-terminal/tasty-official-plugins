@@ -28,7 +28,7 @@ fn the_spawn_line_without_a_prompt_is_fixed_for_each_token_case() {
 }
 
 #[test]
-fn the_spawn_line_with_a_prompt_reads_the_file_before_exec() {
+fn the_spawn_line_with_a_prompt_reads_then_removes_the_file_before_exec() {
     assert_eq!(
         render(
             Token::Set("tok-1"),
@@ -38,9 +38,10 @@ fn the_spawn_line_with_a_prompt_reads_the_file_before_exec() {
         ),
         "( set +a; unset __tasty_pi_prompt; \
          __tasty_pi_prompt=\"$(cat -- /tmp/tasty-pi-prompt-1-9.txt && printf .)\" && \
+         { rm -f -- /tmp/tasty-pi-prompt-1-9.txt || :; \
          exec env TASTY_SESSION_TOKEN=tok-1 TASTY_SURFACE_ID=9 TASTY_AGENT_ID=pi_s9 \
          TASTY_PI_GEN=0123456789abcdef pi --session-id 6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b \
-         -- \"${__tasty_pi_prompt%.}\" )\r"
+         -- \"${__tasty_pi_prompt%.}\"; } )\r"
     );
 }
 
@@ -56,8 +57,8 @@ fn the_launch_line_leaves_the_token_alone() {
         render(Token::Inherit, &env, SID, Some("/tmp/p.txt")),
         "( set +a; unset __tasty_pi_prompt; \
          __tasty_pi_prompt=\"$(cat -- /tmp/p.txt && printf .)\" && \
-         exec env TASTY_PI_GEN=0123456789abcdef \
-         pi --session-id 6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b -- \"${__tasty_pi_prompt%.}\" )\r"
+         { rm -f -- /tmp/p.txt || :; exec env TASTY_PI_GEN=0123456789abcdef \
+         pi --session-id 6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b -- \"${__tasty_pi_prompt%.}\"; } )\r"
     );
 }
 
@@ -227,10 +228,12 @@ pub(crate) mod shell {
         }
     }
 
-    /// 프롬프트 파일을 제품과 같은 함수로 쓰고 그 경로를 돌려준다.
+    /// 프롬프트 파일을 제품과 같은 함수로 만들고 그 경로를 돌려준다. 줄이 읽은 뒤 지우므로 실행마다 다시
+    /// 부른다(같은 폴더면 같은 경로다). 쓴 값은 파일을 넘기고 놓는다.
     pub(crate) fn prompt_file(dir: &Path, text: &str) -> String {
-        let path = tasty_plugin_agent_common::prompt_file::path_for(dir, "tasty-pi-prompt-", 9);
-        tasty_plugin_agent_common::prompt_file::write(&path, text).unwrap();
+        use tasty_plugin_agent_common::prompt_file::{PromptFile, path_for_run};
+        let path = path_for_run(dir, "tasty-pi-prompt-", 9, GEN);
+        PromptFile::create(&path, text).unwrap().hand_over();
         path.to_str().unwrap().to_owned()
     }
 
@@ -256,6 +259,8 @@ pub(crate) mod shell {
 
 #[cfg(unix)]
 mod shell_round_trip {
+    use std::path::Path;
+
     use super::shell::{args, env, prompt_file, run, shells};
     use super::*;
 
@@ -291,11 +296,11 @@ mod shell_round_trip {
         for shell in shells() {
             for prompt in prompts {
                 let dir = tempfile::tempdir().unwrap();
-                let path = prompt_file(dir.path(), prompt);
                 for (token, want_token) in [
                     (Token::Set("tok-1"), Some(b"tok-1".as_slice())),
                     (Token::Clear, None),
                 ] {
+                    let path = prompt_file(dir.path(), prompt);
                     let line = render(token, &spawn_env(), SID, Some(&path));
                     let got = run(shell, "", &line).pi.expect("pi ran");
                     assert_eq!(
@@ -305,11 +310,14 @@ mod shell_round_trip {
                         prompt.chars().take(40).collect::<String>()
                     );
                     assert_eq!(got.env, spawn_env_bytes(want_token), "{shell}");
+                    assert!(!Path::new(&path).exists(), "{shell}: 읽은 파일이 남았다");
                 }
+                let path = prompt_file(dir.path(), prompt);
                 let launch = render(Token::Inherit, &[("TASTY_PI_GEN", GEN)], SID, Some(&path));
                 let got = run(shell, "", &launch).pi.expect("pi ran");
                 assert_eq!(got.args, args(&[b"--", prompt.as_bytes()]), "{shell}");
                 assert_eq!(got.env, env(&[("TASTY_PI_GEN", GEN.as_bytes())]), "{shell}");
+                assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "{shell}");
             }
         }
     }
@@ -365,14 +373,61 @@ mod shell_round_trip {
         }
     }
 
+    /// 읽기에 성공한 줄은 pi를 띄우기 전에 프롬프트 파일을 지운다. 읽지 못한 줄은 폴더에 아무것도 만들지 않는다.
+    #[test]
+    fn the_prompt_file_is_gone_once_the_line_has_read_it() {
+        for shell in shells() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = prompt_file(dir.path(), "body\n");
+            let line = render(Token::Clear, &spawn_env(), SID, Some(&path));
+            let got = run(shell, "", &line).pi.expect("pi ran");
+            assert_eq!(got.args, args(&[b"--", b"body\n"]), "{shell}");
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "{shell}");
+            // 같은 줄을 다시 실행하면 파일이 없어 pi가 뜨지 않는다.
+            assert!(run(shell, "", &line).pi.is_none(), "{shell}");
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "{shell}");
+        }
+    }
+
+    /// 지울 수 없는 폴더에서도 `set -e`인 셸이 pi를 띄운다. 파일은 남는다.
+    #[test]
+    fn a_failed_remove_still_starts_pi_under_errexit() {
+        use std::os::unix::fs::PermissionsExt;
+        /// 폴더 권한을 되돌려 임시 폴더가 지워지게 한다(panic으로 풀릴 때 포함).
+        struct Writable<'a>(&'a Path);
+        impl Drop for Writable<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        for shell in shells() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = prompt_file(dir.path(), "body\n");
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+            let _restore = Writable(dir.path());
+            if std::fs::write(dir.path().join("probe"), "x").is_ok() {
+                // 권한 검사를 받지 않는 사용자(root)는 지우기 실패를 만들 수 없다.
+                eprintln!("skipped: this user can write into a read-only folder");
+                return;
+            }
+            let line = render(Token::Clear, &spawn_env(), SID, Some(&path));
+            let got = run(shell, "set -e", &line).pi.expect("pi ran");
+            assert_eq!(got.args, args(&[b"--", b"body\n"]), "{shell}");
+            assert!(
+                Path::new(&path).exists(),
+                "{shell}: 대조 — 지우기는 실패했다"
+            );
+        }
+    }
+
     /// 바깥 셸이 같은 이름의 변수를 export하고 `set -a`여도 프롬프트는 pi 환경에 새지 않고 바깥 값은 남는다.
     #[test]
     fn the_prompt_variable_stays_inside_the_subshell() {
         for shell in shells() {
             let dir = tempfile::tempdir().unwrap();
-            let path = prompt_file(dir.path(), "--offline\n");
             let prelude = format!("{PROMPT_VAR}=outer; export {PROMPT_VAR}; set -a");
             for token in [Token::Set("tok-1"), Token::Clear, Token::Inherit] {
+                let path = prompt_file(dir.path(), "--offline\n");
                 let line = render(token, &spawn_env(), SID, Some(&path));
                 let run = run(shell, &prelude, &line);
                 let pi = run.pi.expect("pi ran");
@@ -401,13 +456,16 @@ mod shell_round_trip {
         ];
         for shell in shells() {
             let dir = tempfile::tempdir().unwrap();
-            let path = prompt_file(dir.path(), "--offline\n");
             for prelude in preludes {
-                for prompt in [None, Some(path.as_str())] {
-                    let want_args: Vec<Vec<u8>> = match prompt {
-                        Some(_) => args(&[b"--", b"--offline\n"]),
-                        None => args(&[]),
+                for with_prompt in [false, true] {
+                    // 줄은 읽은 파일을 지우므로 실행마다 다시 둔다.
+                    let fresh = || with_prompt.then(|| prompt_file(dir.path(), "--offline\n"));
+                    let want_args: Vec<Vec<u8>> = match with_prompt {
+                        true => args(&[b"--", b"--offline\n"]),
+                        false => args(&[]),
                     };
+                    let prompt = fresh();
+                    let prompt = prompt.as_deref();
                     let failed = run(
                         shell,
                         prelude,
@@ -422,6 +480,8 @@ mod shell_round_trip {
                         "{shell}"
                     );
 
+                    let prompt = fresh();
+                    let prompt = prompt.as_deref();
                     let issued = run(
                         shell,
                         prelude,
@@ -431,6 +491,8 @@ mod shell_round_trip {
                     assert_eq!(pi.env, spawn_env_bytes(Some(b"new")), "{shell} {prelude}");
                     assert_eq!(pi.args, want_args, "{shell} {prelude}");
 
+                    let prompt = fresh();
+                    let prompt = prompt.as_deref();
                     let launched = run(
                         shell,
                         prelude,

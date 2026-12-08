@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(20);
 
-/// Kills the plugin if a check fails before it exits on its own.
-struct Plugin(Child);
+/// Kills the plugin if a check fails before it exits on its own. The second field is the
+/// temporary folder the plugin was given; it is removed when this value is dropped.
+struct Plugin(Child, #[allow(dead_code)] tempfile::TempDir);
 
 impl Drop for Plugin {
     fn drop(&mut self) {
@@ -34,16 +35,22 @@ fn start_plugin(port: u16) -> Plugin {
             cmd.env_remove(key);
         }
     }
+    // The plugin sweeps stale prompt files in its temporary folder when it starts, and writes
+    // prompt files there. Give it a folder of its own so it never touches the real one.
+    let tmp = tempfile::tempdir().expect("temporary folder for the plugin");
     cmd.env("TASTY_PLUGIN_ID", "com.tasty.pi")
         .env("TASTY_HOST_IPC_PORT", port.to_string())
         .env("TASTY_PLUGIN_TOKEN", "test-token")
         .env("TASTY_HOST_API_VERSION", "1")
         .env("TASTY_PLUGIN_DIR", env!("CARGO_MANIFEST_DIR"))
         .env("TASTY_LOCALE", "en")
+        .env("TMPDIR", tmp.path())
+        .env("TMP", tmp.path())
+        .env("TEMP", tmp.path())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    Plugin(cmd.spawn().expect("start the plugin"))
+    Plugin(cmd.spawn().expect("start the plugin"), tmp)
 }
 
 fn accept(listener: &TcpListener) -> TcpStream {

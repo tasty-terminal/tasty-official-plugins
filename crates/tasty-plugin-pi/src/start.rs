@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 use tasty_plugin_agent_common::children::{join_indices, spawn_census};
-use tasty_plugin_agent_common::host_call::HostCall;
+use tasty_plugin_agent_common::host_call::{HostCall, line_not_sent};
 use tasty_plugin_agent_common::params::forward;
-use tasty_plugin_agent_common::prompt_file;
-use tasty_plugin_sdk::{IpcMethodError, PluginError, i18n::Translator};
+use tasty_plugin_agent_common::prompt_file::{self, PathRefusal, PromptFile};
+use tasty_plugin_sdk::{IpcMethodError, i18n::Translator};
 
 use crate::handlers::{host_call, optional_u32, require_target_surface, t_args};
 use crate::hook;
@@ -147,12 +147,7 @@ impl Plan {
         })?;
         let session_id = fresh.session_id();
         let prompt = match prompt {
-            Some(text) => {
-                let dir = absolute_dir(fresh, tr)?;
-                let shown = utf8_path(&dir, tr)?;
-                refuse_terminal_controls(shown, tr)?;
-                Some((text, dir))
-            }
+            Some(text) => Some((text, prompt_dir(fresh).map_err(|r| path_refused(&r, tr))?)),
             None => None,
         };
         Ok(Self {
@@ -162,75 +157,92 @@ impl Plan {
         })
     }
 
-    /// 프롬프트 파일을 쓰고 그 경로를 돌려준다. 쓰기 실패는 오류다. 빈 인자로 pi를 띄우면 빈 작업을
-    /// 요청한 경우와 구별할 수 없다.
+    /// 이 실행의 프롬프트 파일을 만들고, 실행 줄에 넣을 경로와 함께 돌려준다. 이름의 실행 구분은 세대다.
+    /// 쓰기 실패는 오류다. 빈 인자로 pi를 띄우면 빈 작업을 요청한 경우와 구별할 수 없다. 같은 경로에 파일이
+    /// 있어도 덮어쓰지 않고 오류로 끝난다. 만든 뒤에는 TTL을 넘긴 이전 파일을 정리한다. 만들기 전에 정리하면
+    /// 같은 경로의 낡은 파일을 이 요청이 지우고 다시 쓰게 된다.
     fn write_prompt(
         &self,
         surface: u32,
         tr: &Translator,
-    ) -> Result<Option<String>, IpcMethodError> {
+    ) -> Result<Option<(String, PromptFile)>, IpcMethodError> {
         let Some((text, dir)) = &self.prompt else {
             return Ok(None);
         };
-        prompt_file::sweep_stale(dir, PROMPT_FILE_PREFIX);
-        let path = prompt_file::path_for(dir, PROMPT_FILE_PREFIX, surface);
-        let shown = utf8_path(&path, tr)?.to_owned();
-        prompt_file::write(&path, text).map_err(|e| {
+        let path = prompt_file::path_for_run(dir, PROMPT_FILE_PREFIX, surface, &self.generation);
+        let shown = prompt_file::shell_text(&path)
+            .map_err(|r| path_refused(&r, tr))?
+            .to_owned();
+        let file = PromptFile::create(&path, text).map_err(|e| {
             IpcMethodError::new(t_args(
                 tr,
                 "pi.prompt.write_failed",
                 &[("{path}", &shown), ("{error}", &e.to_string())],
             ))
         })?;
-        Ok(Some(shown))
+        prompt_file::sweep_stale(dir, PROMPT_FILE_PREFIX);
+        Ok(Some((shown, file)))
     }
 }
 
-/// 프롬프트 폴더를 이 프로세스 기준의 절대 경로로 한 번 정한다. 파일을 쓰는 경로와 셸에 넘기는 경로가 이
-/// 값 하나에서 나온다. 상대 경로를 그대로 넘기면 작업 폴더가 다른 새 터미널의 셸이 다른 파일을 찾는다.
-fn absolute_dir<F: Fresh>(fresh: &F, tr: &Translator) -> Result<PathBuf, IpcMethodError> {
-    let dir = fresh.prompt_dir();
-    if dir.is_absolute() {
-        return Ok(dir);
-    }
-    fresh.current_dir().map(|cwd| cwd.join(&dir)).map_err(|e| {
-        IpcMethodError::new(t_args(
+/// 프롬프트 폴더를 이 프로세스 기준의 절대 경로로 한 번 정하고 실행 줄에 넣을 수 있는지 확인한다. 파일을 쓰는
+/// 경로와 셸에 넘기는 경로가 이 값 하나에서 나온다. 규칙은 공용 [`prompt_file::resolve_dir`]에 있다.
+fn prompt_dir<F: Fresh>(fresh: &F) -> Result<PathBuf, PathRefusal> {
+    prompt_file::resolve_dir(fresh.prompt_dir(), || fresh.current_dir())
+}
+
+/// 폴더나 경로를 쓸 수 없는 이유를 이 플러그인의 문구로 바꾼다.
+fn path_refused(refusal: &PathRefusal, tr: &Translator) -> IpcMethodError {
+    IpcMethodError::new(match refusal {
+        PathRefusal::Unresolved { dir, error } => t_args(
             tr,
             "pi.prompt.temp_dir_unresolved",
             &[
                 ("{path}", &dir.to_string_lossy()),
-                ("{error}", &e.to_string()),
+                ("{error}", &error.to_string()),
             ],
-        ))
-    })
-}
-
-/// 줄 바꿈(LF)이 아닌 제어 문자가 든 경로를 거절한다. 실행 줄은 터미널 입력으로 들어가므로 셸이 읽기 전에
-/// 줄 편집기가 탭·CR 같은 문자를 바꾼다. 그러면 셸이 다른 파일을 찾는다. LF는 인용 안에서 그대로 간다.
-fn refuse_terminal_controls(path: &str, tr: &Translator) -> Result<(), IpcMethodError> {
-    if path.chars().any(|c| c.is_control() && c != '\n') {
-        return Err(IpcMethodError::new(tr.t_replace(
+        ),
+        PathRefusal::Control { path } => tr.t_replace(
             "pi.prompt.temp_dir_control",
             "{path}",
             &path.escape_debug().to_string(),
-        )));
-    }
-    Ok(())
-}
-
-/// 경로를 문자열로 읽는다. 손실 변환하면 셸이 다른 파일을 읽으므로 UTF-8이 아니면 거절한다.
-fn utf8_path<'a>(path: &'a Path, tr: &Translator) -> Result<&'a str, IpcMethodError> {
-    path.to_str().ok_or_else(|| {
-        IpcMethodError::new(tr.t_replace(
+        ),
+        PathRefusal::NotUtf8 { path } => tr.t_replace(
             "pi.prompt.temp_dir_not_utf8",
             "{path}",
             &path.to_string_lossy(),
-        ))
+        ),
     })
 }
 
-/// 실행 줄을 보낸다. 호스트가 거절한 오류만 보내지 않았다고 확정한다. 응답 시간 초과나 연결 종료는
-/// 호스트가 이미 줄을 받았을 수 있으므로 결과 미확정 오류로 돌려준다.
+/// 폴더에서 TTL을 넘긴 pi 프롬프트 파일을 지운다.
+pub(crate) fn sweep_prompts_in(dir: &Path) {
+    prompt_file::sweep_stale(dir, PROMPT_FILE_PREFIX);
+}
+
+/// 플러그인 시작 때 한 번 부른다. 셸이 읽지 못한 채 남은 파일이 다음 실행을 기다리지 않고 정리된다.
+/// 폴더는 프롬프트 파일을 쓸 때와 같은 방법으로 정하고, 정하지 못해도 기동을 막지 않는다.
+pub(crate) fn sweep_prompts_at_start<F: Fresh>(fresh: &F) {
+    match prompt_dir(fresh) {
+        Ok(dir) => sweep_prompts_in(&dir),
+        Err(refusal) => tracing::debug!("prompt tempfile sweep at start skipped: {refusal:?}"),
+    }
+}
+
+/// 보낸 결과에 따라 이 실행의 프롬프트 파일을 정한다. 줄이 가지 않았다고 확정되면 읽을 셸이 없으므로 바로
+/// 지운다. 줄이 갔거나 갔는지 모르면 셸이 읽고 지우도록 둔다.
+fn settle_prompt(prompt: Option<(String, PromptFile)>, sent: &Result<(), SendFailure>) {
+    let Some((_, file)) = prompt else {
+        return;
+    };
+    match sent {
+        Err(SendFailure::Refused(_)) => drop(file),
+        _ => file.hand_over(),
+    }
+}
+
+/// 실행 줄을 보낸다. 줄이 가지 않았다고 확정하는 오류(공용 [`line_not_sent`])만 거절로 돌려준다. 응답 시간
+/// 초과나 연결 종료는 호스트가 이미 줄을 받았을 수 있으므로 결과 미확정 오류로 돌려준다.
 pub(crate) fn send_line<H: HostCall>(
     host: &H,
     surface: u32,
@@ -242,7 +254,7 @@ pub(crate) fn send_line<H: HostCall>(
         json!({ "surface_id": surface, "text": text }),
     ) {
         Ok(_) => Ok(()),
-        Err(e @ PluginError::HostCall { .. }) => Err(SendFailure::Refused(e.into())),
+        Err(e) if line_not_sent(&e) => Err(SendFailure::Refused(e.into())),
         Err(e) => Err(SendFailure::Undetermined(IpcMethodError::new(t_args(
             tr,
             "pi.start.send_undetermined",
@@ -256,7 +268,7 @@ pub(crate) fn send_line<H: HostCall>(
 
 /// 실행 줄 보내기의 실패 종류.
 pub(crate) enum SendFailure {
-    /// 호스트가 거절했다. 줄은 가지 않았다.
+    /// 줄은 가지 않았다. 호스트가 거절했거나 보내기 전에 실패했다.
     Refused(IpcMethodError),
     /// 줄이 갔는지 알 수 없다.
     Undetermined(IpcMethodError),
@@ -346,16 +358,19 @@ pub(crate) fn handle_launch<H: HostCall, F: Fresh>(
         }));
     };
 
-    let prompt_path = plan.write_prompt(surface, tr)?;
+    // 아래에서 줄을 보내기 전에 실패하면 이 값이 놓이면서 프롬프트 파일이 지워진다.
+    let prompt = plan.write_prompt(surface, tr)?;
     set_generation(host, surface, &plan.generation)?;
     set_launch_prompt(host, memory, surface, &plan)?;
     let text = line::render(
         Token::Inherit,
         &[(GENERATION_ENV, &plan.generation)],
         &plan.session_id,
-        prompt_path.as_deref(),
+        prompt.as_ref().map(|(path, _)| path.as_str()),
     );
-    send_line(host, surface, text, tr).map_err(SendFailure::into_error)?;
+    let sent = send_line(host, surface, text, tr);
+    settle_prompt(prompt, &sent);
+    sent.map_err(SendFailure::into_error)?;
     Ok(json!({
         "workspace_id": workspace_id,
         "workspace_name": workspace_name,
@@ -426,7 +441,7 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
     set_generation(host, child, &plan.generation)?;
     set_launch_prompt(host, memory, child, &plan)?;
     // 파일을 준비한 뒤에 발급한다. 쓰기에 실패하면 쓸 곳 없는 세션을 만들지 않는다.
-    let prompt_path = plan.write_prompt(child, tr)?;
+    let prompt = plan.write_prompt(child, tr)?;
     let agent_id = format!("pi_s{child}");
     let token = issue_session_token(host, &agent_id);
     let child_text = child.to_string();
@@ -438,13 +453,15 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
             (GENERATION_ENV, &plan.generation),
         ],
         &plan.session_id,
-        prompt_path.as_deref(),
+        prompt.as_ref().map(|(path, _)| path.as_str()),
     );
     // 무장은 줄을 보내기 전에 한다. 줄이 간 순간부터 셸이 끝날 수 있고, 호스트는 훅을 걸기 전의 사건을 다시
     // 내지 않는다. 호스트가 보내기를 거절했을 때만 이번 무장을 치운다. 결과를 모르면 이미 뜬 pi가 알릴 길을
     // 남겨 둔다.
     let (prefix, arm) = notify::arm_spawn(host, parent, child);
-    match send_line(host, child, text, tr) {
+    let sent = send_line(host, child, text, tr);
+    settle_prompt(prompt, &sent);
+    match sent {
         Ok(()) => {}
         Err(SendFailure::Refused(e)) => {
             notify::reclaim(host, child, &prefix, arm);

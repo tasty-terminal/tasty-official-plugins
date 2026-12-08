@@ -6,7 +6,8 @@
 //! `env`로 정하므로 바깥 셸의 `readonly`·export 상태와 무관하게 pi가 받는 환경이 정해진다.
 //!
 //! 프롬프트 본문은 줄에 넣지 않고 파일로 넘긴다. 명령 치환은 끝 줄바꿈을 지우므로 표지 한 글자를
-//! 붙여 읽고 그 한 글자만 뗀다. 파일 읽기가 성공했을 때만 pi를 실행한다.
+//! 붙여 읽고 그 한 글자만 뗀다. 파일 읽기가 성공했을 때만 pi를 실행하고, 읽은 직후 그 파일을 지운다.
+//! 지우기에 실패해도 pi는 뜬다(`|| :`가 바깥 셸에서 이어진 `set -e`를 막는다). 그 오류는 터미널에 보인다.
 
 use std::borrow::Cow;
 
@@ -41,9 +42,10 @@ pub(crate) fn render(
 ) -> String {
     let mut out = String::from("( set +a; ");
     if let Some(path) = prompt_path {
+        let file = quote(path);
         out.push_str(&format!(
-            "unset {PROMPT_VAR}; {PROMPT_VAR}=\"$(cat -- {} && printf .)\" && ",
-            quote(path)
+            "unset {PROMPT_VAR}; {PROMPT_VAR}=\"$(cat -- {file} && printf .)\" && \
+             {{ rm -f -- {file} || :; "
         ));
     }
     out.push_str("exec env");
@@ -64,7 +66,7 @@ pub(crate) fn render(
     out.push_str(" pi --session-id ");
     out.push_str(&quote(session_id));
     if prompt_path.is_some() {
-        out.push_str(&format!(" -- \"${{{PROMPT_VAR}%.}}\""));
+        out.push_str(&format!(" -- \"${{{PROMPT_VAR}%.}}\"; }}"));
     }
     out.push_str(" )\r");
     out

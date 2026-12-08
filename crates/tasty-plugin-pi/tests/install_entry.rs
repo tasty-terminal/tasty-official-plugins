@@ -167,7 +167,15 @@ impl Rig {
         );
         let dir = tempfile::tempdir().unwrap();
         let rig = Self { dir };
-        for sub in ["data", "bin", "fake", "home", "agent", "empty-bin"] {
+        for sub in [
+            "data",
+            "bin",
+            "fake",
+            "home",
+            "agent",
+            "empty-bin",
+            "plugin-tmp",
+        ] {
             std::fs::create_dir(rig.root().join(sub)).unwrap();
         }
         rig.write_fake_pi();
@@ -325,6 +333,9 @@ esac
         }
         let bin = if with_pi { "bin" } else { "empty-bin" };
         let path = self.root().join(bin);
+        // The plugin sweeps stale prompt files in its temporary folder when it starts. Give it
+        // a folder under this rig so it never touches the real one.
+        let tmp = self.root().join("plugin-tmp");
         cmd.env("TASTY_PLUGIN_ID", "com.tasty.pi")
             .env("TASTY_HOST_IPC_PORT", port.to_string())
             .env("TASTY_PLUGIN_TOKEN", "test-token")
@@ -335,6 +346,9 @@ esac
             .env("HOME", self.root().join("home"))
             .env("USERPROFILE", self.root().join("home"))
             .env("PATH", path)
+            .env("TMPDIR", &tmp)
+            .env("TMP", &tmp)
+            .env("TEMP", &tmp)
             .env("FORCE_COLOR", "1")
             .env("PI_TEST_INHERITED", "kept")
             .stdin(Stdio::piped())
