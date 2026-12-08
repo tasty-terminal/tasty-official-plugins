@@ -508,6 +508,7 @@ mod tests {
             listen: "unix:///x/s.sock".into(),
             token_file: None,
             socket_dir: None,
+            helper_socket_dir: None,
             created_at_ms,
         };
         write_session(root, &session).unwrap();

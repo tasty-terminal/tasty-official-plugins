@@ -39,7 +39,7 @@ fn digest(bytes: &Option<Vec<u8>>) -> String {
 }
 
 /// 시험 중 실패해도 소유 서버를 남기지 않는다. spawn 직후부터 감싼다.
-struct ServerGuard(Option<OwnedServer>);
+struct ServerGuard(Option<OwnedServer<'static>>);
 
 impl Drop for ServerGuard {
     fn drop(&mut self) {
@@ -66,6 +66,7 @@ fn start_server(dir: &Path, tag: &str) -> (ServerGuard, String) {
         state_dir: dir.into(),
         listen: format!("unix://{}/{tag}.sock", dir.display()),
         token_file: None,
+        socket_dir: None,
     };
     let log_path = dir.join(format!("server-{tag}.log"));
     let log = std::fs::File::create(&log_path).unwrap();
@@ -74,7 +75,7 @@ fn start_server(dir: &Path, tag: &str) -> (ServerGuard, String) {
     cmd.stdin(Stdio::null())
         .stdout(log.try_clone().unwrap())
         .stderr(log);
-    let server = ServerGuard(Some(OwnedServer::spawn(cmd).unwrap()));
+    let server = ServerGuard(Some(OwnedServer::spawn(cmd, None).unwrap()));
     let mut probe = unix_ready(&opened.listen);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {

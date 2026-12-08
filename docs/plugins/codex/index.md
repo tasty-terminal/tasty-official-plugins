@@ -143,7 +143,7 @@ helper는 그 터미널의 cwd와 환경에서 다음 순서로 실행한다.
    `a_new_tui_passes_the_prompt_after_the_separator`가 고정한다. 재개 TUI에는 정책·모델 인자를 넘기지
    않는다. `--dangerously-bypass-hook-trust`는 전달하지 않는다.
 7. TUI가 끝나면 `exited`를 기록하고 서버를 종료한 뒤 TUI의 종료 코드로 끝난다. 서버가 끝나면
-   4의 연결도 닫힌다.
+   4의 연결도 닫힌다. 세대 폴더 밖에 소켓 폴더를 만들었으면 이때 정리한다(아래 주소 표 다음 문단).
 
 **복사 전달(`HERDR_ENV`).** 네이티브 클립보드 복사가 성공한 평상시 로컬 세션에서 Codex는 OSC 52를
 내지 않는다. 그러면 Tasty가 복사를 보지 못해 복사 토스트와 원격 attach 클라이언트 전달이 없다.
@@ -217,6 +217,13 @@ TUI가 끝나 터미널이 일반 모드로 돌아온 뒤 남은 Ctrl+C(reboot�
 |---|---|---|
 | Linux·macOS | `unix://<세대 폴더>/s.sock`. 경로가 길면 `$XDG_RUNTIME_DIR` 또는 임시 폴더 아래 0700 폴더 | 소켓을 담은 0700 폴더 |
 | Windows | `ws://127.0.0.1:0`. 서버가 출력한 실제 포트를 읽는다 | `--ws-auth capability-token`과 세대별 token 파일. TUI는 `--remote-auth-token-env`로 받는다 |
+
+세대 폴더 밖의 소켓 폴더(`tcx-<세대>`)는 플러그인이 절대 경로만 정해 `session-open` 응답의 `socket_dir`로
+알리고, helper가 서버를 띄우기 전에 만든다. helper는 서버가 끝난 뒤 자기가 만든 폴더만 지운다. 지우는
+조건은 `session/helper.rs`의 `SocketDir`와 `OwnedServer::group_gone`이 정본이고, 시험
+`a_socket_dir_stays_while_the_server_group_still_has_a_process`와
+`a_socket_dir_that_already_exists_is_neither_used_nor_removed`가 고정한다. helper가 지우지 못한 폴더는
+남고, 그 세대의 폴더와 기록도 다음 세대가 등록될 때 지워지지 않는다(`session/registry.rs`의 `retire`).
 
 플러그인은 helper가 직접 만든 주소만 사용하며 다른 주소나 token을 추측하지 않는다.
 Windows 경로는 Codex 0.154.0의 도움말과 Linux에서 측정한 loopback token 인증(token 없음·틀림은 401,

@@ -43,9 +43,14 @@ pub(crate) struct Session {
     /// loopback WebSocket의 capability token 파일.
     #[serde(default)]
     pub token_file: Option<PathBuf>,
-    /// 경로 길이 때문에 세대 디렉터리 밖에 둔 socket 디렉터리.
+    /// 플러그인이 등록 때 직접 만든 socket 디렉터리. 지금은 플러그인이 만들지 않으므로 새 기록은
+    /// 값이 없고, 이전 판이 쓴 기록에만 있다. [`retire`]가 이 디렉터리를 지운다.
     #[serde(default)]
     pub socket_dir: Option<PathBuf>,
+    /// 경로 길이 때문에 세대 디렉터리 밖에 두는 socket 디렉터리의 절대 경로. 플러그인은 경로만
+    /// 정하고, 만들고 지우는 것은 세션 helper다([`super::helper::SocketDir`]).
+    #[serde(default)]
+    pub helper_socket_dir: Option<PathBuf>,
     pub created_at_ms: u64,
 }
 
@@ -178,7 +183,7 @@ pub(crate) fn open_session(
     let dir = session_dir(root, &generation);
     store::private_dir(&root.join("sessions"))?;
     store::private_dir_new(&dir)?;
-    let (listen, token_file, socket_dir) = listen_address(&dir, &generation)?;
+    let (listen, token_file, helper_socket_dir) = listen_address(&dir, &generation)?;
     let previous = current_gen(root, surface)?;
     let session = Session {
         generation: generation.clone(),
@@ -190,7 +195,8 @@ pub(crate) fn open_session(
         turn_attempts: Vec::new(),
         listen,
         token_file,
-        socket_dir,
+        socket_dir: None,
+        helper_socket_dir,
         created_at_ms: store::now_ms(),
     };
     write_session(root, &session)?;
@@ -210,9 +216,15 @@ pub(crate) fn open_session(
 }
 
 /// 대체된 세대의 파일을 지운다. helper가 아직 준비·실행 상태라고 기록했다면 그 서버가
-/// 남아 있을 수 있어 지우지 않는다.
+/// 남아 있을 수 있어 지우지 않는다. helper가 만든 socket 디렉터리가 남아 있는 세대도 같은 이유로
+/// 지우지 않는다: helper는 서버가 끝난 것을 확인해야 그 디렉터리를 지운다. 세대 기록을 남겨야 그
+/// 경로를 기록에서 찾을 수 있다.
 fn retire(root: &Path, generation: &str) {
     if !helper_stopped(root, generation) {
+        return;
+    }
+    if helper_socket_dir_left(root, generation) {
+        tracing::debug!("codex session {generation}: helper socket dir left, kept");
         return;
     }
     remove_socket_dir(root, generation);
@@ -235,7 +247,23 @@ fn helper_stopped(root: &Path, generation: &str) -> bool {
     }
 }
 
-/// 세대가 사용자 전용 런타임 폴더에 따로 만든 socket 디렉터리를 지운다.
+/// 세대의 helper가 만드는 socket 디렉터리가 남아 있는가. 기록을 읽지 못하거나 있는지 확인하지
+/// 못하면 남아 있다고 본다.
+fn helper_socket_dir_left(root: &Path, generation: &str) -> bool {
+    match read_session(root, generation) {
+        Ok(Some(session)) => session
+            .helper_socket_dir
+            .is_some_and(|dir| dir.try_exists().unwrap_or(true)),
+        Ok(None) => false,
+        Err(e) => {
+            tracing::warn!("codex session {generation}: session record unreadable, kept: {e}");
+            true
+        }
+    }
+}
+
+/// 이전 판의 플러그인이 등록 때 직접 만든 socket 디렉터리를 지운다. helper가 만든 디렉터리는
+/// 지우지 않는다.
 fn remove_socket_dir(root: &Path, generation: &str) {
     if let Ok(Some(session)) = read_session(root, generation)
         && let Some(dir) = session.socket_dir
@@ -255,13 +283,34 @@ fn listen_address(
     if in_dir.as_os_str().len() <= SOCKET_PATH_MAX {
         return Ok((format!("unix://{}", in_dir.display()), None, None));
     }
-    // 데이터 경로가 길면 사용자 전용 런타임 폴더에 세대별 디렉터리를 새로 만든다.
-    let base = std::env::var_os("XDG_RUNTIME_DIR")
+    // 데이터 경로가 길면 사용자 전용 런타임 폴더 아래 세대별 디렉터리를 쓴다. 여기서는 경로만
+    // 정한다. 플러그인과 터미널의 helper가 같은 곳을 보도록 절대 경로로 정한다.
+    let base = match std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .unwrap_or_else(std::env::temp_dir);
+    {
+        Some(base) => base,
+        None => tasty_plugin_agent_common::prompt_file::resolve_dir(
+            std::env::temp_dir(),
+            std::env::current_dir,
+        )
+        .map_err(|refusal| {
+            use tasty_plugin_agent_common::prompt_file::PathRefusal;
+            std::io::Error::other(match refusal {
+                PathRefusal::Unresolved { dir, error } => format!(
+                    "socket directory {} is relative and the working directory is unreadable: {error}",
+                    dir.display()
+                ),
+                PathRefusal::NotUtf8 { path } => {
+                    format!("socket directory {} is not UTF-8", path.display())
+                }
+                PathRefusal::Control { path } => {
+                    format!("socket directory {path:?} has a control character")
+                }
+            })
+        })?,
+    };
     let socket_dir = base.join(format!("tcx-{generation}"));
-    store::private_dir_new(&socket_dir)?;
     let path = socket_dir.join("s.sock");
     if path.as_os_str().len() > SOCKET_PATH_MAX {
         return Err(std::io::Error::other(format!(
@@ -423,22 +472,110 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn unix_listen_paths_stay_short_and_private() {
-        use std::os::unix::fs::PermissionsExt;
+    fn a_long_data_path_names_a_short_socket_dir_without_creating_it() {
         let dir = tempfile::tempdir().unwrap();
         let long = dir.path().join("x".repeat(90));
         let s = open_session(&long, 1, None, vec![]).unwrap();
         let path = s.listen.strip_prefix("unix://").unwrap();
         assert!(path.len() <= SOCKET_PATH_MAX, "{path}");
         let sock_dir = s
-            .socket_dir
+            .helper_socket_dir
             .clone()
             .expect("긴 데이터 경로는 별도 socket 디렉터리");
+        assert!(sock_dir.is_absolute(), "{}", sock_dir.display());
+        assert_eq!(Path::new(path), sock_dir.join("s.sock"));
+        assert!(!sock_dir.exists(), "플러그인은 경로만 정한다");
+        assert_eq!(s.socket_dir, None);
         assert_eq!(
-            std::fs::metadata(&sock_dir).unwrap().permissions().mode() & 0o777,
-            0o700
+            read_session(&long, &s.generation).unwrap().unwrap(),
+            s,
+            "기록에도 같은 경로"
         );
-        std::fs::remove_dir_all(sock_dir).unwrap();
+    }
+
+    #[test]
+    fn a_short_data_path_keeps_the_socket_in_the_generation_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = open_session(dir.path(), 1, None, vec![]).unwrap();
+        assert_eq!(s.helper_socket_dir, None);
+        assert_eq!(s.socket_dir, None);
+    }
+
+    /// 끝난 helper의 세대에 socket 디렉터리 기록을 넣는다.
+    fn exited_with(root: &Path, mut s: Session, edit: impl FnOnce(&mut Session)) -> Session {
+        edit(&mut s);
+        write_session(root, &s).unwrap();
+        store::write_json(
+            &helper_file(&session_dir(root, &s.generation)),
+            &HelperState {
+                phase: HelperPhase::Exited,
+                url: None,
+                detail: None,
+                resumed: None,
+                updated_at_ms: 1,
+            },
+        )
+        .unwrap();
+        s
+    }
+
+    #[test]
+    fn a_generation_whose_helper_socket_dir_is_left_keeps_its_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("data");
+        let sock = dir.path().join("tcx-left");
+        let first = open_session(&root, 4, None, vec![]).unwrap();
+        let first = exited_with(&root, first, |s| s.helper_socket_dir = Some(sock.clone()));
+        std::fs::create_dir(&sock).unwrap();
+        std::fs::write(sock.join("s.sock"), "x").unwrap();
+
+        open_session(&root, 4, None, vec![]).unwrap();
+        assert!(sock.join("s.sock").exists(), "helper의 디렉터리는 그대로");
+        assert_eq!(
+            read_session(&root, &first.generation).unwrap(),
+            Some(first),
+            "세대 기록도 남는다"
+        );
+    }
+
+    #[test]
+    fn a_generation_whose_helper_socket_dir_is_gone_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("data");
+        let sock = dir.path().join("tcx-gone");
+        let first = open_session(&root, 4, None, vec![]).unwrap();
+        let first = exited_with(&root, first, |s| s.helper_socket_dir = Some(sock.clone()));
+
+        open_session(&root, 4, None, vec![]).unwrap();
+        assert!(!session_dir(&root, &first.generation).exists());
+    }
+
+    #[test]
+    fn a_record_from_before_helper_owned_socket_dirs_is_removed_with_its_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("data");
+        let sock = dir.path().join("tcx-old");
+        let first = open_session(&root, 4, None, vec![]).unwrap();
+        let first = exited_with(&root, first, |s| s.socket_dir = Some(sock.clone()));
+        std::fs::create_dir(&sock).unwrap();
+        std::fs::write(sock.join("s.sock"), "x").unwrap();
+        // 이전 판의 기록에는 새 필드가 없다.
+        let file = session_file(&root, &first.generation);
+        let mut raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        raw.as_object_mut().unwrap().remove("helper_socket_dir");
+        std::fs::write(&file, serde_json::to_vec(&raw).unwrap()).unwrap();
+        assert_eq!(
+            read_session(&root, &first.generation).unwrap(),
+            Some(first.clone())
+        );
+
+        open_session(&root, 4, None, vec![]).unwrap();
+        assert!(
+            !sock.exists(),
+            "플러그인이 만든 디렉터리는 플러그인이 지운다"
+        );
+        assert!(!session_dir(&root, &first.generation).exists());
     }
 
     #[test]

@@ -60,12 +60,17 @@ pub(crate) fn handle_open(
         .map_err(|e| IpcMethodError::new(format!("codex session registry: {e}")))?;
     session.native_args = native_args;
     registry::write_session(root, &session).map_err(|e| IpcMethodError::new(e.to_string()))?;
-    Ok(json!({
+    let mut opened = json!({
         "gen": session.generation,
         "state_dir": registry::session_dir(root, &session.generation),
         "listen": session.listen,
         "token_file": session.token_file,
-    }))
+    });
+    // helper가 만들 socket 디렉터리. helper는 listen 주소에서 추측하지 않고 이 값만 쓴다.
+    if let Some(dir) = &session.helper_socket_dir {
+        opened["socket_dir"] = json!(dir);
+    }
+    Ok(opened)
 }
 
 /// codex 실행 파일을 이 프로세스의 PATH·cwd로 찾는다. helper가 자식 터미널에서 서버·TUI를

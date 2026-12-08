@@ -74,6 +74,8 @@ pub(crate) struct Opened {
     pub state_dir: PathBuf,
     pub listen: String,
     pub token_file: Option<PathBuf>,
+    /// helper가 만들 socket 디렉터리([`SocketDir`]). 세대 디렉터리 안에 socket을 두면 없다.
+    pub socket_dir: Option<PathBuf>,
 }
 
 pub(crate) fn parse_opened(value: &Value) -> Result<Opened, String> {
@@ -85,12 +87,22 @@ pub(crate) fn parse_opened(value: &Value) -> Result<Opened, String> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute());
     let listen = value["listen"].as_str();
-    match (generation, state_dir, listen) {
-        (Some(generation), Some(state_dir), Some(listen)) => Ok(Opened {
+    // 없거나 null이면 만들 디렉터리가 없다. 값이 있으면 절대 경로여야 한다.
+    let socket_dir = match &value["socket_dir"] {
+        Value::Null => Some(None),
+        other => other
+            .as_str()
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .map(Some),
+    };
+    match (generation, state_dir, listen, socket_dir) {
+        (Some(generation), Some(state_dir), Some(listen), Some(socket_dir)) => Ok(Opened {
             generation: generation.into(),
             state_dir,
             listen: listen.into(),
             token_file: value["token_file"].as_str().map(PathBuf::from),
+            socket_dir,
         }),
         _ => Err(format!("unexpected session-open response: {value}")),
     }
@@ -162,6 +174,46 @@ fn write_state_resumed(
 
 /// 정상 종료 요청 뒤 서버가 스스로 끝나기를 기다리는 시간.
 const STOP_GRACE: Duration = Duration::from_secs(5);
+/// 정리한 서버의 프로세스 그룹이 비기를 기다리는 시간과 확인 간격. 강제 종료 신호를 받은
+/// 프로세스가 사라지기까지 잠깐 걸릴 수 있다.
+#[cfg(unix)]
+const GROUP_GONE_WAIT: Duration = Duration::from_millis(500);
+#[cfg(unix)]
+const GROUP_GONE_POLL: Duration = Duration::from_millis(10);
+
+/// helper가 만든 socket 디렉터리. 플러그인이 경로를 정하고 helper가 서버를 띄우기 전에 만든다.
+///
+/// 서버 프로세스 그룹에 남은 프로세스가 없다고 확인됐을 때만 지운다([`SocketDir::settle`]).
+/// 확인 없이 놓이면 디렉터리를 남긴다. 이미 있는 경로는 다른 실행의 것일 수 있어 만들기부터
+/// 실패하고, 그 디렉터리는 건드리지 않는다.
+pub(crate) struct SocketDir {
+    path: PathBuf,
+}
+
+impl SocketDir {
+    fn create(path: &Path) -> std::io::Result<Self> {
+        store::private_dir_new(path)?;
+        Ok(Self {
+            path: path.to_path_buf(),
+        })
+    }
+
+    /// 서버 수명이 끝난 뒤 부른다. `group_gone`은 [`OwnedServer::group_gone`]의 결과다.
+    fn settle(self, group_gone: bool) {
+        if !group_gone {
+            tracing::warn!(
+                "codex session helper: server processes may remain, socket dir kept: {}",
+                self.path.display()
+            );
+            return;
+        }
+        if let Err(e) = std::fs::remove_dir_all(&self.path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("codex session helper: socket dir cleanup: {e}");
+        }
+    }
+}
 
 /// helper가 띄운 서버 프로세스. npm의 `codex`는 실제 서버를 다시 띄우는 래퍼이고 신호를 한 번만
 /// 전달한다. 실제 서버는 첫 SIGTERM에 진행 중인 작업을 기다리며 종료하므로 래퍼만 끝내면 서버가
@@ -169,14 +221,27 @@ const STOP_GRACE: Duration = Duration::from_secs(5);
 /// Job Object로 하위 프로세스까지 함께 끝낸다. 그룹을 나누므로 터미널의 Ctrl+C·hangup 신호는
 /// 서버에 직접 가지 않는다. helper 자신은 [`main`]에서 그 신호를 기록만 하도록 바꿔 정리 도중
 /// 끝나지 않는다. Linux는 helper가 강제 종료되면 서버 래퍼가 종료 신호를 받는다.
-struct OwnedServer {
+struct OwnedServer<'a> {
     child: Child,
     #[cfg(windows)]
     job: Option<tasty_reaper::JobObject>,
+    /// 이 값이 놓일 때 [`OwnedServer::group_gone`]의 결과를 적을 자리. 없으면 확인하지 않는다.
+    gone: Option<&'a mut bool>,
 }
 
-impl OwnedServer {
-    fn spawn(cmd: Command) -> std::io::Result<Self> {
+impl Drop for OwnedServer<'_> {
+    fn drop(&mut self) {
+        if self.gone.is_some() {
+            let gone = self.group_gone();
+            if let Some(slot) = self.gone.as_deref_mut() {
+                *slot = gone;
+            }
+        }
+    }
+}
+
+impl<'a> OwnedServer<'a> {
+    fn spawn(cmd: Command, gone: Option<&'a mut bool>) -> std::io::Result<Self> {
         #[cfg(unix)]
         let cmd = {
             let mut cmd = cmd;
@@ -199,7 +264,34 @@ impl OwnedServer {
             child,
             #[cfg(windows)]
             job,
+            gone,
         })
+    }
+
+    /// 서버의 프로세스 그룹에 남은 프로세스가 없는가. 서버는 자기 그룹의 대표로 뜨므로 그룹 id는
+    /// 직접 자식의 pid다. 그 그룹에 신호 없이 검사만 보내 "그런 프로세스 없음"이 돌아올 때만
+    /// 비었다고 본다. 직접 자식의 종료 상태는 근거가 아니다: 직접 자식이 래퍼면 실제 서버가 같은
+    /// 그룹에 남아 있을 수 있다. 정리 직후에는 프로세스가 사라지는 중일 수 있어
+    /// [`GROUP_GONE_WAIT`] 안에서 다시 본다. 그룹을 스스로 떠난 자손은 이 확인에 잡히지 않는다.
+    #[cfg(unix)]
+    fn group_gone(&self) -> bool {
+        let group = rustix::process::Pid::from_child(&self.child);
+        let deadline = Instant::now() + GROUP_GONE_WAIT;
+        loop {
+            if rustix::process::test_kill_process_group(group) == Err(rustix::io::Errno::SRCH) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(GROUP_GONE_POLL);
+        }
+    }
+
+    /// socket 디렉터리는 Unix에서만 쓰므로 다른 OS에서는 확인하지 않는다.
+    #[cfg(not(unix))]
+    fn group_gone(&self) -> bool {
+        false
     }
 
     fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
@@ -246,6 +338,27 @@ pub(crate) struct Prepared {
     pub relay: Option<super::relay::Relay>,
 }
 
+/// socket 디렉터리가 없는 [`run_lifecycle_owning`].
+#[cfg(all(test, unix))]
+pub(crate) fn run_lifecycle_with(
+    state_dir: &Path,
+    server: Command,
+    ready: ReadyProbe<'_>,
+    ready_timeout: Duration,
+    prepare: impl FnOnce(&str) -> Result<Prepared, String>,
+    make_tui: impl FnOnce(&str) -> Command,
+) -> Result<ExitStatus, LifecycleError> {
+    run_lifecycle_owning(
+        state_dir,
+        None,
+        server,
+        ready,
+        ready_timeout,
+        prepare,
+        make_tui,
+    )
+}
+
 /// 준비 뒤 단계가 없는 [`run_lifecycle_with`].
 #[cfg(all(test, unix))]
 pub(crate) fn run_lifecycle(
@@ -273,15 +386,56 @@ pub(crate) fn run_lifecycle(
 /// 처리한다. 준비 전에는 어떤 신호든 시작을 취소한다. TUI 실행 중에는 Ctrl+C를 TUI에 맡기고,
 /// hangup·종료 요청은 TUI에 한 번 전달한 뒤 [`STOP_GRACE`] 안에 끝나지 않으면 강제로 끝낸다.
 /// TUI가 끝난 뒤의 신호는 무시하고 서버 정리를 마친다.
-pub(crate) fn run_lifecycle_with(
+///
+/// `socket_dir`이 있으면 서버를 띄우기 전에 그 디렉터리를 만들고([`SocketDir`]), 어느 길로 끝나든
+/// 서버 프로세스 그룹이 빈 것을 확인한 뒤에만 지운다. 만들지 못하면 서버를 시작하지 못한 것과
+/// 같은 실패다.
+pub(crate) fn run_lifecycle_owning(
+    state_dir: &Path,
+    socket_dir: Option<&Path>,
+    server: Command,
+    ready: ReadyProbe<'_>,
+    ready_timeout: Duration,
+    prepare: impl FnOnce(&str) -> Result<Prepared, String>,
+    make_tui: impl FnOnce(&str) -> Command,
+) -> Result<ExitStatus, LifecycleError> {
+    write_state(state_dir, HelperPhase::Starting, None, None);
+    let socket = match socket_dir.map(SocketDir::create).transpose() {
+        Ok(socket) => socket,
+        Err(e) => {
+            let detail = format!("socket directory: {e}");
+            write_state(state_dir, HelperPhase::Failed, None, Some(detail.clone()));
+            return Err(LifecycleError::Server(detail));
+        }
+    };
+    // 서버를 띄우지 못하면 그룹이 없다. 띄운 뒤에는 서버 값이 놓일 때 확인한 결과로 바뀐다.
+    let mut group_gone = true;
+    let result = serve(
+        state_dir,
+        server,
+        ready,
+        ready_timeout,
+        prepare,
+        make_tui,
+        socket.is_some().then_some(&mut group_gone),
+    );
+    if let Some(socket) = socket {
+        socket.settle(group_gone);
+    }
+    result
+}
+
+/// [`run_lifecycle_owning`]의 서버·TUI 수명. `group_gone`이 있으면 띄운 서버의 프로세스 그룹이
+/// 비었는지를 끝날 때 거기에 적는다.
+fn serve(
     state_dir: &Path,
     mut server: Command,
     mut ready: ReadyProbe<'_>,
     ready_timeout: Duration,
     prepare: impl FnOnce(&str) -> Result<Prepared, String>,
     make_tui: impl FnOnce(&str) -> Command,
+    group_gone: Option<&mut bool>,
 ) -> Result<ExitStatus, LifecycleError> {
-    write_state(state_dir, HelperPhase::Starting, None, None);
     let log_path = state_dir.join("server.log");
     let fail = |detail: String| {
         write_state(state_dir, HelperPhase::Failed, None, Some(detail.clone()));
@@ -296,7 +450,7 @@ pub(crate) fn run_lifecycle_with(
         .try_clone()
         .map_err(|e| fail(format!("server log: {e}")))?;
     server.stdin(Stdio::null()).stdout(log).stderr(log_err);
-    let mut child = OwnedServer::spawn(server)
+    let mut child = OwnedServer::spawn(server, group_gone)
         .map_err(|e| fail(format!("codex app-server could not start: {e}")))?;
     let deadline = Instant::now() + ready_timeout;
     let url = loop {
@@ -611,8 +765,9 @@ fn entry(raw: &[String], native: bool) -> i32 {
         token: token.as_deref(),
         prompt: prompt.as_deref(),
     };
-    let result = run_lifecycle_with(
+    let result = run_lifecycle_owning(
         &opened.state_dir,
+        opened.socket_dir.as_deref(),
         commands.server(),
         probe,
         READY_TIMEOUT,
@@ -706,6 +861,7 @@ pub(crate) fn native_tui_args(url: &str, native: super::native_args::NativeArgs)
         state_dir: PathBuf::new(),
         listen: String::new(),
         token_file: None,
+        socket_dir: None,
     };
     let args = Args {
         native: Some(native),
@@ -1322,6 +1478,7 @@ mod tests {
             state_dir: "/x".into(),
             listen: "ws://127.0.0.1:0".into(),
             token_file: Some("/x/token".into()),
+            socket_dir: None,
         };
         let cmd = server_command(&opened);
         let argv: Vec<_> = cmd
@@ -1367,6 +1524,7 @@ mod tests {
                 state_dir: dir.clone(),
                 listen: "server".into(),
                 token_file: None,
+                socket_dir: None,
             };
             let native = Args {
                 native: super::super::native_args::parse(&s(&["tui-native"])).unwrap(),
@@ -1484,6 +1642,28 @@ mod tests {
         assert!(parse_opened(&generation).is_err());
     }
 
+    #[test]
+    fn a_session_open_response_names_the_socket_dir_only_as_an_absolute_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let abs = dir.path().to_string_lossy();
+        let with = |socket_dir: Value| {
+            serde_json::json!({
+                "gen": "0123456789abcdef", "state_dir": abs, "listen": "unix:///a/s",
+                "socket_dir": socket_dir,
+            })
+        };
+        assert_eq!(
+            parse_opened(&with(Value::from(&*abs))).unwrap().socket_dir,
+            Some(dir.path().to_path_buf())
+        );
+        assert_eq!(parse_opened(&with(Value::Null)).unwrap().socket_dir, None);
+        let absent =
+            serde_json::json!({"gen":"0123456789abcdef","state_dir":abs,"listen":"unix:///a/s"});
+        assert_eq!(parse_opened(&absent).unwrap().socket_dir, None);
+        assert!(parse_opened(&with(Value::from("tcx-relative"))).is_err());
+        assert!(parse_opened(&with(Value::from(7))).is_err());
+    }
+
     #[cfg(unix)]
     fn phase(dir: &Path) -> HelperPhase {
         store::read_json::<HelperState>(&helper_file(dir))
@@ -1518,6 +1698,117 @@ mod tests {
         assert_eq!(status.code(), Some(3), "TUI 종료 코드를 그대로 돌려준다");
         assert!(marker.exists());
         assert_eq!(phase(dir.path()), HelperPhase::Exited);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_dir_is_private_while_the_server_runs_and_removed_after_its_group_is_gone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("tcx-owned");
+        // 래퍼가 실제 서버를 같은 그룹의 자식으로 띄운 꼴.
+        let mut server = Command::new("sh");
+        server.args(["-c", "sleep 30 & wait"]);
+        let seen = sock.clone();
+        let status = run_lifecycle_owning(
+            dir.path(),
+            Some(&sock),
+            server,
+            Box::new(|_| Some("unix:///owned".into())),
+            Duration::from_secs(5),
+            |_| Ok(Prepared::default()),
+            move |_| {
+                let mode = std::fs::metadata(&seen).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o700);
+                std::fs::write(seen.join("s.sock"), "x").unwrap();
+                let mut tui = Command::new("sh");
+                tui.args(["-c", "exit 0"]);
+                tui
+            },
+        )
+        .unwrap();
+        assert!(status.success());
+        assert!(!sock.exists(), "그룹이 비면 안의 파일과 함께 지운다");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_dir_is_removed_when_the_server_fails_to_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("tcx-failed");
+        let mut server = Command::new("sh");
+        server.args(["-c", "exit 4"]);
+        let err = run_lifecycle_owning(
+            dir.path(),
+            Some(&sock),
+            server,
+            Box::new(|_| None),
+            Duration::from_secs(5),
+            |_| Ok(Prepared::default()),
+            |_| unreachable!("TUI must not start"),
+        )
+        .unwrap_err();
+        assert!(matches!(err, LifecycleError::Server(_)), "{err:?}");
+        assert_eq!(phase(dir.path()), HelperPhase::Failed);
+        assert!(!sock.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_dir_stays_while_the_server_group_still_has_a_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("tcx-kept");
+        let pid_file = dir.path().join("left.pid");
+        // 직접 자식은 같은 그룹에 자손을 남기고 바로 끝난다.
+        let mut server = Command::new("sh");
+        server.args(["-c", "sleep 20 & echo $! > \"$0\""]);
+        server.arg(&pid_file);
+        let err = run_lifecycle_owning(
+            dir.path(),
+            Some(&sock),
+            server,
+            Box::new(|_| None),
+            Duration::from_secs(5),
+            |_| Ok(Prepared::default()),
+            |_| unreachable!("TUI must not start"),
+        )
+        .unwrap_err();
+        let left = std::fs::read_to_string(&pid_file).unwrap();
+        let kept = sock.is_dir();
+        let killed = Command::new("kill").arg(left.trim()).status().unwrap();
+        assert!(matches!(err, LifecycleError::Server(_)), "{err:?}");
+        assert!(killed.success(), "남은 자손이 살아 있었다");
+        assert!(kept, "직접 자식이 끝났어도 그룹에 프로세스가 있으면 남긴다");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_socket_dir_that_already_exists_is_neither_used_nor_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("tcx-theirs");
+        std::fs::create_dir(&sock).unwrap();
+        std::fs::write(sock.join("theirs"), "x").unwrap();
+        let started = dir.path().join("server-started");
+        let mut server = Command::new("sh");
+        server.args(["-c", "echo 1 > \"$0\""]);
+        server.arg(&started);
+        let err = run_lifecycle_owning(
+            dir.path(),
+            Some(&sock),
+            server,
+            Box::new(|_| Some("unix:///owned".into())),
+            Duration::from_secs(5),
+            |_| Ok(Prepared::default()),
+            |_| unreachable!("TUI must not start"),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&err, LifecycleError::Server(d) if d.starts_with("socket directory: ")),
+            "{err:?}"
+        );
+        assert_eq!(phase(dir.path()), HelperPhase::Failed);
+        assert!(!started.exists(), "서버를 띄우지 않는다");
+        assert!(sock.join("theirs").exists(), "남의 디렉터리는 그대로");
     }
 
     #[cfg(unix)]
@@ -1738,6 +2029,7 @@ mod tests {
                     format!("unix://{}/s.sock", dir.path().display())
                 },
                 token_file: websocket.then(|| token_file.clone()),
+                socket_dir: None,
             };
             let log_path = dir.path().join(format!("server-{websocket}.log"));
             let log = std::fs::File::create(&log_path).unwrap();
@@ -1746,7 +2038,7 @@ mod tests {
                 .stdin(Stdio::null())
                 .stdout(log.try_clone().unwrap())
                 .stderr(log);
-            let mut server = OwnedServer::spawn(cmd).unwrap();
+            let mut server = OwnedServer::spawn(cmd, None).unwrap();
             let mut probe = if websocket {
                 ws_ready()
             } else {

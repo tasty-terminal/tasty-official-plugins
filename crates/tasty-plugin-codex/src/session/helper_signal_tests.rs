@@ -13,6 +13,8 @@ use super::*;
 
 const DIR_ENV: &str = "TASTY_TEST_HELPER_SIGNAL_DIR";
 const MARK_ENV: &str = "TASTY_TEST_HELPER_SIGNAL_MARK";
+/// 가짜 서버 시험에서 helper가 만드는 socket 디렉터리의 이름.
+const SOCKET_DIR: &str = "tcx";
 
 /// npm `codex`처럼 실제 서버를 자식으로 띄우고 신호를 한 번만 전달하는 래퍼.
 const WRAPPER: &str = r#"trap 'kill -TERM $c' TERM; trap 'kill -INT $c' INT; trap 'kill -HUP $c' HUP
@@ -52,6 +54,7 @@ fn lifecycle_signal_child() {
                 state_dir: state.clone(),
                 listen: listen.clone(),
                 token_file: None,
+                socket_dir: None,
             };
             let mut cmd = server_command(&opened);
             cmd.env(
@@ -71,12 +74,22 @@ fn lifecycle_signal_child() {
         }
     };
     let tui_dir = dir.clone();
-    let result = run_lifecycle(&state, server, probe, Duration::from_secs(30), move |_| {
-        let mut tui = Command::new("sh");
-        tui.arg(tui_dir.join("tui.sh")).arg(&tui_dir);
-        tui.stdin(Stdio::null());
-        tui
-    });
+    // 가짜 서버는 helper가 만든 socket 디렉터리를 가진 세대로 돌린다.
+    let socket_dir = (scenario != "real").then(|| dir.join(SOCKET_DIR));
+    let result = run_lifecycle_owning(
+        &state,
+        socket_dir.as_deref(),
+        server,
+        probe,
+        Duration::from_secs(30),
+        |_| Ok(Prepared::default()),
+        move |_| {
+            let mut tui = Command::new("sh");
+            tui.arg(tui_dir.join("tui.sh")).arg(&tui_dir);
+            tui.stdin(Stdio::null());
+            tui
+        },
+    );
     std::fs::write(dir.join("done"), format!("{result:?}")).unwrap();
 }
 
@@ -253,12 +266,23 @@ fn assert_all_gone(scenario: &str, finished: (Option<ExitStatus>, Option<String>
 /// 끝까지 정리한다.
 #[test]
 fn ctrl_c_during_cleanup_does_not_orphan_the_server() {
-    let run = Run::start("fake");
+    let mut run = Run::start("fake");
     run.wait_for("tui.pid");
+    let socket_dir = run.path(SOCKET_DIR);
+    assert!(
+        socket_dir.is_dir(),
+        "서버가 도는 동안 socket 디렉터리가 있다"
+    );
     run.to_group("INT");
     run.signal_during_grace();
-    let finished = run.finish();
+    // 시험 폴더가 아직 있는 동안 본다.
+    let finished = run.finish_inner();
     assert_all_gone("ctrl-c", finished);
+    assert!(run.path("state").is_dir());
+    assert!(
+        !socket_dir.exists(),
+        "서버 그룹이 끝난 뒤 socket 디렉터리가 남았다"
+    );
 }
 
 /// 터미널 닫기: 전경 그룹이 hangup을 받은 뒤에도 서버까지 정리한다.
@@ -288,15 +312,19 @@ fn a_termination_request_is_forwarded_to_the_tui() {
 /// 서버 준비 전 Ctrl+C는 시작을 취소하고 TUI를 띄우지 않는다.
 #[test]
 fn ctrl_c_before_ready_cancels_without_a_tui() {
-    let run = Run::start("never-ready");
+    let mut run = Run::start("never-ready");
     run.wait_for("server.pid");
     run.to_group("INT");
     run.signal_during_grace();
     let tui = run.path("tui.pid");
-    let finished = run.finish();
+    let socket_dir = run.path(SOCKET_DIR);
+    // 시험 폴더가 아직 있는 동안 본다.
+    let finished = run.finish_inner();
     assert!(!tui.exists(), "준비 전에 취소했는데 TUI가 시작됐다");
     assert_eq!(finished.1.as_deref(), Some("Err(Interrupted)"));
     assert_all_gone("before-ready", finished);
+    assert!(run.path("state").is_dir());
+    assert!(!socket_dir.exists(), "취소한 뒤 socket 디렉터리가 남았다");
 }
 
 /// 실제 npm `codex app-server`로 같은 정리를 확인한다. 모델 호출과 로그인은 필요 없다.

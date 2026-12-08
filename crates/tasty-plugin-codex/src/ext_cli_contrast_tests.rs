@@ -1002,6 +1002,7 @@ fn the_app_server_command_is_accepted() {
         state_dir: cli.path().to_path_buf(),
         listen: listen.to_owned(),
         token_file,
+        socket_dir: None,
     };
     let mut differences = Vec::new();
     for opened in [
