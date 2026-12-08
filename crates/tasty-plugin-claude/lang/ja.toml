@@ -124,6 +124,12 @@ hooks_missing = "Claude Code に Tasty の SessionStart フックがインスト
 settings_unreadable = "読めなかったファイル: {}"
 record_failed_start = "最初のプロンプトを記録できなかったため、Claude を起動していません: {}"
 
+[claude.prompt_file]
+write_failed = "プロンプトファイル {} を書き込めなかったため、Claude を起動していません: {}"
+dir_unresolved = "一時フォルダ {} を絶対パスにできなかったため、Claude を起動していません: {}"
+path_not_utf8 = "プロンプトファイルのパス {} が UTF-8 ではないため、Claude を起動していません。"
+path_control = "プロンプトファイルのパス {} に制御文字が含まれているため、Claude を起動していません。"
+
 [claude.child]
 unknown_index = "index {} の子はありません — 親 surface {} 基準(利用可能な index: {})"
 

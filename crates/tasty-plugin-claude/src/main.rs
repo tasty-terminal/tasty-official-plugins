@@ -25,6 +25,7 @@ mod notify_mod;
 mod profile;
 mod profile_attach;
 mod profile_merge;
+mod prompt_files;
 mod quiet_notice;
 mod reboot;
 mod remote;
@@ -447,6 +448,8 @@ impl Plugin for ClaudePlugin {
             .name("claude-auto-resume".into())
             .spawn(move || auto_resume::run_loop(resume, resume_host, resume_texts))
             .expect("spawn claude-auto-resume thread");
+        // 다음 실행을 기다리지 않고, 읽히지 않은 채 TTL을 넘긴 프롬프트 파일을 지운다.
+        prompt_files::sweep_at_start();
     }
 }
 

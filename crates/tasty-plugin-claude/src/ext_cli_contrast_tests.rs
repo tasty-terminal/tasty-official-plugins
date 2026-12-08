@@ -493,6 +493,8 @@ fn session_options() -> SessionOptions {
 
 /// The command a spawn types, through the handler that sends it.
 fn spawn_branch(name: &'static str, prompt: Option<&str>, profile: &str) -> Branch {
+    // A prompt is passed through a file. It goes to a folder this call owns.
+    let _prompts = crate::prompt_files::test_dir::scoped();
     let host = RecordingHost::default();
     let started = crate::handlers::start_claude_with_options(
         &host,
@@ -506,15 +508,6 @@ fn spawn_branch(name: &'static str, prompt: Option<&str>, profile: &str) -> Bran
     branch_check(started.is_ok(), || format!("{name}: {started:?}"));
     let sent = host.sent.borrow();
     branch_check(sent.len() == 1, || format!("{name}: sent {sent:?}"));
-    // A prompt is passed through a file under the system temporary directory. Remove it.
-    for word in shell_words(&sent[0]) {
-        if let Some(path) = word
-            .strip_prefix("$(cat '")
-            .and_then(|rest| rest.strip_suffix("')"))
-        {
-            let _ = std::fs::remove_file(path);
-        }
-    }
     Branch::from_line(name, &sent[0])
 }
 
@@ -1020,6 +1013,13 @@ fn shell_words_follow_the_quoting_the_plugin_writes() {
     let branch = Branch::from_line("sample", "A=1 claude -r id --verbose -- --task x");
     assert_eq!(branch.words, sv(&["-r", "id", "--verbose"]));
     assert!(branch.separator);
+    // The commands in front of a line that reads a prompt file are not options of claude.
+    let with_file = Branch::from_line(
+        "prompt file",
+        "touch -c -- /tmp/p 2>/dev/null || true; cat -- /tmp/p >/dev/null && A=1 claude -r id -- \"$(cat -- /tmp/p && rm -f -- /tmp/p >/dev/null)\"\r",
+    );
+    assert_eq!(with_file.words, sv(&["-r", "id"]));
+    assert!(with_file.separator);
     assert_eq!(branch.options(), vec![("-r", true), ("--verbose", false)]);
 }
 

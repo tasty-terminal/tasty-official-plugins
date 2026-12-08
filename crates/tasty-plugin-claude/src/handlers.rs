@@ -8,13 +8,12 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use tasty_plugin_agent_common::children::{join_indices, spawn_census};
 use tasty_plugin_agent_common::completion_gate::Threshold;
-use tasty_plugin_agent_common::host_call::HostCall;
 #[cfg(test)]
 use tasty_plugin_agent_common::host_call::cleanup_sibling_hooks;
+use tasty_plugin_agent_common::host_call::{HostCall, line_not_sent};
 use tasty_plugin_agent_common::params::{
     TargetSurfaceError, U32FieldError, forward, target_surface,
 };
-use tasty_plugin_agent_common::prompt_file;
 use tasty_plugin_agent_common::remote_attach::AttachOrigin;
 use tasty_plugin_agent_common::remote_owner::{self, Admit};
 use tasty_plugin_sdk::{HostHandle, IpcMethodError, i18n::Translator};
@@ -1112,14 +1111,21 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
     tr: &Translator,
 ) -> Result<StartOutcome, IpcMethodError> {
     let session_id = uuid::Uuid::new_v4().to_string();
-    options.record(host, surface_id, &session_id)?;
-    // Stop 이 부착 게이트 수를 셀 수 있도록 붙인 settings 경로를 남긴다.
-    crate::stop_pairing::record_settings_file(host, surface_id, profile_file);
     let plan = prompt.map(|p| {
         FirstPromptPlan::decide(crate::first_prompt::spawn_text(p), || {
             crate::install::session_start_hook_state(profile_file, tr)
         })
     });
+    // 위치 인자로 넘길 프롬프트. 세션 시작 뒤 보내는 프롬프트는 실행 줄에 넣지 않는다.
+    let positional = prompt.filter(|_| plan.as_ref().and_then(FirstPromptPlan::text).is_none());
+    // 파일을 준비한 뒤에 이 실행의 세션을 surface에 적고 토큰을 발급한다. 쓰지 못하면 줄을 보내지 않으므로,
+    // 뜨지 않을 세션을 기다리는 기록을 남기지 않는다. 아래 기록이 실패해 돌아가면 값이 놓이면서 파일이 지워진다.
+    let prompt_file = positional
+        .map(|p| crate::prompt_files::create(surface_id, &session_id, p, tr))
+        .transpose()?;
+    options.record(host, surface_id, &session_id)?;
+    // Stop 이 부착 게이트 수를 셀 수 있도록 붙인 settings 경로를 남긴다.
+    crate::stop_pairing::record_settings_file(host, surface_id, profile_file);
     // SessionStart 가 읽으므로 실행 명령보다 먼저 쓴다.
     if let Some(text) = plan.as_ref().and_then(FirstPromptPlan::text) {
         crate::first_prompt::record_pending(host, surface_id, &session_id, text).map_err(|e| {
@@ -1127,8 +1133,6 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
         })?;
     }
     record_launch_prompt(host, surface_id, prompt.is_some());
-    // 위치 인자로 넘길 프롬프트. 세션 시작 뒤 보내는 프롬프트는 실행 줄에 넣지 않는다.
-    let positional = prompt.filter(|_| plan.as_ref().and_then(FirstPromptPlan::text).is_none());
     let agent_id = format!("claude_s{surface_id}");
     let session_token = issue_session_token(host, &agent_id);
     let agent_prefix = match session_token {
@@ -1137,11 +1141,13 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
         ),
         None => format!("TASTY_SURFACE_ID={surface_id} TASTY_AGENT_ID={agent_id} "),
     };
-    let mut text = match positional {
-        Some(p) => claude_launch_command_with_prompt(
-            surface_id,
+    // Invocation flags go before the positional prompt (which may itself start with '-').
+    let flags = format!(" --session-id {session_id}{}", options.flags());
+    let text = match &prompt_file {
+        Some((_, path)) => claude_launch_command_with_prompt(
             &agent_prefix,
-            p,
+            &flags,
+            path,
             profile_file,
             permission_mode,
         ),
@@ -1151,23 +1157,25 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
                 None => String::new(),
             };
             format!(
-                "{agent_prefix}claude{settings_flag}{}\r",
+                "{agent_prefix}claude{flags}{settings_flag}{}\r",
                 permission_mode_flag(permission_mode)
             )
         }
     };
 
-    // Add invocation flags before the positional prompt (which may itself start with '-').
-    let flags = format!(" --session-id {session_id}{}", options.flags());
-    if !flags.is_empty() {
-        let at = agent_prefix.len() + "claude".len();
-        text.insert_str(at, &flags);
-    }
-    host.call(
+    let sent = host.call(
         "surface.send",
         json!({ "surface_id": surface_id, "text": text }),
-    )
-    .map_err(IpcMethodError::from)?;
+    );
+    if let Some((file, _)) = prompt_file {
+        match &sent {
+            // 줄이 가지 않았으니 읽을 셸이 없다. 값이 놓이면서 파일이 지워진다.
+            Err(e) if line_not_sent(e) => drop(file),
+            // 줄이 갔거나 갔는지 모른다. 셸이 읽고 지운다.
+            _ => file.hand_over(),
+        }
+    }
+    sent.map_err(IpcMethodError::from)?;
     Ok(StartOutcome {
         warning: plan.and_then(|p| p.warning(tr)),
     })
@@ -1192,26 +1200,26 @@ fn record_launch_prompt<H: HostCall>(host: &H, surface_id: u32, with_prompt: boo
     }
 }
 
-/// 다른 플러그인의 프롬프트 파일과 구분할 접두어. 저장·정리 규칙은 공용 헬퍼를 사용한다.
-const PROMPT_FILE_PREFIX: &str = "tasty-prompt-";
-/// 프롬프트를 임시 파일에 쓰고 POSIX 셸의 cat 치환으로 전달할 명령을 만든다.
-/// 파일 쓰기 실패도 기록 후 명령 생성을 계속한다. settings·권한 모드는 본문 앞에 두고, 본문은 `--` 뒤에 둔다.
-/// `--`가 있어야 `-`로 시작하는 프롬프트를 Claude가 옵션으로 읽지 않는다.
-/// 자식이 읽었는지 확인할 수 없어 즉시 삭제하지 않고 다음 생성 때 TTL로 정리한다.
-/// 공용 write는 Unix에서 새 파일에 0600 모드를 지정한다.
+/// 프롬프트 파일을 읽어 `--` 뒤 위치 인자로 넘기고, 읽은 직후 그 파일을 지우는 POSIX 셸 실행 줄을 만든다.
+///
+/// - `touch -c`는 파일의 mtime만 새로 한다. 쓴 지 오래된 뒤에 실행되는 줄에서 두 읽기 사이에 TTL 정리가
+///   파일을 지울 틈을 줄인다. 정리가 옛 mtime을 이미 읽은 뒤면 막지 못한다. 실패해도 줄을 막지 않는다.
+/// - 첫 `cat`이 실행 여부를 정한다. 파일을 읽지 못하면 그 오류가 터미널에 보이고 Claude를 띄우지 않는다.
+/// - 인자의 명령 치환이 파일을 다시 읽고 지운다. 지우는 명령의 표준 출력은 버려 프롬프트에 섞이지 않고,
+///   지우기에 실패해도 Claude는 뜬다.
+///
+/// 셸 변수·중괄호·서브셸을 쓰지 않는다. Claude는 대화형 셸이 직접 띄우는 마지막 명령이라 줄의 종료 상태가
+/// Claude의 것이고 셸의 alias·함수 `claude`도 그대로 풀린다. settings·권한 모드는 본문 앞에 두고, 본문은
+/// `--` 뒤에 둔다. `--`가 있어야 `-`로 시작하는 프롬프트를 Claude가 옵션으로 읽지 않는다.
+/// `flags`는 `claude` 바로 뒤에 붙는 실행 플래그다. `prompt_path`는 [`crate::prompt_files::create`]가 돌려준
+/// 경로다.
 fn claude_launch_command_with_prompt(
-    surface_id: u32,
     agent_prefix: &str,
-    prompt: &str,
+    flags: &str,
+    prompt_path: &str,
     profile_file: Option<&str>,
     permission_mode: Option<&str>,
 ) -> String {
-    let temp_dir = std::env::temp_dir();
-    prompt_file::sweep_stale(&temp_dir, PROMPT_FILE_PREFIX);
-    let prompt_path = prompt_file::path_for(&temp_dir, PROMPT_FILE_PREFIX, surface_id);
-    if let Err(e) = prompt_file::write(&prompt_path, prompt) {
-        tracing::warn!("Failed to write prompt file: {e}");
-    }
     let settings_flag = match profile_file {
         Some(path) => format!("--settings {} ", crate::session_options::quote_path(path)),
         None => String::new(),
@@ -1220,9 +1228,11 @@ fn claude_launch_command_with_prompt(
         Some(m) => format!("--permission-mode {m} "),
         None => String::new(),
     };
+    let file = crate::session_options::posix_single_quote(prompt_path);
     format!(
-        "{agent_prefix}claude {settings_flag}{mode_flag}-- \"$(cat '{}')\"\r",
-        prompt_path.display()
+        "touch -c -- {file} 2>/dev/null || true; cat -- {file} >/dev/null && \
+         {agent_prefix}claude{flags} {settings_flag}{mode_flag}\
+         -- \"$(cat -- {file} && rm -f -- {file} >/dev/null)\"\r"
     )
 }
 
@@ -2086,44 +2096,81 @@ mod tests {
         );
     }
 
-    /// 프롬프트 파일 경로. 조립 결과 전체를 비교할 때 쓴다.
-    fn prompt_path(surface_id: u32) -> String {
-        prompt_file::path_for(&std::env::temp_dir(), PROMPT_FILE_PREFIX, surface_id)
-            .display()
-            .to_string()
+    /// 프롬프트가 있는 실행 줄의 기대값. `head`는 환경 접두부터 `--` 앞까지, `file`은 인용한 경로다.
+    fn prompt_line(head: &str, file: &str) -> String {
+        format!(
+            "touch -c -- {file} 2>/dev/null || true; cat -- {file} >/dev/null && \
+             {head} -- \"$(cat -- {file} && rm -f -- {file} >/dev/null)\"\r"
+        )
     }
 
     #[test]
     fn claude_launch_command_with_prompt_puts_mode_before_the_positional_prompt() {
         let out = claude_launch_command_with_prompt(
-            3,
             "TASTY_SURFACE_ID=3 ",
-            "-x y",
+            "",
+            "/tmp/p.txt",
             None,
             Some("dontAsk"),
         );
         assert_eq!(
             out,
-            format!(
-                "TASTY_SURFACE_ID=3 claude --permission-mode dontAsk -- \"$(cat '{}')\"\r",
-                prompt_path(3)
+            prompt_line(
+                "TASTY_SURFACE_ID=3 claude --permission-mode dontAsk",
+                "/tmp/p.txt"
             )
         );
+    }
+
+    /// 실행 플래그는 `claude` 바로 뒤, settings와 권한 모드 앞에 붙는다.
+    #[test]
+    fn claude_launch_command_with_prompt_puts_the_invocation_flags_right_after_claude() {
+        let out = claude_launch_command_with_prompt(
+            "A=1 ",
+            " --session-id sid --model x",
+            "/tmp/p.txt",
+            None,
+            Some("plan"),
+        );
+        assert_eq!(
+            out,
+            prompt_line(
+                "A=1 claude --session-id sid --model x --permission-mode plan",
+                "/tmp/p.txt"
+            )
+        );
+    }
+
+    /// 경로는 POSIX 작은따옴표로 인용한다. Windows 경로의 역슬래시와 경로 안의 `'`가 그대로 간다.
+    #[test]
+    fn claude_launch_command_with_prompt_quotes_the_path() {
+        for (path, quoted) in [
+            ("/tmp/it's/p.txt", r"'/tmp/it'\''s/p.txt'"),
+            (r"C:\Users\me\Temp\p.txt", r"'C:\Users\me\Temp\p.txt'"),
+            ("/tmp/a b/p.txt", "'/tmp/a b/p.txt'"),
+        ] {
+            assert_eq!(
+                claude_launch_command_with_prompt("", "", path, None, None),
+                prompt_line("claude", quoted),
+                "{path}"
+            );
+        }
     }
 
     /// `-`로 시작하는 프롬프트도 `--` 뒤 위치 인자로 넘기고, 파일에는 원문을 쓴다.
     #[test]
     fn claude_launch_command_with_prompt_puts_a_dash_prompt_after_the_separator() {
+        let _prompts = crate::prompt_files::test_dir::scoped();
         for (surface, prompt) in [(940_004u32, "-x"), (940_005, "--task x")] {
-            let out = claude_launch_command_with_prompt(surface, "", prompt, None, None);
+            let (file, path) =
+                crate::prompt_files::create(surface, "aa", prompt, &test_translator()).unwrap();
+            let out = claude_launch_command_with_prompt("", "", &path, None, None);
             assert_eq!(
                 out,
-                format!("claude -- \"$(cat '{}')\"\r", prompt_path(surface))
+                prompt_line("claude", &crate::session_options::posix_single_quote(&path))
             );
-            assert_eq!(
-                std::fs::read_to_string(prompt_path(surface)).unwrap(),
-                prompt
-            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), prompt);
+            drop(file);
         }
     }
 
@@ -2657,30 +2704,24 @@ mod tests {
     #[test]
     fn claude_launch_command_with_prompt_no_profile_unchanged() {
         let out =
-            claude_launch_command_with_prompt(1, "TASTY_SURFACE_ID=1 ", "hello there", None, None);
-        assert_eq!(
-            out,
-            format!(
-                "TASTY_SURFACE_ID=1 claude -- \"$(cat '{}')\"\r",
-                prompt_path(1)
-            )
-        );
+            claude_launch_command_with_prompt("TASTY_SURFACE_ID=1 ", "", "/tmp/p.txt", None, None);
+        assert_eq!(out, prompt_line("TASTY_SURFACE_ID=1 claude", "/tmp/p.txt"));
     }
 
     #[test]
     fn claude_launch_command_with_prompt_and_profile_prepends_settings() {
         let out = claude_launch_command_with_prompt(
-            2,
             "TASTY_SURFACE_ID=2 ",
-            "fix the bug",
+            "",
+            "/tmp/p.txt",
             Some("/home/user/profile.json"),
             None,
         );
         assert_eq!(
             out,
-            format!(
-                "TASTY_SURFACE_ID=2 claude --settings {PROFILE_ARG} -- \"$(cat '{}')\"\r",
-                prompt_path(2)
+            prompt_line(
+                &format!("TASTY_SURFACE_ID=2 claude --settings {PROFILE_ARG}"),
+                "/tmp/p.txt"
             )
         );
     }
@@ -3583,6 +3624,38 @@ mod tests {
         );
     }
 
+    /// respawn 은 프롬프트 파일을 쓰지 못해도 자식 id 와 경고를 담은 성공 응답을 돌려준다. 실행 줄은 보내지
+    /// 않는다.
+    #[test]
+    fn a_respawn_that_cannot_write_the_prompt_file_answers_with_a_warning_and_sends_no_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let returns = Returns::new(Some(dir.path()));
+        let scanner = Arc::new(Mutex::new(ErrorScanner::new()));
+        let tr = test_translator();
+        let params = codex_call(json!({ "child_index": 0, "prompt": "fix the bug" }));
+
+        let host = CodexParentHost::external(vec![55]);
+        let out = {
+            let _prompts =
+                crate::prompt_files::test_dir::scoped_at(dir.path().join("missing-folder"));
+            handle_respawn(&scanner, &returns, &host, &params, None, &tr).unwrap()
+        };
+        assert_eq!(out["child_surface_id"], 55, "{out}");
+        let lead = tr.t("claude.prompt_file.write_failed");
+        let lead = lead.split("{}").next().unwrap();
+        assert!(
+            out["warning"].as_str().is_some_and(|w| w.contains(lead)),
+            "{out}"
+        );
+        assert_eq!(host.calls("surface.send"), Vec::<Value>::new());
+
+        // 대조: 쓸 수 있는 폴더에서는 같은 요청이 줄을 한 번 보낸다.
+        let host = CodexParentHost::external(vec![55]);
+        let _prompts = crate::prompt_files::test_dir::scoped();
+        handle_respawn(&scanner, &returns, &host, &params, None, &tr).unwrap();
+        assert_eq!(host.calls("surface.send").len(), 1);
+    }
+
     /// 결과 경로는 Claude 를 띄우기 전에, 자식 생성 직후 저장된다. 첫 hook 이 바로 와도 경로가 있다.
     #[test]
     fn a_spawned_child_has_its_route_before_its_first_hook() {
@@ -3872,3 +3945,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "launch_line_shell_tests.rs"]
+mod launch_line_shell_tests;

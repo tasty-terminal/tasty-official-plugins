@@ -125,6 +125,12 @@ hooks_missing = "Claude Code 未安装 Tasty SessionStart 钩子，因此单词�
 settings_unreadable = "无法读取的文件：{}"
 record_failed_start = "无法记录首个提示，因此未启动 Claude：{}"
 
+[claude.prompt_file]
+write_failed = "无法写入提示文件 {}，因此未启动 Claude：{}"
+dir_unresolved = "无法将临时文件夹 {} 解析为绝对路径，因此未启动 Claude：{}"
+path_not_utf8 = "提示文件路径 {} 不是 UTF-8，因此未启动 Claude。"
+path_control = "提示文件路径 {} 含有控制字符，因此未启动 Claude。"
+
 [claude.child]
 unknown_index = "父 Surface {1} 下没有索引为 {0} 的子实例（可用索引：{2}）"
 

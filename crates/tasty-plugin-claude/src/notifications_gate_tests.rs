@@ -47,6 +47,8 @@ struct GateHost {
     tell: RefCell<Tell>,
     /// 첫 프롬프트 기록 쓰기를 거절한다.
     refuse_first_prompt_set: RefCell<bool>,
+    /// 이 호스트로 띄운 실행의 프롬프트 파일이 들어갈 폴더.
+    _prompts: crate::prompt_files::test_dir::Scoped,
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]

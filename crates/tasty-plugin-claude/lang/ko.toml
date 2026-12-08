@@ -124,6 +124,12 @@ hooks_missing = "Claude Code에 Tasty SessionStart 훅이 설치돼 있지 않�
 settings_unreadable = "읽지 못한 파일: {}"
 record_failed_start = "첫 프롬프트를 기록하지 못해 Claude를 실행하지 않았습니다: {}"
 
+[claude.prompt_file]
+write_failed = "프롬프트 파일 {}을(를) 쓰지 못해 Claude를 실행하지 않았습니다: {}"
+dir_unresolved = "임시 폴더 {}을(를) 절대 경로로 정하지 못해 Claude를 실행하지 않았습니다: {}"
+path_not_utf8 = "프롬프트 파일 경로 {}이(가) UTF-8이 아니어서 Claude를 실행하지 않았습니다."
+path_control = "프롬프트 파일 경로 {}에 제어 문자가 있어 Claude를 실행하지 않았습니다."
+
 [claude.child]
 unknown_index = "인덱스 {}인 자식이 부모 surface {} 아래에 없습니다(사용 가능한 인덱스: {})."
 

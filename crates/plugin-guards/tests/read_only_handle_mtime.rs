@@ -38,6 +38,15 @@ const EXPECTED_MTIME_SITES: &[(&str, usize)] = &[
         "crates/tasty-plugin-claude/src/error_scan/quiet_tests.rs",
         1,
     ),
+    // The launch line test moves a prompt file's mtime back through a write handle
+    // (write(true)) to check that running the line makes it new again.
+    (
+        "crates/tasty-plugin-claude/src/launch_line_shell_tests.rs",
+        1,
+    ),
+    // The prompt sweep tests move old prompt files' mtime back through a write handle
+    // (write(true)) so that the sweep takes them as stale.
+    ("crates/tasty-plugin-claude/src/prompt_files.rs", 1),
     // The entry point test moves another process's prompt file's mtime back through a write
     // handle (write(true)) to check that the sweep in its own temp dir leaves that file alone.
     ("crates/tasty-plugin-pi/src/gate_tests.rs", 1),

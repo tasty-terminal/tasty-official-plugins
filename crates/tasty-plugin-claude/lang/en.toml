@@ -136,6 +136,12 @@ hooks_missing = "Claude Code does not have the Tasty SessionStart hook installed
 settings_unreadable = "Could not read {}"
 record_failed_start = "The first prompt could not be recorded, so Claude was not started: {}"
 
+[claude.prompt_file]
+write_failed = "The prompt file {} could not be written, so Claude was not started: {}"
+dir_unresolved = "The temporary folder {} could not be resolved to an absolute path, so Claude was not started: {}"
+path_not_utf8 = "The prompt file path {} is not valid UTF-8, so Claude was not started."
+path_control = "The prompt file path {} contains a control character, so Claude was not started."
+
 [claude.child]
 unknown_index = "no child at index {} under parent surface {} (available indices: {})"
 

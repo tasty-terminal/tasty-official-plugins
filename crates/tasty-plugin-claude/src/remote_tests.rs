@@ -16,6 +16,8 @@ type Answer = Box<dyn Fn(&str, &Value) -> Result<Value, PluginError>>;
 struct Host {
     seen: RefCell<Vec<(String, Value)>>,
     answer: Answer,
+    /// 이 호스트로 띄운 실행의 프롬프트 파일이 들어갈 폴더.
+    _prompts: crate::prompt_files::test_dir::Scoped,
 }
 
 impl HostCall for Host {
@@ -31,6 +33,7 @@ impl Host {
         Self {
             seen: RefCell::new(Vec::new()),
             answer: Box::new(answer),
+            _prompts: crate::prompt_files::test_dir::scoped(),
         }
     }
 

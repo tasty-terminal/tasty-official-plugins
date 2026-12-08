@@ -19,6 +19,10 @@ struct Host {
     fail_meta_set: Option<&'static str>,
     /// `terminal.children` 이 돌려줄 idle 자식 수.
     idle_children: u32,
+    /// 이 호스트로 띄운 실행의 프롬프트 파일이 들어갈 폴더.
+    prompts: crate::prompt_files::test_dir::Scoped,
+    /// `surface.send` 를 이 오류로 끝낸다.
+    fail_send: Option<fn() -> tasty_plugin_sdk::PluginError>,
 }
 
 impl HostCall for Host {
@@ -54,6 +58,7 @@ impl HostCall for Host {
             }
             "settings.get_plugin_setting" => Ok(json!({})),
             "session.issue" => Ok(json!({"token": "mock-token"})),
+            "surface.send" if self.fail_send.is_some() => Err(self.fail_send.unwrap()()),
             "surface.send" | "hook.set" => Ok(json!({})),
             "terminal.children" => Ok(json!({"children": (0..self.idle_children)
                 .map(|i| json!({"surface_id": 500 + i, "index": i, "state": "idle"}))
@@ -530,7 +535,7 @@ fn spawn_without_the_session_start_hook_keeps_the_word_positional_and_warns() {
         calls[position(&calls, "surface.send", "")].1["text"]
             .as_str()
             .unwrap()
-            .contains("-- \"$(cat '"),
+            .contains("-- \"$(cat -- "),
         "{calls:?}"
     );
     let out = spawn(&host, json!({"prompt": "fix the bug"})).unwrap();
@@ -563,17 +568,29 @@ fn respawn_head(surface: u32, session: &str) -> String {
     )
 }
 
-/// 그 surface 의 프롬프트 파일 하나를 `--` 뒤 위치 인자로 넘기고 CR 로 끝난다.
+/// 그 실행의 프롬프트 파일 하나를 읽어 `--` 뒤 위치 인자로 넘기고 읽은 뒤 지우는 줄이며 CR 로 끝난다.
 /// 파일에는 받은 프롬프트를 그대로 쓴다.
-fn assert_positional(text: &str, head: &str, surface: u32, prompt: &str) {
-    let path = tasty_plugin_agent_common::prompt_file::path_for(
-        &std::env::temp_dir(),
+fn assert_positional(
+    host: &Host,
+    text: &str,
+    head: &str,
+    surface: u32,
+    session: &str,
+    prompt: &str,
+) {
+    let path = tasty_plugin_agent_common::prompt_file::path_for_run(
+        host.prompts.path(),
         "tasty-prompt-",
         surface,
+        session,
     );
+    let file = crate::session_options::posix_single_quote(path.to_str().unwrap());
     assert_eq!(
         text,
-        format!("{head} -- \"$(cat '{}')\"\r", path.display()),
+        format!(
+            "touch -c -- {file} 2>/dev/null || true; cat -- {file} >/dev/null && \
+             {head} -- \"$(cat -- {file} && rm -f -- {file} >/dev/null)\"\r"
+        ),
         "{prompt:?}"
     );
     assert_eq!(
@@ -625,7 +642,7 @@ fn respawn_start_uses_the_same_first_prompt_decision() {
         let head = respawn_head(surface, &session);
         match sent_later {
             Some(_) => assert_eq!(text, format!("{head}\r"), "{prompt:?}"),
-            None => assert_positional(&text, &head, surface, prompt),
+            None => assert_positional(&host, &text, &head, surface, &session, prompt),
         }
     }
     drop(hook);
@@ -645,10 +662,13 @@ fn respawn_start_uses_the_same_first_prompt_decision() {
             .contains_key(&(1910, crate::first_prompt::FIRST_PROMPT_META_KEY.into()))
     );
     let calls = child_calls(&host, 1910);
+    let session = session_of(&calls);
     assert_positional(
+        &host,
         &sent_text(&calls),
-        &respawn_head(1910, &session_of(&calls)),
+        &respawn_head(1910, &session),
         1910,
+        &session,
         "mcp",
     );
     // 첫 프롬프트 기록을 쓰지 못하면 명령을 보내지 않고 경고를 돌려준다.
@@ -989,4 +1009,160 @@ fn spawn_keeps_the_child_count_warning_and_the_first_prompt_warning() {
         tr().t("claude.first_prompt.hooks_missing"),
         "{warning}"
     );
+}
+
+fn sends(host: &Host) -> usize {
+    let calls = host.calls.lock().unwrap();
+    calls.iter().filter(|(m, _)| m == "surface.send").count()
+}
+
+/// 줄이 가지 않았다고 확정된 실행의 프롬프트 파일은 바로 지운다. 줄이 갔거나 갔는지 알 수 없는 실행의 파일은
+/// 읽을 셸의 몫으로 남긴다.
+#[test]
+fn the_prompt_file_is_removed_only_when_the_line_certainly_did_not_go() {
+    use tasty_plugin_sdk::PluginError;
+    type Fail = fn() -> PluginError;
+    let cases: [(Option<Fail>, bool); 5] = [
+        (None, true),
+        (
+            Some(|| PluginError::HostCall {
+                method: "surface.send".into(),
+                message: "no such surface".into(),
+                code: None,
+            }),
+            false,
+        ),
+        (Some(|| PluginError::LockPoisoned("host writer")), false),
+        (Some(|| PluginError::HostClosed), true),
+        (
+            Some(|| PluginError::HostCallTimeout {
+                method: "surface.send".into(),
+                timeout: std::time::Duration::from_secs(1),
+            }),
+            true,
+        ),
+    ];
+    for (i, (fail_send, kept)) in cases.into_iter().enumerate() {
+        let host = Host {
+            child_offset: 2100 + 10 * i as u32,
+            fail_send,
+            ..Host::default()
+        };
+        let out = spawn(&host, json!({"prompt": "fix the bug"}));
+        assert_eq!(out.is_ok(), fail_send.is_none(), "case {i}: {out:?}");
+        assert_eq!(sends(&host), 1, "case {i}");
+        let files = host.prompts.files();
+        assert_eq!(files.len(), usize::from(kept), "case {i}: {files:?}");
+        if kept {
+            assert_eq!(
+                std::fs::read_to_string(&files[0]).unwrap(),
+                "fix the bug",
+                "case {i}"
+            );
+        }
+    }
+}
+
+/// 프롬프트 파일을 쓰지 못하거나 그 경로를 줄에 그대로 넣을 수 없으면 실행 줄을 보내지 않고 spawn 이
+/// 오류로 끝난다. 세션 토큰도 발급하지 않고, 뜨지 않을 세션을 자식 surface 에 적지도 않는다. 적어 두면 그
+/// 터미널에서 사람이 직접 띄운 Claude 의 SessionStart 가 옛 실행의 것으로 버려진다.
+#[test]
+fn spawn_sends_no_line_when_the_prompt_file_cannot_be_prepared() {
+    let base = tempfile::tempdir().unwrap();
+    #[allow(unused_mut)]
+    let mut dirs = vec![
+        (
+            base.path().join("missing"),
+            "claude.prompt_file.write_failed",
+        ),
+        (base.path().join("a\tb"), "claude.prompt_file.path_control"),
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        dirs.push((
+            base.path().join(std::ffi::OsStr::from_bytes(b"\xff")),
+            "claude.prompt_file.path_not_utf8",
+        ));
+    }
+    for (i, (dir, key)) in dirs.into_iter().enumerate() {
+        let host = Host {
+            child_offset: 2200 + 10 * i as u32,
+            ..Host::default()
+        };
+        let _dir = crate::prompt_files::test_dir::scoped_at(dir);
+        let err = spawn(&host, json!({"prompt": "fix the bug"})).unwrap_err();
+        // 문구의 앞부분(첫 자리 표시 앞)이 그 키의 것이다.
+        let lead = tr().t(key).split("{}").next().unwrap().to_string();
+        assert!(err.message.starts_with(&lead), "{key}: {}", err.message);
+        assert_eq!(sends(&host), 0, "{key}");
+        let calls = host.calls.lock().unwrap();
+        assert!(calls.iter().all(|(m, _)| m != "session.issue"), "{key}");
+        assert!(
+            calls
+                .iter()
+                .all(|(m, p)| m != "surface.meta.set" || p["key"] != META_KEY),
+            "{key}"
+        );
+        let meta = host.meta.lock().unwrap();
+        assert!(meta.keys().all(|(_, k)| k != META_KEY), "{key}: {meta:?}");
+    }
+    assert_eq!(std::fs::read_dir(base.path()).unwrap().count(), 0);
+    // 대조: 같은 요청이 쓸 수 있는 폴더에서는 줄을 한 번 보내고 그 실행의 세션을 자식에 적는다.
+    let host = Host {
+        child_offset: 2290,
+        ..Host::default()
+    };
+    spawn(&host, json!({"prompt": "fix the bug"})).unwrap();
+    assert_eq!(sends(&host), 1);
+    let meta = host.meta.lock().unwrap();
+    assert_eq!(meta.keys().filter(|(_, k)| k == META_KEY).count(), 1);
+}
+
+/// 프롬프트 파일을 쓴 뒤 세션 기록이 거절되면 줄을 보내지 않고, 써 둔 파일도 남기지 않는다.
+#[test]
+fn a_refused_session_record_leaves_no_prompt_file_and_sends_no_line() {
+    let host = Host {
+        child_offset: 2400,
+        fail_meta_set: Some(META_KEY),
+        ..Host::default()
+    };
+    spawn(&host, json!({"prompt": "fix the bug"})).unwrap_err();
+    assert_eq!(sends(&host), 0);
+    assert_eq!(host.prompts.files(), Vec::<std::path::PathBuf>::new());
+    // 대조: 기록이 되면 같은 요청이 파일 하나를 남기고 줄을 보낸다.
+    let host = Host {
+        child_offset: 2410,
+        ..Host::default()
+    };
+    spawn(&host, json!({"prompt": "fix the bug"})).unwrap();
+    assert_eq!(sends(&host), 1);
+    assert_eq!(host.prompts.files().len(), 1);
+}
+
+/// respawn 이 쓰는 실행 함수는 프롬프트 파일을 쓰지 못하면 줄을 보내지 않고 그 이유를 경고로 돌려준다.
+#[test]
+fn respawn_start_turns_a_prompt_file_failure_into_a_warning_without_sending() {
+    let base = tempfile::tempdir().unwrap();
+    let host = Host::default();
+    let _dir = crate::prompt_files::test_dir::scoped_at(base.path().join("missing"));
+    let warning = crate::handlers::start_claude_in_surface(
+        &host,
+        2300,
+        Some("fix the bug"),
+        None,
+        None,
+        &tr(),
+    );
+    let lead = tr()
+        .t("claude.prompt_file.write_failed")
+        .split("{}")
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(
+        warning.as_deref().is_some_and(|w| w.starts_with(&lead)),
+        "{warning:?}"
+    );
+    assert_eq!(sends(&host), 0);
 }
