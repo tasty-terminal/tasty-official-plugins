@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.git-viewer"
 name = "Git Viewer"
-version = "0.2.23"
+version = "0.2.24"
 description = "Read-only git status / log / diff popup"
 api_version = "1"
 lang_dir = "lang"
