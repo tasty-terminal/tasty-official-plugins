@@ -20,6 +20,7 @@ mod ids;
 mod install;
 mod notice;
 mod ownership;
+mod prompt_files;
 mod reboot;
 mod reboot_watch;
 mod rpc;
@@ -100,6 +101,8 @@ impl Plugin for CodexPlugin {
     }
 
     fn on_start(&mut self, host: HostHandle, _bus: BusHandle) {
+        // 프롬프트 파일은 데이터 폴더와 무관하다. helper가 읽지 못한 채 TTL을 넘긴 파일을 지운다.
+        prompt_files::sweep_at_start();
         if self.state_root.is_none() {
             return;
         }

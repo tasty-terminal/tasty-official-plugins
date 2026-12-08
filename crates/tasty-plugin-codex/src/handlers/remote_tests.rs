@@ -634,6 +634,30 @@ fn server(method: &str, params: &Value) -> Result<Value, PluginError> {
     })
 }
 
+/// 서버의 spawn: 실행 줄이 간 실행의 프롬프트 파일은 helper가 읽을 몫으로 남는다. 호스트가 줄을 거절하면
+/// 그 실행의 파일이 남지 않고, 줄이 갔는지 알 수 없으면 남는다.
+#[test]
+fn the_server_spawn_removes_the_prompt_file_only_when_the_start_line_was_refused() {
+    type Send = fn() -> Result<Value, PluginError>;
+    let cases: [(Send, bool); 3] = [
+        (|| Ok(json!({})), true),
+        (|| fail(-32000, "no such surface"), false),
+        (|| Err(PluginError::HostClosed), true),
+    ];
+    for (i, (send, kept)) in cases.into_iter().enumerate() {
+        let fx = Fixture::new();
+        let host = Host::new(&fx, move |method, params| match method {
+            "surface.send" => send(),
+            _ => server(method, params),
+        });
+        let out = spawn(&fx, &host, origin(json!({ "prompt": "hi" })));
+        assert_eq!(out.is_ok(), i == 0, "case {i}: {out:?}");
+        assert_eq!(host.params_of("surface.send").len(), 1, "case {i}");
+        let files = fx.prompts.files();
+        assert_eq!(files.len(), usize::from(kept), "case {i}: {files:?}");
+    }
+}
+
 /// 서버: 원격 출처 부모의 자식은 서버 설정으로 실행하고, 알림 훅 없이 결과를 attach 부모로 돌려보낸다.
 #[test]
 fn the_server_runs_the_child_and_routes_its_turns_to_the_attach_parent() {

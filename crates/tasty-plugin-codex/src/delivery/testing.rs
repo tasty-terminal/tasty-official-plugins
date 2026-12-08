@@ -79,6 +79,8 @@ pub(crate) struct Fixture {
     /// 소유 서버가 로드했다고 보고하는 thread. 없으면 서버에 닿지 못한 것으로 본다.
     pub owned_loaded: RefCell<Option<std::collections::HashSet<String>>>,
     pub pump: super::Pump,
+    /// 이 준비물로 띄운 실행의 프롬프트 파일이 들어갈 폴더.
+    pub prompts: crate::prompt_files::test_dir::Scoped,
 }
 
 impl Fixture {
@@ -92,6 +94,7 @@ impl Fixture {
             live: RefCell::new(None),
             owned_loaded: RefCell::new(None),
             pump: super::Pump::default(),
+            prompts: crate::prompt_files::test_dir::scoped(),
         }
     }
 
@@ -177,6 +180,7 @@ impl Fixture {
             live: self.live,
             owned_loaded: self.owned_loaded,
             pump: super::Pump::default(),
+            prompts: self.prompts,
         }
     }
 

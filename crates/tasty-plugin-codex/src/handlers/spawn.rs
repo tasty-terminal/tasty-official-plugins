@@ -69,11 +69,7 @@ pub(crate) fn handle_spawn<H: HostCall>(
     }
 
     let cmd = make_codex_command_with_args(child_sid, prompt.as_deref(), &policy)?;
-    host_call(
-        host,
-        "surface.send",
-        json!({"surface_id": child_sid, "text": cmd}),
-    )?;
+    send_command(host, child_sid, cmd)?;
 
     // 수신자가 있으면 결과는 부모 대화로 간다. 상태 로그 훅은 surface 부모의 기존 경로다.
     if receiver.is_none()

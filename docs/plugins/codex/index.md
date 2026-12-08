@@ -113,8 +113,9 @@ launch·spawn·respawn·reboot은 플러그인 실행 파일의 `session` 모드
 뒤에는 새 세대가 복원 명령을 다시 기록하므로 `session --resume`으로 복원된다.
 `session` 모드 명령은 `'<플러그인 폴더>/tasty-plugin-codex' session [--resume <thread>]
 [--prompt-file <파일>] [-- <정책·모델 인자>]` 형태이며 각 인자를 작은따옴표로 감싼다. 셸의
-`codex` alias·function은 이 명령에 영향을 주지 않는다. 프롬프트는 임시 파일로 넘기고 helper가
-읽은 뒤 지운다.
+`codex` alias·function은 이 명령에 영향을 주지 않는다. 프롬프트는 그 실행만의 임시 파일로 넘기고
+helper가 읽은 뒤 지운다. 명령을 보내지 못한 실행의 파일은 플러그인이 바로 지우고(`send_command`),
+helper가 읽지 못한 채 남은 파일은 10분 뒤 다음 프롬프트 파일을 만들 때나 플러그인을 시작할 때 지운다.
 
 helper 문구는 터미널 셸이 물려받은 `TASTY_LOCALE`(설정 `general.language`) 언어로 나온다. `LANG`은
 보지 않고, 값이 없거나 비면 영어다. 번역 층과 사용자 파일은 [i18n 가이드](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/i18n.md#plugin-네임스페이스)와 같다.

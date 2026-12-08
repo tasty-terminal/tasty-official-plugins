@@ -6,11 +6,13 @@
 use serde_json::{Map, Value, json};
 use tasty_plugin_agent_common::children::{join_indices, spawn_census_for};
 use tasty_plugin_agent_common::completion_gate;
-use tasty_plugin_agent_common::host_call::{HostCall, cleanup_sibling_hooks, surface_is_alive};
+use tasty_plugin_agent_common::host_call::{
+    HostCall, cleanup_sibling_hooks, line_not_sent, surface_is_alive,
+};
 use tasty_plugin_agent_common::params::{
     TargetSurfaceError, U32FieldError, forward, target_surface,
 };
-use tasty_plugin_agent_common::prompt_file;
+use tasty_plugin_agent_common::prompt_file::PromptFile;
 use tasty_plugin_sdk::{HostHandle, IpcMethodError, i18n::Translator};
 
 use tasty_plugin_agent_common::remote_attach::AttachOrigin;
@@ -104,16 +106,23 @@ fn optional_str(params: &Value, key: &str) -> Option<String> {
     params.get(key).and_then(|v| v.as_str()).map(String::from)
 }
 
-/// Claude 프롬프트 파일과 구분해 정리할 수 있도록 별도 접두어를 사용한다.
-pub(crate) const PROMPT_FILE_PREFIX: &str = "tasty-codex-prompt-";
+/// 터미널에 보낼 세션 helper 명령과 그 실행의 프롬프트 파일.
+///
+/// [`send_command`]로 보낸다. 보내지 않고 놓으면 프롬프트 파일이 지워진다.
+#[derive(Debug)]
+pub(crate) struct CodexCommand {
+    /// 제출 문자까지 든 명령 한 줄.
+    pub text: String,
+    prompt_file: Option<PromptFile>,
+}
 
-/// 터미널에 보낼 세션 helper 명령을 만든다. 프롬프트는 파일로 넘기고 helper가 읽은 뒤
+/// 터미널에 보낼 세션 helper 명령을 만든다. 프롬프트는 그 실행만의 파일로 넘기고 helper가 읽은 뒤
 /// 지운다. 서버·TUI의 실행과 훅 대상 세대는 helper가 정한다.
 fn make_codex_command(
     surface_id: u32,
     prompt: Option<&str>,
     policy_args: &str,
-) -> Result<String, IpcMethodError> {
+) -> Result<CodexCommand, IpcMethodError> {
     make_codex_command_with_args(
         surface_id,
         prompt,
@@ -125,20 +134,36 @@ fn make_codex_command_with_args(
     surface_id: u32,
     prompt: Option<&str>,
     args: &[String],
-) -> Result<String, IpcMethodError> {
-    let prompt_path = match prompt {
-        Some(p) if !p.is_empty() => {
-            let temp_dir = std::env::temp_dir();
-            prompt_file::sweep_stale(&temp_dir, PROMPT_FILE_PREFIX);
-            let path = prompt_file::path_for(&temp_dir, PROMPT_FILE_PREFIX, surface_id);
-            prompt_file::write(&path, p)
-                .map_err(|e| IpcMethodError::new(format!("codex prompt file: {e}")))?;
-            Some(path)
-        }
+) -> Result<CodexCommand, IpcMethodError> {
+    let prompt_file = match prompt {
+        Some(p) if !p.is_empty() => Some(crate::prompt_files::create(surface_id, p)?),
         _ => None,
     };
-    crate::session::submit_line(None, prompt_path.as_deref(), args)
-        .map_err(|e| IpcMethodError::new(format!("codex session command: {e}")))
+    // 여기서 실패하면 프롬프트 파일 값이 놓이면서 파일이 지워진다.
+    let text = crate::session::submit_line(None, prompt_file.as_ref().map(PromptFile::path), args)
+        .map_err(|e| IpcMethodError::new(format!("codex session command: {e}")))?;
+    Ok(CodexCommand { text, prompt_file })
+}
+
+/// helper 명령을 터미널에 보낸다. 줄이 가지 않았다고 확정된 오류([`line_not_sent`])면 그 실행의 프롬프트
+/// 파일을 바로 지운다. 줄이 갔거나 갔는지 알 수 없으면 helper가 읽고 지우도록 둔다.
+fn send_command<H: HostCall>(
+    host: &H,
+    surface_id: u32,
+    command: CodexCommand,
+) -> Result<(), IpcMethodError> {
+    let CodexCommand { text, prompt_file } = command;
+    let sent = host.call(
+        "surface.send",
+        json!({ "surface_id": surface_id, "text": text }),
+    );
+    if let Some(file) = prompt_file {
+        match &sent {
+            Err(e) if line_not_sent(e) => drop(file),
+            _ => file.hand_over(),
+        }
+    }
+    sent.map(|_| ()).map_err(IpcMethodError::from)
 }
 
 pub(crate) const VALID_APPROVAL_POLICIES: &[&str] = &["on-request", "never"];
@@ -468,11 +493,7 @@ pub(crate) fn handle_launch(
 
     if let Some(sid) = surface_id {
         let cmd = make_codex_command(sid, task.as_deref(), &policy_args)?;
-        host_call(
-            host,
-            "surface.send",
-            json!({"surface_id": sid, "text": cmd}),
-        )?;
+        send_command(host, sid, cmd)?;
     }
 
     Ok(json!({
@@ -1133,11 +1154,7 @@ pub(crate) fn handle_respawn<H: HostCall>(
     }
 
     let cmd = make_codex_command(child_sid, prompt.as_deref(), &policy_args)?;
-    host_call(
-        host,
-        "surface.send",
-        json!({"surface_id": child_sid, "text": cmd}),
-    )?;
+    send_command(host, child_sid, cmd)?;
 
     Ok(resp)
 }
@@ -2216,16 +2233,6 @@ mod tests {
         }
     }
 
-    /// 동시 시험의 파일 이름 충돌을 줄이도록 PID와 시험 번호를 섞는다.
-    fn unique_surface_id(slot: u32) -> u32 {
-        std::process::id().wrapping_mul(8).wrapping_add(slot)
-    }
-
-    /// 시험 뒤 정리할 파일도 제품과 같은 경로 생성 함수를 사용한다.
-    fn prompt_path(surface_id: u32) -> std::path::PathBuf {
-        prompt_file::path_for(&std::env::temp_dir(), PROMPT_FILE_PREFIX, surface_id)
-    }
-
     fn helper() -> String {
         crate::session::command::sh_quote(&crate::session::command::helper_program().unwrap())
     }
@@ -2233,56 +2240,149 @@ mod tests {
     #[test]
     fn make_codex_command_no_prompt() {
         assert_eq!(
-            make_codex_command(42, None, "").unwrap(),
+            make_codex_command(42, None, "").unwrap().text,
             format!("{} session\r", helper())
         );
         assert_eq!(
-            make_codex_command(42, Some(""), "").unwrap(),
+            make_codex_command(42, Some(""), "").unwrap().text,
             format!("{} session\r", helper())
         );
     }
 
+    /// 프롬프트는 시험이 쥔 폴더의 파일로 넘어가고, 명령은 그 파일의 경로를 싣는다.
     #[test]
     fn make_codex_command_passes_the_prompt_as_a_file() {
-        let surface_id = unique_surface_id(1);
-        let cmd = make_codex_command(surface_id, Some("hello"), "").unwrap();
-        let path = prompt_path(surface_id);
+        let prompts = crate::prompt_files::test_dir::scoped();
+        let cmd = make_codex_command(7, Some("hello"), "").unwrap();
+        let path = cmd.prompt_file.as_ref().unwrap().path().to_owned();
         assert_eq!(
-            cmd,
+            cmd.text,
             format!("{} session --prompt-file '{}'\r", helper(), path.display())
         );
-        // 임시 파일 삭제 실패는 시험 결과에 영향을 주지 않는다.
-        let _ = std::fs::remove_file(path);
+        assert_eq!(prompts.files(), vec![path]);
     }
 
     #[test]
     fn make_codex_command_prompt_file_preserves_content_verbatim() {
         // 셸에서 특별한 의미가 있는 문자도 파일 안에서는 그대로 보존해야 한다.
         let prompt = "fix [!NOTE] \"bug\" in path\\to\\file $(x) 'q'";
-        let surface_id = unique_surface_id(2);
+        let _prompts = crate::prompt_files::test_dir::scoped();
         // 명령 문자열 대신 생성된 파일 내용을 검사한다.
-        make_codex_command(surface_id, Some(prompt), "").unwrap();
-        let path = prompt_path(surface_id);
-        let written = std::fs::read_to_string(&path).expect("prompt file should exist");
+        let cmd = make_codex_command(7, Some(prompt), "").unwrap();
+        let written = std::fs::read_to_string(cmd.prompt_file.as_ref().unwrap().path())
+            .expect("prompt file should exist");
         assert_eq!(written, prompt);
-        // 임시 파일 삭제 실패는 시험 결과에 영향을 주지 않는다.
-        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 보내지 않고 놓인 명령의 프롬프트 파일은 남지 않는다. 명령을 만든 뒤 보내기 전에 실패한 요청이 이 길이다.
+    #[test]
+    fn a_command_that_is_never_sent_leaves_no_prompt_file() {
+        let prompts = crate::prompt_files::test_dir::scoped();
+        let cmd = make_codex_command(7, Some("hello"), "").unwrap();
+        assert_eq!(prompts.files().len(), 1, "대조: 놓기 전에는 파일이 있다");
+        drop(cmd);
+        assert_eq!(prompts.files(), Vec::<std::path::PathBuf>::new());
+    }
+
+    /// `surface.send`를 정해 둔 결과로 끝내는 호스트.
+    struct SendHost {
+        fail: Option<fn() -> tasty_plugin_sdk::PluginError>,
+        sent: std::cell::RefCell<Vec<Value>>,
+    }
+
+    impl HostCall for SendHost {
+        fn call(
+            &self,
+            method: &str,
+            params: Value,
+        ) -> Result<Value, tasty_plugin_sdk::PluginError> {
+            assert_eq!(method, "surface.send");
+            self.sent.borrow_mut().push(params);
+            match self.fail {
+                Some(fail) => Err(fail()),
+                None => Ok(json!({})),
+            }
+        }
+    }
+
+    /// 줄이 가지 않았다고 확정된 오류면 프롬프트 파일을 바로 지운다. 줄이 갔거나 갔는지 알 수 없으면 helper가
+    /// 읽고 지울 몫으로 남긴다.
+    #[test]
+    fn send_command_removes_the_prompt_file_only_when_the_line_certainly_did_not_go() {
+        use tasty_plugin_sdk::PluginError;
+        type Fail = fn() -> PluginError;
+        let cases: [(Option<Fail>, bool); 5] = [
+            (None, true),
+            (
+                Some(|| PluginError::HostCall {
+                    method: "surface.send".into(),
+                    message: "no such surface".into(),
+                    code: None,
+                }),
+                false,
+            ),
+            (Some(|| PluginError::LockPoisoned("host writer")), false),
+            (Some(|| PluginError::HostClosed), true),
+            (
+                Some(|| PluginError::HostCallTimeout {
+                    method: "surface.send".into(),
+                    timeout: std::time::Duration::from_secs(1),
+                }),
+                true,
+            ),
+        ];
+        for (i, (fail, kept)) in cases.into_iter().enumerate() {
+            let prompts = crate::prompt_files::test_dir::scoped();
+            let host = SendHost {
+                fail,
+                sent: Default::default(),
+            };
+            let cmd = make_codex_command(7, Some("hello"), "").unwrap();
+            let text = cmd.text.clone();
+            let out = send_command(&host, 7, cmd);
+            assert_eq!(out.is_ok(), fail.is_none(), "case {i}: {out:?}");
+            assert_eq!(
+                *host.sent.borrow(),
+                vec![json!({ "surface_id": 7, "text": text })],
+                "case {i}"
+            );
+            assert_eq!(prompts.files().len(), usize::from(kept), "case {i}");
+        }
+    }
+
+    /// 프롬프트 파일을 쓸 수 없으면 명령을 만들지 못한다. 호출자는 `?`로 끝나 줄을 보내지 않는다.
+    #[test]
+    fn make_codex_command_fails_when_the_prompt_file_cannot_be_written() {
+        let base = tempfile::tempdir().unwrap();
+        let _prompts = crate::prompt_files::test_dir::scoped_at(base.path().join("missing"));
+        let error = make_codex_command(7, Some("hello"), "").unwrap_err();
+        assert!(
+            error.message.starts_with("codex prompt file: "),
+            "{}",
+            error.message
+        );
+        // 대조: 프롬프트가 없으면 같은 폴더 설정에서도 명령이 만들어진다.
+        make_codex_command(7, None, "").unwrap();
     }
 
     #[test]
     fn make_codex_command_passes_policy_arguments_to_the_helper() {
         assert_eq!(
-            make_codex_command(42, None, "-a never -s read-only").unwrap(),
+            make_codex_command(42, None, "-a never -s read-only")
+                .unwrap()
+                .text,
             format!("{} session -- '-a' 'never' '-s' 'read-only'\r", helper())
         );
         assert_eq!(
-            make_codex_command(42, None, "--dangerously-bypass-approvals-and-sandbox").unwrap(),
+            make_codex_command(42, None, "--dangerously-bypass-approvals-and-sandbox")
+                .unwrap()
+                .text,
             format!(
                 "{} session -- '--dangerously-bypass-approvals-and-sandbox'\r",
                 helper()
             )
         );
-        let cmd = make_codex_command(42, None, "-a never").unwrap();
+        let cmd = make_codex_command(42, None, "-a never").unwrap().text;
         assert!(
             !cmd.contains("bypass-hook-trust"),
             "훅 검토를 우회하지 않는다: {cmd}"

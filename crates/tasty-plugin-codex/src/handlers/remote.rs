@@ -745,11 +745,7 @@ pub(crate) fn serve_spawn<H: HostCall>(
         ownership::invalidate_route(delivery, child)?;
     }
     let cmd = make_codex_command_with_args(child, prompt.as_deref(), &policy)?;
-    host_call(
-        host,
-        "surface.send",
-        json!({ "surface_id": child, "text": cmd }),
-    )?;
+    send_command(host, child, cmd)?;
     let done_from = next_activity_threshold(host, child);
     let mut out = resp;
     if let Some(obj) = out.as_object_mut() {

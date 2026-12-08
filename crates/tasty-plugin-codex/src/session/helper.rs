@@ -1255,7 +1255,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("prompt");
         let text = "-x doctor\n둘째 줄\n";
-        tasty_plugin_agent_common::prompt_file::write(&file, text).unwrap();
+        // 읽는 쪽이 지우는 것을 보는 시험이라 쓴 값은 파일을 넘기고 놓는다.
+        tasty_plugin_agent_common::prompt_file::PromptFile::create(&file, text)
+            .unwrap()
+            .hand_over();
         let args = parse_args(&s(&["--prompt-file", file.to_str().unwrap()])).unwrap();
         let prompt = read_prompt(&args, &|_, _| {}).unwrap();
         assert_eq!(prompt.as_deref(), Some(text));
