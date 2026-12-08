@@ -3,15 +3,26 @@
 //! 호스트의 네이티브 WebView에 HTML·URL을 표시한다.
 //! 생성·복원 때 URL을 전달하고 스냅샷에 남긴다. html.open은 기존 화면의 URL을 갱신한다.
 //! 두 경로 모두 로컬 파일 경로를 file URI로 바꿔 전달한다.
+//! 확대·축소 요청은 화면마다 임시 배율로 받아 webview.set_zoom으로 넘긴다([`zoom`]).
+
+mod zoom;
+
+use std::collections::HashMap;
 
 use serde_json::{Value, json};
 use tasty_plugin_sdk::{
-    BusHandle, HostHandle, IpcMethodCtx, IpcMethodError, Plugin, SurfaceCreateCtx,
-    SurfaceRestoreCtx, SurfaceResult,
+    BusHandle, EventDispatchCtx, HostHandle, IpcMethodCtx, IpcMethodError, Plugin,
+    SurfaceCreateCtx, SurfaceRestoreCtx, SurfaceResult,
 };
+
+use zoom::HostCall;
 
 const PLUGIN_ID: &str = "com.tasty.html";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// 이 플러그인이 등록하는 surface kind.
+const HTML_KIND: &str = "html";
+/// zoomable kind의 확대·축소·되돌리기 요청.
+const ZOOM_REQUESTED_EVENT: &str = "surface.zoom_requested";
 
 #[derive(Default)]
 struct HtmlPlugin {
@@ -24,6 +35,9 @@ struct HtmlPlugin {
     /// 플러그인에 넘기므로 바로 뒤의 html.open이 먼저 처리될 수 있다. 이때 생성 URL을 다시
     /// 보내면 더 새로운 요청을 덮으므로 생성 쪽 webview.set_url을 생략한다.
     opened_before_create: std::collections::HashSet<u32>,
+    /// 화면별 임시 배율(%). 호스트가 받아들인 마지막 webview.set_zoom 값이고, 없으면 설정 배율이다.
+    /// 설정 값과 스냅샷에는 넣지 않는다([`HtmlPlugin::apply_zoom_request`]).
+    temp_zoom: HashMap<u32, f64>,
 }
 
 impl Plugin for HtmlPlugin {
@@ -35,11 +49,18 @@ impl Plugin for HtmlPlugin {
         PLUGIN_VERSION
     }
 
-    fn on_start(&mut self, host: HostHandle, _bus: BusHandle) {
+    fn on_start(&mut self, host: HostHandle, bus: BusHandle) {
         self.host = Some(host);
+        for key in subscribed_events() {
+            if let Err(e) = bus.subscribe(key) {
+                tracing::warn!("html: {key} subscribe failed: {e}");
+            }
+        }
     }
 
     fn create_surface(&mut self, ctx: SurfaceCreateCtx) -> SurfaceResult {
+        // 같은 id의 새 화면이다. 앞 화면의 destroy_surface가 오지 않았어도 임시 배율을 잇지 않는다.
+        self.temp_zoom.remove(&ctx.surface_id);
         // SDK가 전달한 전체 요청에서 중첩된 생성 파라미터를 읽는다.
         if let Some(result) = self.remote_surface(ctx.surface_id, &ctx.params) {
             return result;
@@ -50,6 +71,7 @@ impl Plugin for HtmlPlugin {
 
     // 레이아웃 복원은 create_surface와 별도로 스냅샷의 URL을 다시 전달해야 한다.
     fn restore_surface(&mut self, ctx: SurfaceRestoreCtx) -> SurfaceResult {
+        self.temp_zoom.remove(&ctx.surface_id);
         if let Some(result) = self.remote_surface(ctx.surface_id, &ctx.data) {
             return result;
         }
@@ -65,37 +87,53 @@ impl Plugin for HtmlPlugin {
         self.mirrors.remove(&surface_id);
         self.local.remove(&surface_id);
         self.opened_before_create.remove(&surface_id);
+        self.temp_zoom.remove(&surface_id);
     }
 
     fn handle_ipc_method(&mut self, ctx: IpcMethodCtx) -> Result<Value, IpcMethodError> {
         match ctx.method.as_str() {
-            "html.open"
-                if ctx.params["surface"]
-                    .as_u64()
-                    .and_then(|id| u32::try_from(id).ok())
-                    .is_some_and(|id| self.mirrors.contains(&id)) =>
-            {
-                Err(IpcMethodError::invalid_params(
-                    "remote HTML is read-only; reload the mirrored entry",
-                ))
-            }
-            "html.open" => {
-                let reply = html_open(&ctx)?;
-                if let Some(surface) = reply["surface_id"]
-                    .as_u64()
-                    .and_then(|id| u32::try_from(id).ok())
-                    .filter(|id| !self.local.contains(id))
-                {
-                    self.opened_before_create.insert(surface);
-                }
-                Ok(reply)
-            }
+            "html.open" => self.open(&ctx.host, &ctx.params),
             other => Err(IpcMethodError::not_found(other)),
+        }
+    }
+
+    /// 확대·축소 요청을 처리한다. 다른 이벤트는 구독하지 않는다.
+    fn on_event(&mut self, ctx: EventDispatchCtx) {
+        if ctx.envelope.key == ZOOM_REQUESTED_EVENT {
+            self.on_zoom_requested(&ctx.envelope.payload);
         }
     }
 }
 
+/// `on_start`에서 구독하는 이벤트. 매니페스트 `event_subscribe`와 같은 목록이다.
+fn subscribed_events() -> [&'static str; 1] {
+    [ZOOM_REQUESTED_EVENT]
+}
+
 impl HtmlPlugin {
+    /// `html.open` — mirror 화면은 거절하고, 그 밖의 화면은 URL을 호스트에 넘긴다.
+    /// 화면 객체가 그대로라 임시 배율은 건드리지 않는다.
+    fn open(&mut self, host: &impl HostCall, params: &Value) -> Result<Value, IpcMethodError> {
+        if params["surface"]
+            .as_u64()
+            .and_then(|id| u32::try_from(id).ok())
+            .is_some_and(|id| self.mirrors.contains(&id))
+        {
+            return Err(IpcMethodError::invalid_params(
+                "remote HTML is read-only; reload the mirrored entry",
+            ));
+        }
+        let reply = html_open(host, params)?;
+        if let Some(surface) = reply["surface_id"]
+            .as_u64()
+            .and_then(|id| u32::try_from(id).ok())
+            .filter(|id| !self.local.contains(id))
+        {
+            self.opened_before_create.insert(surface);
+        }
+        Ok(reply)
+    }
+
     fn remote_surface(&mut self, surface: u32, envelope: &Value) -> Option<SurfaceResult> {
         let params = envelope.get("params").unwrap_or(envelope);
         let remote = params
@@ -227,30 +265,27 @@ fn open_target(raw: &str) -> Result<String, IpcMethodError> {
 }
 
 /// `html.open(url, surface)` — 로컬 경로를 file URI로 바꿔 host 의 webview.set_url 로 전달.
-fn html_open(ctx: &IpcMethodCtx) -> Result<Value, IpcMethodError> {
-    let raw = ctx
-        .params
+fn html_open(host: &impl HostCall, params: &Value) -> Result<Value, IpcMethodError> {
+    let raw = params
         .get("url")
         .and_then(|v| v.as_str())
         .ok_or_else(|| IpcMethodError::invalid_params("missing 'url'"))?;
     let url = open_target(raw)?;
-    let surface_id = ctx
-        .params
+    let surface_id = params
         .get("surface")
         .and_then(|v| v.as_u64())
         .ok_or_else(|| {
             IpcMethodError::invalid_params("missing 'surface' — specify --surface <id>")
         })?;
 
-    ctx.host
-        .call(
-            "webview.set_url",
-            json!({
-                "surface_id": surface_id,
-                "url": url,
-            }),
-        )
-        .map_err(|e| IpcMethodError::invalid_params(&format!("webview.set_url failed: {e}")))?;
+    host.call(
+        "webview.set_url",
+        json!({
+            "surface_id": surface_id,
+            "url": url,
+        }),
+    )
+    .map_err(|e| IpcMethodError::invalid_params(&format!("webview.set_url failed: {e}")))?;
 
     Ok(json!({ "ok": true, "surface_id": surface_id }))
 }

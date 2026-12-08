@@ -60,3 +60,22 @@ fn html_kind_declares_the_host_capabilities_it_uses() {
         }
     );
 }
+
+/// 확대·축소를 호스트가 요청으로 보내도록 선언하고, 그 요청을 받도록 구독을 선언한다.
+#[test]
+fn html_kind_is_zoomable_and_subscribes_to_zoom_requests() {
+    let m = Manifest::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR"))).expect("load");
+    let kind = m
+        .surface_kinds
+        .iter()
+        .find(|k| k.kind == "html")
+        .expect("html kind");
+    assert!(kind.zoomable);
+    assert!(
+        m.event_subscribe
+            .iter()
+            .any(|k| k == "surface.zoom_requested"),
+        "{:?}",
+        m.event_subscribe
+    );
+}
