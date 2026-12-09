@@ -38,6 +38,10 @@ pub(crate) const STOP_FAILURE_META_KEY: &str = "claude-last-stop-failure";
 /// 이 순번이 오른 다음의 턴 종료만 완료로 센다. 원격 mirror 에도 relay 한다.
 pub(crate) const ACTIVITY_SEQ_META_KEY: &str = "claude-activity-seq";
 
+/// surface meta 키 — 상태를 `active` 로 둔 뒤 턴이 아직 끝나지 않은 세션. 그 세션의 턴 종료·세션 종료가 지운다.
+/// 플러그인을 다시 시작해도 다른 세션의 턴 종료가 작업 중인 세션의 상태를 `idle` 로 덮지 않게 남긴다.
+pub(crate) const WORKING_SESSION_META_KEY: &str = "claude-working-session";
+
 /// surface meta 키 — 자식이 백그라운드 작업을 기다리는 중일 때 그 대기의 요약(JSON:
 /// `since_ms` 대기 시작 Unix ms · `tasks` 끝나지 않은 작업 수 · `types` 작업 종류 목록).
 /// 대기 Stop 이 쓰고 턴 종료(`stop`·`stop-failure`)·새 턴·`session-end` 가 지운다.
@@ -161,7 +165,7 @@ impl<H: HostCallSink> StopTail<'_, H> {
                         turn: s.turn.clone(),
                     },
                 );
-                failures += self.run_idle_stop(s.surface_id, s.stopped_at.0);
+                failures += self.run_idle_stop(s.surface_id, &s.session, s.stopped_at.0);
             } else if s.kind == StopKind::Idle {
                 tracing::info!(
                     "claude stop s{}: a gate blocked the stop — turn continues, stays active",
@@ -218,8 +222,14 @@ impl<H: HostCallSink> StopTail<'_, H> {
     }
 
     /// 턴 종료 Stop 의 처리. 보류하지 않은 Stop 과 같은 호출·기록을 만든다. `stopped_at` 은 그 Stop 을 받은
-    /// 시각과 그때의 활동 순번이며, 그 턴의 끝을 기다리던 idle 체크를 끝낸다.
-    fn run_idle_stop(&self, surface_id: u32, stopped_at: crate::error_scan::idle::Finish) -> usize {
+    /// 시각과 그때의 활동 순번이며, 그 턴의 끝을 기다리던 idle 체크를 끝낸다. 그 Stop 이 surface 의 현재 세션의
+    /// 것이 아니면([`other_session`]) 체크를 끝내지 않는다.
+    fn run_idle_stop(
+        &self,
+        surface_id: u32,
+        session: &str,
+        stopped_at: crate::error_scan::idle::Finish,
+    ) -> usize {
         // stop 의 호출 목록은 번역 문구를 쓰지 않는다.
         let mut calls = apply_hook("stop", surface_id, None, None, None, &Translator::default())
             .unwrap_or_else(|e| {
@@ -233,6 +243,14 @@ impl<H: HostCallSink> StopTail<'_, H> {
             None,
             now_ms(),
         ));
+        // 현재 세션 조회는 호스트 왕복이라 스캐너 잠금을 잡기 전에 한다. 이 호출 목록은 binding 을 건드리지 않는다.
+        let current = other_session(self.host, surface_id, Some(session), &Translator::default());
+        if let Some(current) = current.as_deref() {
+            keep_working_state(self.state, self.host, surface_id, current, &mut calls);
+        }
+        if let Some(ended) = distinguishable_session(Some(session)) {
+            end_working(self.state, self.host, surface_id, ended, &mut calls);
+        }
         let failures = deliver_all(self.host, &calls);
         crate::auto_resume::observe_hook(
             self.resume,
@@ -244,7 +262,12 @@ impl<H: HostCallSink> StopTail<'_, H> {
         );
         let mut scanner = crate::error_scan::lock_scanner(self.scanner);
         scanner.clear_background_wait(surface_id);
-        scanner.idle_complete(self.host, surface_id, stopped_at);
+        match current {
+            Some(current) => tracing::info!(
+                "claude stop s{surface_id}: session {session} is not the surface's current session {current} — idle checks kept"
+            ),
+            None => scanner.idle_complete(self.host, surface_id, stopped_at),
+        }
         failures
     }
 }
@@ -404,6 +427,7 @@ pub(crate) fn handle_claude_hook<H: HostCallSink>(
     );
 
     count_activity(state, host, event, surface_id, &mut calls);
+    note_working_session(state, host, surface_id, session.as_deref(), &mut calls);
 
     calls.extend(telemetry_for_hook(
         &mut lock_state(state),
@@ -417,6 +441,21 @@ pub(crate) fn handle_claude_hook<H: HostCallSink>(
     // 이전 턴의 조용한 구간과 새 상태 active 를 함께 보고 거짓 정지 알림을 낼 수 있다.
     if is_new_turn_event(event) {
         reset_dedupe_if_enabled(scanner, surface_id);
+    }
+    // idle 체크를 끝낼 이벤트면 surface 의 현재 세션을 이 호출 목록을 보내기 전에 읽는다. 소유 세션의 SessionEnd 는
+    // 이 목록이 binding 을 지운다.
+    let other_current = if ends_idle_checks(event) {
+        other_session(host, surface_id, session.as_deref(), tr)
+    } else {
+        None
+    };
+    if let Some(current) = other_current.as_deref() {
+        keep_working_state(state, host, surface_id, current, &mut calls);
+    }
+    if ends_idle_checks(event)
+        && let Some(ended) = distinguishable_session(session.as_deref())
+    {
+        end_working(state, host, surface_id, ended, &mut calls);
     }
     // 호스트 호출의 실패 횟수를 항상 응답에 포함한다.
     let mut host_call_failures = settled_failures + deliver_all(host, &calls);
@@ -464,14 +503,21 @@ pub(crate) fn handle_claude_hook<H: HostCallSink>(
         crate::error_scan::lock_scanner(scanner).clear_background_wait(surface_id);
     }
     // 여기까지 온 stop·stop-failure 는 확정된 턴 종료다(대기·게이트 보류·서브에이전트 실패는 앞에서 돌아갔다).
-    // 세션 종료 뒤에는 그 세션의 체크가 남지 않는다.
+    // surface 의 현재 세션이 끝나면 그 surface 의 체크가 남지 않는다. 다른 세션의 이벤트는 체크를 끝내지 않는다.
     if ends_idle_checks(event) {
-        let finish = crate::error_scan::idle::Finish::turn(
-            received_at,
-            activity_now(state, host, surface_id),
-            params.get("prompt_id").and_then(Value::as_str),
-        );
-        crate::error_scan::lock_scanner(scanner).idle_complete(host, surface_id, finish);
+        if let Some(current) = other_current {
+            tracing::info!(
+                "claude hook {event} s{surface_id}: session {} is not the surface's current session {current} — idle checks kept",
+                session.as_deref().unwrap_or_default()
+            );
+        } else {
+            let finish = crate::error_scan::idle::Finish::turn(
+                received_at,
+                activity_now(state, host, surface_id),
+                params.get("prompt_id").and_then(Value::as_str),
+            );
+            crate::error_scan::lock_scanner(scanner).idle_complete(host, surface_id, finish);
+        }
     }
 
     // 게이트 판정은 별도 경로지만 세션 종료 시 모든 게이트의 회차 상태를 정리한다.
@@ -794,9 +840,122 @@ fn ends_background_wait(event: &str) -> bool {
 }
 
 /// idle 체크를 끝내는 확정 이벤트. 턴을 끝내지 않는 Stop·StopFailure 는 이 이벤트로 오기 전에 돌아간다.
-/// `subagent-stop` 은 메인 턴의 끝이 아니다.
+/// `subagent-stop` 은 메인 턴의 끝이 아니다. 이 이벤트도 그 surface 의 현재 세션의 것일 때만 끝낸다([`other_session`]).
 fn ends_idle_checks(event: &str) -> bool {
     matches!(event, "stop" | "stop-failure" | "session-end")
+}
+
+/// 턴 종료 이벤트의 세션이 surface 의 현재 세션과 다르면 현재 세션을 돌려준다. 그 이벤트는 idle 체크를 끝내지 않는다.
+/// 현재 세션은 실행 준비나 SessionStart 가 `claude-session-options` 에 묶은 세션이다. 이벤트 세션을 가릴 수 없으면
+/// binding 을 읽지 않는다. 판정은 [`turn_end_of_current_session`] 이 한다.
+fn other_session<H: HostCallSink>(
+    host: &H,
+    surface_id: u32,
+    session: Option<&str>,
+    tr: &Translator,
+) -> Option<String> {
+    let session = distinguishable_session(session)?;
+    let current = crate::session_options::bound_session(host, surface_id, tr)?;
+    (!turn_end_of_current_session(Some(session), Some(&current))).then_some(current)
+}
+
+/// binding 이 담을 수 있는 세션만 가릴 수 있다. 빈 문자열처럼 그렇지 않은 값은 세션 없음으로 본다.
+fn distinguishable_session(session: Option<&str>) -> Option<&str> {
+    session.filter(|id| tasty_plugin_agent_common::reboot::is_safe_session_id(id))
+}
+
+/// 이벤트 세션과 surface 의 현재 세션을 둘 다 알고 서로 다를 때만 거짓이다. 어느 한쪽을 모르면 지금처럼 끝낸다.
+fn turn_end_of_current_session(event_session: Option<&str>, current: Option<&str>) -> bool {
+    match (distinguishable_session(event_session), current) {
+        (Some(session), Some(current)) => session == current,
+        _ => true,
+    }
+}
+
+/// 호출 목록이 상태를 `active` 로 끝내면 그 이벤트의 세션이 surface 를 작업 중으로 둔다([`keep_working_state`]).
+/// 기록이 바뀌면 meta 에도 쓴다.
+fn note_working_session<H: HostCallSink>(
+    state: &Mutex<ClaudeState>,
+    host: &H,
+    surface_id: u32,
+    session: Option<&str>,
+    calls: &mut Vec<HostCall>,
+) {
+    let Some(session) = distinguishable_session(session) else {
+        return;
+    };
+    let last_state = calls.iter().rev().find_map(|call| match call {
+        HostCall::SetState { state, .. } => Some(*state),
+        _ => None,
+    });
+    if last_state == Some("active")
+        && lock_state(state).set_working(surface_id, session, || {
+            stored_working_session(host, surface_id)
+        })
+    {
+        calls.push(HostCall::MetaSet {
+            surface_id,
+            key: WORKING_SESSION_META_KEY,
+            value: session.to_string(),
+        });
+    }
+}
+
+/// `session` 의 턴 종료·세션 종료. 그 세션이 작업 중으로 둔 기록이면 지우고 meta 에서도 지운다.
+fn end_working<H: HostCallSink>(
+    state: &Mutex<ClaudeState>,
+    host: &H,
+    surface_id: u32,
+    session: &str,
+    calls: &mut Vec<HostCall>,
+) {
+    if lock_state(state).end_working(surface_id, session, || {
+        stored_working_session(host, surface_id)
+    }) {
+        calls.push(HostCall::MetaUnset {
+            surface_id,
+            key: WORKING_SESSION_META_KEY,
+        });
+    }
+}
+
+/// meta 에 남은 작업 중 세션. 읽기에 실패하면 `None`, 기록이 없거나 가릴 수 없는 값이면 `Some(None)` 이다.
+fn stored_working_session<H: HostCallSink>(host: &H, surface_id: u32) -> Option<Option<String>> {
+    match host.call(
+        "surface.meta.get",
+        json!({ "surface_id": surface_id, "key": WORKING_SESSION_META_KEY }),
+    ) {
+        Ok(reply) => Some(
+            distinguishable_session(reply.get("value").and_then(Value::as_str)).map(String::from),
+        ),
+        Err(e) => {
+            tracing::debug!("claude hook s{surface_id}: reading the working session failed: {e:?}");
+            None
+        }
+    }
+}
+
+/// 다른 세션의 턴 종료·세션 종료가 왔을 때 surface 의 현재 세션이 작업 중이면(그 세션이 상태를 `active` 로 둔 뒤 아직
+/// 끝나지 않음) 상태를 `idle` 로 덮지 않는다. 덮으면 그 이벤트가 남긴 idle 체크가 작업 중인 대상의 조용함을 비활동으로
+/// 세어 idle 줄을 쓴다. 작업 중 기록은 meta 에도 남아 플러그인을 다시 시작해도 이어 간다. 현재 세션이 작업 중인지
+/// 모르면(그 세션의 `active` 를 본 기록이 없거나 meta 를 읽지 못함) 지금처럼 덮는다. 그때 남은 체크는 늦은 idle 줄로
+/// 끝난다.
+fn keep_working_state<H: HostCallSink>(
+    state: &Mutex<ClaudeState>,
+    host: &H,
+    surface_id: u32,
+    current: &str,
+    calls: &mut Vec<HostCall>,
+) {
+    if !lock_state(state).is_working(surface_id, current, || {
+        stored_working_session(host, surface_id)
+    }) {
+        return;
+    }
+    tracing::info!(
+        "claude hook s{surface_id}: the current session {current} is still working — state not set to idle"
+    );
+    calls.retain(|call| !matches!(call, HostCall::SetState { state: "idle", .. }));
 }
 
 /// agent_id가 있는 stop-failure는 서브에이전트 오류로 처리한다.
@@ -1508,6 +1667,10 @@ mod tests {
         fail_idle: bool,
         /// 첫 프롬프트 기록 지우기를 실패시킨다.
         fail_first_prompt_unset: bool,
+        /// 현재 세션 binding(`claude-session-options`), idle 체크 등록, 작업 중 세션 meta. 실제처럼 저장한다.
+        stored_meta: std::cell::RefCell<std::collections::HashMap<String, String>>,
+        /// 현재 세션 binding 쓰기를 실패시킨다.
+        fail_binding_set: bool,
     }
 
     /// 시험 호스트의 `terminal.tell` 응답.
@@ -1558,6 +1721,36 @@ mod tests {
                     _ if self.fail_first_prompt_unset => Err(refused(method)),
                     _ => {
                         *self.first_prompt.borrow_mut() = None;
+                        Ok(json!({}))
+                    }
+                };
+            }
+            if [
+                crate::session_options::META_KEY,
+                crate::error_scan::idle::IDLE_CHECK_META_KEY,
+                WORKING_SESSION_META_KEY,
+            ]
+            .iter()
+            .any(|key| params["key"] == *key)
+            {
+                self.seen
+                    .borrow_mut()
+                    .push((method.to_string(), params.clone()));
+                let key = params["key"].as_str().unwrap_or_default().to_string();
+                let mut stored = self.stored_meta.borrow_mut();
+                return match method {
+                    "surface.meta.get" => Ok(json!({ "value": stored.get(&key) })),
+                    "surface.meta.set"
+                        if self.fail_binding_set && key == crate::session_options::META_KEY =>
+                    {
+                        Err(refused(method))
+                    }
+                    "surface.meta.set" => {
+                        stored.insert(key, params["value"].as_str().unwrap_or_default().into());
+                        Ok(json!({}))
+                    }
+                    _ => {
+                        stored.remove(&key);
                         Ok(json!({}))
                     }
                 };
@@ -5278,6 +5471,531 @@ mod tests {
             let newer = with_check(&rig);
             rig.gate(json!({}), "p1");
             assert_eq!(checks(&rig), vec![(3, newer)]);
+        }
+
+        /// surface 의 현재 세션을 `session` 으로 묶는다(실행 준비면 `pending`).
+        fn bind(rig: &HookRig, session: &str, pending: bool) {
+            rig.host.stored_meta.borrow_mut().insert(
+                crate::session_options::META_KEY.into(),
+                json!({ "schema": 2, "session": session, "pending": pending, "options": {} })
+                    .to_string(),
+            );
+        }
+
+        fn bound(rig: &HookRig) -> Option<String> {
+            let stored = rig.host.stored_meta.borrow();
+            let value: Value =
+                serde_json::from_str(stored.get(crate::session_options::META_KEY)?).ok()?;
+            value["session"].as_str().map(String::from)
+        }
+
+        fn hook_of(event: &str, session: &str) -> Value {
+            json!({ "event": event, "surface": HookRig::SURFACE, "session": session })
+        }
+
+        fn gated_stop_of(session: &str) -> Value {
+            let mut stop = gated_stop("p1");
+            stop["session"] = json!(session);
+            stop
+        }
+
+        /// 현재 세션 binding 을 읽은 횟수.
+        fn binding_reads(rig: &HookRig) -> usize {
+            rig.host
+                .seen
+                .borrow()
+                .iter()
+                .filter(|(m, p)| {
+                    m == "surface.meta.get" && p["key"] == crate::session_options::META_KEY
+                })
+                .count()
+        }
+
+        /// 판정 표: 이벤트 세션과 현재 세션을 둘 다 알고 서로 다를 때만 현재 세션의 턴 종료가 아니다.
+        #[test]
+        fn only_a_known_session_other_than_the_current_one_is_another_sessions_turn_end() {
+            for (event, current, expected) in [
+                (Some("sess-1"), Some("sess-1"), true),
+                (Some("s-other"), Some("sess-1"), false),
+                (None, Some("sess-1"), true),
+                (Some(""), Some("sess-1"), true),
+                (Some("a b"), Some("sess-1"), true),
+                (Some("sess-1"), None, true),
+                (None, None, true),
+            ] {
+                assert_eq!(
+                    turn_end_of_current_session(event, current),
+                    expected,
+                    "{event:?} {current:?}"
+                );
+            }
+        }
+
+        /// 다른 세션의 Stop·StopFailure·세션 종료는 체크를 남긴다. 현재 세션의 것과 세션을 모르는 것은 끝낸다.
+        /// 세션을 가릴 수 없는 이벤트(없음, 빈 문자열)는 현재 세션을 읽지 않는다.
+        #[test]
+        fn only_the_current_sessions_finishing_hooks_end_the_check() {
+            for event in ["stop", "stop-failure", "session-end"] {
+                for (params, ends, reads) in [
+                    (hook_of(event, "s-other"), false, 1),
+                    (hook_of(event, "sess-1"), true, 1),
+                    (
+                        json!({ "event": event, "surface": HookRig::SURFACE }),
+                        true,
+                        0,
+                    ),
+                    (hook_of(event, ""), true, 0),
+                ] {
+                    let mut rig = HookRig::new();
+                    bind(&rig, "sess-1", false);
+                    let id = with_check(&rig);
+                    rig.run(params.clone());
+                    let expected = if ends { vec![] } else { vec![(3, id)] };
+                    assert_eq!(checks(&rig), expected, "{params}");
+                    assert_eq!(binding_reads(&rig), reads, "{params}");
+                }
+            }
+        }
+
+        /// 현재 세션이 없으면(binding 없음, 옛 형식, 읽을 수 없는 값) 지금처럼 끝낸다.
+        #[test]
+        fn a_surface_without_a_current_session_ends_the_check_on_any_session() {
+            for binding in [None, Some(r#"{"model":"opus"}"#), Some(r#"{"schema":1}"#)] {
+                let mut rig = HookRig::new();
+                if let Some(value) = binding {
+                    rig.host
+                        .stored_meta
+                        .borrow_mut()
+                        .insert(crate::session_options::META_KEY.into(), value.into());
+                }
+                with_check(&rig);
+                rig.run(hook_of("session-end", "s-other"));
+                assert!(checks(&rig).is_empty(), "{binding:?}");
+            }
+        }
+
+        /// 실행 준비가 묶은 세션(SessionStart 전)도 현재 세션이다. 그 surface 에서 손으로 띄운 다른 실행의 턴 끝은
+        /// 체크를 끝내지 않는다.
+        #[test]
+        fn a_pending_launch_is_the_current_session() {
+            let mut rig = HookRig::new();
+            bind(&rig, "spawn-id", true);
+            let id = with_check(&rig);
+            rig.run(hook_of("stop", "manual"));
+            assert_eq!(checks(&rig), vec![(3, id)]);
+            rig.run(hook_of("stop", "spawn-id"));
+            assert!(checks(&rig).is_empty());
+        }
+
+        /// 소유 세션의 SessionEnd 는 같은 호출 목록이 binding 을 지운다. 판정은 지우기 전에 읽은 값으로 한다.
+        #[test]
+        fn the_current_session_is_read_before_the_session_end_releases_it() {
+            let mut rig = HookRig::new();
+            rig.host.settings_session = Some("sess-1".into());
+            bind(&rig, "sess-1", false);
+            with_check(&rig);
+            rig.run(hook_of("session-end", "sess-1"));
+            assert!(checks(&rig).is_empty());
+            let binding_calls: Vec<String> = rig
+                .host
+                .seen
+                .borrow()
+                .iter()
+                .filter(|(_, p)| p["key"] == crate::session_options::META_KEY)
+                .map(|(m, _)| m.clone())
+                .collect();
+            assert_eq!(
+                binding_calls,
+                vec!["surface.meta.get", "surface.meta.unset"]
+            );
+            assert_eq!(bound(&rig), None);
+        }
+
+        /// settings 소유자가 옛 세션으로 남은 채 옛 세션이 끝나면, 그 SessionEnd 는 새 binding 을 지우지만 체크는
+        /// 지우기 전의 현재 세션으로 판정해 남긴다.
+        #[test]
+        fn an_old_session_end_that_still_owns_the_settings_keeps_the_check() {
+            let mut rig = HookRig::new();
+            rig.host.settings_session = Some("s-old".into());
+            bind(&rig, "s-new", true);
+            let id = with_check(&rig);
+            rig.run(hook_of("session-end", "s-old"));
+            assert_eq!(checks(&rig), vec![(3, id)]);
+            assert_eq!(bound(&rig), None, "그 SessionEnd 가 binding 을 지웠다");
+        }
+
+        /// 현재 세션이 작업 중일 때 다른 세션의 Stop·StopFailure·세션 종료는 체크를 남기고 상태도 `idle` 로 덮지
+        /// 않는다(덮으면 남긴 체크가 작업 중인 대상의 조용함으로 만기된다). 현재 세션의 턴 종료는 `idle` 을 쓰고 체크를
+        /// 끝낸다. 대조: 현재 세션이 작업 중인지 모르거나(그 세션의 `active` 없음) 작업 중으로 둔 것이 다른 세션이면
+        /// 지금처럼 `idle` 을 쓴다.
+        #[test]
+        fn another_sessions_finish_does_not_mark_the_working_current_session_idle() {
+            for event in ["stop", "stop-failure", "session-end"] {
+                let mut rig = HookRig::new();
+                bind(&rig, "s-new", false);
+                let id = with_check(&rig);
+                rig.run(hook_of("prompt-submit", "s-new"));
+                rig.run(hook_of(event, "s-old"));
+                assert_eq!(rig.host.states(), vec!["active"], "{event}");
+                assert_eq!(checks(&rig), vec![(3, id)], "{event}");
+                rig.run(hook_of("stop", "s-new"));
+                assert_eq!(rig.host.states(), vec!["active", "idle"], "{event}");
+                assert!(checks(&rig).is_empty(), "{event}");
+            }
+            for working in [None, Some("s-old"), Some("s-third")] {
+                let mut rig = HookRig::new();
+                bind(&rig, "s-new", false);
+                let id = with_check(&rig);
+                if let Some(working) = working {
+                    rig.run(hook_of("prompt-submit", working));
+                }
+                rig.run(hook_of("session-end", "s-old"));
+                assert_eq!(
+                    rig.host.states().last().map(String::as_str),
+                    Some("idle"),
+                    "{working:?}"
+                );
+                assert_eq!(checks(&rig), vec![(3, id)], "{working:?}");
+            }
+        }
+
+        /// 현재 세션의 턴이 끝난 뒤에는 작업 중이 아니다. 그 뒤 다른 세션의 세션 종료는 `idle` 을 쓴다.
+        #[test]
+        fn the_current_sessions_turn_end_clears_its_working_state() {
+            let mut rig = HookRig::new();
+            bind(&rig, "s-new", false);
+            rig.run(hook_of("prompt-submit", "s-new"));
+            rig.run(hook_of("stop", "s-new"));
+            rig.run(hook_of("prompt-submit", "s-new"));
+            rig.run(hook_of("stop", "s-new"));
+            let id = with_check(&rig);
+            rig.run(hook_of("session-end", "s-old"));
+            assert_eq!(
+                rig.host.states(),
+                vec!["active", "idle", "active", "idle", "idle"]
+            );
+            assert_eq!(checks(&rig), vec![(3, id)]);
+        }
+
+        /// 작업 중 기록은 meta 에 남아 플러그인을 다시 시작해도 이어 간다. 현재 세션이 작업 중인 채 재시작한 뒤 새
+        /// `active` 보다 먼저 온 다른 세션의 세션 종료·턴 종료는 상태를 `idle` 로 덮지 않고 체크를 남긴다. 현재 세션의
+        /// 턴 종료가 `idle` 을 쓰고 체크와 기록을 끝낸다. 대조: 재시작 전에 현재 세션의 턴이 끝났으면 `idle` 을 쓴다.
+        #[test]
+        fn the_working_current_session_survives_a_plugin_restart() {
+            let working = |rig: &HookRig| {
+                rig.host
+                    .stored_meta
+                    .borrow()
+                    .get(WORKING_SESSION_META_KEY)
+                    .cloned()
+            };
+            for event in ["stop", "stop-failure", "session-end"] {
+                for turn_ended in [false, true] {
+                    let mut rig = HookRig::new();
+                    bind(&rig, "s-new", false);
+                    with_check(&rig);
+                    rig.run(hook_of("prompt-submit", "s-new"));
+                    assert_eq!(working(&rig), Some("s-new".into()), "{event}");
+                    if turn_ended {
+                        rig.run(hook_of("stop", "s-new"));
+                        assert_eq!(working(&rig), None, "{event}");
+                        with_check(&rig);
+                    }
+                    // 플러그인 재시작.
+                    rig.state = Mutex::new(ClaudeState::default());
+                    rig.scanner = Arc::new(Mutex::new(ErrorScanner::new()));
+                    crate::error_scan::lock_scanner(&rig.scanner)
+                        .idle
+                        .begin_restore(std::time::Instant::now());
+                    let before = rig.host.states().len();
+                    rig.run(hook_of(event, "s-old"));
+                    let wrote_idle = rig.host.states()[before..]
+                        .iter()
+                        .any(|state| state == "idle");
+                    assert_eq!(wrote_idle, turn_ended, "{event} {turn_ended}");
+                    assert_eq!(
+                        crate::error_scan::lock_scanner(&rig.scanner).idle_restore(
+                            &rig.host,
+                            HookRig::SURFACE,
+                            std::time::Instant::now()
+                        ),
+                        1,
+                        "{event} {turn_ended}"
+                    );
+                    if !turn_ended {
+                        assert_eq!(working(&rig), Some("s-new".into()), "{event}");
+                        rig.run(hook_of("stop", "s-new"));
+                        assert_eq!(
+                            rig.host.states().last().map(String::as_str),
+                            Some("idle"),
+                            "{event}"
+                        );
+                        assert!(checks(&rig).is_empty(), "{event}");
+                        assert_eq!(working(&rig), None, "{event}");
+                    }
+                }
+            }
+        }
+
+        /// 게이트 판정을 기다리다 확정된 다른 세션의 Stop 도 작업 중인 현재 세션의 상태를 `idle` 로 덮지 않는다.
+        /// 대조: 보류했다 확정한 현재 세션의 Stop 은 `idle` 을 쓴다.
+        #[test]
+        fn a_gated_stop_of_another_session_does_not_mark_the_working_current_session_idle() {
+            for (current, last) in [("s-new", "active"), ("sess-1", "idle")] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut rig = HookRig::with_gates(dir.path(), 1);
+                bind(&rig, current, false);
+                rig.run(hook_of("prompt-submit", current));
+                with_check(&rig);
+                rig.run(gated_stop("p1"));
+                rig.gate(json!({}), "p1");
+                assert_eq!(
+                    rig.host.states().last().map(String::as_str),
+                    Some(last),
+                    "{current}"
+                );
+            }
+        }
+
+        /// 게이트 판정을 기다리다 확정된 Stop 도 그 Stop 의 세션으로 판정한다. 확정하는 길(판정 pass, Stop 보다 먼저
+        /// 받은 판정, 새 턴 경계, 시간 초과, 연속 block 상한 뒤 다음 Stop)마다, 현재 세션이 다르면 체크가 남고 같으면
+        /// 끝난다.
+        #[test]
+        fn a_gated_stop_of_another_session_keeps_the_check_on_every_settling_path() {
+            type Settle = fn(&mut HookRig);
+            let paths: [(&str, Settle); 5] = [
+                ("verdict", |rig| {
+                    rig.run(gated_stop("p1"));
+                    rig.gate(json!({}), "p1");
+                }),
+                ("verdict first", |rig| {
+                    rig.gate(json!({}), "p1");
+                    rig.run(gated_stop("p1"));
+                }),
+                ("new turn", |rig| {
+                    rig.run(gated_stop("p1"));
+                    rig.run(hook("prompt-submit"));
+                }),
+                ("timeout", |rig| {
+                    rig.run(gated_stop("p1"));
+                    rig.tail().finish_expired(rig.take_expired());
+                }),
+                ("block cap", |rig| {
+                    for _ in 0..crate::stop_pairing::DEFAULT_BLOCK_CAP {
+                        rig.run(gated_stop("p1"));
+                        rig.gate(json!({ "decision": "block" }), "p1");
+                    }
+                    // 판정이 오기 전에 다음 Stop 이 와서 앞 Stop 을 block 으로 정리한다. 상한에 닿아 턴이 끝난다.
+                    rig.run(gated_stop("p1"));
+                    rig.run(gated_stop("p1"));
+                }),
+            ];
+            for (name, settle) in paths {
+                for (current, ends) in [("s-new", false), ("sess-1", true)] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let mut rig = HookRig::with_gates(dir.path(), 1);
+                    bind(&rig, current, false);
+                    let id = with_check(&rig);
+                    settle(&mut rig);
+                    assert!(
+                        rig.host.states().iter().any(|s| s == "idle"),
+                        "{name}: 턴 종료로 확정됐다"
+                    );
+                    let expected = if ends { vec![] } else { vec![(3, id)] };
+                    assert_eq!(checks(&rig), expected, "{name} current={current}");
+                }
+            }
+        }
+
+        /// 대조: 등록 전에 받아 보류된 Stop 은 등록 뒤 확정돼도 체크를 끝내지 않는다(받은 시각을 지킨다). 현재 세션과
+        /// 무관하다.
+        #[test]
+        fn a_gated_stop_received_before_the_check_keeps_it_whatever_the_session() {
+            for current in ["s-new", "sess-1"] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut rig = HookRig::with_gates(dir.path(), 1);
+                bind(&rig, current, false);
+                rig.run(gated_stop("p1"));
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                let id = with_check(&rig);
+                rig.gate(json!({}), "p1");
+                assert_eq!(checks(&rig), vec![(3, id)], "{current}");
+            }
+        }
+
+        /// idle 처리를 하지 않는 확정(게이트 block, 같은 세션 종료로 버려진 시간 초과)은 현재 세션을 읽지 않고 체크를
+        /// 건드리지 않는다.
+        #[test]
+        fn settlements_without_idle_work_neither_read_the_session_nor_end_the_check() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut rig = HookRig::with_gates(dir.path(), 1);
+            bind(&rig, "s-new", false);
+            let id = with_check(&rig);
+            rig.run(gated_stop("p1"));
+            let before = binding_reads(&rig);
+            rig.gate(json!({ "decision": "block" }), "p1");
+            assert_eq!(binding_reads(&rig), before, "block");
+            assert_eq!(checks(&rig), vec![(3, id)]);
+
+            let dir = tempfile::tempdir().unwrap();
+            let mut rig = HookRig::with_gates(dir.path(), 1);
+            bind(&rig, "sess-1", false);
+            rig.run(gated_stop("p1"));
+            let expired = rig.take_expired();
+            rig.run(hook("session-end"));
+            let id = with_check(&rig);
+            let before = binding_reads(&rig);
+            rig.tail().finish_expired(expired);
+            assert_eq!(binding_reads(&rig), before, "dropped timeout");
+            assert_eq!(checks(&rig), vec![(3, id)]);
+        }
+
+        /// 세션이 빈 문자열인 보류 Stop 은 세션을 가릴 수 없어 지금처럼 끝낸다.
+        #[test]
+        fn a_gated_stop_with_an_empty_session_ends_the_check() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut rig = HookRig::with_gates(dir.path(), 1);
+            bind(&rig, "sess-1", false);
+            with_check(&rig);
+            rig.run(gated_stop_of(""));
+            let settled = lock_pairing(&rig.pairing).verdict(
+                "",
+                Some("p1".into()),
+                crate::stop_pairing::verdict_of(&json!({})),
+                None,
+                std::time::Instant::now(),
+            );
+            rig.tail().finish(settled);
+            assert!(checks(&rig).is_empty());
+            assert_eq!(binding_reads(&rig), 0);
+        }
+
+        /// SessionStart 가 새 턴 경계로 확정한 보류 Stop 은 그 SessionStart 가 binding 을 다시 쓰기 전의 현재 세션으로
+        /// 판정한다. 압축 뒤 SessionStart 는 보류 Stop 을 확정하지 않는다.
+        #[test]
+        fn a_session_start_settles_a_held_stop_against_the_session_before_it_binds() {
+            for (current, ends) in [("s-new", false), ("sess-1", true)] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut rig = HookRig::with_gates(dir.path(), 1);
+                bind(&rig, current, false);
+                let id = with_check(&rig);
+                rig.run(gated_stop("p1"));
+                let mut start = hook("session-start");
+                start["source"] = json!("resume");
+                rig.run(start);
+                assert_eq!(bound(&rig).as_deref(), Some("sess-1"), "{current}");
+                let expected = if ends { vec![] } else { vec![(3, id)] };
+                assert_eq!(checks(&rig), expected, "{current}");
+            }
+
+            let dir = tempfile::tempdir().unwrap();
+            let mut rig = HookRig::with_gates(dir.path(), 1);
+            bind(&rig, "sess-1", false);
+            let id = with_check(&rig);
+            rig.run(gated_stop("p1"));
+            let mut start = hook("session-start");
+            start["source"] = json!("compact");
+            rig.run(start);
+            assert_eq!(checks(&rig), vec![(3, id)], "압축은 확정하지 않는다");
+            rig.gate(json!({}), "p1");
+            assert!(checks(&rig).is_empty(), "보류가 남아 있었다");
+        }
+
+        /// /clear·/resume 에서 새 SessionStart 가 옛 SessionEnd 보다 먼저 오면 옛 SessionEnd 는 체크를 남기고 새
+        /// 세션의 턴 끝이 끝낸다. 옛 SessionEnd 가 먼저면 그 SessionEnd 가 끝낸다.
+        #[test]
+        fn a_clear_or_resume_ends_the_check_by_the_session_current_at_each_hook() {
+            for reason in ["clear", "resume"] {
+                let mut rig = HookRig::new();
+                bind(&rig, "s-a", false);
+                let id = with_check(&rig);
+                let mut start = hook_of("session-start", "s-b");
+                start["source"] = json!(reason);
+                rig.run(start.clone());
+                let mut end = hook_of("session-end", "s-a");
+                end["reason"] = json!(reason);
+                rig.run(end.clone());
+                assert_eq!(checks(&rig), vec![(3, id)], "{reason}: 늦은 옛 SessionEnd");
+                rig.run(hook_of("stop", "s-b"));
+                assert!(checks(&rig).is_empty(), "{reason}: 새 세션의 턴 끝");
+
+                let mut rig = HookRig::new();
+                bind(&rig, "s-a", false);
+                with_check(&rig);
+                rig.run(end);
+                assert!(checks(&rig).is_empty(), "{reason}: 옛 SessionEnd 가 먼저");
+            }
+        }
+
+        /// 새 SessionStart 의 binding 쓰기만 실패하면 binding 이 옛 세션으로 남아 새 세션의 턴 끝이 체크를 끝내지
+        /// 않는다(알려진 한계: 남은 체크는 idle 줄로 끝난다).
+        #[test]
+        fn a_failed_binding_write_leaves_the_new_sessions_stop_unmatched() {
+            let mut rig = HookRig::new();
+            rig.host.fail_binding_set = true;
+            rig.host.settings_session = Some("s-a".into());
+            bind(&rig, "s-a", false);
+            let id = with_check(&rig);
+            let mut start = hook_of("session-start", "s-b");
+            start["source"] = json!("clear");
+            rig.run(start);
+            assert_eq!(bound(&rig).as_deref(), Some("s-a"));
+            rig.run(hook_of("stop", "s-b"));
+            assert_eq!(checks(&rig), vec![(3, id)]);
+        }
+
+        /// 다른 세션의 턴 끝은 완료 이력에 남지 않는다. 그 뒤 등록 시각을 앞에 두고 등록한 체크도 끝내지 않는다.
+        #[test]
+        fn another_sessions_finish_is_not_remembered_for_a_later_registration() {
+            for (session, completed) in [("s-other", false), ("sess-1", true)] {
+                let mut rig = HookRig::new();
+                bind(&rig, "sess-1", false);
+                let at = At::now();
+                rig.run(hook_of("stop", session));
+                rig.run(hook_of("session-end", session));
+                let registered = crate::error_scan::lock_scanner(&rig.scanner).idle_register(
+                    &rig.host,
+                    HookRig::SURFACE,
+                    3,
+                    Origin::Spawn,
+                    Owner::at(at),
+                );
+                assert_eq!(registered.completed, completed, "{session}");
+                assert_eq!(checks(&rig).len(), usize::from(!completed), "{session}");
+            }
+        }
+
+        /// 플러그인 재시작 뒤 복원 전에 처리된 다른 세션의 턴 끝은 되살린 체크를 끝내지 않는다. 현재 세션의 턴 끝은
+        /// 복원 전 완료로 되살리지 않는다.
+        #[test]
+        fn another_sessions_finish_before_the_restore_keeps_the_restored_check() {
+            for (session, restored) in [("s-other", 1), ("sess-1", 0)] {
+                let mut rig = HookRig::new();
+                bind(&rig, "sess-1", false);
+                with_check(&rig);
+                assert!(
+                    rig.host
+                        .stored_meta
+                        .borrow()
+                        .contains_key(crate::error_scan::idle::IDLE_CHECK_META_KEY)
+                );
+                // 플러그인 재시작.
+                rig.scanner = Arc::new(Mutex::new(ErrorScanner::new()));
+                crate::error_scan::lock_scanner(&rig.scanner)
+                    .idle
+                    .begin_restore(std::time::Instant::now());
+                rig.run(hook_of("stop", session));
+                rig.run(hook_of("session-end", session));
+                assert_eq!(
+                    crate::error_scan::lock_scanner(&rig.scanner).idle_restore(
+                        &rig.host,
+                        HookRig::SURFACE,
+                        std::time::Instant::now()
+                    ),
+                    restored,
+                    "{session}"
+                );
+            }
         }
 
         fn monitor_stop(prompt_id: Option<&str>) -> Value {

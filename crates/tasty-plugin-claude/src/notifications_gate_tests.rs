@@ -47,8 +47,21 @@ struct GateHost {
     tell: RefCell<Tell>,
     /// 첫 프롬프트 기록 쓰기를 거절한다.
     refuse_first_prompt_set: RefCell<bool>,
+    /// `surface.send`(실행 줄)의 결과. 기본은 보냄이다.
+    send: RefCell<LaunchSend>,
     /// 이 호스트로 띄운 실행의 프롬프트 파일이 들어갈 폴더.
     _prompts: crate::prompt_files::test_dir::Scoped,
+}
+
+/// 시험 호스트의 `surface.send` 결과.
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+enum LaunchSend {
+    #[default]
+    Sent,
+    /// 호스트가 거절했다. 줄은 가지 않았다.
+    Rejected,
+    /// 응답 시간 초과. 줄이 갔는지 모른다.
+    Timeout,
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -192,6 +205,20 @@ impl HostCall for GateHost {
                 hooks.retain(|h| !(h.surface == s && h.event == event && h.once));
                 json!({})
             }
+            "surface.send" if *self.send.borrow() == LaunchSend::Rejected => {
+                return Err(tasty_plugin_sdk::PluginError::HostCall {
+                    method: method.into(),
+                    message: "refused".into(),
+                    code: Some(-32000),
+                });
+            }
+            "surface.send" if *self.send.borrow() == LaunchSend::Timeout => {
+                return Err(tasty_plugin_sdk::PluginError::HostCallTimeout {
+                    method: method.into(),
+                    timeout: std::time::Duration::from_secs(5),
+                });
+            }
+            "terminal.respawn" => json!({ "child_surface_id": CHILD }),
             "terminal.spawn" => {
                 // 새 자식 터미널. 셸만 있고 아직 활동이 없다.
                 self.alive.borrow_mut().insert(CHILD);
@@ -278,6 +305,33 @@ impl Rig {
             &tr(),
         )
         .expect("tell");
+    }
+
+    /// 실제 respawn 진입점으로 자식을 다시 띄운다. 프롬프트가 있으면 부모 체크를 건다.
+    fn respawn(&self) {
+        crate::handlers::handle_respawn(
+            &self.scanner,
+            &self.returns,
+            &self.host,
+            &json!({
+                "surface": PARENT,
+                "child_index": 0,
+                "prompt": "fix the failing test",
+                "caller_surface": PARENT,
+            }),
+            None,
+            &tr(),
+        )
+        .expect("respawn");
+    }
+
+    /// 실행 준비가 이 자식 surface 에 묶은 세션.
+    fn bound_session(&self) -> String {
+        let meta = self.host.meta.borrow();
+        let binding: Value =
+            serde_json::from_str(&meta[&(CHILD, crate::session_options::META_KEY.to_string())])
+                .unwrap();
+        binding["session"].as_str().unwrap().to_string()
     }
 
     /// 실제 spawn 진입점으로 자식을 만든다. 완료 훅은 이 경로가 건다.
@@ -1015,7 +1069,7 @@ fn an_ended_first_prompt_run_writes_lines_by_how_far_it_got() {
     let gone = rig.drain();
     assert!(gone.is_empty(), "{gone:?}");
 
-    // 다른 세션의 종료는 기록을 남기고, 그 뒤 같은 세션 session-end 가 지운다.
+    // 다른 세션의 종료는 기록과 부모 체크를 남기고, 그 뒤 같은 세션 session-end 가 지운다.
     let rig = Rig::new();
     let sid = rig.spawn_with_first_prompt();
     rig.hook("session-end", json!({ "session": "another" }));
@@ -1023,7 +1077,9 @@ fn an_ended_first_prompt_run_writes_lines_by_how_far_it_got() {
         rig.host.meta.borrow().contains_key(&key),
         "다른 세션의 종료"
     );
+    assert_eq!(rig.parent_checks(), vec![PARENT], "다른 세션의 종료");
     rig.hook("session-end", json!({ "session": sid }));
+    assert!(rig.parent_checks().is_empty(), "대상 세션의 종료");
     assert_eq!(rig.count("terminal.tell"), 0);
     assert!(!rig.host.meta.borrow().contains_key(&key));
     let gone = rig.drain();
@@ -1056,4 +1112,31 @@ fn an_ended_first_prompt_run_writes_lines_by_how_far_it_got() {
     tracing::info!("first prompt run lines: ended={ended:?} failed={failed:?}");
     assert_eq!(ended.len(), 1, "{ended:?}");
     assert!(failed.is_empty(), "{failed:?}");
+}
+
+/// respawn 이 실행 줄을 보내지 못했거나(호스트 거절) 보냈는지 모를 때(응답 시간 초과)에도 부모 체크는 새 실행의
+/// 세션을 기다린다. 옛 세션의 늦은 session-end 는 체크를 남기고, 실제로 뜬 새 실행의 Stop 은 끝낸다.
+#[test]
+fn a_respawn_check_is_not_ended_by_the_old_session_even_when_the_launch_line_failed() {
+    for send in [LaunchSend::Sent, LaunchSend::Rejected, LaunchSend::Timeout] {
+        let rig = Rig::new();
+        *rig.host.send.borrow_mut() = send;
+        rig.respawn();
+        assert_eq!(
+            rig.parent_checks(),
+            vec![PARENT],
+            "{send:?}: respawn 이 건 체크"
+        );
+        rig.hook("session-end", json!({ "session": "old-session" }));
+        assert_eq!(
+            rig.parent_checks(),
+            vec![PARENT],
+            "{send:?}: 옛 세션의 늦은 종료"
+        );
+        if send != LaunchSend::Rejected {
+            let sid = rig.bound_session();
+            rig.hook("stop", json!({ "session": sid }));
+            assert!(rig.parent_checks().is_empty(), "{send:?}: 새 실행의 턴 끝");
+        }
+    }
 }

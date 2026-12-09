@@ -184,6 +184,23 @@ pub(crate) fn stale_start<H: HostCall>(
     )
 }
 
+/// The session the surface's binding names: the run a launch prepared or a SessionStart bound.
+/// A missing, legacy or unreadable binding gives `None`, as does a failed host read.
+pub(crate) fn bound_session<H: HostCall>(
+    host: &H,
+    surface: u32,
+    tr: &Translator,
+) -> Option<String> {
+    match surface_options(host, surface, tr) {
+        Ok(SurfaceOptions::Bound { session, .. }) => Some(session),
+        Ok(SurfaceOptions::Missing | SurfaceOptions::Legacy(_)) => None,
+        Err(e) => {
+            tracing::debug!("claude s{surface}: reading the bound session failed: {e:?}");
+            None
+        }
+    }
+}
+
 fn record_path(data_dir: Option<&Path>, session: &str) -> Option<PathBuf> {
     if !tasty_plugin_agent_common::reboot::is_safe_session_id(session) {
         return None;

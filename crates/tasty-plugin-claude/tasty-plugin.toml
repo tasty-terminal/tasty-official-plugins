@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.claude"
 name = "Claude Code"
-version = "0.3.48"
+version = "0.3.49"
 description = "Claude Code CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
