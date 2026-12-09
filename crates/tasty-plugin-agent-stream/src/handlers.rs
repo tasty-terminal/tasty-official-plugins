@@ -934,6 +934,57 @@ mod tests {
         );
     }
 
+    /// `surface.meta.get` 을 `refused` id 의 호스트 공용 거절로 답하는 스텁. 오류 모양은 SDK가 만드는 것과 같다.
+    struct MetaRefusal {
+        refused: u64,
+    }
+
+    impl MetaRefusal {
+        fn error(&self) -> PluginError {
+            PluginError::HostCall {
+                method: "call#1".into(),
+                message: tasty_utils::target::unowned_target_message(
+                    "surface",
+                    self.refused,
+                    "surface.meta.get",
+                ),
+                code: Some(-32602),
+            }
+        }
+    }
+
+    impl HostCall for MetaRefusal {
+        fn call(&self, method: &str, _params: Value) -> Result<Value, PluginError> {
+            assert_eq!(method, "surface.meta.get", "unexpected host call {method}");
+            Err(self.error())
+        }
+    }
+
+    /// id 7 을 물을 때 id 70 의 거절은 7 의 부재로 바꾸지 않고 그대로 전한다. id 7 의 거절은 부재로 알린다.
+    #[test]
+    fn a_refusal_for_a_longer_id_is_not_reported_as_the_asked_surface_missing() {
+        let tr = Translator::default();
+        let missing_seven =
+            tasty_utils::target::unowned_target_message("surface", 7, "agent_stream.watch");
+        for (refused, expected) in [
+            (70, MetaRefusal { refused: 70 }.error().to_string()),
+            (7, missing_seven),
+        ] {
+            let host = MetaRefusal { refused };
+            let message = host.error().to_string();
+            let direct = resolve_error_message(
+                &tr,
+                &ResolveError::HostCall { message },
+                7,
+                "agent_stream.watch",
+            );
+            assert_eq!(direct.message, expected, "refused id {refused}");
+            let watched = handle_watch(&host, &shared(), &tr, json!({ "surface": 7 }))
+                .expect_err("a refused lookup fails the watch");
+            assert_eq!(watched.message, expected, "refused id {refused}");
+        }
+    }
+
     /// 잘못된 id와 누락한 id를 다른 오류로 알려야 한다.
     #[test]
     fn a_surface_value_out_of_u32_range_is_not_reported_as_missing() {

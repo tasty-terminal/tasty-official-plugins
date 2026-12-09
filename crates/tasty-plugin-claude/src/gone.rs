@@ -1,7 +1,7 @@
 //! 호스트가 물은 surface 가 없어서 호출을 거절했는지 가른다. 감시·idle 회차가 그 surface 를 더 묻지 않을 근거다.
 //!
-//! 호스트 공용 판별([`tasty_utils::target::says_no_live_target`])에 id 경계를 더한다. 공용 판별은 부분 문자열
-//! 검사라 id 7 을 물을 때 id 70 의 거절도 받아들인다. 그래서 거절 문구가 물은 id 로 시작하는지도 본다.
+//! 호스트 공용 판별([`tasty_utils::target::says_no_live_target`])은 id 경계를 지켜 id 7 을 물을 때 id 70 의 거절을
+//! 받아들이지 않는다. 이 모듈은 거절 문구가 물은 id 로 시작하는지를 더 봐서, 다른 오류 문구 안에 인용된 거절을 뺀다.
 
 use tasty_plugin_sdk::PluginError;
 

@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.clipboard-viewer"
 name = "Clipboard Viewer"
-version = "0.2.14"
+version = "0.2.15"
 description = "Read-only viewer of the current system clipboard"
 api_version = "1"
 lang_dir = "lang"

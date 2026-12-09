@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-agent-stream"
-version = "0.2.14"
+version = "0.2.15"
 edition = "2024"
 license = "MIT"
 description = "External Tasty plugin: AI agent transcript tail / relay pipeline"

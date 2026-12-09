@@ -196,6 +196,33 @@ mod tests {
         assert!(!surface_exists(&host, 1));
     }
 
+    /// `surface.locate` 를 `refused` id 의 호스트 공용 거절로 답하는 스텁. 오류 모양은 SDK가 만드는 것과 같다.
+    struct LocateRefusal {
+        refused: u64,
+    }
+
+    impl HostCall for LocateRefusal {
+        fn call(&self, method: &str, _params: Value) -> Result<Value, PluginError> {
+            assert_eq!(method, "surface.locate", "unexpected host call {method}");
+            Err(PluginError::HostCall {
+                method: "call#1".into(),
+                message: tasty_utils::target::unowned_target_message(
+                    "surface",
+                    self.refused,
+                    "surface.locate",
+                ),
+                code: Some(-32602),
+            })
+        }
+    }
+
+    /// id 7 을 물을 때 id 70 의 거절은 7 의 부재가 아니다. id 7 의 거절은 부재다.
+    #[test]
+    fn a_refusal_for_a_longer_id_does_not_close_the_asked_surface() {
+        assert!(surface_exists(&LocateRefusal { refused: 70 }, 7));
+        assert!(!surface_exists(&LocateRefusal { refused: 7 }, 7));
+    }
+
     #[test]
     fn finds_the_transcript_by_scanning_project_dirs_without_computing_the_slug() {
         let dir = tempfile::tempdir().expect("tempdir");
