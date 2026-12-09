@@ -83,19 +83,27 @@ jobs:
         run: scripts/check.sh test
 
       # The markdown address bar and focus sheet tests open a real WebKitGTK view
-      # (Linux only). They are #[ignore] and named here, with the same commands as
-      # tasty's crossplatform-check.yml. As in tasty, a failure is reported but does
-      # not fail the job yet.
+      # (Linux only). They are #[ignore], so this step names them. A failure is
+      # reported but does not fail the job yet.
+      # Each xvfb-run gets its own auth file in a folder of the runner temp folder.
+      # Without --auth-file, xvfb-run creates xvfb-run.XXXXXX in TMPDIR or /tmp and
+      # removes it only from its exit trap, so a wrapper killed by a signal leaves the
+      # folder in the runner's shared /tmp. xvfb-run does not delete an auth file it
+      # was given, so the trap below does.
       - name: test (linux, webview layout)
         if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
           command -v xvfb-run || { echo "xvfb-run is missing on this runner"; exit 1; }
-          env -u WAYLAND_DISPLAY xvfb-run -a --server-args="-screen 0 1920x1080x24" \
+          mkdir -p -- "$RUNNER_TEMP/xa"
+          trap 'rm -f -- "$RUNNER_TEMP/xa/layout.auth" "$RUNNER_TEMP/xa/focus.auth"' EXIT
+          env -u WAYLAND_DISPLAY xvfb-run -a --auth-file "$RUNNER_TEMP/xa/layout.auth" \
+            --server-args="-screen 0 1920x1080x24" \
             cargo test -p tasty-plugin-markdown --locked --no-fail-fast -- --ignored --exact \
               render::webview_layout_tests::address_bar_stays_on_top_in_webkitgtk
           # GTK initializes on one thread per process, so each test runs on its own.
-          env -u WAYLAND_DISPLAY xvfb-run -a --server-args="-screen 0 1920x1080x24" \
+          env -u WAYLAND_DISPLAY xvfb-run -a --auth-file "$RUNNER_TEMP/xa/focus.auth" \
+            --server-args="-screen 0 1920x1080x24" \
             cargo test -p tasty-plugin-markdown --locked --no-fail-fast -- --ignored --exact \
               render::bed_focus_webkit_tests::bed_focus_sheet_switches_state_values_in_place
 
