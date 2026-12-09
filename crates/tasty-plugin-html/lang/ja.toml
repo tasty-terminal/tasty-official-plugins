@@ -37,3 +37,7 @@ help = "URL（http://、https://、file://）またはローカルファイル�
 
 [html.cli.arg.open_args.surface]
 help = "対象 HTML surface ID（省略時は呼び出し元の TASTY_SURFACE_ID）"
+
+[html.tutorial]
+title = "HTML Viewer の使い方"
+body = "ツール → ファイルを開くでローカルの HTML 文書を選び、HTML Viewer で開きます。上部のアドレス表示で文書を確認できます。ソースを編集したら再読み込みします。"

@@ -122,3 +122,7 @@ description = "列出最近打开的 Markdown 文件（按从新到旧排序，�
 
 [markdown.cli.arg.reload_args.surface]
 help = "目标 Surface ID"
+
+[markdown.tutorial]
+title = "Markdown Viewer 使用技巧"
+body = "从资源管理器打开 README.md 并选择 Markdown Viewer。通过文档链接或地址栏打开其他文档。编辑源文件后，刷新查看更改。"

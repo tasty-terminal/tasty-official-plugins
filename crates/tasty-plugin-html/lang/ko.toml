@@ -37,3 +37,7 @@ help = "URL(http://, https://, file://) 또는 로컬 파일 경로. 상대 경�
 
 [html.cli.arg.open_args.surface]
 help = "대상 HTML surface ID(생략 시 호출자의 TASTY_SURFACE_ID)"
+
+[html.tutorial]
+title = "HTML Viewer 플러그인 이용 팁"
+body = "도구 → 파일 열기에서 로컬 HTML 문서를 골라 HTML Viewer로 여세요. 위쪽 주소 표시에서 현재 문서를 확인할 수 있어요. 원본을 수정한 뒤 새로고침해 미리보기를 갱신하세요."

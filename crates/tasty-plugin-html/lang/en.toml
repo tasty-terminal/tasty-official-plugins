@@ -37,3 +37,7 @@ help = "URL (http://, https:// or file://) or a local file path. A relative path
 
 [html.cli.arg.open_args.surface]
 help = "Target HTML surface ID (defaults to the caller's TASTY_SURFACE_ID)"
+
+[html.tutorial]
+title = "HTML Viewer tips"
+body = "Use Tools → Open File to choose a local HTML document and open it with HTML Viewer. Check the address band above the page to identify the current document. Refresh after editing the source to update the preview."

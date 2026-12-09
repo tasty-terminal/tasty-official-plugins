@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.markdown"
 name = "Markdown Viewer"
-version = "0.2.21"
+version = "0.2.22"
 description = "Markdown viewer surface (webview)"
 api_version = "1"
 # WebView에는 set_context가 오지 않으므로 테마·단축키 변경 이벤트로 문서를 다시 만든다.
@@ -133,3 +133,8 @@ id = "allow_remote"
 label_key = "markdown.settings.allow_remote"
 storage_key = "allow_remote_content"
 default = false
+
+[contributes.tutorial]
+title_key = "markdown.tutorial.title"
+body_key = "markdown.tutorial.body"
+order = 10

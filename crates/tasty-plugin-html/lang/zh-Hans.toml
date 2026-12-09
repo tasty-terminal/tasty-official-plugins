@@ -37,3 +37,7 @@ help = "URL（http://、https:// 或 file://）或本地文件路径。相对路
 
 [html.cli.arg.open_args.surface]
 help = "目标 HTML Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
+
+[html.tutorial]
+title = "HTML Viewer 使用技巧"
+body = "在工具 → 打开文件中选择本地 HTML 文档，用 HTML Viewer 打开。在页面上方的地址栏确认当前文档。编辑源文件后，刷新预览。"

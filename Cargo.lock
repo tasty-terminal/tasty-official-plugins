@@ -2421,7 +2421,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-html"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -2474,7 +2474,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-markdown"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "ammonia",
  "anyhow",

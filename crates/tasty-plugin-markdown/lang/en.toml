@@ -123,3 +123,7 @@ description = "List recently opened markdown files (newest first, up to 10)"
 
 [markdown.cli.arg.reload_args.surface]
 help = "Target surface ID"
+
+[markdown.tutorial]
+title = "Markdown Viewer tips"
+body = "Open README.md from Explorer and choose Markdown Viewer. Follow a document link or use the address bar to open another document. After editing the source file, refresh the viewer to see the changes."

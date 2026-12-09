@@ -122,3 +122,7 @@ description = "最近開いたMarkdownファイルを一覧表示（新しい順
 
 [markdown.cli.arg.reload_args.surface]
 help = "対象サーフェス ID"
+
+[markdown.tutorial]
+title = "Markdown Viewer の使い方"
+body = "Explorer で README.md を開き、Markdown Viewer を選びます。リンクやアドレスバーで別の文書へ移動できます。元ファイルを編集したら再読み込みして変更を確認します。"
