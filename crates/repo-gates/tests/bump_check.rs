@@ -12819,3 +12819,963 @@ fn the_ident_marker_of_an_export_ignored_plugin_file_is_read_from_git() {
     plugin_cases("export-ignore", r, Some("src/hidden.rs"), &mut failures);
     assert_cases(failures);
 }
+
+// ── Release build feature unification ───────────────────────────────────────
+// A workspace of the plugins alpha and beta, which both link the library tasty-feat
+// (features extra and other); alpha also links it through tasty-mid, so cargo tree reaches
+// tasty-feat twice under alpha. resolver = "2" is written out: a virtual workspace does not
+// take it from the edition of its members. Without scripts/check.sh the plugins are the
+// build set, and without release.yml the resolve is for the host.
+
+const FEAT_MARK: &str = "release build feature unification";
+const ALPHA_DEPS: &str = "[dependencies]\ntasty-feat = { path = \"../tasty-feat\" }\n\
+                          tasty-mid = { path = \"../tasty-mid\" }\n";
+const ALPHA_EXTRA: &str = "[dependencies]\ntasty-feat = { path = \"../tasty-feat\", features = [\"extra\"] }\n\
+                           tasty-mid = { path = \"../tasty-mid\" }\n";
+const BETA_DEPS: &str = "[dependencies]\ntasty-feat = { path = \"../tasty-feat\" }\n";
+
+struct FeatFixture {
+    _tmp: tempfile::TempDir,
+    repo: std::path::PathBuf,
+    cargo_home: std::path::PathBuf,
+    locked: bool,
+}
+
+impl FeatFixture {
+    fn new() -> Self {
+        Self::with_lock(true)
+    }
+
+    /// Without a lock the fixture never runs cargo in the repository and ignores Cargo.lock.
+    fn with_lock(locked: bool) -> Self {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let repo = tmp.path().join("plugins");
+        let cargo_home = tmp.path().join("cargo-home");
+        fs::create_dir_all(&repo).expect("plugins dir");
+        fs::create_dir_all(&cargo_home).expect("cargo home");
+        init_repo(&repo);
+        run_git(&repo, &["checkout", "--quiet", "-b", "main"]);
+        let ignore = if locked {
+            "target\n"
+        } else {
+            "target\nCargo.lock\n"
+        };
+        write(&repo, ".gitignore", ignore);
+        write(
+            &repo,
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n",
+        );
+        write(
+            &repo,
+            "crates/tasty-feat/Cargo.toml",
+            "[package]\nname = \"tasty-feat\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [features]\nextra = []\nother = []\n",
+        );
+        write(&repo, "crates/tasty-feat/src/lib.rs", "pub fn f() {}\n");
+        write(
+            &repo,
+            "crates/tasty-mid/Cargo.toml",
+            "[package]\nname = \"tasty-mid\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\ntasty-feat = { path = \"../tasty-feat\" }\n",
+        );
+        write(&repo, "crates/tasty-mid/src/lib.rs", "pub fn m() {}\n");
+        let f = Self {
+            _tmp: tmp,
+            repo,
+            cargo_home,
+            locked,
+        };
+        for p in ["alpha", "beta"] {
+            write(
+                &f.repo,
+                &format!("crates/tasty-plugin-{p}/src/main.rs"),
+                "fn main() {}\n",
+            );
+            write(
+                &f.repo,
+                &format!("crates/tasty-plugin-{p}/build.rs"),
+                "fn main() {}\n",
+            );
+        }
+        f.write_manifest("alpha", "0.1.0", ALPHA_DEPS);
+        f.write_manifest("beta", "0.1.0", BETA_DEPS);
+        f.lock();
+        commit_all(&f.repo, "seed");
+        f
+    }
+
+    /// Writes the manifests of `plugin` at version `v` with `deps` after [package], and
+    /// updates the lock.
+    fn manifest(&self, plugin: &str, v: &str, deps: &str) {
+        self.write_manifest(plugin, v, deps);
+        self.lock();
+    }
+
+    fn write_manifest(&self, plugin: &str, v: &str, deps: &str) {
+        let dir = format!("crates/tasty-plugin-{plugin}");
+        write(
+            &self.repo,
+            &format!("{dir}/Cargo.toml"),
+            &format!(
+                "[package]\nname = \"tasty-plugin-{plugin}\"\nversion = \"{v}\"\nedition = \"2024\"\n\n{deps}"
+            ),
+        );
+        write(
+            &self.repo,
+            &format!("{dir}/tasty-plugin.toml"),
+            &format!("id = \"com.tasty.{plugin}\"\nversion = \"{v}\"\n"),
+        );
+    }
+
+    fn lock(&self) {
+        if !self.locked {
+            return;
+        }
+        let out = git_env::command(real_cargo())
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(&self.repo)
+            .env("CARGO_HOME", &self.cargo_home)
+            .output()
+            .expect("run cargo");
+        assert!(
+            out.status.success(),
+            "cargo generate-lockfile failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// alpha turns on extra of tasty-feat and goes up; beta does not change.
+    fn alpha_turns_on_extra(&self) {
+        self.manifest("alpha", "0.1.1", ALPHA_EXTRA);
+    }
+
+    fn write(&self, rel: &str, body: &str) {
+        write(&self.repo, rel, body);
+    }
+
+    fn commit(&self, msg: &str) {
+        commit_all(&self.repo, msg);
+    }
+
+    fn command(&self) -> Command {
+        let mut cmd = gate_command(&script(), &self.repo);
+        cmd.env("CARGO_HOME", &self.cargo_home);
+        cmd
+    }
+
+    fn check(&self, args: &[&str]) -> (i32, String) {
+        run(self.command(), args)
+    }
+}
+
+/// Exit 1 with beta flagged for `what` from the feature unification, and alpha passing.
+fn assert_beta_unified((code, text): &(i32, String), what: &str) {
+    assert_eq!(*code, 1, "{text}");
+    let reasons = reasons_of(text, "beta");
+    assert!(
+        reasons
+            .iter()
+            .any(|r| r.contains(what) && r.contains(FEAT_MARK)),
+        "{what:?} in {reasons:?}:\n{text}"
+    );
+    assert!(
+        !text.contains("crates/tasty-plugin-alpha: shipped content changed"),
+        "{text}"
+    );
+}
+
+fn host_triple() -> String {
+    let out = Command::new("rustc")
+        .arg("-vV")
+        .output()
+        .expect("run rustc");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix("host: "))
+        .expect("host line")
+        .to_string()
+}
+
+/// A release.yml whose package job passes --target with the targets of `targets`.
+fn release_yml_with_targets(targets: &[&str]) -> String {
+    let mut matrix = String::new();
+    for t in targets {
+        matrix.push_str(&format!("          - target: {t}\n"));
+    }
+    format!(
+        "name: Release\n\njobs:\n  package:\n    runs-on: x\n    strategy:\n      matrix:\n        include:\n\
+         {matrix}    steps:\n      - run: |\n          scripts/package-plugin.sh stage --all \\\n\
+         \x20           --target ${{{{ matrix.target }}}} --profile dist\n  publish:\n    runs-on: x\n"
+    )
+}
+
+const FEAT_CHECK_SH: &str = "#!/usr/bin/env bash\nset -euo pipefail\n\n\
+                             PLUGINS=(\n  tasty-plugin-alpha\n  tasty-plugin-beta\n)\n";
+
+/// Alpha turns on a feature of a library that beta links too. The release
+/// build gives beta that feature, so beta must go up.
+#[test]
+fn a_feature_another_plugin_turns_on_asks_for_a_bump() {
+    let f = FeatFixture::new();
+    f.alpha_turns_on_extra();
+    f.commit("feat(alpha): turn on extra");
+    assert_beta_unified(
+        &f.check(&HEAD_RANGE),
+        "tasty-feat v0.1.0: no features → extra",
+    );
+}
+
+/// A manifest change that turns on nothing adds no feature reason.
+#[test]
+fn a_version_only_manifest_change_adds_no_feature_demand() {
+    let f = FeatFixture::new();
+    f.manifest("alpha", "0.1.1", ALPHA_DEPS);
+    f.commit("build(alpha): bump");
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 0, "{text}");
+    assert!(!text.contains(FEAT_MARK), "{text}");
+}
+
+/// A dev-dependency is not in the release build.
+#[test]
+fn a_dev_dependency_feature_is_not_in_the_release_build() {
+    let f = FeatFixture::new();
+    f.manifest(
+        "alpha",
+        "0.1.1",
+        &format!(
+            "{ALPHA_DEPS}\n[dev-dependencies]\ntasty-feat = {{ path = \"../tasty-feat\", features = [\"extra\"] }}\n"
+        ),
+    );
+    f.commit("test(alpha): turn on extra in tests");
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 0, "{text}");
+    assert!(!text.contains(FEAT_MARK), "{text}");
+}
+
+/// Once per release, as a lock update: beta already went up since the
+/// release, so the change passes with a note.
+#[test]
+fn a_feature_change_already_covered_since_the_release_passes() {
+    let f = FeatFixture::new();
+    release_at(&f.repo);
+    f.manifest("beta", "0.1.1", BETA_DEPS);
+    f.commit("build(beta): bump");
+    f.alpha_turns_on_extra();
+    f.commit("feat(alpha): turn on extra");
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains(
+            "release build features of crates/tasty-plugin-beta changed: crates/tasty-plugin-beta is already at 0.1.1"
+        ),
+        "{text}"
+    );
+}
+
+/// A feature turned on for one release target counts, and the reason names
+/// that target only. cargo tree resolves another target without its standard library.
+#[test]
+fn a_feature_change_on_one_release_target_counts() {
+    let f = FeatFixture::new();
+    let host = host_triple();
+    let other = "x86_64-pc-windows-msvc";
+    f.write(
+        ".github/workflows/release.yml",
+        &release_yml_with_targets(&[&host, other]),
+    );
+    f.commit("ci: release for two targets");
+    f.manifest(
+        "alpha",
+        "0.1.1",
+        &format!(
+            "{ALPHA_DEPS}\n[target.'cfg(windows)'.dependencies]\ntasty-feat = {{ path = \"../tasty-feat\", features = [\"extra\"] }}\n"
+        ),
+    );
+    f.commit("feat(alpha): turn on extra on Windows");
+    let r = f.check(&HEAD_RANGE);
+    assert_beta_unified(
+        &r,
+        &format!("tasty-feat v0.1.0: no features → extra ({FEAT_MARK}; {other})"),
+    );
+    assert!(!r.1.contains(&format!("{FEAT_MARK}; {host}")), "{}", r.1);
+}
+
+/// A build dependency that alpha takes only on Windows turns on a feature for the build
+/// scripts of the Windows release job, which runs on Windows: each target is resolved with
+/// itself as the host, not with the machine that runs the check.
+#[test]
+fn a_build_dependency_for_the_host_of_one_release_target_counts() {
+    let f = FeatFixture::new();
+    let host = host_triple();
+    let other = "x86_64-pc-windows-msvc";
+    assert_ne!(host, other, "the check must run on another host");
+    f.write(
+        ".github/workflows/release.yml",
+        &release_yml_with_targets(&[&host, other]),
+    );
+    f.manifest(
+        "beta",
+        "0.1.0",
+        &format!(
+            "{BETA_DEPS}\n[build-dependencies]\ntasty-feat = {{ path = \"../tasty-feat\" }}\n"
+        ),
+    );
+    f.commit("ci: release for two targets");
+    f.manifest(
+        "alpha",
+        "0.1.1",
+        &format!(
+            "{ALPHA_DEPS}\n[target.'cfg(windows)'.build-dependencies]\ntasty-feat = {{ path = \"../tasty-feat\", features = [\"extra\"] }}\n"
+        ),
+    );
+    f.commit("build(alpha): turn on extra for the Windows build script");
+    let r = f.check(&HEAD_RANGE);
+    assert_beta_unified(
+        &r,
+        &format!("tasty-feat v0.1.0 (host): no features → extra ({FEAT_MARK}; {other})"),
+    );
+    assert!(!r.1.contains(&format!("{FEAT_MARK}; {host}")), "{}", r.1);
+}
+
+/// A check.sh without a readable PLUGINS array leaves the build set unknown.
+#[test]
+fn an_unreadable_plugin_list_is_undecidable() {
+    let f = FeatFixture::new();
+    f.write(
+        "scripts/check.sh",
+        "#!/usr/bin/env bash\nfor p in alpha beta; do echo \"$p\"; done\n",
+    );
+    f.commit("build: add check.sh");
+    f.alpha_turns_on_extra();
+    f.commit("feat(alpha): turn on extra");
+    assert_undecidable_with(&f.check(&HEAD_RANGE), "cannot read the PLUGINS list");
+}
+
+/// The resolve failing stops the check with cargo's stderr.
+#[test]
+fn a_feature_resolve_that_fails_is_undecidable_and_says_why() {
+    const MARK: &str = "zz-cargo-tree-died-here";
+    let f = FeatFixture::new();
+    f.alpha_turns_on_extra();
+    f.commit("feat(alpha): turn on extra");
+    let stub = tempfile::tempdir().expect("stub dir");
+    support::write_executable(
+        &stub.path().join("cargo"),
+        format!("#!/bin/sh\nif [ \"$1\" = tree ]; then echo {MARK} >&2; exit 101; fi\nexit 0\n"),
+    )
+    .expect("write the stub");
+    let mut cmd = f.command();
+    cmd.env("PATH", path_with(stub.path()));
+    let r = run(cmd, &HEAD_RANGE);
+    assert_undecidable_with(
+        &r,
+        "cargo tree failed for the before side of the feature resolve",
+    );
+    assert!(r.1.contains(MARK), "cargo's stderr is missing:\n{}", r.1);
+}
+
+/// The awk program `name` of the gate script, as the script passes it to awk.
+fn script_awk(name: &str) -> String {
+    let src = fs::read_to_string(script()).expect("read the gate script");
+    let head = format!("\n{name}='");
+    let start = src
+        .find(&head)
+        .unwrap_or_else(|| panic!("{name} in the script"))
+        + head.len();
+    let end = start + src[start..].find('\'').expect("the closing quote");
+    src[start..end].to_string()
+}
+
+fn run_awk(prog: &str, vars: &[(&str, String)], files: &[&Path]) -> String {
+    let mut cmd = Command::new("awk");
+    for (k, v) in vars {
+        cmd.arg("-v").arg(format!("{k}={v}"));
+    }
+    let out = cmd.arg(prog).args(files).output().expect("run awk");
+    assert!(
+        out.status.success(),
+        "awk failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// The unit records of cargo tree output `tree` of a copy at `dir`, sorted and unique, as
+/// feature_resolve keeps them; `lockgit` is the git table of the copy's lock.
+fn feature_units(tree: &str, dir: &str, lockgit: &str) -> Vec<String> {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let (t, l) = (tmp.path().join("tree"), tmp.path().join("lockgit"));
+    fs::write(&t, tree).expect("write the tree");
+    fs::write(&l, lockgit).expect("write the lock table");
+    let out = run_awk(
+        &script_awk("FEATURE_UNITS_AWK"),
+        &[
+            ("DIR", dir.to_string()),
+            ("LOCKGIT", l.display().to_string()),
+        ],
+        &[t.as_path()],
+    );
+    let mut lines: Vec<String> = out.lines().map(str::to_string).collect();
+    lines.sort();
+    lines.dedup();
+    lines
+}
+
+/// The differences of the roots in `roots` between two unit record lists.
+fn feature_diff(before: &[String], after: &[String], roots: &str) -> Vec<String> {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let (b, a) = (tmp.path().join("before"), tmp.path().join("after"));
+    fs::write(&b, before.join("\n") + "\n").expect("write the units");
+    fs::write(&a, after.join("\n") + "\n").expect("write the units");
+    let out = run_awk(
+        &script_awk("FEATURE_DIFF_AWK"),
+        &[
+            ("BEFORE", b.display().to_string()),
+            ("ROOTS", roots.to_string()),
+        ],
+        &[b.as_path(), a.as_path()],
+    );
+    let mut lines: Vec<String> = out.lines().map(str::to_string).collect();
+    lines.sort();
+    lines
+}
+
+/// Two versions of one crate that swap their features both count; the
+/// version is part of the key, so the swap does not cancel out.
+#[test]
+fn features_swapped_between_two_versions_ask_for_a_bump() {
+    let tree = |a: &str, b: &str| {
+        format!("r v0.1.0 (/c/crates/r)|\n|-- dep v1.0.0|{a}\n`-- dep v2.0.0|{b}\n")
+    };
+    let before = feature_units(&tree("a", "b"), "/c", "");
+    let after = feature_units(&tree("b", "a"), "/c", "");
+    assert_eq!(
+        feature_diff(&before, &after, "r"),
+        vec!["r\tdep v1.0.0: a → b", "r\tdep v2.0.0: b → a"],
+        "{before:?}\n{after:?}"
+    );
+}
+
+/// Alpha swaps the features it turns on for the normal and the build
+/// dependency on tasty-feat, which beta takes both ways. beta's units differ only when the
+/// host and target builds are told apart: the union of each side is the same.
+#[test]
+fn a_feature_swapped_between_host_and_target_asks_for_a_bump() {
+    let f = FeatFixture::new();
+    let both = "[build-dependencies]\ntasty-feat = { path = \"../tasty-feat\" }\n";
+    f.manifest("beta", "0.1.0", &format!("{BETA_DEPS}\n{both}"));
+    let alpha = |normal: &str, build: &str| {
+        format!(
+            "[dependencies]\ntasty-feat = {{ path = \"../tasty-feat\", features = [\"{normal}\"] }}\n\
+             tasty-mid = {{ path = \"../tasty-mid\" }}\n\n\
+             [build-dependencies]\ntasty-feat = {{ path = \"../tasty-feat\", features = [\"{build}\"] }}\n"
+        )
+    };
+    f.manifest("alpha", "0.1.0", &alpha("extra", "other"));
+    f.commit("build: both ways");
+    f.manifest("alpha", "0.1.1", &alpha("other", "extra"));
+    f.commit("feat(alpha): swap");
+    let r = f.check(&HEAD_RANGE);
+    assert_beta_unified(&r, "tasty-feat v0.1.0: extra → other");
+    assert_beta_unified(&r, "tasty-feat v0.1.0 (host): other → extra");
+    // Without the build kind, the features of each side join to the same set.
+    let mut sides = [
+        std::collections::BTreeSet::new(),
+        std::collections::BTreeSet::new(),
+    ];
+    for reason in reasons_of(&r.1, "beta") {
+        let Some(change) = reason.strip_prefix("tasty-feat v0.1.0") else {
+            continue;
+        };
+        let change = change
+            .trim_start_matches(" (host)")
+            .trim_start_matches(": ");
+        let change = change.split(" (").next().expect("the change");
+        let (b, a) = change.split_once(" → ").expect("before and after");
+        sides[0].extend(b.split(',').map(str::to_string));
+        sides[1].extend(a.split(',').map(str::to_string));
+    }
+    assert!(!sides[0].is_empty(), "{}", r.1);
+    assert_eq!(sides[0], sides[1], "{}", r.1);
+}
+
+/// An export-ignored manifest and source of the library are still in the
+/// copies that are resolved.
+#[test]
+fn an_export_ignored_manifest_is_resolved() {
+    let f = FeatFixture::new();
+    f.write(
+        ".gitattributes",
+        "crates/tasty-feat/Cargo.toml export-ignore\ncrates/tasty-feat/src/lib.rs export-ignore\n",
+    );
+    f.commit("build: leave tasty-feat out of archives");
+    f.alpha_turns_on_extra();
+    f.commit("feat(alpha): turn on extra");
+    assert_beta_unified(
+        &f.check(&HEAD_RANGE),
+        "tasty-feat v0.1.0: no features → extra",
+    );
+}
+
+/// A cargo config that fails every cargo call that reads it.
+const BROKEN_CARGO_CONFIG: &str = "this is not [[ toml\n";
+
+/// The staged check resolves the index; a cargo config only in the work
+/// tree does not enter it.
+#[test]
+fn an_unstaged_cargo_config_does_not_enter_the_staged_check() {
+    let f = FeatFixture::new();
+    f.alpha_turns_on_extra();
+    run_git(&f.repo, &["add", "-A"]);
+    f.write(".cargo/config.toml", BROKEN_CARGO_CONFIG);
+    assert_beta_unified(
+        &f.check(&["--staged"]),
+        "tasty-feat v0.1.0: no features → extra",
+    );
+}
+
+/// When an archive input judges every plugin, the resolve is skipped with a
+/// note: the release.yml of the after side passes --target without targets, which would stop
+/// the resolve.
+#[test]
+fn a_release_matrix_change_skips_the_feature_resolve() {
+    let f = ArchiveFixture::new();
+    f.edit(
+        ".github/workflows/release.yml",
+        "stage --all",
+        "stage --all --target ${{ matrix.target }}",
+    );
+    f.bump("alpha", "0.1.1");
+    f.commit("build: release for a target");
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("crates/tasty-plugin-beta: shipped content changed"),
+        "{text}"
+    );
+    assert!(
+        text.contains(".github/workflows/release.yml (archive input)"),
+        "{text}"
+    );
+    assert!(!text.contains(FEAT_MARK), "{text}");
+    assert!(
+        text.contains("release build features are not compared: every plugin is judged"),
+        "{text}"
+    );
+}
+
+/// Without a lock on either side the resolve runs without --locked.
+#[test]
+fn a_lockless_side_resolves_without_locked() {
+    let f = FeatFixture::with_lock(false);
+    f.alpha_turns_on_extra();
+    f.commit("feat(alpha): turn on extra");
+    assert!(!f.repo.join("Cargo.lock").exists());
+    assert_beta_unified(
+        &f.check(&HEAD_RANGE),
+        "tasty-feat v0.1.0: no features → extra",
+    );
+}
+
+/// A range back from a path [patch] is judged through the lock alone; the
+/// copy cannot reproduce a path outside the repository.
+#[test]
+fn a_path_patch_on_the_before_side_skips_the_feature_resolve() {
+    let f = ExtFixture::new();
+    let path = f.local_ext();
+    f.set_patch(&format!("ext = {{ path = \"{path}\" }}\n"), true);
+    f.commit("patch ext from a local copy, without the hooks");
+    let (_, rev) = f.patch_source();
+    f.set_patch(&f.git_patch(&rev), true);
+    f.commit("patch ext from git again");
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 1, "{text}");
+    assert!(!text.contains(FEAT_MARK), "{text}");
+    assert!(
+        text.contains("the before side uses a path [patch] or paths override"),
+        "{text}"
+    );
+}
+
+/// A source move with the same features adds nothing to what the lock rules
+/// ask for; the same move with a feature that alpha turns on for the patched ext adds a
+/// reason for beta.
+#[test]
+fn a_source_move_with_the_same_features_adds_no_feature_demand() {
+    let f = ExtFixture::new();
+    let (_, rev) = f.patch_source();
+    f.set_patch(&f.git_patch(&rev), true);
+    f.commit("patch ext from git");
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 1, "{text}");
+    for p in ["alpha", "beta"] {
+        let reasons = reasons_of(&text, p);
+        assert!(
+            reasons.iter().any(|r| r.contains("new in Cargo.lock")),
+            "{p}: {reasons:?}\n{text}"
+        );
+        assert!(
+            reasons
+                .iter()
+                .all(|r| r.ends_with("(Cargo.lock)") || r.ends_with("new in Cargo.lock)")),
+            "{p}: {reasons:?}\n{text}"
+        );
+    }
+    assert!(!text.contains(FEAT_MARK), "{text}");
+
+    let g = ExtFixture::new();
+    let rev = g.patch_source_commit(
+        "crates/ext/Cargo.toml",
+        "[package]\nname = \"ext\"\nversion = \"1.0.0\"\nedition = \"2021\"\n\n[features]\nmore = []\n",
+    );
+    g.set_patch(&g.git_patch(&rev), false);
+    let alpha = "crates/tasty-plugin-alpha/Cargo.toml";
+    let body = fs::read_to_string(g.repo.join(alpha)).expect("read");
+    write(
+        &g.repo,
+        alpha,
+        &body.replacen(
+            "ext.workspace = true",
+            "ext = { workspace = true, features = [\"more\"] }",
+            1,
+        ),
+    );
+    g.cargo(&["metadata", "--format-version", "1"]);
+    g.commit("patch ext from git and turn on more");
+    let (code, text) = g.check(&HEAD_RANGE);
+    assert_eq!(code, 1, "{text}");
+    let reasons = reasons_of(&text, "beta");
+    assert!(
+        reasons
+            .iter()
+            .any(|r| r.contains("ext v1.0.0: no features → more") && r.contains(FEAT_MARK)),
+        "{reasons:?}\n{text}"
+    );
+}
+
+/// A plugin that the work tree does not list is still judged for the
+/// reasons of the rules that judge every plugin, also when the work tree lists none.
+#[test]
+fn a_plugin_missing_from_the_work_tree_is_still_judged_when_the_resolve_is_skipped() {
+    let f = ArchiveFixture::new();
+    f.edit(".github/workflows/release.yml", "stage --all", "stage");
+    f.bump("alpha", "0.1.1");
+    f.git(&["add", "-A"]);
+    fs::remove_dir_all(f.repo.join("crates/tasty-plugin-beta")).expect("remove beta");
+    let (code, text) = f.check(&["--staged"]);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        reasons_of(&text, "beta")
+            .iter()
+            .any(|r| r == ".github/workflows/release.yml (archive input)"),
+        "{text}"
+    );
+
+    let g = ArchiveFixture::new();
+    g.edit(".github/workflows/release.yml", "stage --all", "stage");
+    g.edit(
+        "Cargo.toml",
+        "resolver = \"2\"\n",
+        "resolver = \"2\"\n# the plugins\n",
+    );
+    g.git(&["add", "-A"]);
+    for p in ["alpha", "beta"] {
+        fs::remove_dir_all(g.repo.join(format!("crates/tasty-plugin-{p}"))).expect("remove");
+    }
+    let (code, text) = g.check(&["--staged"]);
+    assert_eq!(code, 1, "{text}");
+    for p in ["alpha", "beta"] {
+        assert!(
+            reasons_of(&text, p)
+                .iter()
+                .any(|r| r == ".github/workflows/release.yml (archive input)"),
+            "{p}:\n{text}"
+        );
+    }
+}
+
+/// A relative TMPDIR puts the work directory inside the repository; the
+/// copies are made outside it, so the work tree's cargo config does not reach them.
+#[test]
+fn a_work_directory_inside_the_repository_does_not_read_the_work_tree_config() {
+    let f = FeatFixture::new();
+    f.alpha_turns_on_extra();
+    f.commit("feat(alpha): turn on extra");
+    fs::create_dir_all(f.repo.join(".tmp")).expect("tmp dir");
+    f.write(".cargo/config.toml", BROKEN_CARGO_CONFIG);
+    let mut cmd = f.command();
+    cmd.env("TMPDIR", ".tmp");
+    assert_beta_unified(
+        &run(cmd, &HEAD_RANGE),
+        "tasty-feat v0.1.0: no features → extra",
+    );
+}
+
+/// A lock on one side stops in the lock rules, before this rule.
+#[test]
+fn a_lock_on_one_side_stops_before_the_feature_resolve() {
+    let f = FeatFixture::with_lock(false);
+    f.write(".gitignore", "target\n");
+    let out = git_env::command(real_cargo())
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(&f.repo)
+        .env("CARGO_HOME", &f.cargo_home)
+        .output()
+        .expect("run cargo");
+    assert!(out.status.success(), "{out:?}");
+    f.commit("build: commit the lock");
+    for r in [f.check(&HEAD_RANGE), {
+        run_git(&f.repo, &["rm", "--quiet", "Cargo.lock"]);
+        f.write(".gitignore", "target\nCargo.lock\n");
+        f.commit("build: drop the lock");
+        f.check(&HEAD_RANGE)
+    }] {
+        assert_undecidable_with(&r, "cannot read Cargo.lock at");
+        assert!(!r.1.contains(FEAT_MARK), "{}", r.1);
+        assert!(!r.1.contains("release build features"), "{}", r.1);
+    }
+}
+
+/// Path packages are told apart by their path, not their name, and a git
+/// package by the full commit of the copy's lock (cargo prints 8 characters).
+#[test]
+fn same_named_path_packages_are_told_apart() {
+    const SHA: &str = "81d61424ae428ab846dde0f4c2e57a56a87f90b2";
+    let tree = |root: &str, one: &str| {
+        format!(
+            "r v0.1.0 ({root}/crates/r)|\n|-- same v0.1.0 ({root}/crates/one)|{one}\n\
+             |-- same v0.1.0 ({root}/vendor/same)|x\n\
+             `-- g v0.2.0 (https://example.invalid/g?rev={SHA}#81d61424)|\n"
+        )
+    };
+    let lock = format!("g\t0.2.0\thttps://example.invalid/g?rev={SHA}\t{SHA}\n");
+    let before = feature_units(&tree("/b", "x"), "/b", &lock);
+    let after = feature_units(&tree("/a", "x,y"), "/a", &lock);
+    assert!(
+        before.iter().any(|l| l.contains(&format!(
+            "git g v0.2.0 https://example.invalid/g?rev={SHA}#{SHA}"
+        ))),
+        "{before:?}"
+    );
+    assert_eq!(
+        feature_diff(&before, &after, "r"),
+        vec!["r\tsame v0.1.0: x → x,y"],
+        "{before:?}\n{after:?}"
+    );
+    let unlocked = feature_units(&tree("/b", "x"), "/b", "");
+    assert!(
+        unlocked
+            .iter()
+            .any(|l| l.starts_with("<error>") && l.contains("not locked")),
+        "{unlocked:?}"
+    );
+}
+
+/// The commit that cargo prints (its first 8 characters) picks the lock row of its url and
+/// query, and a prefix that two such rows share stops the check.
+#[test]
+fn two_commits_of_one_git_crate_are_told_apart() {
+    const ONE: &str = "81d61424ae428ab846dde0f4c2e57a56a87f90b2";
+    const TWO: &str = "c0ffee00ae428ab846dde0f4c2e57a56a87f90b2";
+    const SAME_START: &str = "c0ffee001111111111111111111111111111111f";
+    let row = |c: &str| format!("g\t0.2.0\thttps://example.invalid/g?rev=c0ffee00\t{c}\n");
+    let tree = "r v0.1.0 (/c/crates/r)|\n`-- g v0.2.0 (https://example.invalid/g?rev=c0ffee00#c0ffee00)|\n";
+    let units = feature_units(tree, "/c", &(row(ONE) + &row(TWO)));
+    assert!(
+        units.iter().any(|l| l.contains(&format!(
+            "git g v0.2.0 https://example.invalid/g?rev=c0ffee00#{TWO}"
+        ))),
+        "{units:?}"
+    );
+    assert!(!units.iter().any(|l| l.starts_with("<error>")), "{units:?}");
+    let shared = feature_units(tree, "/c", &(row(ONE) + &row(TWO) + &row(SAME_START)));
+    assert!(
+        shared
+            .iter()
+            .any(|l| l.starts_with("<error>") && l.contains("locked more than once")),
+        "{shared:?}"
+    );
+}
+
+/// Two workspace members that take one git commit by a tag and by a branch lock it in two
+/// rows that differ only in the query, as cargo writes them: the query picks the row.
+#[test]
+fn two_references_of_one_git_commit_are_told_apart() {
+    const SHA: &str = "f46a9d3ea532da69c39703e70ed8e1f34be0d0f0";
+    let lock = format!(
+        "g\t0.2.0\tfile:///w/g?tag=v1\t{SHA}\ng\t0.2.0\tfile:///w/g?branch=feat%2Fx\t{SHA}\n"
+    );
+    let tree = "a v0.1.0 (/c/a)|\n`-- g v0.2.0 (file:///w/g?tag=v1#f46a9d3e)|\n\n\
+                b v0.1.0 (/c/b)|\n`-- g v0.2.0 (file:///w/g?branch=feat%2Fx#f46a9d3e)|extra\n";
+    let units = feature_units(tree, "/c", &lock);
+    assert!(!units.iter().any(|l| l.starts_with("<error>")), "{units:?}");
+    assert!(
+        units.contains(&format!(
+            "a\tgit g v0.2.0 file:///w/g?tag=v1#{SHA}\ttarget\tg\tg v0.2.0\t"
+        )),
+        "{units:?}"
+    );
+    assert!(
+        units.contains(&format!(
+            "b\tgit g v0.2.0 file:///w/g?branch=feat%2Fx#{SHA}\ttarget\tg\tg v0.2.0\textra"
+        )),
+        "{units:?}"
+    );
+}
+
+/// Each side is resolved with its own build set. alpha joins the build set
+/// and turns on extra in one commit: beta gets extra and must go up, alpha passes with its
+/// bump. A plugin that leaves the build set is judged for that alone.
+#[test]
+fn a_build_set_change_resolves_each_side_with_its_own_set() {
+    let f = FeatFixture::new();
+    f.write(
+        "scripts/check.sh",
+        &FEAT_CHECK_SH.replace("  tasty-plugin-alpha\n", ""),
+    );
+    f.commit("build: build beta only");
+    f.write("scripts/check.sh", FEAT_CHECK_SH);
+    f.alpha_turns_on_extra();
+    f.commit("build: build alpha with extra");
+    assert_beta_unified(
+        &f.check(&HEAD_RANGE),
+        "tasty-feat v0.1.0: no features → extra",
+    );
+
+    let g = FeatFixture::new();
+    g.write("scripts/check.sh", FEAT_CHECK_SH);
+    g.commit("build: add check.sh");
+    g.write(
+        "scripts/check.sh",
+        &FEAT_CHECK_SH.replace("  tasty-plugin-beta\n", ""),
+    );
+    g.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n# beta is not built\n",
+    );
+    g.commit("build: stop building beta");
+    let (code, text) = g.check(&HEAD_RANGE);
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        reasons_of(&text, "beta"),
+        vec!["release build set changed (-tasty-plugin-beta)"],
+        "{text}"
+    );
+    assert!(
+        !text.contains("crates/tasty-plugin-alpha: shipped content changed"),
+        "{text}"
+    );
+}
+
+/// A changed target list judges every plugin, as the archive rule would
+/// where the archive input lists are missing.
+#[test]
+fn a_release_target_change_without_archive_lists_judges_every_plugin() {
+    let g = FeatFixture::new();
+    g.write(
+        ".github/workflows/release.yml",
+        &release_yml_with_targets(&["x86_64-unknown-linux-gnu"]),
+    );
+    g.commit("ci: release for linux");
+    g.write(
+        ".github/workflows/release.yml",
+        &release_yml_with_targets(&["aarch64-unknown-linux-gnu"]),
+    );
+    g.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n# arm\n",
+    );
+    g.commit("ci: release for arm");
+    let (code, text) = g.check(&HEAD_RANGE);
+    assert_eq!(code, 1, "{text}");
+    for p in ["alpha", "beta"] {
+        assert!(
+            reasons_of(&text, p).iter().any(|r| r
+                == "release targets changed (+aarch64-unknown-linux-gnu, -x86_64-unknown-linux-gnu)"),
+            "{p}:\n{text}"
+        );
+    }
+}
+
+/// A package job that passes --target without readable targets stops the
+/// check; one without --target (ArchiveFixture) resolves for the host.
+#[test]
+fn an_unreadable_release_target_list_is_undecidable() {
+    let f = FeatFixture::new();
+    f.write(
+        ".github/workflows/release.yml",
+        &release_yml_with_targets(&[]),
+    );
+    f.commit("ci: release without targets");
+    f.alpha_turns_on_extra();
+    f.commit("feat(alpha): turn on extra");
+    assert_undecidable_with(
+        &f.check(&HEAD_RANGE),
+        "cannot read the release targets of the before side",
+    );
+}
+
+/// A [patch] source the lock does not record leaves no locked release
+/// build to resolve; the lock rules judge the entry as before.
+#[test]
+fn a_patch_the_lock_does_not_record_skips_the_feature_resolve() {
+    let f = ExtFixture::new();
+    f.set_patch(
+        "ext = { branch = \"topic\", git = \"file:///unused\" }\n",
+        false,
+    );
+    f.commit("add the entry");
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("Cargo.lock locks ext the same"), "{text}");
+    assert!(
+        text.contains(
+            "Cargo.lock at the after side does not record the [patch] source of Cargo.toml: patch.crates-io.ext (git file:///unused)"
+        ),
+        "{text}"
+    );
+}
+
+/// A unit reached on several paths (printed again by --no-dedupe, or ending in (*) without
+/// it) is one unit; other features for one unit stop the check. FeatFixture reaches
+/// tasty-feat from alpha twice, so a_feature_another_plugin_turns_on_asks_for_a_bump also
+/// reads such output.
+#[test]
+fn units_repeated_by_no_dedupe_are_merged() {
+    let tree = |second: &str| {
+        format!(
+            "r v0.1.0 (/c/crates/r)|\n|-- f v0.1.0 (/c/crates/f)|x\n\
+             `-- m v0.1.0 (/c/crates/m)|\n    `-- f v0.1.0 (/c/crates/f)|{second}\n"
+        )
+    };
+    let units = feature_units(&tree("x"), "/c", "");
+    assert_eq!(
+        units
+            .iter()
+            .filter(|l| l.contains("\tpath crates/f\t"))
+            .count(),
+        1,
+        "{units:?}"
+    );
+    assert!(feature_diff(&units, &units, "r").is_empty());
+    let deduped = feature_units(
+        "r v0.1.0 (/c/crates/r)|\n|-- f v0.1.0 (/c/crates/f)|x\n\
+         `-- m v0.1.0 (/c/crates/m)|\n    `-- f v0.1.0 (/c/crates/f)|x (*)\n",
+        "/c",
+        "",
+    );
+    assert_eq!(deduped, units);
+    let split = feature_units(&tree("y"), "/c", "");
+    assert!(
+        split
+            .iter()
+            .any(|l| l.starts_with("<error>") && l.contains("two feature sets")),
+        "{split:?}"
+    );
+    let f = FeatFixture::new();
+    f.alpha_turns_on_extra();
+    f.commit("feat(alpha): turn on extra");
+    assert_eq!(f.check(&HEAD_RANGE).0, 1);
+}

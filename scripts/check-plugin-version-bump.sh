@@ -6,7 +6,10 @@
 # by file mode and blob id. The inputs outside the crates that decide every archive (the
 # notice set, .gitattributes, and the packaging code, listed in scripts/lib/archive-inputs.txt)
 # ask every plugin with an archive for a bump, once per release. A git dependency that moves
-# is compared as git stores it, not as git archive writes it (restore_blobs).
+# is compared as git stores it, not as git archive writes it (restore_blobs). When a
+# Cargo.toml or Cargo.lock changes, the features that the release build turns on for each
+# plugin's dependencies, unified over every plugin it builds together, are compared too
+# (judge_feature_unification).
 # --staged [--base rev] compares the index with base (default HEAD); --range before after
 # compares two commits. --violations-out <file> writes the plugin directories whose version
 # must go up, one per line. This does not build and compare binaries.
@@ -87,16 +90,20 @@ exists_at() { git cat-file -e "$1" 2>/dev/null; }
 # Whole crates are extracted because out-of-line test module declarations must be read too.
 # The path is made absolute here: a relative TMPDIR gives a relative one, and some steps
 # read the work directory from another directory (restore_blobs hashes in the pin source).
+# When that puts it inside the repository, the feature unification rule makes its own
+# directory outside it (feature_base, FEAT_OWN).
 WORK="$(mktemp -d)" || die "cannot create the work directory."
 case "$WORK" in /*) ;; *) WORK="$PWD/$WORK" ;; esac
-trap 'rm -rf "$WORK"' EXIT
+FEAT_OWN=""
+trap 'rm -rf "$WORK"; [ -z "$FEAT_OWN" ] || rm -rf "$FEAT_OWN"' EXIT
 
 # Caches the normal/build dependency list. Called without command substitution so that die
 # ends the main shell. Empty or failed results are not cached, and Cargo's stderr is shown.
 # --target all: the plugins ship for several platforms, so a crate that only one platform
 # links (cfg(windows), cfg(target_os = "macos")) is part of the closure too. Every closure
 # below (plugin content, pin moves, root inputs, skipping crates outside the plugins) comes
-# from here.
+# from here, except the release build resolve of judge_feature_unification, which resolves
+# every plugin together on both sides.
 closure_of() {
     local pname="$1" cache="$WORK/closure.$1"
     CLOSURE_FILE="$cache"
@@ -3200,11 +3207,27 @@ profile_chain() {  # <side> <out file>
     [ -s "$out" ] || die "cannot work out the profile chain ($side)."
 }
 
+# The reasons for which the rules below judged every plugin, one per line, written before
+# their plugin loop, and the plugin directories those loops judged. The feature unification
+# rule reads them to judge, with the same reasons, a plugin that the work tree does not list.
+ALL_PLUGIN_REASONS=""
+ALL_PLUGIN_JUDGED=""
+all_plugin_reason() {  # <reason>
+    ALL_PLUGIN_REASONS="$ALL_PLUGIN_REASONS
+$1"
+}
+all_plugin_judged() {  # <plugin dir>
+    ALL_PLUGIN_JUDGED="$ALL_PLUGIN_JUDGED
+$1"
+}
+
 # Bumps every plugin with an archive for <reason>, or notes that it is already above the
 # release (the rule of a lock update).
 bump_every_plugin() {  # <reason>
     local p
+    all_plugin_reason "$1"
     for p in $(plugin_dirs); do
+        all_plugin_judged "$p"
         if external_update_needs_bump "$p"; then
             add_dirty "$p" "$1"
         else
@@ -3342,14 +3365,17 @@ patch_entries() {  # <lines file>
         }' "$1" | sort
 }
 
-# Stops when the after side declares a path [patch] in the root Cargo.toml or in a
-# repository cargo config file (with its includes), or a paths override. Read on every run,
-# not only when these files change, so a path patch committed earlier blocks every commit.
-reject_path_patches() {
-    local f bad="" what
-    : > "$WORK/reject.found"
-    if exists_at "$(after_ref Cargo.toml)"; then
-        toml_lines "$(after_ref Cargo.toml)" > "$WORK/reject.lines" || die "cannot read the root Cargo.toml."
+# Sets PATH_PATCHES to the path [patch] entries and paths overrides that <side> declares in
+# the root Cargo.toml or in a repository cargo config file (with its includes), one per line,
+# and PATCH_ENTRIES to a file of its other [patch] entries as "file<TAB>source<TAB>name<TAB>
+# value". Stops when a [patch] table or an entry cannot be read, so a path patch cannot be
+# ruled out.
+find_path_patches() {  # <side>
+    local side="$1" f bad="" what
+    PATCH_ENTRIES="$WORK/patches.$side"
+    : > "$PATCH_ENTRIES"
+    if exists_at "$(side_ref "$side" Cargo.toml)"; then
+        toml_lines "$(side_ref "$side" Cargo.toml)" > "$WORK/reject.lines" || die "cannot read the root Cargo.toml."
         if grep -q '^<unreadable>' "$WORK/reject.lines"; then
             die "cannot read the root Cargo.toml; judge the plugin versions by hand:
 $(grep '^<unreadable>' "$WORK/reject.lines" | cut -f2- | sort -u | sed 's/^/    /')"
@@ -3359,12 +3385,12 @@ $(grep '^<unreadable>' "$WORK/reject.lines" | cut -f2- | sort -u | sed 's/^/    
     else
         : > "$WORK/reject.files"
     fi
-    cargo_config_files after "$WORK/reject.configs"
+    cargo_config_files "$side" "$WORK/reject.configs"
     cat "$WORK/reject.configs" >> "$WORK/reject.files"
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         if [ "$f" != Cargo.toml ]; then
-            toml_lines_to "$(after_ref "$f")" "$WORK/reject.lines.1" "the cargo config $f"
+            toml_lines_to "$(side_ref "$side" "$f")" "$WORK/reject.lines.1" "the cargo config $f"
         fi
         patch_entries "$WORK/reject.lines.1" > "$WORK/reject.patch" || die "cannot read the [patch] tables of $f."
         if grep -q '^<unparsed>' "$WORK/reject.patch"; then
@@ -3382,6 +3408,10 @@ $(sed -n 's/^<bad>//p' <<<"$what")"
         fi
         [ -z "$what" ] || bad="$bad
 $what"
+        F="$f" awk -F '\t' "$TOML_KEY_AWK"'{
+            v = substr($0, length($1) + length($2) + 3)
+            if (field_value(v, "path") == "") print ENVIRON["F"] "\t" $0
+        }' "$WORK/reject.patch" >> "$PATCH_ENTRIES" || die "cannot write the work directory."
         if [ "$f" != Cargo.toml ]; then
             what=$(F="$f" awk -F '\t' "$TOML_KEY_AWK"'
                 $1 == "" { line = substr($0, length($1) + 2); e = eq_at(line); if (e && split_key(substr(line, 1, e - 1), kp) == 1 && kp[1] == "paths") print "    " ENVIRON["F"] ": " line }' "$WORK/reject.lines.1")
@@ -3389,7 +3419,15 @@ $what"
 $what"
         fi
     done < "$WORK/reject.files"
-    [ -z "$bad" ] || die "a path [patch] or paths override is not reproducible in a clean clone or in CI, which do not have the path:$bad
+    PATH_PATCHES="$bad"
+}
+
+# Stops when the after side declares a path [patch] in the root Cargo.toml or in a
+# repository cargo config file (with its includes), or a paths override. Read on every run,
+# not only when these files change, so a path patch committed earlier blocks every commit.
+reject_path_patches() {
+    find_path_patches after
+    [ -z "$PATH_PATCHES" ] || die "a path [patch] or paths override is not reproducible in a clean clone or in CI, which do not have the path:$PATH_PATCHES
     Use git with the pinned rev, or pass the path with cargo --config as scripts/dev-bundle.sh --tasty does."
 }
 
@@ -4041,7 +4079,11 @@ EOF2
 }
     # For the messages: the paths joined with ", ".
     shown=$(printf '%s\n' "$changed" | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')
+    while IFS= read -r path; do all_plugin_reason "$path (archive input)"; done <<EOF2
+$changed
+EOF2
     for p in $(plugin_dirs); do
+        all_plugin_judged "$p"
         if external_update_needs_bump "$p"; then
             while IFS= read -r path; do add_dirty "$p" "$path (archive input)"; done <<EOF2
 $changed
@@ -4051,6 +4093,547 @@ EOF2
         fi
     done
     ARCHIVE_SUMMARY="$shown"
+}
+
+# ── Release build feature unification ────────────────────────────────────────
+# A release build selects every plugin of scripts/check.sh in one cargo call per target, so
+# with resolver 2 a dependency is built with the union of the features that all of them turn
+# on. A manifest or lock change in one crate can then change the binary of another plugin
+# whose files and closure did not change. When a Cargo.toml or Cargo.lock changed, both sides
+# are copied out of git (outside the work tree), resolved as the release build resolves them
+# for every release target, and each plugin's units (package, host or target build, features)
+# are compared. A plugin whose units differ is judged once per release, as a lock update is.
+# The closures of closure_of are not used here: they resolve one plugin alone.
+
+FEATURE_SUMMARY=""
+FEAT_BASE=""
+
+# Whether <real path> is the repository root or below it.
+inside_root() {
+    case "$1" in "$ROOT_REAL"|"$ROOT_REAL"/*) return 0 ;; esac
+    return 1
+}
+
+# Sets FEAT_BASE to a directory outside the work tree for the copies of both sides. cargo
+# reads the .cargo/config* of every parent of its directory, so a copy below the work tree
+# would resolve with the work tree's settings. WORK is used when it lies outside (a relative
+# TMPDIR puts it inside); otherwise a directory is made in /tmp and removed on exit.
+feature_base() {
+    local real
+    real=$(cd -P "$WORK" && pwd -P) || die "cannot read the path of the work directory."
+    if ! inside_root "$real"; then
+        FEAT_BASE="$real/feat"
+    else
+        FEAT_OWN=$(mktemp -d /tmp/tasty-feat.XXXXXX) \
+            || die "the work directory for the feature resolve is inside the repository; set TMPDIR outside it"
+        real=$(cd -P "$FEAT_OWN" && pwd -P) || die "cannot read the path of $FEAT_OWN."
+        inside_root "$real" \
+            && die "the work directory for the feature resolve is inside the repository; set TMPDIR outside it"
+        FEAT_BASE="$real/feat"
+    fi
+    mkdir -p "$FEAT_BASE" || die "cannot create the work directory for the feature resolve."
+}
+
+# The tree of the after side: the commit, or in staged mode the index written as a tree.
+feature_tree() {  # <side>
+    if [ "$1" = before ]; then
+        printf '%s' "$BEFORE_REV"
+    elif [ "$MODE" = staged ]; then
+        git write-tree || die "cannot write the index tree."
+    else
+        printf '%s' "$AFTER"
+    fi
+}
+
+# The plugin directories with a tasty-plugin.toml in <tree-ish>, one per line.
+plugin_dirs_at() {  # <tree-ish>
+    git ls-tree -r --name-only "$1" -- "$SCAN_ROOT/" > "$WORK/feat.ls" \
+        || die "cannot list the plugins of ${1:0:8}."
+    S="$SCAN_ROOT" awk 'index($0, ENVIRON["S"] "/") == 1 {
+        r = substr($0, length(ENVIRON["S"]) + 2)
+        if (r ~ /^[^\/]+\/tasty-plugin\.toml$/) { sub(/\/.*/, "", r); print ENVIRON["S"] "/" r }
+    }' "$WORK/feat.ls" | sort -u
+}
+
+# The packages that the release build of <side> selects, one per line: the PLUGINS array of
+# scripts/check.sh read as text (the script is not run), or without that script the plugin
+# directory names. Stops when the script is there but the array cannot be read.
+feature_build_set() {  # <side> <tree-ish> <out>
+    local ref
+    ref=$(side_ref "$1" scripts/check.sh)
+    if exists_at "$ref"; then
+        git show "$ref" | awk '
+            /^PLUGINS=\(/ { on = 1; sub(/^PLUGINS=\(/, "") }
+            !on { next }
+            {
+                line = $0; sub(/#.*/, "", line)
+                n = split(line, w, /[[:space:]]+/)
+                for (i = 1; i <= n; i++) {
+                    if (w[i] == "") continue
+                    if (w[i] == ")") { done = 1; exit }
+                    end = sub(/\)$/, "", w[i])
+                    if (w[i] != "") print (w[i] ~ /^[A-Za-z0-9_-]+$/ ? w[i] : "<bad>\t" w[i])
+                    if (end) { done = 1; exit }
+                }
+            }
+            END { if (!done) print "<bad>\tno closing parenthesis" }' > "$3.raw" \
+            || die "cannot read scripts/check.sh ($1)."
+        if grep -q '^<bad>' "$3.raw" || [ ! -s "$3.raw" ]; then
+            die "cannot read the PLUGINS list of scripts/check.sh ($1), so the plugins that the release builds together are unknown:
+$(grep '^<bad>' "$3.raw" | cut -f2- | sed 's/^/    /')"
+        fi
+        sort -u "$3.raw" > "$3"
+    else
+        plugin_dirs_at "$2" > "$3.dirs"
+        awk '{ sub(/.*\//, ""); print }' "$3.dirs" | sort -u > "$3"
+    fi
+}
+
+# The targets that the release of <side> builds, one per line, from the matrix of the package
+# job of .github/workflows/release.yml. <host> when it does not pass --target (no file, no
+# package job, or no --target in it): the packaging then builds for the machine it runs on.
+# Stops when the job passes --target but no target: value is read.
+feature_targets() {  # <side> <out>
+    local ref
+    ref=$(side_ref "$1" .github/workflows/release.yml)
+    if ! exists_at "$ref"; then
+        printf '<host>\n' > "$2"
+        return 0
+    fi
+    git show "$ref" | awk '
+        /^[[:space:]]*#/ { next }
+        /^[^[:space:]]/ { job = 0; next }
+        /^  [^[:space:]#]/ { job = ($0 ~ /^  package:[[:space:]]*(#.*)?$/); if (job) found = 1; next }
+        !job { next }
+        /--target/ { tgt = 1 }
+        /^[[:space:]]*(-[[:space:]]+)?target:/ {
+            v = $0; sub(/^[[:space:]]*(-[[:space:]]+)?target:[[:space:]]*/, "", v)
+            sub(/[[:space:]]+#.*$/, "", v); sub(/[[:space:]]+$/, "", v)
+            if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+            print (v ~ /^[A-Za-z0-9_.-]+$/ ? "T\t" v : "B\t" v)
+        }
+        END { print "F\t" (found && tgt ? 1 : 0) }' > "$2.raw" || die "cannot read release.yml ($1)."
+    if grep -qx "F${TAB}0" "$2.raw"; then
+        printf '<host>\n' > "$2"
+    elif grep -q "^B${TAB}" "$2.raw" || ! grep -q "^T${TAB}" "$2.raw"; then
+        die "cannot read the release targets of the $1 side: the package job of .github/workflows/release.yml passes --target, but its target: values are not read:
+$(grep "^B${TAB}" "$2.raw" | cut -f2- | sed 's/^/    /')"
+    else
+        awk -F '\t' '$1 == "T" { print $2 }' "$2.raw" | sort -u > "$2"
+    fi
+}
+
+# The [patch] entries of <side> that its Cargo.lock does not record, one per line. A git entry
+# is recorded when the lock has a package (or an unused patch) of its name (package field, or
+# the entry name) from that git url; any other entry when the lock has a package of its name.
+unrecorded_patches() {  # <side>
+    lock_rows "$(side_ref "$1" Cargo.lock)" > "$WORK/feat.lock.$1" || die "cannot read Cargo.lock ($1)."
+    awk -F '\t' "$TOML_KEY_AWK"'
+        function unq(v) {
+            if (v ~ /^"[^"\\]*"$/ || v ~ /^\047[^\047]*\047$/) return substr(v, 2, length(v) - 2)
+            return "<bad>"
+        }
+        function base(u) { sub(/^git\+/, "", u); sub(/[?#].*$/, "", u); return u }
+        FILENAME == LOCK { if ($3 ~ /^git\+/) GIT[$1 SUBSEP base($3)] = 1; ANY[$1] = 1; next }
+        {
+            v = substr($0, length($1) + length($2) + length($3) + 4)
+            pkg = field_value(v, "package"); pkg = (pkg == "" ? $3 : unq(pkg))
+            g = field_value(v, "git")
+            if (g != "") {
+                g = unq(g); sub(/[?#].*$/, "", g)
+                if (!((pkg SUBSEP g) in GIT)) print $1 ": patch." $2 "." $3 " (git " g ")"
+            } else if (!(pkg in ANY)) print $1 ": patch." $2 "." $3
+        }' LOCK="$WORK/feat.lock.$1" "$WORK/feat.lock.$1" "$PATCH_ENTRIES"
+}
+
+# Copies <tree-ish> into <dir> as git stores it, readable whatever the archive modes: git
+# archive, restore_blobs, and the entries that the archive leaves out (export-ignore) from
+# git, so that cargo reads every manifest and target file. A submodule stays an empty
+# directory, as in the archive.
+feature_copy() {  # <tree-ish> <dir>
+    local tree="$1" dir="$2" rec meta p mode oid tops=()
+    mkdir -p "$dir" || die "cannot create the copy for the feature resolve."
+    git archive --format=tar "$tree" | tar -x -C "$dir" || die "cannot extract ${tree:0:8} for the feature resolve."
+    # git config (tar.umask) can make the extracted files unreadable; cargo must read them.
+    chmod -R u+rwX "$dir" || die "cannot make the copy of ${tree:0:8} readable."
+    git ls-tree -z --name-only "$tree" > "$WORK/feat.tops" || die "cannot list ${tree:0:8}."
+    while IFS= read -r -d '' p; do tops+=("$p"); done < "$WORK/feat.tops"
+    [ "${#tops[@]}" -eq 0 ] || restore_blobs - "$tree" "$dir" "${tops[@]}"
+    git ls-tree -r -z --full-tree "$tree" > "$WORK/feat.entries" || die "cannot list ${tree:0:8}."
+    while LC_ALL=C IFS= read -r -d '' rec; do
+        meta=${rec%%"$TAB"*}; p=${rec#*"$TAB"}
+        { [ -e "$dir/$p" ] || [ -L "$dir/$p" ]; } && continue
+        mode=${meta%% *}; oid=${meta##* }
+        mkdir -p "$(dirname "$dir/$p")" || die "cannot write the copy for the feature resolve."
+        case "$mode" in
+            100644|100755)
+                git cat-file blob "$oid" > "$dir/$p" || die "cannot read $p at ${tree:0:8}."
+                [ "$mode" = 100644 ] || chmod +x "$dir/$p" || die "cannot write $p of the copy." ;;
+            120000)
+                ln -s "$(git cat-file blob "$oid")" "$dir/$p" || die "cannot write the link $p of the copy." ;;
+            160000)
+                mkdir -p "$dir/$p" || die "cannot write the copy for the feature resolve." ;;
+        esac
+    done < "$WORK/feat.entries"
+}
+
+# Reads the output of cargo tree --prefix indent --charset ascii -f '{p}|{f}' and prints one
+# record per unit that a root reaches, tab separated: root, key, build (target or host), name,
+# "name version", features (sorted, comma separated). The key is the path below the copy DIR
+# for a path package, name, version, url with its query (?tag=, ?branch=, ?rev=) and the full
+# commit that the copy's lock records (LOCKGIT, "name<TAB>version<TAB>url?query<TAB>commit")
+# for a git package, and name, version and source otherwise. A unit is host when its parent
+# is, when it comes in below a [build-dependencies] line, or when it is a proc-macro. The
+# lines give the edges of the unit graph, and the records of a root come from walking it, so
+# the output with duplicates removed (a unit seen before ends in (*), also across roots) and
+# the one with --no-dedupe give the same records. A unit with two feature sets, a line that
+# is not read, or a git package whose commit the lock does not record once gives an
+# "<error><TAB>reason" line.
+# This is an awk program, so its $ fields must not expand in the shell.
+# shellcheck disable=SC2016
+FEATURE_UNITS_AWK='
+function sortfeat(s,    n, a, i, j, t, out) {
+    if (s == "") return ""
+    n = split(s, a, ",")
+    for (i = 2; i <= n; i++) { t = a[i]; j = i - 1; while (j > 0 && a[j] > t) { a[j + 1] = a[j]; j-- } a[j + 1] = t }
+    out = ""
+    for (i = 1; i <= n; i++) if (a[i] != "" && (i == 1 || a[i] != a[i - 1])) out = out (out == "" ? "" : ",") a[i]
+    return out
+}
+BEGIN {
+    while ((getline l < LOCKGIT) > 0) {
+        split(l, g, "\t"); k = g[1] SUBSEP g[2] SUBSEP g[3]; GS[k, ++GN[k]] = g[4]
+    }
+    close(LOCKGIT)
+}
+{
+    line = $0; d = 0
+    while (1) {
+        g4 = substr(line, 1, 4)
+        if (g4 == "|   " || g4 == "    " || g4 == "|-- " || g4 == "`-- ") { line = substr(line, 5); d++ } else break
+    }
+    if (line == "") next
+    if (substr(line, 1, 1) == "[") { KIND[d] = (line == "[build-dependencies]") ? "build" : "normal"; next }
+    sub(/ \(\*\)$/, "", line)
+    if (!match(line, /\|[^|]*$/)) { print "<error>\tcannot read the line: " $0; next }
+    spec = substr(line, 1, RSTART - 1); feats = sortfeat(substr(line, RSTART + 1))
+    sp = index(spec, " ")
+    if (!sp) { print "<error>\tcannot read the line: " $0; next }
+    name = substr(spec, 1, sp - 1); rest = substr(spec, sp + 1)
+    sp = index(rest, " ")
+    if (sp) { ver = substr(rest, 1, sp - 1); src = substr(rest, sp + 1) } else { ver = rest; src = "" }
+    # cargo writes (proc-macro) right after the version, before the source.
+    proc = sub(/^\(proc-macro\)( |$)/, "", src)
+    v = ver; sub(/^v/, "", v)
+    if (src == "") key = "reg " name " " ver
+    else if (src ~ /^\(.*\)$/) {
+        s = substr(src, 2, length(src) - 2)
+        if (substr(s, 1, 1) == "/") {
+            if (s == DIR) key = "path ."
+            else if (index(s, DIR "/") == 1) key = "path " substr(s, length(DIR) + 2)
+            else key = "path " s
+        } else if (s ~ /^[A-Za-z][A-Za-z0-9+.-]*:\/\// && index(s, "#")) {
+            # cargo prints the first characters of the commit after #; the lock has all of it.
+            # The query stays: two references of one url to one commit are two lock rows.
+            u = s; sub(/#.*$/, "", u); k = name SUBSEP v SUBSEP u
+            h = s; sub(/^[^#]*#/, "", h); n = 0
+            if (h != "") for (i = 1; i <= GN[k]; i++) if (index(GS[k, i], h) == 1) { n++; full = GS[k, i] }
+            if (n != 1) {
+                print "<error>\t" name " " ver " from " u "#" h " is " (n ? "locked more than once" : "not locked") " in the Cargo.lock of the copy: " $0
+                next
+            }
+            key = "git " name " " ver " " u "#" full
+        } else key = "src " name " " ver " " s
+    } else { print "<error>\tcannot read the source of: " $0; next }
+    if (d == 0) ctx = "target"
+    else ctx = (CTX[d - 1] == "host" || KIND[d - 1] == "build" || proc) ? "host" : "target"
+    CTX[d] = ctx; KIND[d] = "normal"
+    u = key SUBSEP ctx
+    if ((u in F) && F[u] != feats) {
+        print "<error>\t" key " (" ctx ") comes with two feature sets: [" F[u] "] and [" feats "]"
+        next
+    }
+    F[u] = feats; NAME[u] = name; DISP[u] = name " " ver
+    if (d == 0) {
+        if (!(u in ISROOT)) { ISROOT[u] = 1; ROOT[++nr] = u }
+    } else if (!((NODE[d - 1], u) in EDGE)) {
+        EDGE[NODE[d - 1], u] = 1; n = ++NADJ[NODE[d - 1]]; ADJ[NODE[d - 1], n] = u
+    }
+    NODE[d] = u
+}
+END {
+    for (i = 1; i <= nr; i++) {
+        r = ROOT[i]; top = 1; STACK[1] = r; SEEN[i, r] = 1
+        while (top > 0) {
+            u = STACK[top--]
+            split(u, kc, SUBSEP)
+            print NAME[r] "\t" kc[1] "\t" kc[2] "\t" NAME[u] "\t" DISP[u] "\t" F[u]
+            for (j = 1; j <= NADJ[u]; j++) {
+                w = ADJ[u, j]
+                if (!((i, w) in SEEN)) { SEEN[i, w] = 1; STACK[++top] = w }
+            }
+        }
+    }
+}'
+
+# Compares the unit records (FEATURE_UNITS_AWK, sorted -u) of the roots in ROOTS (space
+# separated) between the file BEFORE and the file after it, and prints "root<TAB>what" per
+# difference. Units are paired by key and build first, then by name and build when each side
+# has exactly one left (a version, url, commit or source that moved); a pair differs when its
+# features differ. A unit left without a pair is added or removed.
+# shellcheck disable=SC2016
+FEATURE_DIFF_AWK='
+function shown(f) { return f == "" ? "no features" : f }
+function label(n, c) { return n (c == "host" ? " (host)" : "") }
+BEGIN { FS = "\t"; n = split(ROOTS, rs, " "); for (i = 1; i <= n; i++) WANT[rs[i]] = 1 }
+!($1 in WANT) { next }
+{
+    u = $1 SUBSEP $2 SUBSEP $3
+    if (FILENAME == BEFORE) { B[u] = $6; BN[u] = $4; BD[u] = $5 } else { A[u] = $6; AN[u] = $4; AD[u] = $5 }
+}
+END {
+    for (u in B) if (u in A) {
+        MB[u] = 1; MA[u] = 1
+        if (B[u] != A[u]) { split(u, p, SUBSEP); print p[1] "\t" label(BD[u], p[3]) ": " shown(B[u]) " → " shown(A[u]) }
+    }
+    for (u in B) if (!(u in MB)) { split(u, p, SUBSEP); g = p[1] SUBSEP BN[u] SUBSEP p[3]; CB[g]++; IB[g] = u }
+    for (u in A) if (!(u in MA)) { split(u, p, SUBSEP); g = p[1] SUBSEP AN[u] SUBSEP p[3]; CA[g]++; IA[g] = u }
+    for (g in CB) if (CB[g] == 1 && CA[g] == 1) {
+        b = IB[g]; a = IA[g]; MB[b] = 1; MA[a] = 1
+        if (B[b] != A[a]) {
+            split(b, p, SUBSEP)
+            print p[1] "\t" label(BD[b] (BD[b] == AD[a] ? "" : " → " AD[a]), p[3]) ": " shown(B[b]) " → " shown(A[a])
+        }
+    }
+    for (u in B) if (!(u in MB)) { split(u, p, SUBSEP); print p[1] "\t" label(BD[u], p[3]) " removed" }
+    for (u in A) if (!(u in MA)) { split(u, p, SUBSEP); print p[1] "\t" label(AD[u], p[3]) " added" }
+}'
+
+# The rustc that cargo tree runs. Each release target is built on a runner of that platform
+# (the package job of release.yml), so the host of a release build is its target: build
+# dependencies and proc-macros take the [target.'cfg(..)'] sections and features of that
+# platform, not of the machine that runs this check. cargo reads the host from rustc -vV
+# and its cfg from a --print query without --target; this rustc answers both for
+# TASTY_FEAT_HOST and passes everything else to the rustc that cargo would run.
+FEAT_RUSTC=""
+feature_rustc() {
+    [ -z "$FEAT_RUSTC" ] || return 0
+    FEAT_RUSTC="$WORK/feat-rustc"
+    cat > "$FEAT_RUSTC" <<'EOF_RUSTC' || die "cannot write the work directory."
+#!/usr/bin/env bash
+real="$TASTY_FEAT_REAL_RUSTC"
+# rustc never runs RUSTC, so a nested call means that the real rustc is this script.
+if [ -n "${TASTY_FEAT_IN_RUSTC:-}" ]; then
+    echo "the rustc stand-in of the feature resolve called itself (real rustc: $real)" >&2
+    exit 1
+fi
+export TASTY_FEAT_IN_RUSTC=1
+if [ "$#" -eq 1 ] && [ "$1" = -vV ]; then
+    out=$("$real" -vV) || exit
+    printf '%s\n' "$out" | sed "s/^host: .*/host: $TASTY_FEAT_HOST/"
+    exit
+fi
+print=0
+for a in "$@"; do
+    case "$a" in
+        --target | --target=*) exec "$real" "$@" ;;
+        --print | --print=*) print=1 ;;
+    esac
+done
+[ "$print" = 0 ] || exec "$real" "$@" --target "$TASTY_FEAT_HOST"
+exec "$real" "$@"
+EOF_RUSTC
+    chmod +x "$FEAT_RUSTC" || die "cannot write the work directory."
+}
+
+# Resolves the copy <dir> of <side> for <target> into unit records <out>. A crate that is not
+# downloaded makes cargo fetch run once for the side. Stops with cargo's stderr otherwise.
+FEAT_FETCHED=" "
+feature_tree_run() {  # <dir> <target> <out> <cargo tree arguments>...
+    local dir="$1" t="$2" out="$3" real="${RUSTC:-rustc}"
+    shift 3
+    feature_rustc
+    # real is read before the command: its RUSTC= assignment is in effect for the ones after it.
+    (cd "$dir" && RUSTC="$FEAT_RUSTC" TASTY_FEAT_REAL_RUSTC="$real" TASTY_FEAT_HOST="$t" \
+        CARGO_CACHE_RUSTC_INFO=0 cargo tree "$@" -e normal,build --target "$t" --prefix indent \
+        --charset ascii -f '{p}|{f}' --offline) > "$out.raw" 2> "$out.err"
+}
+feature_resolve() {  # <side> <dir> <target> <out>
+    local side="$1" dir="$2" t="$3" out="$4" p sel=() locked=()
+    exists_at "$(side_ref "$side" Cargo.lock)" && locked=(--locked)
+    while IFS= read -r p; do sel+=(-p "$p"); done < "$WORK/feat.set.$side"
+    if ! feature_tree_run "$dir" "$t" "$out" "${sel[@]}" ${locked[@]+"${locked[@]}"}; then
+        case "$FEAT_FETCHED" in *" $side "*) ;; *)
+            if grep -q 'failed to download\|offline' "$out.err"; then
+                FEAT_FETCHED="$FEAT_FETCHED$side "
+                (cd "$dir" && cargo fetch ${locked[@]+"${locked[@]}"}) > /dev/null 2> "$out.fetch" \
+                    || die "cargo fetch failed for the $side side of the feature resolve. cargo's stderr:
+$(cat "$out.fetch")"
+            fi ;;
+        esac
+        feature_tree_run "$dir" "$t" "$out" "${sel[@]}" ${locked[@]+"${locked[@]}"} \
+            || die "cargo tree failed for the $side side of the feature resolve ($t). cargo's stderr:
+$(cat "$out.err")"
+    fi
+    : > "$out.git" || die "cannot write the work directory."
+    if [ -f "$dir/Cargo.lock" ]; then
+        awk '
+            function flush() { if (name != "") print name "\t" ver "\t" src; name = ver = src = "" }
+            /^\[/ { flush(); next }
+            /^name = /    { name = $3; gsub(/"/, "", name); next }
+            /^version = / { ver = $3; gsub(/"/, "", ver); next }
+            /^source = /  { src = $3; gsub(/"/, "", src); next }
+            END { flush() }' "$dir/Cargo.lock" | awk -F '\t' '$3 ~ /^git\+/ {
+                u = $3; sub(/^git\+/, "", u); c = u; sub(/#.*$/, "", u)
+                if (index(c, "#")) { sub(/^[^#]*#/, "", c); print $1 "\t" $2 "\t" u "\t" c }
+            }' > "$out.git" || die "cannot read the Cargo.lock of the $side copy."
+    fi
+    awk -v DIR="$dir" -v LOCKGIT="$out.git" "$FEATURE_UNITS_AWK" "$out.raw" | sort -u > "$out" \
+        || die "cannot read the feature resolve of the $side side ($t)."
+    if grep -q '^<error>' "$out"; then
+        die "cannot read the feature resolve of the $side side ($t):
+$(grep '^<error>' "$out" | cut -f2- | sed 's/^/    /')"
+    fi
+}
+
+# Judges, once per release, the plugins whose release build units change because the
+# features of their dependencies are unified differently. Runs only when a Cargo.toml or a
+# Cargo.lock changed. Skipped, with a note, when a rule above already judged every plugin
+# (the plugins it did not list are judged here with its reasons), when the before side uses
+# a path [patch] (not reproducible in the copy; the lock rules judge it), and when a side's
+# lock does not record one of its [patch] sources (no locked release build there). When the
+# release targets differ between the sides, every plugin is judged for it instead. Each side
+# is resolved with its own build set; a plugin that only one side builds is judged for that.
+judge_feature_unification() {
+    local f run=0 plugins p r side t reason roots="" sets
+    while IFS= read -r f; do
+        case "${f##*/}" in Cargo.toml|Cargo.lock) run=1; break ;; esac
+    done <<EOF2
+$CHANGED
+$OUTSIDE
+EOF2
+    [ "$run" = 1 ] || return 0
+    FEAT_TREE_BEFORE=$(feature_tree before) || exit 2
+    FEAT_TREE_AFTER=$(feature_tree after) || exit 2
+    plugin_dirs_at "$FEAT_TREE_BEFORE" > "$WORK/feat.plugins.before"
+    plugin_dirs_at "$FEAT_TREE_AFTER" > "$WORK/feat.plugins.after"
+    plugins=$(comm -12 "$WORK/feat.plugins.before" "$WORK/feat.plugins.after")
+    [ -n "$plugins" ] || return 0
+
+    if [ -n "$ALL_PLUGIN_REASONS" ]; then
+        for p in $plugins; do
+            grep -qxF "$p" <<<"$ALL_PLUGIN_JUDGED" && continue
+            if external_update_needs_bump "$p"; then
+                while IFS= read -r reason; do
+                    [ -n "$reason" ] && add_dirty "$p" "$reason"
+                done <<EOF2
+$ALL_PLUGIN_REASONS
+EOF2
+            else
+                note "$p is judged for every plugin's reasons: $RELEASED_NOTE; no further bump needed."
+            fi
+        done
+        note "release build features are not compared: every plugin is judged for another reason already."
+        return 0
+    fi
+
+    find_path_patches before
+    if [ -n "$PATH_PATCHES" ]; then
+        note "release build features are not compared: the before side uses a path [patch] or paths override, which the copy cannot reproduce; Cargo.lock judges the dependencies.$PATH_PATCHES"
+        return 0
+    fi
+    for side in before after; do
+        exists_at "$(side_ref "$side" Cargo.lock)" || continue
+        find_path_patches "$side"
+        unrecorded_patches "$side" > "$WORK/feat.unrecorded"
+        if [ -s "$WORK/feat.unrecorded" ]; then
+            note "Cargo.lock at the $side side does not record the [patch] source of $(awk 'NR > 1 { printf "; " } { printf "%s", $0 }' "$WORK/feat.unrecorded"); the feature unification is not compared."
+            return 0
+        fi
+    done
+
+    feature_build_set before "$FEAT_TREE_BEFORE" "$WORK/feat.set.before"
+    feature_build_set after "$FEAT_TREE_AFTER" "$WORK/feat.set.after"
+    feature_targets before "$WORK/feat.targets.before"
+    feature_targets after "$WORK/feat.targets.after"
+    if ! cmp -s "$WORK/feat.targets.before" "$WORK/feat.targets.after"; then
+        sets=$(comm -3 "$WORK/feat.targets.before" "$WORK/feat.targets.after" | awk -F '\t' '{ printf "%s%s", (NR > 1 ? ", " : ""), ($1 == "" ? "+" $2 : "-" $1) }')
+        reason="release targets changed ($sets)"
+        for p in $plugins; do
+            if external_update_needs_bump "$p"; then
+                add_dirty "$p" "$reason"
+            else
+                note "$reason: $RELEASED_NOTE; no further bump needed."
+            fi
+        done
+        FEATURE_SUMMARY="every plugin: $reason"
+        return 0
+    fi
+    # A plugin that only one side builds is judged for that; the others are compared.
+    for p in $plugins; do
+        r=${p##*/}
+        side=""
+        grep -qxF "$r" "$WORK/feat.set.before" && side="b"
+        grep -qxF "$r" "$WORK/feat.set.after" && side="${side}a"
+        case "$side" in
+            ba) roots="$roots $r" ;;
+            b|a)
+                case "$side" in a) reason="+$r" ;; *) reason="-$r" ;; esac
+                reason="release build set changed ($reason)"
+                FEATURE_SUMMARY="$FEATURE_SUMMARY $p"
+                if external_update_needs_bump "$p"; then
+                    add_dirty "$p" "$reason"
+                else
+                    note "$reason: $RELEASED_NOTE; no further bump needed."
+                fi ;;
+        esac
+    done
+    if [ -z "$roots" ]; then
+        FEATURE_SUMMARY="${FEATURE_SUMMARY# }"
+        return 0
+    fi
+
+    feature_base
+    feature_copy "$FEAT_TREE_BEFORE" "$FEAT_BASE/before"
+    feature_copy "$FEAT_TREE_AFTER" "$FEAT_BASE/after"
+    : > "$WORK/feat.diff"
+    while IFS= read -r t; do
+        [ -n "$t" ] || continue
+        for side in before after; do
+            r="$t"
+            if [ "$t" = '<host>' ]; then
+                r=$(cd "$FEAT_BASE/$side" && rustc -vV | sed -n 's/^host: //p') || r=""
+                [ -n "$r" ] || die "cannot read the host triple for the feature resolve ($side)."
+            fi
+            feature_resolve "$side" "$FEAT_BASE/$side" "$r" "$WORK/feat.units.$side"
+        done
+        awk -v BEFORE="$WORK/feat.units.before" -v ROOTS="$roots" "$FEATURE_DIFF_AWK" \
+            "$WORK/feat.units.before" "$WORK/feat.units.after" \
+            | T="$r" awk '{ print $0 "\t" ENVIRON["T"] }' >> "$WORK/feat.diff" \
+            || die "cannot compare the feature resolve ($r)."
+    done < "$WORK/feat.targets.before"
+    if [ ! -s "$WORK/feat.diff" ]; then
+        FEATURE_SUMMARY="${FEATURE_SUMMARY# }"
+        return 0
+    fi
+    # One reason per root and difference, with the targets where it shows, in target order.
+    awk -F '\t' '{
+        k = $1 "\t" $2
+        if (!(k in T)) { K[++m] = k; T[k] = $3 } else if (index(", " T[k] ", ", ", " $3 ", ") == 0) T[k] = T[k] ", " $3
+    } END { for (i = 1; i <= m; i++) print K[i] " (release build feature unification; " T[K[i]] ")" }' \
+        "$WORK/feat.diff" | sort > "$WORK/feat.reasons" || die "cannot write the work directory."
+    for p in $plugins; do
+        R="${p##*/}" awk -F '\t' '$1 == ENVIRON["R"] { print substr($0, length($1) + 2) }' \
+            "$WORK/feat.reasons" > "$WORK/feat.reasons.one" || die "cannot write the work directory."
+        [ -s "$WORK/feat.reasons.one" ] || continue
+        FEATURE_SUMMARY="$FEATURE_SUMMARY $p"
+        if external_update_needs_bump "$p"; then
+            while IFS= read -r reason; do add_dirty "$p" "$reason"; done < "$WORK/feat.reasons.one"
+        else
+            note "release build features of $p changed: $RELEASED_NOTE; no further bump needed."
+        fi
+    done
+    FEATURE_SUMMARY="${FEATURE_SUMMARY# }"
 }
 
 reject_path_patches
@@ -4073,6 +4656,7 @@ if [ -n "$PIN_SUMMARY" ]; then
 fi
 [ -z "$NOTES" ] || printf '%s\n' "${NOTES#
 }" >&2
+NOTES_SHOWN="$NOTES"
 
 crate_dir_of() {
     local r
@@ -4136,9 +4720,10 @@ EXTRA_PLUGINS=$(printf '%s\n' "$EXTRA_DIRTY" | awk -F '\t' 'NF { print $1 }')
 # shellcheck disable=SC2086
 PLUGINS=$(printf '%s\n' $PLUGINS $EXTRA_PLUGINS | sed -n '/./p' | sort -u)
 
-if [ -n "$PLUGINS" ]; then
-    # The root Cargo.toml has no [package] here, so rustfmt takes the edition the crates declare.
-    # They must agree on one value. Read only when there are plugins to compare.
+# The root Cargo.toml has no [package] here, so rustfmt takes the edition the crates declare.
+# They must agree on one value. Read only when there are plugins to compare.
+RUST_EDITION=""
+read_rust_edition() {
     RUST_EDITION=$(
         for f in "$SCAN_ROOT"/*/Cargo.toml; do
             [ -f "$f" ] || continue
@@ -4148,7 +4733,20 @@ if [ -n "$PLUGINS" ]; then
     case "$RUST_EDITION" in
         ''|*[!0-9]*) die "$SCAN_ROOT/*/Cargo.toml must declare one edition (found: $(printf '%s' "$RUST_EDITION" | tr '\n' ' '))" ;;
     esac
+}
+[ -z "$PLUGINS" ] || read_rust_edition
+
+# The release build resolve comes after the checks above, so their reasons to stop come first.
+judge_feature_unification
+if [ -n "$FEATURE_SUMMARY" ]; then
+    printf '[plugin-version] release build features that changed (feature unification): %s\n' "$FEATURE_SUMMARY" >&2
 fi
+[ "$NOTES" = "$NOTES_SHOWN" ] || printf '%s\n' "${NOTES#"$NOTES_SHOWN"
+}" >&2
+EXTRA_PLUGINS=$(printf '%s\n' "$EXTRA_DIRTY" | awk -F '\t' 'NF { print $1 }')
+# shellcheck disable=SC2086
+PLUGINS=$(printf '%s\n' $PLUGINS $EXTRA_PLUGINS | sed -n '/./p' | sort -u)
+[ -z "$PLUGINS" ] || [ -n "$RUST_EDITION" ] || read_rust_edition
 
 # Reasons recorded for a plugin outside its own files, one per line. A reason may hold tabs.
 extra_reasons_of() {
