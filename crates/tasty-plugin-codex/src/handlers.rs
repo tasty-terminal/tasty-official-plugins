@@ -1707,7 +1707,7 @@ mod tests {
             if self.fail.contains(&method) {
                 Err(tasty_plugin_sdk::PluginError::HostCall {
                     method: method.to_string(),
-                    message: "no live surface 999".to_string(),
+                    message: "internal error".to_string(),
                     code: Some(-32602),
                 })
             } else {

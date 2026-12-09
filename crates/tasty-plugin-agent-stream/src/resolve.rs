@@ -258,16 +258,21 @@ mod tests {
         assert_eq!(find_transcript(dir.path(), "sess-3"), None);
     }
 
-    /// 호스트의 대상 부재 오류 예시. 오류 문구 판정에 사용하는 fixture다.
-    const HOST_REJECTION: &str = "host call 'surface.locate' failed: no live surface 424242 \
-         (named by 'surface.locate'); list the resource to get a live id — a named target is \
-         never resolved by focus";
+    /// `id` 를 물은 `surface.locate` 를 호스트가 대상 부재로 거절했을 때 SDK가 보이는 오류 문구.
+    fn host_rejection(id: u64) -> String {
+        PluginError::HostCall {
+            method: "surface.locate".into(),
+            message: tasty_utils::target::unowned_target_message("surface", id, "surface.locate"),
+            code: Some(-32602),
+        }
+        .to_string()
+    }
 
     /// 대상 부재 오류는 조회 실패와 구분해야 한다.
     #[test]
     fn a_no_live_surface_rejection_is_read_as_absence() {
         assert!(
-            rejects_as_no_live_surface(HOST_REJECTION, 424_242),
+            rejects_as_no_live_surface(&host_rejection(424_242), 424_242),
             "호스트의 대상 부재 오류를 인식해야 한다"
         );
     }
@@ -276,14 +281,14 @@ mod tests {
     #[test]
     fn other_host_failures_are_not_read_as_absence() {
         for msg in [
-            "host call 'surface.locate' timed out after 5s",
-            "io: connection reset by peer",
-            "host call 'surface.locate' failed: internal error",
+            "host call 'surface.locate' timed out after 5s".to_owned(),
+            "io: connection reset by peer".to_owned(),
+            "host call 'surface.locate' failed: internal error".to_owned(),
             // 다른 surface 를 지목한 거절은 이 surface 의 답이 아니다.
-            "host call 'surface.locate' failed: no live surface 999 (named by 'surface.locate')",
+            host_rejection(999),
         ] {
             assert!(
-                !rejects_as_no_live_surface(msg, 424_242),
+                !rejects_as_no_live_surface(&msg, 424_242),
                 "다른 조회 실패를 대상 부재로 해석해서는 안 된다: {msg}"
             );
         }

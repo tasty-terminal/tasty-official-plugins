@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use tasty_plugin_agent_common::host_call::HostCall;
 use tasty_plugin_sdk::{IpcMethodError, PluginError, i18n::Translator};
+use tasty_utils::target::unowned_target_message;
 
 use crate::hook::{Memory, handle_hook};
 use crate::notice::test_log;
@@ -174,9 +175,7 @@ impl GateHost {
         {
             return Err(PluginError::HostCall {
                 method: format!("call#{call_id}"),
-                message: format!(
-                    "no live surface {s} (named by '{method}'); list the resource to get a live id — a named target is never resolved by focus"
-                ),
+                message: unowned_target_message("surface", s.into(), method),
                 code: Some(-32602),
             });
         }
@@ -858,7 +857,8 @@ fn a_gone_target_is_not_rearmed_and_loses_its_hooks() {
                     (
                         -32602,
                         format!(
-                            "host call 'call#{call_id}' failed: no live surface 5 (named by 'surface.meta.get'); list the resource to get a live id — a named target is never resolved by focus"
+                            "host call 'call#{call_id}' failed: {}",
+                            unowned_target_message("surface", CHILD.into(), "surface.meta.get")
                         )
                     )
                 );

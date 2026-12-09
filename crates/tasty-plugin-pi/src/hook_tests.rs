@@ -9,6 +9,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 use tasty_plugin_agent_common::host_call::HostCall;
 use tasty_plugin_sdk::{IpcMethodError, PluginError, i18n::Translator};
+use tasty_utils::target::unowned_target_message;
 
 use crate::hook::{Memory, handle_hook};
 
@@ -160,12 +161,7 @@ impl HostCall for ModelHost {
         };
         let fail = |fault: Fault| -> PluginError {
             match fault {
-                Fault::Gone => refused(
-                    format!(
-                        "no live surface {S} (named by '{method}'); list the resource to get a live id — a named target is never resolved by focus"
-                    ),
-                    -32602,
-                ),
+                Fault::Gone => refused(unowned_target_message("surface", S.into(), method), -32602),
                 Fault::TimeoutLost | Fault::TimeoutApplied => PluginError::HostCallTimeout {
                     method: method.to_owned(),
                     timeout: std::time::Duration::from_secs(5),
@@ -767,7 +763,10 @@ fn a_late_report_for_a_closed_surface_passes_the_refusal_or_ends_as_another_gene
     assert_eq!(err.code, -32602);
     assert_eq!(
         err.message,
-        "host call 'call#1' failed: no live surface 7 (named by 'surface.meta.get'); list the resource to get a live id — a named target is never resolved by focus"
+        format!(
+            "host call 'call#1' failed: {}",
+            unowned_target_message("surface", S.into(), "surface.meta.get")
+        )
     );
     assert_eq!(calls, vec![get("pi-gen")]);
     assert_eq!(rig.host.state(), None);

@@ -1469,10 +1469,10 @@ mod tests {
         ) -> Result<Value, tasty_plugin_sdk::PluginError> {
             self.seen.borrow_mut().push(method.to_string());
             if self.fail.contains(&method) {
-                // 호스트의 대상 부재 오류를 모의한다.
+                // 호출 실패를 모의한다.
                 Err(tasty_plugin_sdk::PluginError::HostCall {
                     method: method.to_string(),
-                    message: "no live surface 999".to_string(),
+                    message: "internal error".to_string(),
                     code: Some(-32602),
                 })
             } else {
