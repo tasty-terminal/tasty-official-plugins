@@ -228,7 +228,7 @@ pub(crate) fn render_document(input: DocumentInput) -> String {
         String::new()
     };
 
-    let highlight = if body_html.contains("class=\"language-") {
+    let highlight = if needs_highlight(&body_html) {
         highlight_script()
     } else {
         String::new()
@@ -1711,6 +1711,101 @@ const HIGHLIGHT_JS_RAW: &str = include_str!("../assets/highlight.min.js");
 fn highlight_js_source() -> &'static str {
     static ESCAPED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     ESCAPED.get_or_init(|| escape_script_close(HIGHLIGHT_JS_RAW))
+}
+
+/// 실행 스크립트가 강조할 언어(mermaid가 아닌 언어)를 가진 `pre` 안 `code` 요소가 있을 때만
+/// highlight.js를 싣는다. 정제 뒤 HTML은 태그 밖의 `<`·`>`와 속성 값 안의 `"`를 이스케이프하므로
+/// 태그와 class 값을 문자열로 읽는다.
+fn needs_highlight(body_html: &str) -> bool {
+    if !body_html.contains("class=\"language-") {
+        return false;
+    }
+    let mut pre_depth = 0usize;
+    let mut rest = body_html;
+    while let Some(lt) = rest.find('<') {
+        let after = &rest[lt + 1..];
+        let Some(gt) = after.find('>') else {
+            break;
+        };
+        let tag = &after[..gt];
+        rest = &after[gt + 1..];
+        let (closing, tag) = match tag.strip_prefix('/') {
+            Some(tag) => (true, tag),
+            None => (false, tag),
+        };
+        let name_len = tag
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-')
+            .count();
+        let (name, attrs) = tag.split_at(name_len);
+        match (closing, name) {
+            (false, "pre") => pre_depth += 1,
+            (true, "pre") => pre_depth = pre_depth.saturating_sub(1),
+            (false, "code") if pre_depth > 0 => match class_attr(attrs) {
+                ClassAttr::Value(class) => {
+                    if highlight_language(class)
+                        .is_some_and(|lang| !lang.eq_ignore_ascii_case("mermaid"))
+                    {
+                        return true;
+                    }
+                }
+                ClassAttr::Missing => {}
+                // 직렬화 모양이 예상과 다르면 강조를 잃지 않도록 싣는 쪽으로 본다.
+                ClassAttr::Unexpected => return true,
+            },
+            _ => {}
+        }
+    }
+    false
+}
+
+enum ClassAttr<'a> {
+    Value(&'a str),
+    Missing,
+    Unexpected,
+}
+
+/// 시작 태그의 이름 뒤 조각(` 이름="값"`의 반복)에서 `class` 속성 값을 찾는다.
+fn class_attr(attrs: &str) -> ClassAttr<'_> {
+    let mut rest = attrs;
+    while !rest.is_empty() {
+        let Some(attr) = rest.strip_prefix(' ') else {
+            return ClassAttr::Unexpected;
+        };
+        let Some(eq) = attr.find("=\"") else {
+            return ClassAttr::Unexpected;
+        };
+        let name = &attr[..eq];
+        if name.is_empty() || name.contains([' ', '"']) {
+            return ClassAttr::Unexpected;
+        }
+        let value = &attr[eq + 2..];
+        let Some(end) = value.find('"') else {
+            return ClassAttr::Unexpected;
+        };
+        if name == "class" {
+            return ClassAttr::Value(&value[..end]);
+        }
+        rest = &value[end + 1..];
+    }
+    ClassAttr::Missing
+}
+
+/// 실행 스크립트의 `/language-([A-Za-z0-9_+-]+)/` 첫 일치와 같게 class 값에서 언어를 뽑는다.
+fn highlight_language(class: &str) -> Option<&str> {
+    const PREFIX: &str = "language-";
+    let mut rest = class;
+    while let Some(pos) = rest.find(PREFIX) {
+        rest = &rest[pos + PREFIX.len()..];
+        let len = rest
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-'))
+            .count();
+        if len > 0 {
+            return Some(&rest[..len]);
+        }
+    }
+    None
 }
 
 /// 언어가 지정된 코드 블록에 구문 강조를 적용한다. 지원하지 않는 언어는 건너뛴다.
@@ -3824,6 +3919,175 @@ mod tests {
         });
         assert!(!without_code.contains("hljs.getLanguage"));
         assert!(!without_code.contains("hljs.highlightElement"));
+    }
+
+    fn render_markdown_source(source: &str) -> String {
+        let theme = Theme::with_colors_and_zoom(tasty_themes::mocha_fallback_colors(), false, 1.0);
+        let tr = Translator::default();
+        render_document(DocumentInput {
+            find_bindings: &[],
+            address_bindings: &[],
+            theme: &theme,
+            tr: &tr,
+            file_path: "/a/doc.md",
+            source,
+            load_error: None,
+            base_dir: None,
+            recent: &[],
+            remote: None,
+            large_deferred: false,
+        })
+    }
+
+    fn has_highlight_js(html: &str) -> bool {
+        html.contains("hljs.getLanguage") || html.contains("hljs.highlightElement")
+    }
+
+    #[test]
+    fn render_document_skips_highlight_js_for_mermaid_only_document() {
+        let html = render_markdown_source(
+            "```mermaid\ngraph TD; A-->B;\n```\n\n```mermaid\ngraph LR; C-->D;\n```\n",
+        );
+        assert!(html.contains(r#"class="language-mermaid""#));
+        assert!(html.contains("mermaid.run"));
+        assert!(!has_highlight_js(&html));
+    }
+
+    #[test]
+    fn render_document_skips_highlight_js_for_mermaid_case_variant_only() {
+        let html = render_markdown_source("```Mermaid\ngraph TD; A-->B;\n```\n");
+        assert!(html.contains(r#"class="language-Mermaid""#));
+        assert!(!has_highlight_js(&html));
+    }
+
+    #[test]
+    fn render_document_skips_highlight_js_for_code_tag_text_inside_mermaid() {
+        let html = render_markdown_source(
+            "```mermaid\nA[\"<pre><code class=\"language-rust\">\"] --> B\n```\n",
+        );
+        assert!(html.contains("mermaid.run"));
+        // Text keeps its double quotes but escapes < and >, so the scanner never sees a tag.
+        assert!(html.contains(r#"&lt;pre&gt;&lt;code class="language-rust"&gt;"#));
+        assert!(!html.contains(r#"<pre><code class="language-rust">"#));
+        assert!(!has_highlight_js(&html));
+    }
+
+    #[test]
+    fn render_document_skips_highlight_js_for_class_text_in_prose() {
+        let html = render_markdown_source("Write `class=\"language-rust\"` on the element.\n");
+        assert!(html.contains(r#"class="language-rust""#));
+        assert!(!has_highlight_js(&html));
+    }
+
+    #[test]
+    fn render_document_inlines_highlight_js_for_mermaid_with_rust_block() {
+        let html = render_markdown_source(
+            "```mermaid\ngraph TD; A-->B;\n```\n\n```rust\nfn main() {}\n```\n",
+        );
+        assert!(html.contains("mermaid.run"));
+        assert!(has_highlight_js(&html));
+    }
+
+    #[test]
+    fn render_document_inlines_highlight_js_for_mermaid_with_raw_mixed_class() {
+        let source = concat!(
+            "```mermaid\ngraph TD; A-->B;\n```\n\n",
+            "<pre><code class=\"foo language-rust\">fn main() {}</code></pre>\n",
+        );
+        let html = render_markdown_source(source);
+        assert!(html.contains(r#"class="foo language-rust""#));
+        assert!(has_highlight_js(&html));
+    }
+
+    #[test]
+    fn render_document_inlines_highlight_js_for_mermaid_with_class_text_in_id() {
+        let source = concat!(
+            "```mermaid\ngraph TD; A-->B;\n```\n\n",
+            "<pre><code id=\"demo class=\" class=\"language-rust\">fn main() {}</code></pre>\n",
+        );
+        let html = render_markdown_source(source);
+        assert!(html.contains(r#"<code id="demo class=" class="language-rust">"#));
+        assert!(has_highlight_js(&html));
+    }
+
+    #[test]
+    fn render_document_skips_highlight_js_for_mermaid_with_inline_raw_code() {
+        let source = concat!(
+            "```mermaid\ngraph TD; A-->B;\n```\n\n",
+            "see <code class=\"language-rust\">x</code> here\n",
+        );
+        let html = render_markdown_source(source);
+        assert!(html.contains(r#"<code class="language-rust">x</code>"#));
+        assert!(!has_highlight_js(&html));
+    }
+
+    #[test]
+    fn render_document_skips_highlight_js_for_raw_mixed_class_only() {
+        let html = render_markdown_source(
+            "<pre><code class=\"foo language-rust\">fn main() {}</code></pre>\n",
+        );
+        assert!(html.contains(r#"class="foo language-rust""#));
+        assert!(!has_highlight_js(&html));
+    }
+
+    #[test]
+    fn render_document_inlines_highlight_js_for_raw_language_class_only() {
+        let html = render_markdown_source(
+            "<pre><code class=\"language-rust\">fn main() {}</code></pre>\n",
+        );
+        assert!(html.contains(r#"<pre><code class="language-rust">"#));
+        assert!(has_highlight_js(&html));
+    }
+
+    #[test]
+    fn render_document_skips_highlight_js_for_unlabeled_code_block_only() {
+        let html = render_markdown_source("```\nplain text\n```\n");
+        assert!(html.contains("<pre><code>"));
+        assert!(html.contains("pre.querySelector('.tasty-copy-btn')"));
+        assert!(!has_highlight_js(&html));
+    }
+
+    #[test]
+    fn needs_highlight_reads_class_of_code_inside_pre() {
+        let cases: &[(&str, bool)] = &[
+            (r#"<pre><code class="language-mermaid other">"#, false),
+            (r#"<pre><code class="language- language-rust">"#, true),
+            (r#"<pre><code class="language-">"#, false),
+            (r#"<pre><code class="language-MERMAID">"#, false),
+            (
+                r#"<pre><code class="language-mermaid">x</code></pre><p>class="language-rust"</p>"#,
+                false,
+            ),
+            (r#"<p><code class="language-rust">x</code></p>"#, false),
+            (
+                r#"<pre><span><code class="language-rust">x</code></span></pre>"#,
+                true,
+            ),
+            (
+                concat!(
+                    r#"<pre><code class="language-mermaid">a</code></pre>"#,
+                    r#"<p><code class="language-rust">x</code></p>"#,
+                ),
+                false,
+            ),
+            (
+                r#"<pre><code id="demo class=" class="language-rust">"#,
+                true,
+            ),
+            (
+                r#"<pre><code id="x class=&quot;language-rust" class="language-mermaid">"#,
+                false,
+            ),
+            (r#"<prefix><code class="language-rust">"#, false),
+            (r#"<pre><codex class="language-rust">"#, false),
+            (
+                r#"<pre><code class="rust">fn main() {}</code></pre>"#,
+                false,
+            ),
+        ];
+        for (html, expected) in cases {
+            assert_eq!(needs_highlight(html), *expected, "{html}");
+        }
     }
 
     #[test]
