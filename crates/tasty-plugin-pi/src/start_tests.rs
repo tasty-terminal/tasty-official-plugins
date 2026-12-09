@@ -789,7 +789,7 @@ fn a_relative_temp_dir_becomes_one_absolute_path_for_the_file_and_the_line() {
             for shell in shells() {
                 // 줄은 읽은 파일을 지우므로 실행마다 다시 둔다.
                 std::fs::write(&path, b"hello\n").unwrap();
-                let got = run(shell, &cd, &text).pi.expect("pi ran");
+                let got = run(shell, &cd, &text).stand_in(shell);
                 assert_eq!(got.args, args(&[b"--", b"hello\n"]), "{entry} {shell}");
                 assert!(!Path::new(&path).exists(), "{entry} {shell}");
             }

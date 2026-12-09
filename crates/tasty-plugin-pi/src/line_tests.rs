@@ -116,7 +116,7 @@ pub(crate) mod shell {
     ];
 
     /// 가짜 pi 한 번의 실행 기록.
-    #[derive(Debug, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     pub(crate) struct Seen {
         pub(crate) args: Vec<Vec<u8>>,
         /// (이름, 값). 없는 변수는 들어가지 않는다.
@@ -131,7 +131,23 @@ pub(crate) mod shell {
         /// 줄을 실행한 뒤 바깥 셸에서 읽은 프롬프트 변수와 토큰(없으면 None).
         pub(crate) outer_prompt_var: Option<Vec<u8>>,
         pub(crate) outer_token: Option<Vec<u8>>,
+        stderr: String,
     }
+
+    impl Run {
+        /// 대역 pi의 실행 기록. 대역이 돌지 않았으면 시험 실패다.
+        pub(crate) fn stand_in(&self, shell: &str) -> Seen {
+            self.pi.clone().unwrap_or_else(|| {
+                panic!(
+                    "{shell}: the stand-in did not run (another executable ran or the line stopped before it): {}",
+                    self.stderr
+                )
+            })
+        }
+    }
+
+    /// 셸 확인이 어긋남을 알릴 때 stderr에 쓰는 표지.
+    const CHECK_MARK: &str = "STAND-IN-CHECK:";
 
     fn script(path: &Path, body: &str) {
         std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
@@ -142,24 +158,87 @@ pub(crate) mod shell {
         std::fs::read(path).ok()
     }
 
-    /// 시험할 셸. `sh`는 항상, `bash`는 있을 때만 쓴다.
+    /// 셸이 사용자 시작 설정을 읽지 않게 한다. 시작 설정이 PATH 앞에 다른 `pi`나 `env`를 두면 대역 대신 그것이
+    /// 불린다. `Command`의 환경 설정은 같은 키에서 마지막 것이 이기므로 다른 환경을 넣은 뒤 부른다.
+    fn isolate(cmd: &mut Command, shell: &str) {
+        for key in ["BASH_ENV", "ENV", "ZDOTDIR", "SHELLOPTS", "BASHOPTS"] {
+            cmd.env_remove(key);
+        }
+        if shell == "bash" {
+            cmd.args(["--noprofile", "--norc"]);
+        }
+    }
+
+    /// 시험할 셸. `sh`는 항상, `bash`는 있을 때만 쓴다. 없는 bash는 이유를 출력하고 건너뛰고, 그 밖의 실행
+    /// 실패와 비정상 종료는 시험 실패다.
     pub(crate) fn shells() -> Vec<&'static str> {
-        ["sh", "bash"]
+        let found: Vec<_> = ["sh", "bash"]
             .into_iter()
             .filter(|sh| {
-                Command::new(sh)
-                    .args(["-c", "exit 0"])
-                    .stdin(Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success())
+                let mut cmd = Command::new(sh);
+                isolate(&mut cmd, sh);
+                match cmd.args(["-c", "exit 0"]).stdin(Stdio::null()).output() {
+                    Ok(output) => {
+                        assert!(output.status.success(), "{sh} failed to start: {output:?}");
+                        true
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound && *sh != "sh" => {
+                        eprintln!("SKIP {sh}: not installed");
+                        false
+                    }
+                    Err(error) => panic!("cannot start {sh}: {error}"),
+                }
             })
-            .collect()
+            .collect();
+        assert!(found.contains(&"sh"), "sh is required");
+        found
+    }
+
+    /// 물려받은 PATH에서 절대 경로 항목만 남겨 `first` 뒤에 붙인다. 빈 항목·상대 경로는 작업 폴더에 따라 해석이
+    /// 바뀌므로 뺀다.
+    fn search_path(first: &Path) -> String {
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        let dirs = std::iter::once(first.to_path_buf())
+            .chain(std::env::split_paths(&inherited).filter(|p| p.is_absolute()));
+        std::env::join_paths(dirs)
+            .unwrap()
+            .into_string()
+            .expect("a UTF-8 PATH")
+    }
+
+    /// `path`에서 처음 찾히는 실행 가능한 `env`.
+    fn env_in(path: &str) -> String {
+        std::env::split_paths(path)
+            .map(|dir| dir.join("env"))
+            .find(|file| {
+                std::fs::metadata(file)
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
+            .expect("env on PATH")
+            .to_str()
+            .unwrap()
+            .to_owned()
     }
 
     /// `prelude`를 실행한 셸에서 줄을 실행한다. 줄 끝의 CR은 대화형 셸의 제출 키이므로 하나만 떼고
     /// 넘긴다. 실행은 한 번에 하나씩 한다. 가짜 스크립트를 쓰는 동안 다른 시험이 띄운 자식이 그 쓰기
     /// fd 사본을 쥐면 스크립트 실행이 "Text file busy"로 거절되기 때문이다.
     pub(crate) fn run(shell: &str, prelude: &str, line: &str) -> Run {
+        run_with_env(shell, &[], prelude, line)
+    }
+
+    /// `run`과 같되 셸에 `extra` 환경을 더한다. 격리는 그 뒤에 적용되므로, 부모 환경에서 물려받은 값을 격리가
+    /// 지우는 실제 상황과 같다.
+    ///
+    /// 줄 바로 앞에서 같은 셸이 PATH와 `env` 해석을 확인한다. 줄의 `pi`는 셸이 아니라 `env`가 PATH에서
+    /// 찾으므로, PATH가 넘긴 값과 같고 첫 칸이 대역 폴더면 대역이 선택된다. 어긋나면 표지와 실제 값을 stderr에
+    /// 쓰고 줄을 실행하지 않는다. 확인은 변수를 만들지 않는다(`set -a` 아래에서도 대역 환경에 섞이지 않게).
+    pub(crate) fn run_with_env(
+        shell: &str,
+        extra: &[(&str, &Path)],
+        prelude: &str,
+        line: &str,
+    ) -> Run {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _serial = LOCK
             .lock()
@@ -189,23 +268,38 @@ pub(crate) mod shell {
              if [ -n \"${{TASTY_SESSION_TOKEN+x}}\" ]; then printf '%s' \"$TASTY_SESSION_TOKEN\" > {o}/outer.token; fi\n",
             o = quote(out.to_str().unwrap()),
         );
-        let mut path = std::ffi::OsString::from(&bin);
-        path.push(":");
-        path.push(std::env::var_os("PATH").unwrap_or_default());
+        let path = search_path(&bin);
+        let check = format!(
+            "[ \"$PATH\" = {p} ] && [ \"$(command -v env)\" = {e} ] && [ -z \"${{ENV+x}}\" ] && \
+             [ -z \"${{BASH_ENV+x}}\" ] || {{ printf '{CHECK_MARK} PATH=%s env=%s ENV=%s BASH_ENV=%s\\n' \
+             \"$PATH\" \"$(command -v env)\" \"${{ENV-}}\" \"${{BASH_ENV-}}\" >&2; exit 97; }}\n",
+            p = quote(&path),
+            e = quote(&env_in(&path)),
+        );
         let mut cmd = Command::new(shell);
+        for (key, value) in extra {
+            cmd.env(key, value);
+        }
+        isolate(&mut cmd, shell);
         cmd.arg("-c")
-            .arg(format!("{prelude}\n{body}\n{after}"))
-            .env("PATH", path)
+            .arg(format!("{prelude}\n{check}{body}\n{after}"))
+            .env("PATH", &path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         for name in WATCHED {
             cmd.env_remove(name);
         }
-        let status = cmd.status().unwrap();
+        let output = cmd.output().unwrap();
         assert!(
-            status.code().is_some(),
-            "{shell} ended by a signal: {status:?}"
+            output.status.code().is_some(),
+            "{shell} ended by a signal: {:?}",
+            output.status
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            !stderr.contains(CHECK_MARK),
+            "{shell}: a different executable than the stand-in would run: {stderr}"
         );
         let pi = read(out.join("argc")).map(|argc| {
             let argc: usize = String::from_utf8(argc).unwrap().parse().unwrap();
@@ -225,6 +319,7 @@ pub(crate) mod shell {
             pi,
             outer_prompt_var: read(out.join("outer.var")),
             outer_token: read(out.join("outer.token")),
+            stderr,
         }
     }
 
@@ -261,7 +356,7 @@ pub(crate) mod shell {
 mod shell_round_trip {
     use std::path::Path;
 
-    use super::shell::{args, env, prompt_file, run, shells};
+    use super::shell::{args, env, prompt_file, run, run_with_env, shells};
     use super::*;
 
     fn spawn_env_bytes(token: Option<&[u8]>) -> Vec<(String, Vec<u8>)> {
@@ -302,7 +397,7 @@ mod shell_round_trip {
                 ] {
                     let path = prompt_file(dir.path(), prompt);
                     let line = render(token, &spawn_env(), SID, Some(&path));
-                    let got = run(shell, "", &line).pi.expect("pi ran");
+                    let got = run(shell, "", &line).stand_in(shell);
                     assert_eq!(
                         got.args,
                         args(&[b"--", prompt.as_bytes()]),
@@ -314,7 +409,7 @@ mod shell_round_trip {
                 }
                 let path = prompt_file(dir.path(), prompt);
                 let launch = render(Token::Inherit, &[("TASTY_PI_GEN", GEN)], SID, Some(&path));
-                let got = run(shell, "", &launch).pi.expect("pi ran");
+                let got = run(shell, "", &launch).stand_in(shell);
                 assert_eq!(got.args, args(&[b"--", prompt.as_bytes()]), "{shell}");
                 assert_eq!(got.env, env(&[("TASTY_PI_GEN", GEN.as_bytes())]), "{shell}");
                 assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "{shell}");
@@ -341,7 +436,7 @@ mod shell_round_trip {
                 std::fs::create_dir(&dir).unwrap();
                 let path = prompt_file(&dir, "body");
                 let line = render(Token::Clear, &spawn_env(), SID, Some(&path));
-                let got = run(shell, "", &line).pi.expect("pi ran");
+                let got = run(shell, "", &line).stand_in(shell);
                 assert_eq!(got.args, args(&[b"--", b"body"]), "{shell} {name:?}");
             }
         }
@@ -351,7 +446,7 @@ mod shell_round_trip {
     fn without_a_prompt_pi_gets_only_the_session_id() {
         for shell in shells() {
             let line = render(Token::Clear, &spawn_env(), SID, None);
-            let got = run(shell, "", &line).pi.expect("pi ran");
+            let got = run(shell, "", &line).stand_in(shell);
             assert_eq!(got.args, args(&[]), "{shell}");
             assert_eq!(got.env, spawn_env_bytes(None), "{shell}");
         }
@@ -380,7 +475,7 @@ mod shell_round_trip {
             let dir = tempfile::tempdir().unwrap();
             let path = prompt_file(dir.path(), "body\n");
             let line = render(Token::Clear, &spawn_env(), SID, Some(&path));
-            let got = run(shell, "", &line).pi.expect("pi ran");
+            let got = run(shell, "", &line).stand_in(shell);
             assert_eq!(got.args, args(&[b"--", b"body\n"]), "{shell}");
             assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "{shell}");
             // 같은 줄을 다시 실행하면 파일이 없어 pi가 뜨지 않는다.
@@ -411,7 +506,7 @@ mod shell_round_trip {
                 return;
             }
             let line = render(Token::Clear, &spawn_env(), SID, Some(&path));
-            let got = run(shell, "set -e", &line).pi.expect("pi ran");
+            let got = run(shell, "set -e", &line).stand_in(shell);
             assert_eq!(got.args, args(&[b"--", b"body\n"]), "{shell}");
             assert!(
                 Path::new(&path).exists(),
@@ -430,7 +525,7 @@ mod shell_round_trip {
                 let path = prompt_file(dir.path(), "--offline\n");
                 let line = render(token, &spawn_env(), SID, Some(&path));
                 let run = run(shell, &prelude, &line);
-                let pi = run.pi.expect("pi ran");
+                let pi = run.stand_in(shell);
                 assert_eq!(pi.args, args(&[b"--", b"--offline\n"]), "{shell}");
                 assert!(
                     pi.env.iter().all(|(name, _)| name != PROMPT_VAR),
@@ -471,7 +566,7 @@ mod shell_round_trip {
                         prelude,
                         &render(Token::Clear, &spawn_env(), SID, prompt),
                     );
-                    let pi = failed.pi.expect("pi ran");
+                    let pi = failed.stand_in(shell);
                     assert_eq!(pi.env, spawn_env_bytes(None), "{shell} {prelude}");
                     assert_eq!(pi.args, want_args, "{shell} {prelude}");
                     assert_eq!(
@@ -487,7 +582,7 @@ mod shell_round_trip {
                         prelude,
                         &render(Token::Set("new"), &spawn_env(), SID, prompt),
                     );
-                    let pi = issued.pi.expect("pi ran");
+                    let pi = issued.stand_in(shell);
                     assert_eq!(pi.env, spawn_env_bytes(Some(b"new")), "{shell} {prelude}");
                     assert_eq!(pi.args, want_args, "{shell} {prelude}");
 
@@ -498,7 +593,7 @@ mod shell_round_trip {
                         prelude,
                         &render(Token::Inherit, &[("TASTY_PI_GEN", GEN)], SID, prompt),
                     );
-                    let pi = launched.pi.expect("pi ran");
+                    let pi = launched.stand_in(shell);
                     assert_eq!(
                         pi.env,
                         env(&[
@@ -518,8 +613,54 @@ mod shell_round_trip {
         for shell in shells() {
             let token = "a b'c$d`e\"f!";
             let line = render(Token::Set(token), &spawn_env(), SID, None);
-            let pi = run(shell, "", &line).pi.expect("pi ran");
+            let pi = run(shell, "", &line).stand_in(shell);
             assert_eq!(pi.env, spawn_env_bytes(Some(token.as_bytes())), "{shell}");
+        }
+    }
+
+    /// 사용자 셸 시작 설정이 PATH 앞에 다른 `pi`를 두어도 줄은 대역을 부른다. 시작 설정은 bash는 `BASH_ENV`,
+    /// sh는 `ENV`가 가리키는 파일에 둔다. 미끼 `pi`는 실행되면 표지 파일을 남긴다.
+    #[test]
+    fn user_startup_files_do_not_change_which_pi_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let bait = root.path().join("bait");
+        let mark = root.path().join("bait.ran");
+        let home = root.path().join("home");
+        std::fs::create_dir(&bait).unwrap();
+        std::fs::create_dir(&home).unwrap();
+        let pi = bait.join("pi");
+        std::fs::write(
+            &pi,
+            format!("#!/bin/sh\n: > {}\n", quote(mark.to_str().unwrap())),
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&pi, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let rc = root.path().join("rc.sh");
+        std::fs::write(
+            &rc,
+            format!(
+                "PATH={}:\"$PATH\"; export PATH\n",
+                quote(bait.to_str().unwrap())
+            ),
+        )
+        .unwrap();
+        let shells = shells();
+        for (shell, key) in [("bash", "BASH_ENV"), ("sh", "ENV")] {
+            if !shells.contains(&shell) {
+                continue;
+            }
+            let line = render(Token::Clear, &spawn_env(), SID, None);
+            let got = run_with_env(
+                shell,
+                &[("HOME", home.as_path()), (key, rc.as_path())],
+                "",
+                &line,
+            );
+            assert_eq!(got.stand_in(shell).args, args(&[]), "{shell} {key}");
+            assert!(!mark.exists(), "{shell} {key}: the bait pi ran");
         }
     }
 }
