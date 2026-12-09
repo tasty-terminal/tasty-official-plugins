@@ -49,6 +49,19 @@ pub fn line_not_sent(error: &tasty_plugin_sdk::PluginError) -> bool {
     )
 }
 
+/// 호출 오류가 `surface` 를 찾지 못한 호스트의 거절인가. 연결 끊김·시간 초과와 다른 거절은 거짓이다.
+///
+/// 호스트 공용 판별([`tasty_utils::target::says_no_live_target`])은 id 경계를 지켜 id 7 을 물을 때 id 70 의 거절을
+/// 받아들이지 않는다. 여기서는 거절 문구가 물은 id 로 시작하는지를 더 봐서, 다른 오류 문구 안에 인용된 거절을 뺀다.
+pub fn rejects_as_gone(error: &tasty_plugin_sdk::PluginError, surface: u32) -> bool {
+    let tasty_plugin_sdk::PluginError::HostCall { message, .. } = error else {
+        return false;
+    };
+    let id = u64::from(surface);
+    tasty_utils::target::says_no_live_target(message, "surface", id)
+        && message.starts_with(&format!("no live surface {id} (named by '"))
+}
+
 /// surface.locate의 exists를 읽는다. 조회 실패 시 완료 알림 훅을 다시 등록하지 않도록 false로 처리한다.
 pub fn surface_is_alive<H: HostCall>(host: &H, surface_id: u32) -> bool {
     host.call("surface.locate", json!({ "surface_id": surface_id }))
@@ -152,6 +165,8 @@ pub fn register_completion_hooks<H: HostCall>(
 
 #[cfg(test)]
 mod tests {
+    use tasty_utils::target::unowned_target_message;
+
     use super::*;
 
     /// 같은 target surface 에 두 그룹(예: spawn / tell)이 공존해도 서로의 정리
@@ -221,5 +236,68 @@ mod tests {
         for error in &unknown {
             assert!(!line_not_sent(error), "{error}");
         }
+    }
+
+    fn refused(message: impl Into<String>) -> tasty_plugin_sdk::PluginError {
+        tasty_plugin_sdk::PluginError::HostCall {
+            method: "terminal.parent".into(),
+            message: message.into(),
+            code: Some(-32602),
+        }
+    }
+
+    /// 호스트가 만드는 문구를 그대로 알아본다. 호스트 문구가 바뀌면 이 시험이 먼저 깨진다.
+    #[test]
+    fn the_host_rejection_for_the_asked_surface_is_recognised() {
+        let e = refused(unowned_target_message("surface", 7, "terminal.parent"));
+        assert!(rejects_as_gone(&e, 7));
+    }
+
+    /// id 7 을 물을 때 id 70 의 거절과 뒤 구분자가 없는 문구는 거짓이다. id 70 에는 참이다.
+    #[test]
+    fn a_longer_id_that_starts_with_the_asked_one_is_not_a_match() {
+        let seventy = refused(unowned_target_message("surface", 70, "terminal.parent"));
+        assert!(!rejects_as_gone(&seventy, 7));
+        assert!(rejects_as_gone(&seventy, 70));
+        assert!(!rejects_as_gone(
+            &refused("no live surface 7x (named by 'terminal.parent')"),
+            7
+        ));
+        assert!(!rejects_as_gone(&refused("no live surface 7"), 7));
+    }
+
+    /// 다른 오류 문구 안에 인용된 거절은 그 호출의 대상 부재가 아니다.
+    #[test]
+    fn a_quoted_rejection_inside_another_error_is_not_a_match() {
+        let quoted = format!(
+            "remote call failed: {}",
+            unowned_target_message("surface", 7, "terminal.parent")
+        );
+        assert!(!rejects_as_gone(&refused(quoted), 7));
+    }
+
+    #[test]
+    fn another_surface_or_another_kind_is_not_a_match() {
+        let e = refused(unowned_target_message("surface", 7, "terminal.parent"));
+        assert!(!rejects_as_gone(&e, 8));
+        let pane = refused(unowned_target_message("pane", 7, "pane.focus"));
+        assert!(!rejects_as_gone(&pane, 7));
+    }
+
+    /// 일시 오류는 대상 부재가 아니다.
+    #[test]
+    fn transient_errors_are_not_a_match() {
+        assert!(!rejects_as_gone(&refused("connection reset"), 7));
+        assert!(!rejects_as_gone(
+            &tasty_plugin_sdk::PluginError::HostCallTimeout {
+                method: "terminal.parent".into(),
+                timeout: std::time::Duration::from_secs(5),
+            },
+            7
+        ));
+        assert!(!rejects_as_gone(
+            &tasty_plugin_sdk::PluginError::HostClosed,
+            7
+        ));
     }
 }

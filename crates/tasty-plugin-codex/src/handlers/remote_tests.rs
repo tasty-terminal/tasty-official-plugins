@@ -320,6 +320,59 @@ fn a_surface_parent_result_for_another_session_is_kept_quiet() {
     );
 }
 
+/// GUI 는 닫힌 부모 surface 의 `surface.locate` 를 대상 부재로 거절한다. 그 거절은 부모가 없다는 답이라 본문을
+/// 알리지 않고 `parent_gone` 으로 저장한 뒤 `recorded` 로 답한다. 같은 결과가 다시 오면 `duplicate` 다.
+#[test]
+fn a_closed_parent_refused_by_the_host_keeps_the_result_as_parent_gone() {
+    let fx = Fixture::new();
+    test_log::take();
+    let host = Host::new(&fx, surface_parent);
+    spawn(&fx, &host, json!({ "workspace": 3, "surface": 5 })).unwrap();
+    let route = route_of(&host);
+    let closed = Host::new(&fx, |method, params| match method {
+        "surface.locate" => fail(
+            -32602,
+            &tasty_utils::target::unowned_target_message("surface", 5, "surface.locate"),
+        ),
+        _ => surface_parent(method, params),
+    });
+    assert_eq!(
+        receive(&fx, &closed, notice("codex:g:t1", &route))["status"],
+        json!("recorded")
+    );
+    assert!(closed.params_of("surface.meta.get").is_empty());
+    assert!(test_log::take().is_empty());
+    let list = fx.with(|d| super::results(d, &json!({}), &fx.tr)).unwrap();
+    assert_eq!(list["results"][0]["undelivered"], json!("parent_gone"));
+    assert_eq!(
+        receive(&fx, &closed, notice("codex:g:t1", &route))["status"],
+        json!("duplicate")
+    );
+    assert!(test_log::take().is_empty());
+}
+
+/// 부모 조회의 다른 거절(다른 surface 의 대상 부재)은 부모 없음이 아니다. 오류로 답해 host 가 다시 보내게 한다.
+#[test]
+fn another_locate_failure_still_retries_the_result() {
+    let fx = Fixture::new();
+    test_log::take();
+    let host = Host::new(&fx, surface_parent);
+    spawn(&fx, &host, json!({ "workspace": 3, "surface": 5 })).unwrap();
+    let route = route_of(&host);
+    let other = Host::new(&fx, |method, params| match method {
+        "surface.locate" => fail(
+            -32602,
+            &tasty_utils::target::unowned_target_message("surface", 50, "surface.locate"),
+        ),
+        _ => surface_parent(method, params),
+    });
+    let failed = fx.with(|d| receive_fn(&other, d, &notice("codex:o:t1", &route), &fx.tr));
+    assert!(failed.is_err());
+    assert!(test_log::take().is_empty());
+    let list = fx.with(|d| super::results(d, &json!({}), &fx.tr)).unwrap();
+    assert_eq!(list["results"].as_array().unwrap().len(), 0, "{list}");
+}
+
 /// 부모 세션 조회 실패는 세션 없음이 아니다. 발급 때는 원격 지시 전에 오류이고, 받을 때는 알림을 억제하지 않고
 /// 오류로 답해 host 가 다시 보내게 한다.
 #[test]

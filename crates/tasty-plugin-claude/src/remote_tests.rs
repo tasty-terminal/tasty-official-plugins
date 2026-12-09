@@ -703,6 +703,14 @@ fn surface_parent_host(
     session: std::rc::Rc<RefCell<&'static str>>,
     exists: std::rc::Rc<RefCell<bool>>,
 ) -> Host {
+    parent_host_locating(session, move || Ok(json!({ "exists": *exists.borrow() })))
+}
+
+/// 물리 부모 3 의 client host. 부모 조회(`surface.locate`)의 답은 `locate` 가 정한다.
+fn parent_host_locating(
+    session: std::rc::Rc<RefCell<&'static str>>,
+    locate: impl Fn() -> Result<Value, PluginError> + 'static,
+) -> Host {
     Host::new(move |method, params| match method {
         "attach.agent_target" => Ok(json!({
             "remote": true, "capable": true, "workspace": 2, "anchor_surface_id": 12,
@@ -716,7 +724,7 @@ fn surface_parent_host(
             _ => Ok(json!({ "call_id": 8, "result": { "ok": true }, "children": [] })),
         },
         "attach.agent_commit" => Ok(json!({ "committed": 1 })),
-        "surface.locate" => Ok(json!({ "exists": *exists.borrow() })),
+        "surface.locate" => locate(),
         "surface.meta.get"
             if params["surface_id"] == json!(3)
                 && params["key"] == json!(remote_results::PARENT_SESSION_META) =>
@@ -888,6 +896,66 @@ fn a_surface_parent_result_is_kept_quiet_for_another_session_and_retried_on_log_
     assert_eq!(reasons["r.claude:q:t1"], Value::Null);
     assert_eq!(reasons["r.claude:q:t2"], json!("parent_session_changed"));
     assert_eq!(reasons["r.claude:q:t3"], json!("parent_gone"));
+}
+
+/// GUI 는 닫힌 부모 surface 의 `surface.locate` 를 대상 부재로 거절한다. 그 거절은 부모가 없다는 답이라 본문을
+/// 알리지 않고 `parent_gone` 으로 저장한 뒤 `recorded` 로 답한다. 같은 결과가 다시 오면 `duplicate` 다. 다른
+/// surface 의 거절은 부모 없음이 아니라 오류로 답해 host 가 다시 보내게 한다.
+#[test]
+fn a_closed_parent_refused_by_the_host_keeps_the_result_as_parent_gone() {
+    let (_d, returns) = store();
+    crate::codex_return::test_log::take();
+    let session = std::rc::Rc::new(RefCell::new("sess-a"));
+    let refused = std::rc::Rc::new(RefCell::new(None::<u32>));
+    let host = {
+        let refused = refused.clone();
+        parent_host_locating(session, move || match *refused.borrow() {
+            Some(id) => fail(
+                -32602,
+                &tasty_utils::target::unowned_target_message(
+                    "surface",
+                    u64::from(id),
+                    "surface.locate",
+                ),
+            ),
+            None => Ok(json!({ "exists": true })),
+        })
+    };
+    crate::handlers::handle_spawn(
+        &scanner(),
+        &returns,
+        &host,
+        &spawn_params(json!({})),
+        None,
+        &tr(),
+    )
+    .unwrap();
+    let route = last_route(&host);
+    let meta_reads = host.params_of("surface.meta.get").len();
+
+    *refused.borrow_mut() = Some(30);
+    assert!(
+        returns
+            .remote_receive(&host, &turn("claude:g:t0", &route, "B0"), &tr())
+            .is_err()
+    );
+    let list = crate::codex_return::handle_remote_results(&returns, &json!({}), &tr()).unwrap();
+    assert_eq!(list["results"].as_array().unwrap().len(), 0, "{list}");
+
+    *refused.borrow_mut() = Some(3);
+    let r = returns
+        .remote_receive(&host, &turn("claude:g:t1", &route, "B1"), &tr())
+        .unwrap();
+    assert_eq!(r["status"], json!("recorded"));
+    assert_eq!(host.params_of("surface.meta.get").len(), meta_reads);
+    assert!(crate::codex_return::test_log::take().is_empty());
+    let list = crate::codex_return::handle_remote_results(&returns, &json!({}), &tr()).unwrap();
+    assert_eq!(list["results"][0]["undelivered"], json!("parent_gone"));
+    let r = returns
+        .remote_receive(&host, &turn("claude:g:t1", &route, "B1"), &tr())
+        .unwrap();
+    assert_eq!(r["status"], json!("duplicate"));
+    assert!(crate::codex_return::test_log::take().is_empty());
 }
 
 /// 부모 세션 조회 실패는 세션 없음이 아니다. 발급 때는 원격 지시 전에 오류이고, 받을 때는 알림을 억제하지 않고

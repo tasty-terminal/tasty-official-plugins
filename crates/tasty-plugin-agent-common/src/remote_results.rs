@@ -10,8 +10,9 @@
 //! - 받기는 결과 폴더의 잠금 파일로 프로세스 사이까지 직렬화한다.
 //! - 알림 줄을 남기지 못하면 오류로 답해 host 가 다시 보내게 한다. 다시 오면 저장분을 그대로 두고 알림만 다시 시도한다.
 //!   알림 표시를 저장하지 못한 채 다시 오면 같은 ID 의 알림 줄이 한 번 더 갈 수 있다(장애 때 중복 허용).
-//! - 부모가 사라졌거나 지시 뒤 부모 세션이 바뀌었으면 본문은 저장하되 알리지 않고 `undelivered` 사유를 남긴다. 다른
-//!   대화가 남의 결과를 받지 않게 하기 위해서다. 목록 조회로 찾을 수 있다.
+//! - 부모가 사라졌거나(호스트가 그 부모 id 를 대상 부재로 거절한 경우 포함) 지시 뒤 부모 세션이 바뀌었으면 본문은
+//!   저장하되 알리지 않고 `undelivered` 사유를 남긴다. 다른 대화가 남의 결과를 받지 않게 하기 위해서다. 목록 조회로
+//!   찾을 수 있다.
 //! - 결과는 자식이 닫혀도 남는다. 마지막으로 쓴 시각(알린 결과는 알린 시각)부터 [`KEPT`] 가 지나거나 [`MAX`] 개를 넘으면
 //!   결론 난 것(알렸거나 `undelivered`) 중 오래된 것부터 지운다. 아직 알리지 못한 결과는 지우지 않으므로 상한을 넘을 수
 //!   있다. 조회로는 지우지 않는다.
@@ -230,15 +231,21 @@ pub(crate) fn lock(dir: &Path) -> Result<std::fs::File, String> {
 }
 
 /// 부모에게 알리지 않을 사유. 부모 surface 가 없으면 `parent_gone`, 지시 때 기록한 부모 세션(`issued_session`)과 지금
-/// 세션이 다르면 `parent_session_changed` 다. 조회 자체가 실패하면 `Err` 이며 호출자는 다시 받도록 오류로 답한다.
+/// 세션이 다르면 `parent_session_changed` 다. 호스트가 그 부모 id 를 대상 부재로 거절한 조회
+/// ([`crate::host_call::rejects_as_gone`])도 부모가 없다는 답이라 `parent_gone` 이다. 그 밖에 조회 자체가 실패하면
+/// `Err` 이며 호출자는 다시 받도록 오류로 답한다.
 pub fn suppression<H: HostCall>(
     host: &H,
     parent_surface: u32,
     issued_session: Option<&str>,
 ) -> Result<Option<&'static str>, String> {
-    let located = host
-        .call("surface.locate", json!({ "surface_id": parent_surface }))
-        .map_err(|e| format!("surface.locate s{parent_surface}: {e}"))?;
+    let located = match host.call("surface.locate", json!({ "surface_id": parent_surface })) {
+        Ok(located) => located,
+        Err(e) if crate::host_call::rejects_as_gone(&e, parent_surface) => {
+            return Ok(Some("parent_gone"));
+        }
+        Err(e) => return Err(format!("surface.locate s{parent_surface}: {e}")),
+    };
     if located.get("exists").and_then(Value::as_bool) != Some(true) {
         return Ok(Some("parent_gone"));
     }
@@ -714,15 +721,43 @@ mod tests {
         assert!(!paths[1].exists());
     }
 
-    /// 부모 surface 를 조회하는 가짜 host. `meta` 가 `Err` 면 세션 조회가 실패한다.
+    /// 부모 surface 를 조회하는 가짜 host. `meta` 가 `Err` 면 세션 조회가 실패한다. `locate` 가 있으면 부모 조회는
+    /// 그 답을 내고, 없으면 부모가 있다고 답한다. 부른 메서드를 `calls` 에 남긴다.
     struct ParentHost {
         meta: Result<Value, ()>,
+        locate: Option<fn() -> Result<Value, tasty_plugin_sdk::PluginError>>,
+        calls: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl ParentHost {
+        fn new(meta: Result<Value, ()>) -> Self {
+            Self {
+                meta,
+                locate: None,
+                calls: Default::default(),
+            }
+        }
+
+        fn locating(locate: fn() -> Result<Value, tasty_plugin_sdk::PluginError>) -> Self {
+            Self {
+                locate: Some(locate),
+                ..Self::new(Ok(json!({ "value": "s-1" })))
+            }
+        }
+
+        fn asked(&self, method: &str) -> usize {
+            self.calls.borrow().iter().filter(|m| *m == method).count()
+        }
     }
 
     impl HostCall for ParentHost {
         fn call(&self, method: &str, _: Value) -> Result<Value, tasty_plugin_sdk::PluginError> {
+            self.calls.borrow_mut().push(method.to_string());
             match method {
-                "surface.locate" => Ok(json!({ "exists": true })),
+                "surface.locate" => match self.locate {
+                    Some(locate) => locate(),
+                    None => Ok(json!({ "exists": true })),
+                },
                 _ => self
                     .meta
                     .clone()
@@ -737,7 +772,7 @@ mod tests {
 
     #[test]
     fn a_failed_session_lookup_is_an_error_not_a_changed_session() {
-        let host = ParentHost { meta: Err(()) };
+        let host = ParentHost::new(Err(()));
         assert!(parent_session(&host, 7).is_err());
         // 받을 때 조회가 실패하면 영구 억제(`parent_session_changed`)가 아니라 다시 받도록 오류다.
         assert!(suppression(&host, 7, Some("s-1")).is_err());
@@ -745,18 +780,86 @@ mod tests {
 
     #[test]
     fn a_missing_session_value_is_none_and_a_matching_one_is_not_suppressed() {
-        let host = ParentHost {
-            meta: Ok(json!({ "value": null })),
-        };
+        let host = ParentHost::new(Ok(json!({ "value": null })));
         assert_eq!(parent_session(&host, 7), Ok(None));
         assert_eq!(
             suppression(&host, 7, Some("s-1")),
             Ok(Some("parent_session_changed"))
         );
-        let host = ParentHost {
-            meta: Ok(json!({ "value": "s-1" })),
-        };
+        let host = ParentHost::new(Ok(json!({ "value": "s-1" })));
         assert_eq!(parent_session(&host, 7), Ok(Some("s-1".into())));
         assert_eq!(suppression(&host, 7, Some("s-1")), Ok(None));
+    }
+
+    fn refusal(message: String) -> Result<Value, tasty_plugin_sdk::PluginError> {
+        Err(tasty_plugin_sdk::PluginError::HostCall {
+            method: "surface.locate".into(),
+            message,
+            code: Some(-32602),
+        })
+    }
+
+    /// 부모가 없다는 답(`exists:false`)은 `parent_gone` 이고 세션을 묻지 않는다.
+    #[test]
+    fn a_parent_that_does_not_exist_is_gone_without_a_session_lookup() {
+        let host = ParentHost::locating(|| Ok(json!({ "exists": false })));
+        assert_eq!(suppression(&host, 7, Some("s-1")), Ok(Some("parent_gone")));
+        assert_eq!(host.asked("surface.meta.get"), 0);
+        assert_eq!(host.asked("surface.locate"), 1);
+    }
+
+    /// GUI 는 닫힌 부모의 조회를 대상 부재로 거절한다. 그 부모 id 의 거절은 부모가 없다는 답이라 `parent_gone`
+    /// 이고 세션을 묻지 않는다.
+    #[test]
+    fn the_host_refusing_the_closed_parent_is_parent_gone() {
+        let host = ParentHost::locating(|| {
+            refusal(tasty_utils::target::unowned_target_message(
+                "surface",
+                7,
+                "surface.locate",
+            ))
+        });
+        assert_eq!(suppression(&host, 7, Some("s-1")), Ok(Some("parent_gone")));
+        assert_eq!(suppression(&host, 7, None), Ok(Some("parent_gone")));
+        assert_eq!(host.asked("surface.meta.get"), 0);
+        assert_eq!(host.asked("surface.locate"), 2);
+    }
+
+    /// 다른 id 의 거절, 다른 오류 안에 인용된 거절, 다른 거절, 일시 오류는 부모 없음이 아니다. 다시 받도록 오류다.
+    #[test]
+    fn other_locate_failures_stay_errors() {
+        use tasty_plugin_sdk::PluginError;
+        let failures: [fn() -> Result<Value, PluginError>; 5] = [
+            || {
+                refusal(tasty_utils::target::unowned_target_message(
+                    "surface",
+                    70,
+                    "surface.locate",
+                ))
+            },
+            || {
+                refusal(format!(
+                    "remote call failed: {}",
+                    tasty_utils::target::unowned_target_message("surface", 7, "surface.locate")
+                ))
+            },
+            || refusal("invalid surface_id".into()),
+            || {
+                Err(PluginError::HostCallTimeout {
+                    method: "surface.locate".into(),
+                    timeout: Duration::from_secs(5),
+                })
+            },
+            || Err(PluginError::HostClosed),
+        ];
+        for locate in failures {
+            let host = ParentHost::locating(locate);
+            assert!(
+                suppression(&host, 7, Some("s-1")).is_err(),
+                "{:?}",
+                locate()
+            );
+            assert_eq!(host.asked("surface.meta.get"), 0);
+        }
     }
 }

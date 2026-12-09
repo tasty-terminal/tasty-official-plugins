@@ -9,6 +9,8 @@ description = "Shared helpers for the AI-CLI child-manager plugins (claude, code
 tasty-plugin-sdk.workspace = true
 # 호스트와 함께 쓰는 계약 상수(회차 표지). sdk도 이 크레이트를 의존한다.
 tasty-plugin-protocol.workspace = true
+# 호스트 대상 부재 거절의 공용 판별.
+tasty-utils.workspace = true
 serde_json = "1"
 tracing = "0.1"
 
