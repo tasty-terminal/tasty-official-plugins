@@ -10,27 +10,27 @@ resolver = "2"
 # disagree.
 [workspace.dependencies]
 tasty-plugin-agent-common = { path = "crates/tasty-plugin-agent-common" }
-tasty-doc-guards = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092" }
-tasty-egui-theme = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092" }
-tasty-git-core = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092" }
-tasty-i18n = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092" }
-tasty-icons = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092", default-features = false }
-tasty-plugin-manifest = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092" }
-tasty-plugin-protocol = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092" }
-tasty-plugin-sdk = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092" }
-tasty-reaper = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092" }
-tasty-test-support = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092" }
-tasty-themes = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092" }
-tasty-type-appearance = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092" }
-tasty-ui-widgets = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092" }
-tasty-utils = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092" }
+tasty-doc-guards = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe" }
+tasty-egui-theme = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe" }
+tasty-git-core = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe" }
+tasty-i18n = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe" }
+tasty-icons = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe", default-features = false }
+tasty-plugin-manifest = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe" }
+tasty-plugin-protocol = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe" }
+tasty-plugin-sdk = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe" }
+tasty-reaper = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe" }
+tasty-test-support = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe" }
+tasty-themes = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe" }
+tasty-type-appearance = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe" }
+tasty-ui-widgets = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe" }
+tasty-utils = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe" }
 serde_json = "1"
 toml = "0.8"
 
 # tasty patches tiny_http (vendor/tiny_http, see its PATCHES.md) and builds the
 # agent-stream SSE server against that copy. Use the same copy here.
 [patch.crates-io]
-tiny_http = { git = "https://github.com/tasty-terminal/tasty", rev = "2b73b8817ad4d773bd24de1833ec92612c973092" }
+tiny_http = { git = "https://github.com/tasty-terminal/tasty", rev = "057fd42e54fbc40a8c579995b1bda881c3fb5cbe" }
 # tasty takes epaint from its egui fork (the epaint patches of tasty's
 # docs/dev-guide/dep-issues.md): glyphs too big for the font atlas are left blank
 # instead of panicking, and the atlas image stops growing at its width. Use the
