@@ -879,16 +879,38 @@ mod tests {
         assert_eq!(root["hooks"]["Stop"].as_array().unwrap().len(), 1);
     }
 
+    /// 훅 명령을 도는 셸. ENV·BASH_ENV의 시작 파일이 PATH를 바꾸거나, `sh`가 Bash일 때 환경의
+    /// `BASH_FUNC_*`로 내보낸 `tasty` 함수가 들어오면 실제 `tasty`가 불린다. 그래서 이 셋을 지운다.
+    #[cfg(unix)]
+    fn isolated_hook_shell(program: &str, command: String) -> std::process::Command {
+        let mut cmd = std::process::Command::new(program);
+        cmd.arg("-c")
+            .arg(command)
+            .env_remove("ENV")
+            .env_remove("BASH_ENV");
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("BASH_FUNC_") {
+                cmd.env_remove(key);
+            }
+        }
+        cmd
+    }
+
+    /// `tasty`가 없는 PATH로 stop 훅 명령을 도는 `/bin/sh`.
+    #[cfg(unix)]
+    fn hook_sh() -> std::process::Command {
+        let mut cmd = isolated_hook_shell("/bin/sh", tasty_hook_command("stop"));
+        cmd.env("PATH", "/nonexistent");
+        cmd
+    }
+
     /// 실제 셸에서 TASTY_SURFACE_ID가 없으면 호출 없이 성공하는지 확인한다.
     #[cfg(unix)]
     #[test]
     fn guard_exits_silently_without_surface_id() {
         // `tasty` 가 PATH 에 없어도(=실행되면 반드시 실패) 가드가 막아 exit 0.
-        let out = std::process::Command::new("/bin/sh")
-            .arg("-c")
-            .arg(tasty_hook_command("stop"))
+        let out = hook_sh()
             .env_remove("TASTY_SURFACE_ID")
-            .env("PATH", "/nonexistent")
             .output()
             .expect("/bin/sh");
         assert!(out.status.success(), "가드 통과 시 exit 0 이어야 한다");
@@ -904,11 +926,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn guard_runs_command_when_surface_id_present() {
-        let out = std::process::Command::new("/bin/sh")
-            .arg("-c")
-            .arg(tasty_hook_command("stop"))
+        let out = hook_sh()
             .env("TASTY_SURFACE_ID", "999")
-            .env("PATH", "/nonexistent")
             .output()
             .expect("/bin/sh");
         assert!(out.status.success(), "hook 실패는 턴을 막지 않는다(exit 0)");
@@ -962,11 +981,11 @@ mod tests {
         );
         let run = |payload: &str, surface: Option<&str>| {
             use std::io::Write;
-            let mut cmd = std::process::Command::new("sh");
-            cmd.arg("-c")
-                .arg(tasty_hook_command(crate::hook::BACKGROUND_START_EVENT))
-                .env("PATH", &path)
-                .stdin(std::process::Stdio::piped());
+            let mut cmd = isolated_hook_shell(
+                "sh",
+                tasty_hook_command(crate::hook::BACKGROUND_START_EVENT),
+            );
+            cmd.env("PATH", &path).stdin(std::process::Stdio::piped());
             match surface {
                 Some(s) => cmd.env("TASTY_SURFACE_ID", s),
                 None => cmd.env_remove("TASTY_SURFACE_ID"),

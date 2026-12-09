@@ -175,18 +175,30 @@ fn assert_cli_session_owner(host: &Host, surface: u32, args: &mut Vec<String>) {
     assert_eq!(meta["pending"], true);
 }
 
+/// `sh`가 Bash면 환경의 `BASH_FUNC_*`로 내보낸 함수를 들여온다. `claude` 함수가 들어오면 PATH 앞의 대역 대신
+/// 그것이 불리므로, ENV·BASH_ENV와 함께 지운 셸을 만든다.
+#[cfg(unix)]
+fn isolated_sh(dir: &Path, command: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new("sh");
+    cmd.arg("-c")
+        .arg(command.trim_end_matches('\r'))
+        .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+        .env_remove("ENV")
+        .env_remove("BASH_ENV");
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("BASH_FUNC_") {
+            cmd.env_remove(key);
+        }
+    }
+    cmd
+}
+
 #[cfg(unix)]
 fn run_mock_child_commands(host: &Host, dir: &Path, commands: &[String]) -> Vec<Vec<String>> {
-    use std::process::Command;
-
     let mut argv = Vec::new();
     for command in commands {
-        let output = Command::new("sh")
-            .arg("-c")
-            .arg(command.trim_end_matches('\r'))
-            .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
-            .output()
-            .unwrap();
+        // ENV·BASH_ENV가 가리키는 시작 파일이 PATH를 바꾸면 대역 대신 다른 CLI가 불린다.
+        let output = isolated_sh(dir, command).output().unwrap();
         assert!(output.status.success(), "{:?}", output);
         let mut args = serde_json::from_slice::<Vec<String>>(&output.stdout).unwrap();
         assert_cli_session_owner(host, 101 + host.child_offset + argv.len() as u32, &mut args);
@@ -197,19 +209,12 @@ fn run_mock_child_commands(host: &Host, dir: &Path, commands: &[String]) -> Vec<
 
 #[cfg(unix)]
 fn assert_mock_rejection(executable: &Path, dir: &Path, command: &str, expected_argv: &[String]) {
-    use std::process::Command;
-
     tasty_test_support::write_executable(
         executable,
         "#!/usr/bin/python3\nimport json,sys\nprint(json.dumps(sys.argv[1:]))\nsys.exit(42)\n",
     )
     .unwrap();
-    let rejected = Command::new("sh")
-        .arg("-c")
-        .arg(command.trim_end_matches('\r'))
-        .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
-        .output()
-        .unwrap();
+    let rejected = isolated_sh(dir, command).output().unwrap();
     assert_eq!(rejected.status.code(), Some(42));
     assert_eq!(
         serde_json::from_slice::<Vec<String>>(&rejected.stdout).unwrap()[2..],
