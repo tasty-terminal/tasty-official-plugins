@@ -41,7 +41,13 @@ struct Trigger {
     seen: usize,
 }
 
-/// 사라진 surface를 묻는 호출에 대한 답. GUI는 소유 engine을 찾지 못해 거절하고, 헤드리스는 엔진이 답한다.
+/// 사라진 surface를 묻는 호출에 대한 답.
+///
+/// - GUI: 셸이 끝난 surface의 `terminal.*`·`surface.meta.*`를 공용 거절로 답한다. 정리 전부터 거절하는 것은 이
+///   대역의 단순화다(실제 GUI는 열린 surface를 기준으로 가려 정리 뒤부터 거절한다).
+/// - headless: `terminal.*`에는 엔진이 답하고, 정리된 surface의 `surface.meta.*`는 공용 거절로 답한다.
+///
+/// 실제 호스트와 이 대역이 두 모드에서 같게 재는 것은 정리된 surface의 `surface.meta.*` 거절이다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Gone {
     Headless,
@@ -55,6 +61,8 @@ struct GateHost {
     next_id: RefCell<u64>,
     queued: RefCell<Vec<String>>,
     alive: RefCell<HashSet<u32>>,
+    /// 정리된(닫힌) surface. 셸 종료(`alive`)와 따로 센다.
+    cleaned: RefCell<HashSet<u32>>,
     fail_unset: RefCell<bool>,
     trigger: RefCell<Option<Trigger>>,
     /// 화면 알림 요청 (surface, kind).
@@ -77,6 +85,7 @@ impl Default for GateHost {
             next_id: RefCell::default(),
             queued: RefCell::default(),
             alive: RefCell::default(),
+            cleaned: RefCell::default(),
             fail_unset: RefCell::default(),
             trigger: RefCell::default(),
             completions: RefCell::default(),
@@ -112,6 +121,7 @@ impl GateHost {
         self.hooks.borrow_mut().retain(|h| h.surface != surface);
         self.meta.borrow_mut().retain(|(s, _), _| *s != surface);
         self.alive.borrow_mut().remove(&surface);
+        self.cleaned.borrow_mut().insert(surface);
     }
 
     /// 대상의 그 이벤트 훅을 발화한다. once 훅은 목록에서 빠지고 명령은 실행 대기열에 들어간다. 발화한 수를
@@ -161,17 +171,22 @@ impl GateHost {
 
     fn answer(&self, call_id: u64, method: &str, p: &Value) -> Result<Value, PluginError> {
         let surface = |key: &str| p[key].as_u64().unwrap_or(0) as u32;
+        let meta = matches!(
+            method,
+            "surface.meta.get" | "surface.meta.set" | "surface.meta.unset"
+        );
         let target = match method {
             "terminal.state" | "terminal.tell" | "terminal.set_state" => Some(surface("surface")),
-            "surface.meta.get" | "surface.meta.set" | "surface.meta.unset" => {
-                Some(surface("surface_id"))
-            }
+            _ if meta => Some(surface("surface_id")),
             _ => None,
+        };
+        let refused = |s: u32| match self.gone.get() {
+            Gone::Gui => !self.alive.borrow().contains(&s),
+            Gone::Headless => meta && self.cleaned.borrow().contains(&s),
         };
         if let Some(s) = target
             && s == CHILD
-            && !self.alive.borrow().contains(&s)
-            && self.gone.get() == Gone::Gui
+            && refused(s)
         {
             return Err(PluginError::HostCall {
                 method: format!("call#{call_id}"),
@@ -274,11 +289,13 @@ impl GateHost {
             "workspace.create" => {
                 // 새 workspace의 첫 터미널. 셸만 있고 아직 활동이 없다.
                 self.alive.borrow_mut().insert(CHILD);
+                self.cleaned.borrow_mut().remove(&CHILD);
                 json!({ "id": 1, "surface_id": CHILD })
             }
             "terminal.spawn" => {
                 // 새 자식 터미널. 셸만 있고 아직 활동이 없다.
                 self.alive.borrow_mut().insert(CHILD);
+                self.cleaned.borrow_mut().remove(&CHILD);
                 json!({ "child_surface_id": CHILD })
             }
             "surface.send" => {
@@ -831,8 +848,8 @@ fn a_tell_to_a_running_or_waiting_target_notices_this_turn_and_the_next() {
 }
 
 /// 사라진 대상: GUI는 조회를 거절하고 헤드리스는 exited로 답한다. 어느 쪽이든 종료 한 줄이고 훅이 남지 않는다.
-/// 정리가 끝난 surface의 늦은 보고는 세대 조회 한 번으로 끝나고 아무 효과도 없다. 헤드리스는 meta가 지워져
-/// 다른 세대로 끝나고, GUI는 호스트의 거절을 그대로 돌려준다.
+/// 정리가 끝난 surface의 늦은 보고는 세대 조회 한 번으로 끝나고 아무 효과도 없다. 정리 뒤 늦은 보고는 GUI·
+/// headless 모두 세대 조회 거절을 그대로 돌려준다.
 #[test]
 fn a_gone_target_is_not_rearmed_and_loses_its_hooks() {
     for gone in [Gone::Headless, Gone::Gui] {
@@ -849,25 +866,18 @@ fn a_gone_target_is_not_rearmed_and_loses_its_hooks() {
         test_log::take();
         let call_id = rig.host.next_call.get();
         let late = rig.send("settled", rig.ord.get() + 1, G, json!({ "aborted": false }));
-        match gone {
-            Gone::Gui => {
-                let err = late.expect_err("refused");
-                assert_eq!(
-                    (err.code, err.message),
-                    (
-                        -32602,
-                        format!(
-                            "host call 'call#{call_id}' failed: {}",
-                            unowned_target_message("surface", CHILD.into(), "surface.meta.get")
-                        )
-                    )
-                );
-            }
-            Gone::Headless => assert_eq!(
-                late.expect("answer"),
-                json!({ "ignored": "stale_generation", "host_call_failures": 0 })
+        let err = late.expect_err("refused");
+        assert_eq!(
+            (err.code, err.message),
+            (
+                -32602,
+                format!(
+                    "host call 'call#{call_id}' failed: {}",
+                    unowned_target_message("surface", CHILD.into(), "surface.meta.get")
+                )
             ),
-        }
+            "{gone:?}"
+        );
         assert_eq!(
             test_log::take(),
             [(

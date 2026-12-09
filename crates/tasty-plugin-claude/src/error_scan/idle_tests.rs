@@ -1452,6 +1452,41 @@ fn a_gone_observation_drops_every_check_without_a_meta_write() {
     assert!(checks(&scanner).is_empty());
 }
 
+/// 감시 회차가 끝난 터미널(`exited`)을 읽어 마지막 체크를 지울 때, 정리된 surface 라 meta 지우기가 대상 부재로
+/// 거절되면 같은 정리로 끝내고 다시 쓰지 않는다.
+#[test]
+fn an_exited_target_whose_last_meta_unset_is_refused_is_not_retried() {
+    let host = FakeHost::new("exited");
+    let t0 = Instant::now();
+    let scanner = registered(&host, t0);
+    host.reject_idle_meta(&gone_message("surface.meta.unset"));
+    host.calls.borrow_mut().clear();
+    let steps = run_idle_checks(&scanner, &host, TEMPLATE, t0 + secs(1));
+    assert_eq!(
+        steps.iter().map(|(_, s)| s.clone()).collect::<Vec<_>>(),
+        vec![Step::Dropped]
+    );
+    let idle_meta_calls = |method: &str| {
+        host.calls
+            .borrow()
+            .iter()
+            .filter(|(m, p)| m == method && p["key"] == IDLE_CHECK_META_KEY)
+            .count()
+    };
+    assert_eq!(
+        idle_meta_calls("surface.meta.unset"),
+        1,
+        "남은 체크가 없어 지우려 했다"
+    );
+    assert_eq!(idle_meta_calls("surface.meta.set"), 0);
+    assert!(checks(&scanner).is_empty());
+    assert!(!lock_scanner(&scanner).idle_unsaved(TARGET));
+    assert_eq!(lock_scanner(&scanner).idle_meta_errors(TARGET), 0);
+    host.calls.borrow_mut().clear();
+    lock_scanner(&scanner).idle_retry_saves(&host);
+    assert_eq!(host.idle_writes(), 0);
+}
+
 /// 오류 감시가 호스트의 대상 부재 거절로 추적을 끝내면 idle 체크도 meta 를 쓰지 않고 지운다. 대조: 부모 관계만
 /// 끊긴 정상 응답(release)은 지금처럼 meta 를 지운다.
 #[test]

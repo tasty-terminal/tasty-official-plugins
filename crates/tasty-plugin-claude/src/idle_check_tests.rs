@@ -715,8 +715,7 @@ fn a_restore_whose_meta_write_finds_the_surface_gone_counts_nothing() {
 }
 
 /// 수동 등록을 meta 에 남기려다 대상 부재로 거절되면 끝난 터미널과 같이 거절하고 체크를 남기지 않는다.
-/// 대조: 쓰기에 성공하면 등록한다. headless 모양의 거절(`Surface 7 not found`)은 대상 부재가 아니라 등록하고 다시
-/// 쓸 차례로 남긴다.
+/// 대조: 쓰기에 성공하면 등록한다. 대상 부재가 아닌 거절(일시 실패)은 등록하고 다시 쓸 차례로 남긴다.
 #[test]
 fn a_manual_registration_whose_meta_write_finds_the_surface_gone_is_rejected() {
     let params = json!({ "surface": CHILD, "caller_surface": PARENT });
@@ -741,7 +740,7 @@ fn a_manual_registration_whose_meta_write_finds_the_surface_gone_is_rejected() {
     assert_eq!(checks(&scanner).len(), 1);
 
     let host = TargetHost {
-        idle_meta_rejects: Some(format!("Surface {CHILD} not found")),
+        idle_meta_rejects: Some("host call 'call#1' timed out".to_string()),
         ..TargetHost::new("idle")
     };
     let scanner = Mutex::new(ErrorScanner::new());

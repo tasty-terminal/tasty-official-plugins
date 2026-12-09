@@ -1760,6 +1760,52 @@ mod tests {
         );
     }
 
+    /// 정리된 surface의 meta 지우기 거절을 흉내 낸다. 문구는 분류에 쓰이지 않는다. 거절은 실패 하나로 세고,
+    /// 경로 색인과 세대의 thread는 그대로 정리한다.
+    #[test]
+    fn a_refused_session_end_unset_is_counted_and_the_thread_is_still_cleared() {
+        let fx = Fixture::new();
+        let generation = fx.open(99, &[]);
+        fx.owned_thread(&generation, THREAD);
+        hook(
+            &fx,
+            &FlakyHost::failing(vec![]),
+            json!({"surface":99,"event":"session-start","session":THREAD,"gen":generation}),
+        )
+        .unwrap();
+        let host = FlakyHost::failing(vec!["surface.meta.unset"]);
+        let out = hook(
+            &fx,
+            &host,
+            json!({"surface":99,"event":"session-end","session":THREAD,"gen":generation}),
+        )
+        .unwrap();
+        assert_eq!(
+            out["host_call_failures"],
+            1,
+            "시도한 호출: {:?}",
+            host.seen.borrow()
+        );
+        let calls = host.seen.borrow();
+        assert_eq!(calls[0].0, "surface.meta.unset");
+        assert_eq!(calls[0].1["key"], "codex-session-id");
+        assert!(
+            !calls
+                .iter()
+                .any(|(method, _)| method == "terminal.set_state" || method == "surface.fire_hook")
+        );
+        assert!(
+            crate::session::registry::thread_session(fx.root(), THREAD)
+                .unwrap()
+                .is_none(),
+            "끝난 thread는 더 이상 이 surface로 라우팅하지 않는다"
+        );
+        let session = crate::session::registry::read_session(fx.root(), &generation)
+            .unwrap()
+            .expect("the generation record stays");
+        assert_eq!(session.thread, None, "세대의 thread를 비운다");
+    }
+
     /// session-start의 메타데이터 기록 두 건과 활동 순번 기록이 실패하면 응답에 3을 담아야 한다.
     #[test]
     fn a_hook_response_reports_the_best_effort_calls_that_failed() {

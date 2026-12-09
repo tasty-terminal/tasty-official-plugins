@@ -752,9 +752,10 @@ fn a_report_of_another_generation_stops_after_reading_the_generation() {
     assert!(rig.host.take_unconsumed().is_empty());
 }
 
-/// GUI는 닫힌 surface의 조회를 meta 처리기 앞에서 거절하고, 헤드리스는 값 없음으로 답한다. 둘을 구별한다.
+/// 닫힌 surface의 세대 조회는 호스트의 공용 거절이고(GUI·headless 공통), 늦은 보고는 그 거절을 그대로 돌려준다.
+/// 대조: 열린 surface에 세대 키가 없으면(값 없음) 다른 세대로 끝난다.
 #[test]
-fn a_late_report_for_a_closed_surface_passes_the_refusal_or_ends_as_another_generation() {
+fn a_late_report_for_a_closed_surface_passes_the_refusal_and_a_missing_generation_ends_it() {
     let rig = Rig::new();
     rig.host
         .fault("surface.meta.get", Some("pi-gen"), Fault::Gone);

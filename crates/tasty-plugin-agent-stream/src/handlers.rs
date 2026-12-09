@@ -894,7 +894,8 @@ mod tests {
         assert!(registry.lock().expect("lock").has_open_turn(3));
     }
 
-    /// 존재하지 않는 대상을 호스트의 공용 오류로 거절하는 stub.
+    /// 존재하지 않는 대상을 호스트의 공용 오류로 거절하는 stub. 오류 모양은 SDK가 호스트의 오류 응답으로 만드는
+    /// 것과 같다(메서드 자리는 호출 번호, 코드는 호스트의 -32602).
     struct RejectingHost;
 
     impl HostCall for RejectingHost {
@@ -906,9 +907,9 @@ mod tests {
             match method {
                 // 두 조회 모두 공용 대상 부재 오류를 사용한다.
                 "surface.locate" | "surface.meta.get" => Err(PluginError::HostCall {
-                    method: method.to_string(),
+                    method: "call#1".to_string(),
                     message: tasty_utils::target::unowned_target_message("surface", sid, method),
-                    code: None,
+                    code: Some(-32602),
                 }),
                 other => panic!("unexpected host call {other}"),
             }
@@ -932,6 +933,7 @@ mod tests {
             "내부 호출 이름이 새어 나왔다: {}",
             err.message
         );
+        assert_eq!(err.code, -32000, "플러그인의 응답 코드");
     }
 
     /// `surface.meta.get` 을 `refused` id 의 호스트 공용 거절로 답하는 스텁. 오류 모양은 SDK가 만드는 것과 같다.
