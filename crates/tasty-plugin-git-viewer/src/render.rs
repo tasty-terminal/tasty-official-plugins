@@ -1097,6 +1097,8 @@ mod tests {
     use egui::epaint::{ClippedShape, ColorMode, PathShape, Stroke as PaintStroke};
     use egui::{Event, LayerId, Order, Pos2, Shape};
 
+    mod tooltip_clock;
+
     fn entry(summary: &str, author: &str) -> LogEntry {
         LogEntry {
             oid_short: "0123abc".to_string(),
