@@ -79,6 +79,17 @@ stalled_background_wait_message = "Surface {}：已等待后台工作（{}）{} 
 stalled_background_task_quiet_message = "Surface {}：后台工作 {} 已有 {} 分钟未输出"
 stalled_hint = " 最近的错误：{}"
 stop_failure_background_message = "Surface {}：本轮因 API 错误（{}）而结束，但后台工作（{}）仍在运行，因此子实例继续等待"
+quiet_released_message = "Surface {0}：{3} 的 {2} 秒无输出通知声明已结束（{4}），发送已暂存的 {1} 条无输出通知：{5}"
+quiet_held_suffix = "；{2} 的 {1} 秒无输出通知声明暂存了 {0} 条无输出通知：{3}"
+quiet_item = "{0} ×{1}（{2}，+{3}–{4} 分钟，最长无输出 {5} 分钟）"
+quiet_more = "另有 {} 条"
+quiet_scope_task = "任务 {}"
+quiet_scope_surface = "整个 Surface"
+
+[claude.quiet]
+invalid_secs = "--secs 必须是正的秒数或 -1（直到声明结束）；收到 {}"
+secs_or_clear = "请指定 --secs 或 --clear 其中之一"
+not_tracked = "Surface {} 不是已登记为通知监视对象的 Claude Surface"
 
 [claude.launch]
 workspace_create_missing_id = "宿主 workspace.create 响应缺少 'id'"
@@ -264,6 +275,12 @@ description = "内部使用：子实例的一轮因 API 错误结束，但仍因
 [claude.cli.sub.notify-error]
 description = "内部使用：子实例的输出长时间没有变化时，通知调用方该子实例可能已停滞。用作 claude-error-stalled 的 hook.set 命令。不更改子实例状态，也不移除或重新注册完成钩子。"
 
+[claude.cli.sub.quiet]
+description = "声明子实例预计无输出的时间，范围为整个 Surface 或一个后台任务（--task）。--secs N（正数）会暂存这段时间内的无输出通知，--secs -1 会丢弃这些通知。声明在以下情况结束：超时（仅限正数）、--clear、重新声明（正数改为正数只会延后结束时间）、指定 --task 时任务结束、错误通知、没有完成行的追踪结束（release、kill、关闭 Surface）。暂存的通知在声明结束时合并为一行发送；但因错误通知而结束时附在错误行之后，因追踪结束而结束时只附在 60 秒内到达的错误完成行之后，未到达则丢弃。状态变化和错误通知照常发送。不带 --task 的 --clear 会结束该 Surface 的所有声明。"
+
+[claude.cli.sub.notify-quiet-release]
+description = "内部使用：将已结束的无输出通知声明所暂存的通知批次写入调用方的通知日志。每个批次对每个调用方只写一次。用作 claude-quiet-released 的 hook.set 命令。"
+
 [claude.cli.sub.notify-done]
 description = "内部使用：判定一个 spawn/tell 完成钩子，并向调用方通知日志写一行。--event 表示运行的钩子：idle 仅在达到 --done-from 的新活动之后写一次轮次结束行（发送给正在运行或等待输入的目标的 tell 注册的 idle-twice 会在下一轮结束时再写一次）；input 在目标仍在等待时写等待输入行；exit 总是写退出行。若仍能找到目标 Surface，则只以同一 --arm 重新注册自身事件的钩子（通知轮次结束后不再注册 idle 钩子），同一 --arm 的其他钩子保持不变。被之后 spawn/tell 的新注册替换的钩子不写任何内容，并删除自身 --arm 的剩余钩子；目标 Surface 不存在时也删除剩余钩子。没有 --event 的钩子（升级前注册）按目标状态决定行。用作 claude-idle/needs-input/process-exit 的 hook.set 命令。"
 
@@ -350,6 +367,18 @@ help = "要查询父 Surface 的子 Claude Surface ID（默认为调用方的 TA
 
 [claude.cli.arg.state_args.surface]
 help = "要查询的子 Claude Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
+
+[claude.cli.arg.quiet_args.surface]
+help = "声明所针对的子 Claude Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
+
+[claude.cli.arg.quiet_args.task]
+help = "后台任务 ID（Bash backgroundTaskId 或 Agent agentId）。省略时声明覆盖整个 Surface"
+
+[claude.cli.arg.quiet_args.secs]
+help = "暂存无输出通知的秒数（无上限），或 -1 表示丢弃直到声明结束。拒绝 0 和其他负数"
+
+[claude.cli.arg.quiet_args.clear]
+help = "立即结束声明并发送暂存的通知。不带 --task 时结束该 Surface 的所有声明"
 
 [claude.cli.arg.tell_args.message]
 help = "要发送的消息文本。保留换行；消息自动提交。"

@@ -78,6 +78,17 @@ stalled_background_wait_message = "surface {}: 백그라운드 작업({})이 끝
 stalled_background_task_quiet_message = "surface {}: {} 백그라운드 작업에서 {}분째 출력이 없습니다."
 stalled_hint = " 마지막 오류: {}"
 stop_failure_background_message = "surface {}: API 에러({})로 턴이 끝났지만 백그라운드 작업({})이 남아 있어 계속 기다리는 중"
+quiet_released_message = "surface {0}: {3}에 건 {2}초 무출력 알림 선언이 끝나({4}) 보류한 무출력 알림 {1}건을 보냅니다: {5}"
+quiet_held_suffix = "; {2}에 건 {1}초 무출력 알림 선언으로 보류한 무출력 알림 {0}건: {3}"
+quiet_item = "{0} ×{1} ({2}, +{3}–{4}분, 최대 {5}분 무출력)"
+quiet_more = "그 외 {}건"
+quiet_scope_task = "작업 {}"
+quiet_scope_surface = "surface 전체"
+
+[claude.quiet]
+invalid_secs = "--secs는 양수 초 또는 -1(선언이 끝날 때까지)이어야 합니다. 받은 값: {}"
+secs_or_clear = "--secs와 --clear 중 하나를 지정해야 합니다"
+not_tracked = "surface {}: 알림 감시 대상으로 등록된 Claude surface가 아닙니다"
 
 [claude.launch]
 workspace_create_missing_id = "호스트 workspace.create 응답에 'id'가 없습니다"
@@ -263,6 +274,12 @@ description = "내부용: 자식의 턴이 API 오류로 끝났지만 백그라�
 [claude.cli.sub.notify-error]
 description = "내부용: 자식의 출력이 오래 변하지 않아 작업이 멈췄을 가능성을 호출자에게 알립니다. claude-error-stalled의 hook.set 명령으로 사용합니다. 자식 상태를 바꾸거나 완료 훅을 제거·재등록하지 않습니다."
 
+[claude.cli.sub.quiet]
+description = "자식의 출력이 없을 것으로 예상되는 시간을 서피스 전체 또는 백그라운드 작업 하나(--task)에 선언합니다. --secs N(양수)이면 그동안 생기는 무출력 알림을 보류하고, --secs -1이면 버립니다. 선언은 시간 만료(양수만), --clear, 재선언(양수를 양수로 다시 선언하면 끝 시각만 늦춥니다), --task를 지정했으면 작업 종료, 오류 알림, 완료 줄 없는 추적 종료(release·kill·서피스 닫힘) 때 끝납니다. 보류한 알림은 선언이 끝날 때 한 줄로 보냅니다. 다만 오류 알림으로 끝나면 오류 줄 뒤에 붙이고, 추적 종료로 끝나면 60초 안에 오는 오류 완료 줄에만 붙이며 오지 않으면 버립니다. 상태 변경과 오류 알림은 그대로 보냅니다. --task 없이 --clear하면 서피스의 모든 선언을 끝냅니다."
+
+[claude.cli.sub.notify-quiet-release]
+description = "내부용: 끝난 무출력 알림 선언이 보류한 알림 묶음을 호출자 알림 로그에 씁니다. 묶음 하나는 호출자마다 한 번만 씁니다. claude-quiet-released의 hook.set 명령으로 사용합니다."
+
 [claude.cli.sub.notify-done]
 description = "내부용: spawn/tell 완료 훅 하나를 판정해 호출자 알림 로그에 한 줄을 씁니다. --event는 실행된 훅입니다. idle은 --done-from 이상의 새 활동 뒤에 한 번만 턴 종료 줄을(진행 중이거나 입력을 기다리는 대상에 보낸 tell이 건 idle-twice는 다음 턴 끝에 한 번 더), input은 대상이 아직 기다리면 입력 대기 줄을, exit는 항상 종료 줄을 씁니다. 대상 surface가 조회되면 자기 이벤트의 훅만 같은 --arm으로 다시 등록합니다(턴 종료를 알린 뒤에는 idle 훅 없이). 같은 --arm의 다른 훅은 그대로 둡니다. 이후 spawn/tell의 새 등록으로 바뀐 훅은 줄을 쓰지 않고 자기 --arm의 남은 훅을 지웁니다. 대상 surface가 사라졌을 때도 남은 훅을 지웁니다. --event가 없는 훅(업그레이드 전 등록)은 대상 상태로 줄을 정합니다. claude-idle/needs-input/process-exit의 hook.set 명령으로 사용합니다."
 
@@ -349,6 +366,18 @@ help = "부모를 조회할 자식 Claude 서피스 ID(기본값: 호출자의 T
 
 [claude.cli.arg.state_args.surface]
 help = "조회할 자식 Claude 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID)"
+
+[claude.cli.arg.quiet_args.surface]
+help = "선언할 자식 Claude 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID)"
+
+[claude.cli.arg.quiet_args.task]
+help = "백그라운드 작업 ID(Bash backgroundTaskId 또는 Agent agentId). 생략하면 서피스 전체에 선언합니다"
+
+[claude.cli.arg.quiet_args.secs]
+help = "무출력 알림을 보류할 초(상한 없음). -1이면 선언이 끝날 때까지 버립니다. 0과 다른 음수는 거절합니다"
+
+[claude.cli.arg.quiet_args.clear]
+help = "선언을 지금 끝내고 보류한 알림을 보냅니다. --task가 없으면 서피스의 모든 선언을 끝냅니다"
 
 [claude.cli.arg.tell_args.message]
 help = "전송할 메시지. 줄바꿈을 유지하고 자동 제출"

@@ -78,6 +78,17 @@ stalled_background_wait_message = "surface {}: バックグラウンド作業（
 stalled_background_task_quiet_message = "surface {}: バックグラウンド作業 {} の出力が {} 分間ありません。"
 stalled_hint = " 直近のエラー: {}"
 stop_failure_background_message = "surface {}: API エラー（{}）でターンが終わりましたが、バックグラウンド作業（{}）が残っているため待機を続けています"
+quiet_released_message = "surface {0}: {3} の {2} 秒の無出力通知宣言が終了したため（{4}）、保留していた無出力通知 {1} 件を送ります: {5}"
+quiet_held_suffix = "; {2} の {1} 秒の無出力通知宣言で保留した無出力通知 {0} 件: {3}"
+quiet_item = "{0} ×{1}（{2}、+{3}–{4} 分、最長 {5} 分無出力）"
+quiet_more = "ほか {} 件"
+quiet_scope_task = "タスク {}"
+quiet_scope_surface = "surface 全体"
+
+[claude.quiet]
+invalid_secs = "--secs には正の秒数か -1（宣言の終了まで）を指定してください。指定値: {}"
+secs_or_clear = "--secs と --clear のどちらか一方を指定してください"
+not_tracked = "surface {} は通知の監視対象として登録された Claude surface ではありません"
 
 [claude.launch]
 workspace_create_missing_id = "ホストの workspace.create 応答に 'id' がありません"
@@ -263,6 +274,12 @@ description = "内部用: 子のターンが API エラーで終わったもの�
 [claude.cli.sub.notify-error]
 description = "内部用：子の出力が長時間変わらず、処理が止まっている可能性を呼び出し元に通知します。claude-error-stalled の hook.set コマンドで使用します。子の状態は変更せず、完了フックの削除・再登録もしません。"
 
+[claude.cli.sub.quiet]
+description = "子の出力がないと見込まれる時間を、サーフェス全体またはバックグラウンドタスク一つ（--task）に宣言します。--secs N（正の数）ではその間に発生する無出力通知を保留し、--secs -1 では破棄します。宣言は、時間切れ（正の数のみ）、--clear、再宣言（正の数から正の数への再宣言は終了時刻を延ばすだけです）、--task 指定時のタスク終了、エラー通知、完了行のない追跡終了（release・kill・サーフェスを閉じる）で終了します。保留した通知は宣言の終了時に 1 行で送ります。ただし、エラー通知で終了した場合はエラー行の後ろに付け、追跡終了で終了した場合は 60 秒以内に届くエラー完了行にだけ付け、届かなければ破棄します。状態変化とエラーの通知は通常どおり送ります。--task なしの --clear はサーフェスのすべての宣言を終了します。"
+
+[claude.cli.sub.notify-quiet-release]
+description = "内部用：終了した無出力通知宣言が保留した通知のまとまりを、呼び出し元の通知ログに書きます。まとまり一つは呼び出し元ごとに一度だけ書きます。claude-quiet-released の hook.set コマンドとして使います。"
+
 [claude.cli.sub.notify-done]
 description = "内部用：spawn/tell の完了フック一つを判定し、呼び出し元の通知ログに1行を書きます。--event は実行されたフックです。idle は --done-from 以上の新しい活動の後に一度だけターン終了行を（進行中または入力待ちの対象に送った tell が登録した idle-twice は次のターン終了でもう一度）、input は対象がまだ待っていれば入力待ち行を、exit は常に終了行を書きます。対象 surface を確認できれば、自分のイベントのフックだけを同じ --arm で再登録します（ターン終了を通知した後は idle フックなし）。同じ --arm の他のフックはそのまま残します。後の spawn/tell の新しい登録に置き換えられたフックは何も書かず、自分の --arm の残りのフックを削除します。対象 surface がなくなったときも残りのフックを削除します。--event のないフック（アップグレード前の登録）は対象の状態で行を決めます。claude-idle/needs-input/process-exit の hook.set コマンドで使用します。"
 
@@ -349,6 +366,18 @@ help = "親を照会する子ClaudeサーフェスID（既定値：呼び出し�
 
 [claude.cli.arg.state_args.surface]
 help = "照会する子ClaudeサーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
+
+[claude.cli.arg.quiet_args.surface]
+help = "宣言する子ClaudeサーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
+
+[claude.cli.arg.quiet_args.task]
+help = "バックグラウンドタスクID（Bash backgroundTaskId または Agent agentId）。省略するとサーフェス全体に宣言します"
+
+[claude.cli.arg.quiet_args.secs]
+help = "無出力通知を保留する秒数（上限なし）。-1 は宣言が終了するまで破棄します。0 とその他の負の数は拒否します"
+
+[claude.cli.arg.quiet_args.clear]
+help = "宣言をすぐに終了し、保留した通知を送ります。--task がなければサーフェスのすべての宣言を終了します"
 
 [claude.cli.arg.tell_args.message]
 help = "送信するメッセージ。改行を維持して自動確定"
