@@ -2,8 +2,8 @@ name: CI
 
 # Checks, tests, and builds the plugin crates in this repository on x64 Windows,
 # x64 Linux, and macOS. Windows ARM64 and Linux ARM64 are built only by the
-# package job of release.yml. Every command except the WebKitGTK tests goes
-# through scripts/check.sh, so CI and local checks run the same steps. Runners
+# package job of release.yml. In the check job, the fmt, clippy, and test steps
+# go through scripts/check.sh, so CI and local checks run the same steps. Runners
 # and action pins are described in docs/ci.md.
 
 on:
@@ -79,8 +79,30 @@ jobs:
       # which needs the crates of every target in the cache.
       - name: Fetch dependencies
         run: cargo fetch --locked
+
+      # The Linux tests run with TMPDIR set to a folder that this step creates
+      # empty, and the steps after them fail the job if anything is left in it
+      # (see docs/ci.md#temporary-files-of-the-linux-tests). mkdir without -p fails
+      # if a path is already there, so both folders are new to this job. If this
+      # step fails, the steps that use the folders do not run.
+      - name: prepare the test temp folder
+        id: tmpdir
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -- "$RUNNER_TEMP/t" "$RUNNER_TEMP/xa" || {
+            echo "::error::could not create a fresh test temp folder in $RUNNER_TEMP"
+            exit 1
+          }
+
+      # The folder name is short on purpose: a codex test expects a socket path
+      # under TMPDIR to stay within its length limit (see docs/ci.md).
+      # XDG_RUNTIME_DIR is unset so that the codex helper socket falls back to TMPDIR.
       - name: test
-        run: scripts/check.sh test
+        env:
+          TMPDIR: ${{ runner.temp }}/t
+        run: |
+          unset XDG_RUNTIME_DIR
+          scripts/check.sh test
 
       # The markdown address bar and focus sheet tests open a real WebKitGTK view
       # (Linux only). They are #[ignore], so this step names them. A failure is
@@ -91,11 +113,12 @@ jobs:
       # folder in the runner's shared /tmp. xvfb-run does not delete an auth file it
       # was given, so the trap below does.
       - name: test (linux, webview layout)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.tmpdir.outcome == 'success' }}
         continue-on-error: true
+        env:
+          TMPDIR: ${{ runner.temp }}/t
         run: |
           command -v xvfb-run || { echo "xvfb-run is missing on this runner"; exit 1; }
-          mkdir -p -- "$RUNNER_TEMP/xa"
           trap 'rm -f -- "$RUNNER_TEMP/xa/layout.auth" "$RUNNER_TEMP/xa/focus.auth"' EXIT
           env -u WAYLAND_DISPLAY xvfb-run -a --auth-file "$RUNNER_TEMP/xa/layout.auth" \
             --server-args="-screen 0 1920x1080x24" \
@@ -106,6 +129,39 @@ jobs:
             --server-args="-screen 0 1920x1080x24" \
             cargo test -p tasty-plugin-markdown --locked --no-fail-fast -- --ignored --exact \
               render::bed_focus_webkit_tests::bed_focus_sheet_switches_state_values_in_place
+
+      # These fail the job even when only the webview step, which does not, left
+      # something behind. They also run after a failed test step.
+      - name: check temp leftovers
+        if: ${{ !cancelled() && steps.tmpdir.outcome == 'success' }}
+        run: bash scripts/check-tmp-leftovers.sh "$RUNNER_TEMP/t"
+      - name: check xvfb auth leftovers
+        if: ${{ !cancelled() && steps.tmpdir.outcome == 'success' }}
+        run: bash scripts/check-tmp-leftovers.sh "$RUNNER_TEMP/xa"
+
+      # Removes only the two folders the prepare step created. A test may have taken
+      # the permissions away from a folder, so the owner's permissions are given back
+      # to folders first; other entries keep theirs, since a hard link shares them with
+      # a file outside. find and rm -rf follow no link. The runner also empties its
+      # temp folder at the end of the job (see docs/ci.md).
+      - name: remove the test temp folder
+        if: ${{ always() && steps.tmpdir.outcome == 'success' }}
+        run: |
+          status=0
+          for d in "$RUNNER_TEMP/t" "$RUNNER_TEMP/xa"; do
+            if [ -L "$d" ] || [ ! -d "$d" ]; then
+              echo "::error::$d is missing or no longer a folder; it was not removed"
+              status=1
+              continue
+            fi
+            find "$d" -type d -exec chmod u+rwx -- {} \; || true
+            rm -rf -- "$d" || true
+            if [ -e "$d" ] || [ -L "$d" ]; then
+              echo "::error::could not remove $d"
+              status=1
+            fi
+          done
+          exit "$status"
 
   # Unit tests with the Windows and macOS code paths. Windows ARM64 and Linux ARM64 are
   # built only by the package job of release.yml; see docs/ci.md.

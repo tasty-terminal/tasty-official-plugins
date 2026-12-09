@@ -11,7 +11,7 @@ workflow.
 
 | File | Trigger | What it does |
 |---|---|---|
-| `.github/workflows/ci.yml` | push to `develop`, `release`, or `main`, pull request to one of them, manual | `check` job: fmt, clippy, test on Linux, then the WebKitGTK tests. `test` job: clippy, unit tests, and the `plugin-guards` source checks on Windows x64 and macOS arm64, and on macOS also the `repo-gates` integration tests. `lint` job: shellcheck on every shell script and actionlint on every workflow. `audit` job: runs `cargo audit` on `Cargo.lock`. `licenses` job: checks the dependency licenses against `deny.toml` with cargo-deny. `build` job: builds the plugin crates for Windows x64, macOS arm64, and Linux x64. On Windows it also checks that the binaries link the C runtime statically. Windows ARM64 and Linux ARM64 are built and checked only by `release.yml` |
+| `.github/workflows/ci.yml` | push to `develop`, `release`, or `main`, pull request to one of them, manual | `check` job: fmt, clippy, test on Linux, then the WebKitGTK tests, then a check that the tests left nothing in their temp folder. `test` job: clippy, unit tests, and the `plugin-guards` source checks on Windows x64 and macOS arm64, and on macOS also the `repo-gates` integration tests. `lint` job: shellcheck on every shell script and actionlint on every workflow. `audit` job: runs `cargo audit` on `Cargo.lock`. `licenses` job: checks the dependency licenses against `deny.toml` with cargo-deny. `build` job: builds the plugin crates for Windows x64, macOS arm64, and Linux x64. On Windows it also checks that the binaries link the C runtime statically. Windows ARM64 and Linux ARM64 are built and checked only by `release.yml` |
 | `.github/workflows/release.yml` | push of a `v*` tag; manual (`workflow_dispatch`) | On a tag, publishes the plugins as a pre-release on a GitHub Release of this repository, never as Latest (see [Releases](#releases)). A manual run builds the same release files as workflow artifacts and creates no Release. It is the only workflow that builds all five platforms, and the only one that builds Windows ARM64 and Linux ARM64 |
 | `.github/workflows/promote.yml` | manual (`workflow_dispatch`) from `main` | Marks a published pre-release as Latest after a published Tasty release bundles it (see [Promotion](#promotion)) |
 | `.github/workflows/plugin-version-check.yml` | push to `develop`, `release`, or `main`, pull request to one of them, for changes outside Markdown and `docs/` (the notice files `THIRD_PARTY_LICENSES.md` and `LICENSES/` count); manual | Checks that each plugin whose build output changed raised its version (see [Plugin version check](#plugin-version-check)), then runs the `repo-gates` tests |
@@ -138,7 +138,7 @@ Each runner needs:
 
 | Platform | Job | What runs |
 |---|---|---|
-| `linux-x64` | `check` on `[X64-check]` | `scripts/check.sh test`: every test of every workspace crate that is not `#[ignore]` (the opt-in `#[ignore]` tests of `tasty-plugin-claude` and `tasty-plugin-codex` and the two WebKitGTK tests do not run here; see [External CLI contrast tests](#external-cli-contrast-tests)) |
+| `linux-x64` | `check` on `[X64-check]` | `scripts/check.sh test`, with `TMPDIR` set to a folder of the job (see [Temporary files of the Linux tests](#temporary-files-of-the-linux-tests)): every test of every workspace crate that is not `#[ignore]` (the opt-in `#[ignore]` tests of `tasty-plugin-claude` and `tasty-plugin-codex` and the two WebKitGTK tests do not run here; see [External CLI contrast tests](#external-cli-contrast-tests)) |
 | `linux-x64` | `check`, step "test (linux, webview layout)" | The two `#[ignore]` WebKitGTK tests of `tasty-plugin-markdown` (`render::webview_layout_tests::address_bar_stays_on_top_in_webkitgtk` and `render::bed_focus_webkit_tests::bed_focus_sheet_switches_state_values_in_place`), each in its own process under `xvfb-run`. A failure is reported but does not fail the job yet. Each `xvfb-run` gets an `--auth-file` in a folder of the runner temp folder, so it creates no `xvfb-run.XXXXXX` folder, which it would leave in the runner's shared `/tmp` when killed by a signal; the step removes the auth files when it ends |
 | `windows-x64` | `test` on `[self-hosted, Windows, X64]` | `scripts/check.sh lint`, then `scripts/check.sh test --lib --bins --no-fail-fast`, then `cargo test --locked -p plugin-guards` |
 | `macos-arm64` | `test` on `[self-hosted, macOS, ARM64]` | `scripts/check.sh lint`, then `scripts/check.sh test --lib --bins --no-fail-fast`, then `cargo test --locked -p plugin-guards`, then `cargo test --locked -p repo-gates` with `strip-cfg-test` from `scripts/install-judge.sh` |
@@ -163,6 +163,48 @@ The `check` job checks that the WebKitGTK 4.1 development files are installed on
 runner. The `tasty-plugin-markdown` Linux dev-dependencies (`webkit2gtk`, `gtk`,
 `javascriptcore-rs`) link against them. The `build` job and the `package` job of
 `release.yml` need no extra packages, because they build no dev-dependencies.
+
+### Temporary files of the Linux tests
+
+The self-hosted runners keep `/tmp` between jobs, so a test that does not remove its
+temporary files leaves them there for good. The `check` job therefore runs its two test
+steps, "test" and "test (linux, webview layout)", with `TMPDIR` set to `$RUNNER_TEMP/t`,
+and fails if anything is left in that folder afterwards:
+
+- "prepare the test temp folder" creates `$RUNNER_TEMP/t` and `$RUNNER_TEMP/xa` (the
+  folder of the `xvfb-run` auth files) with `mkdir` without `-p`, so both are new and
+  empty. If it fails, the job fails and the test steps after it do not run, instead of
+  falling back to the shared `/tmp`.
+- The "test" step also unsets `XDG_RUNTIME_DIR`, which the codex plugin would otherwise
+  use for the socket of a session helper whose data path is too long.
+- "check temp leftovers" and "check xvfb auth leftovers" run
+  `scripts/check-tmp-leftovers.sh` on the two folders. It lists what is left and fails
+  when anything is, and also fails when the folder cannot be listed. The script states
+  what it counts. These steps run after a failed test step too, and fail the job even
+  when the entry was left by the webview step, whose test failures do not fail the job.
+- "remove the test temp folder" then removes the two folders, also after a failure or a
+  cancel. It gives folders back their owner's permissions first, and fails if a folder
+  is gone, was replaced by a link, or could not be removed. The runner (2.338.2 on the
+  `X64-check` runners) also empties `$RUNNER_TEMP` at the end of every job. Neither runs
+  when the runner process itself is killed; whether the runner then removes entries
+  without permissions the next time has not been checked.
+
+To check a command the same way on a runner machine, run it with `TMPDIR` set to a new
+empty folder and then run `bash scripts/check-tmp-leftovers.sh` on that folder.
+
+The folder name is short on purpose. With the runners' `$RUNNER_TEMP`, a longer name
+makes the codex test `a_short_data_path_keeps_the_socket_in_the_generation_dir`
+(`crates/tasty-plugin-codex/src/session/registry.rs`) fail, because its socket path then
+exceeds the plugin's length limit and moves out of the generation folder.
+
+What the check does not see:
+
+- Writes that do not follow `TMPDIR`, such as the files that Xvfb itself keeps in
+  `/tmp/.X11-unix` and `/tmp/.X<n>-lock`, and the folders that the tests of
+  `plugin-pin-check` create under `CARGO_TARGET_TMPDIR` (in `target/`).
+- Tests that do not run in these steps: the opt-in `#[ignore]` external CLI tests (see
+  below), the pi TypeScript extension tests, the Windows and macOS `test` job, and the
+  `repo-gates` tests of `plugin-version-check.yml`.
 
 ### External CLI contrast tests
 
