@@ -129,7 +129,7 @@ Each runner needs:
 | All self-hosted | Git, and rustup with the toolchain in `rust-toolchain.toml` (Rust 1.96.0 with `rustfmt` and `clippy`). For `release.yml`, GNU tar or bsdtar, `gzip`, `od`, `awk`, and `sha256sum` or `shasum` (`scripts/package-plugin.sh`; Git for Windows provides them on Windows, but MinGit lacks `od`). On Linux the jobs add `$HOME/.cargo/bin` to `PATH`, as tasty does |
 | Windows (both) | Git for Windows, whose bash runs `scripts/check.sh` (bash need not be on `PATH`: the jobs find `bin\bash.exe` from the location of `git` and put that folder first on `PATH`, ahead of the WSL bash in System32), PowerShell 7 (`pwsh`), and Visual Studio Build Tools with the MSVC x64 tools, `vswhere.exe`, and `dumpbin.exe` |
 | `[win-arm64]` | Used only by `package windows-arm64` of `release.yml`. In addition, the MSVC ARM64 build tools (C dependencies are compiled for ARM64) and the `aarch64-pc-windows-msvc` Rust target installed for the toolchain above |
-| `[X64-check]` | Takes the Linux checks of `ci.yml` and `plugin-version-check.yml`. For `plugin-version-check.yml`, `rustfmt` from the toolchain and access to GitHub to install `strip-cfg-test` and to fetch tasty commits that the Cargo git cache does not have. `pkg-config` and the WebKitGTK 4.1 development files (`libwebkit2gtk-4.1-dev` on Debian and Ubuntu, which brings the GTK 3, JavaScriptCore, and libsoup 3 headers) for the `check` job, `xvfb-run` (`xvfb`) with the `-f`/`--auth-file` option for the WebKitGTK tests, and a C compiler. The `audit` job installs `cargo-audit` into the runner tool cache. The `lint` job needs no installed tools: it downloads shellcheck and actionlint into the runner tool cache, which needs access to GitHub, `curl`, and `tar` with `xz`. The `lint` and `licenses` downloads check their SHA-256 sums with `sha256sum` or `shasum`, and `awk` (`scripts/lib/tool-cache.sh`) |
+| `[X64-check]` | Takes the Linux checks of `ci.yml` and `plugin-version-check.yml`. For `plugin-version-check.yml`, `rustfmt` from the toolchain and access to GitHub to install `strip-cfg-test` and to fetch tasty commits that the Cargo git cache does not have, and to crates.io for crates that only the Cargo.lock at the start of the range locks. `pkg-config` and the WebKitGTK 4.1 development files (`libwebkit2gtk-4.1-dev` on Debian and Ubuntu, which brings the GTK 3, JavaScriptCore, and libsoup 3 headers) for the `check` job, `xvfb-run` (`xvfb`) with the `-f`/`--auth-file` option for the WebKitGTK tests, and a C compiler. The `audit` job installs `cargo-audit` into the runner tool cache. The `lint` job needs no installed tools: it downloads shellcheck and actionlint into the runner tool cache, which needs access to GitHub, `curl`, and `tar` with `xz`. The `lint` and `licenses` downloads check their SHA-256 sums with `sha256sum` or `shasum`, and `awk` (`scripts/lib/tool-cache.sh`) |
 | `[self-hosted, Linux, X64]` | The x64 Linux runner of the releases. It also carries `X64-check`, so it needs everything in the row above. In addition, the `release-meta` job of `release.yml` needs `jq` or Python 3 (`scripts/release-meta.sh`). The `create-release` and `publish` jobs need the GitHub CLI (`gh`) and `sha256sum`. The `promote` job of `promote.yml` needs `gh`, `sha256sum`, `awk`, and `sed`. `gh` must accept `--prerelease` on `release create` and `release edit`, and `--latest` on `release edit` |
 | `[self-hosted, macOS, ARM64]` | The Xcode command line tools, and access to GitHub to install `strip-cfg-test` into the runner tool cache for the `repo-gates` tests |
 | `ubuntu-24.04-arm` (GitHub-hosted) | Used only by `package linux-arm64` of `release.yml`. From the image: `curl`, `sha256sum`, a C compiler (`cc`), GNU tar or bsdtar, `gzip`, `od`, and `awk`. The job checks for them and installs none. It installs Rust itself (see above) and needs no system packages, because it builds no dev-dependencies |
@@ -505,7 +505,8 @@ because each one checks only its own before..after range and a cancelled or repl
 would leave that range unchecked.
 
 - `cargo fetch --locked` comes first, so `cargo tree --offline` works on a runner without
-  a warm cache.
+  a warm cache. The release build resolve below fetches the crates of the before side once
+  more when that side's lock holds crates the cache does not have.
 - `scripts/install-judge.sh` installs `strip-cfg-test` from the pinned tasty commit into
   `$RUNNER_TOOL_CACHE/strip-cfg-test/<first 8 characters of the tasty sha>`, never into
   `~/.cargo/bin`. It leaves test-only Rust code out of the comparison. The step fails if
@@ -718,6 +719,32 @@ would leave that range unchecked.
   every target offline, so they must be downloaded first. A build fetches only the host's
   crates; `scripts/dev-setup.sh` runs `cargo fetch --locked` once, and after a dependency
   change a local check may need it again.
+- A release build selects every plugin of `scripts/check.sh` in one cargo call per target,
+  so a dependency gets the features that all of them turn on, and a manifest or lock change
+  in one crate can change the binary of another plugin whose files and closure did not
+  change. When a `Cargo.toml` or `Cargo.lock` changes, both sides are copied out of git
+  (the index for `--staged`, with `export-ignore` files too) and resolved as the release
+  build does, for each target of the `package` job of `release.yml` (the host when it
+  passes no `--target`), each side with its own build set. Each target is resolved with
+  itself as the host, since every `package` job builds on a runner of its target: the
+  check runs cargo with a rustc stand-in that reports that host, so build dependencies and
+  proc-macros take that platform's sections and features. The units under each plugin
+  (package, host or target build, features) are compared, and a plugin whose units differ
+  needs a bump once per release, as a crates.io update does (`judge_feature_unification`
+  in the script, and the feature cases in `crates/repo-gates/tests/bump_check.rs`). A
+  plugin that only one side builds is judged for that, and a changed target list judges
+  every plugin. The resolve is skipped with a note when another rule already judged every
+  plugin (a plugin that the work tree does not list is then judged here with the same
+  reasons), when the before side uses a path `[patch]`, and when a side's lock does not
+  record one of its `[patch]` sources; the lock rules judge those ranges. The resolve runs
+  in the copies, so their own `.cargo/config*` and `rust-toolchain.toml` apply, and the
+  copies must lie outside the work tree, whose cargo config would apply too: a `TMPDIR`
+  inside the repository makes the check use `/tmp`, and it is undecidable when that also
+  fails. A resolve that fails is undecidable with cargo's stderr. Not covered: a feature
+  turned on in code the linker drops still asks for a bump; the copies of sides without
+  `Cargo.lock` lock their crates each on their own; two versions of one crate that both
+  change source pair as added and removed; and a range back from a path `[patch]` is not
+  compared.
 - Two `pin` tests in `crates/plugin-pin-check/tests/pin.rs` tie the icon notice to its
   sources: `icon_license_texts_match_tasty_at_the_pin` compares the Lucide and Feather
   texts and the Lucide version with tasty at the pin, and
