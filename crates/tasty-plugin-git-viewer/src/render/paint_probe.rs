@@ -312,6 +312,15 @@ impl Painted {
         }
     }
 
+    /// `region` 안에 드는 `Shape::Rect` ∩ 클립과 그 채움 전부.
+    pub(super) fn rects_in(&self, region: Rect) -> Vec<(Rect, Color32)> {
+        self.rects
+            .iter()
+            .filter(|(r, _)| region.contains_rect(*r))
+            .copied()
+            .collect()
+    }
+
     /// 채움이 `fill`인 `Shape::Rect` ∩ 클립. 정확히 하나여야 한다.
     pub(super) fn rect_with_fill(&self, name: &str, fill: Color32) -> Rect {
         let hits: Vec<Rect> = self

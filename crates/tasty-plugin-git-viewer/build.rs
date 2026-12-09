@@ -6,8 +6,14 @@ use std::path::Path;
 use usvg::tiny_skia_path::PathSegment;
 use usvg::{Options, TreeParsing};
 
-/// 오류 띠에서 사용하는 아이콘과 생성할 상수 이름.
-const ICONS: &[(&str, tasty_icons::Icon)] = &[("ALERT_TRIANGLE", tasty_icons::ALERT_TRIANGLE)];
+/// 팝업이 그리는 아이콘과 생성할 상수 이름. 오류 띠의 경고, 헤더·비-repo 안내의 브랜치,
+/// context strip의 트리, Refresh 버튼의 새로고침이다.
+const ICONS: &[(&str, tasty_icons::Icon)] = &[
+    ("ALERT_TRIANGLE", tasty_icons::ALERT_TRIANGLE),
+    ("GIT_BRANCH", tasty_icons::GIT_BRANCH),
+    ("GIT_TREE", tasty_icons::GIT_TREE),
+    ("REFRESH", tasty_icons::REFRESH),
+];
 
 /// viewBox 좌표에서 베지어 곡선 평탄화에 허용하는 오차. 작을수록 점이 많아진다.
 const FLATTEN_TOLERANCE: f64 = 0.1;

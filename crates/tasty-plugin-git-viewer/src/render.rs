@@ -43,6 +43,10 @@ const STATUS_BADGE_W: f32 = 18.0;
 const EDGE_PAD_X: f32 = 14.0;
 /// 오류 띠 글자·안내 보조 문구 크기 기준값(jsx `fontSize: 12`). [`zoomed`]로 UI 배율을 곱해 쓴다.
 const NOTE_TEXT_SIZE: f32 = 12.0;
+/// context strip `gitTree` 아이콘 크기 기준값(jsx `size={13}`). [`zoomed`]로 UI 배율을 곱해 쓴다.
+const CTX_ICON_SIZE: f32 = 13.0;
+/// 비-repo 안내 `gitBranch` 아이콘 크기 기준값(jsx `size={30}`). [`zoomed`]로 UI 배율을 곱해 쓴다.
+const NONREPO_ICON_SIZE: f32 = 30.0;
 
 /// 화면 전용 기준값에 UI 배율을 곱해 Theme 접근자와 같은 식으로 반올림한다.
 fn zoomed(theme: &Theme, base: f32) -> f32 {
@@ -116,16 +120,13 @@ fn header(ui: &mut egui::Ui, theme: &Theme, state: &mut ViewerState, tr: &Transl
     let pad_y = theme.spacing_md.value();
     let btn_h = ControlSize::Sm.height(theme);
     let h = pad_y * 2.0 + btn_h;
+    let icon = theme.icon_glyph_size_md.value();
+    let gap = theme.spacing_sm.value();
     let (rect, _) = ui.allocate_exact_size(vec2(full_w, h), Sense::hover());
 
-    ui.painter().text(
-        egui::pos2(rect.left() + pad_x, rect.center().y),
-        Align2::LEFT_CENTER,
-        tr.t("git_viewer.heading"),
-        prop(theme.font_size_max.value()),
-        theme.text_primary().to_egui(),
-    );
-
+    // 키트 헤더: 왼쪽에 gitBranch 아이콘(icon-size-md, text-muted)과 제목, 오른쪽에 refresh 아이콘을
+    // 앞에 둔 Refresh 버튼. Refresh를 먼저 놓고, 왼쪽 묶음은 그 왼쪽에서 space-sm 앞까지의 클립 안에
+    // 그린다. 팝업이 좁아도 제목 글자가 버튼과 겹치지 않고 제목 끝이 잘린다.
     let ctrl_rect = Rect::from_min_max(
         egui::pos2(rect.left(), rect.top() + pad_y),
         egui::pos2(rect.right() - pad_x, rect.top() + pad_y + btn_h),
@@ -135,13 +136,38 @@ fn header(ui: &mut egui::Ui, theme: &Theme, state: &mut ViewerState, tr: &Transl
             .max_rect(ctrl_rect)
             .layout(Layout::right_to_left(Align::Center)),
     );
-    if Button::new(tr.t("git_viewer.refresh"))
+    let refresh = Button::new(tr.t("git_viewer.refresh"))
         .variant(ButtonVariant::Secondary)
         .size(ControlSize::Sm)
-        .show(&mut cui, theme)
-        .clicked()
-    {
+        .leading_icon(&|ui, r, c| {
+            draw_baked_icon(ui.painter(), baked_icons::REFRESH, r.center(), r.width(), c);
+        })
+        .leading_icon_size(theme.icon_glyph_size_sm)
+        .show(&mut cui, theme);
+    if refresh.clicked() {
         state.refresh();
+    }
+
+    let clip = Rect::from_min_max(
+        rect.left_top(),
+        egui::pos2(refresh.rect.left() - gap, rect.bottom()),
+    );
+    if clip.width() > 0.0 {
+        let painter = ui.painter().with_clip_rect(clip);
+        draw_baked_icon(
+            &painter,
+            baked_icons::GIT_BRANCH,
+            egui::pos2(rect.left() + pad_x + icon * 0.5, rect.center().y),
+            icon,
+            theme.text_muted().to_egui(),
+        );
+        painter.text(
+            egui::pos2(rect.left() + pad_x + icon + gap, rect.center().y),
+            Align2::LEFT_CENTER,
+            tr.t("git_viewer.heading"),
+            prop(theme.font_size_max.value()),
+            theme.text_primary().to_egui(),
+        );
     }
     bottom_separator(ui, theme, rect);
 }
@@ -170,6 +196,16 @@ fn context_strip(ui: &mut egui::Ui, theme: &Theme, state: &ViewerState, tr: &Tra
             .layout(Layout::left_to_right(Align::Center)),
     );
     cui.spacing_mut().item_spacing.x = theme.spacing_sm.value();
+    // 키트 context strip: 이름 앞에 gitTree 아이콘(13, text-muted). 이름과의 간격은 item_spacing이다.
+    let icon = zoomed(theme, CTX_ICON_SIZE);
+    let (icon_rect, _) = cui.allocate_exact_size(vec2(icon, icon), Sense::hover());
+    draw_baked_icon(
+        cui.painter(),
+        baked_icons::GIT_TREE,
+        icon_rect.center(),
+        icon,
+        theme.text_muted().to_egui(),
+    );
     cui.label(
         egui::RichText::new(name)
             .font(mono(theme.font_size_term_sm.value()))
@@ -194,17 +230,23 @@ fn context_strip(ui: &mut egui::Ui, theme: &Theme, state: &ViewerState, tr: &Tra
         .as_ref()
         .map(|p| p.to_string_lossy().into_owned())
     {
-        let clip = Rect::from_min_max(
-            egui::pos2(content.left() + content.width() * 0.4, rect.top()),
-            egui::pos2(content.right(), rect.bottom()),
-        );
-        ui.painter().with_clip_rect(clip).text(
-            egui::pos2(content.right(), rect.center().y),
-            Align2::RIGHT_CENTER,
-            path,
-            mono(theme.font_size_caption.value()),
-            theme.text_muted().to_egui(),
-        );
+        // 경로는 오른쪽 60% 안에 그리되, 긴 이름·branch가 그 선을 넘으면 왼쪽 항목 끝에서
+        // space-sm 뒤부터 그려 왼쪽 항목을 덮지 않는다. 남는 폭이 없으면 그리지 않는다.
+        let clip_left = (content.left() + content.width() * 0.4)
+            .max(cui.min_rect().right() + theme.spacing_sm.value());
+        if clip_left < content.right() {
+            let clip = Rect::from_min_max(
+                egui::pos2(clip_left, rect.top()),
+                egui::pos2(content.right(), rect.bottom()),
+            );
+            ui.painter().with_clip_rect(clip).text(
+                egui::pos2(content.right(), rect.center().y),
+                Align2::RIGHT_CENTER,
+                path,
+                mono(theme.font_size_caption.value()),
+                theme.text_muted().to_egui(),
+            );
+        }
     }
 }
 
@@ -383,28 +425,74 @@ fn loading(ui: &mut egui::Ui, theme: &Theme, tr: &Translator) {
     );
 }
 
+/// 키트 비-repo 안내: gitBranch 아이콘(30, 흐림)·제목·보조 문구를 space-sm 간격으로 쌓아 본문
+/// 가운데에 놓는다. 묶음 높이를 같은 프레임에서 먼저 재고 위 여백을 둔다. 아이콘은 그리는 크기의
+/// 정사각 상자로 센다.
 fn nonrepo(ui: &mut egui::Ui, theme: &Theme, tr: &Translator) {
+    let w = ui.available_width();
     let h = ui.available_height().max(1.0);
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), h),
-        Layout::centered_and_justified(egui::Direction::TopDown),
-        |ui| {
-            ui.vertical_centered(|ui| {
-                ui.label(
-                    egui::RichText::new(tr.t("git_viewer.no_repo_title"))
-                        .size(theme.font_size_body.value())
-                        .strong()
-                        .color(theme.text_secondary().to_egui()),
-                );
-                ui.add_space(theme.spacing_sm.value());
-                ui.label(
-                    egui::RichText::new(tr.t("git_viewer.no_repo"))
-                        .size(zoomed(theme, NOTE_TEXT_SIZE))
-                        .color(theme.text_muted().to_egui()),
-                );
-            });
-        },
+    let icon = zoomed(theme, NONREPO_ICON_SIZE);
+    let gap = theme.spacing_sm.value();
+    let title = centered_galley(
+        ui,
+        egui::RichText::new(tr.t("git_viewer.no_repo_title"))
+            .size(theme.font_size_body.value())
+            .strong()
+            .color(theme.text_secondary().to_egui()),
+        w,
     );
+    let hint = centered_galley(
+        ui,
+        egui::RichText::new(tr.t("git_viewer.no_repo"))
+            .size(zoomed(theme, NOTE_TEXT_SIZE))
+            .color(theme.text_muted().to_egui()),
+        w,
+    );
+    let group_h = icon + gap + title.size().y + gap + hint.size().y;
+    let top = ((h - group_h) * 0.5).max(0.0);
+    let ink = faded_icon_ink(theme.text_muted().to_egui(), theme.bg_panel().to_egui());
+    ui.allocate_ui_with_layout(vec2(w, h), Layout::top_down(Align::Center), |ui| {
+        ui.add_space(top);
+        let (icon_rect, _) = ui.allocate_exact_size(vec2(icon, icon), Sense::hover());
+        draw_baked_icon(
+            ui.painter(),
+            baked_icons::GIT_BRANCH,
+            icon_rect.center(),
+            icon,
+            ink,
+        );
+        ui.add_space(gap);
+        ui.label(title);
+        ui.add_space(gap);
+        ui.label(hint);
+    });
+}
+
+/// 가운데 정렬 label과 같은 배치(폭 `width`에서 줄바꿈, 가운데 맞춤)로 글자를 미리 잰다.
+fn centered_galley(ui: &egui::Ui, text: egui::RichText, width: f32) -> std::sync::Arc<Galley> {
+    let mut job = egui::WidgetText::from(text).into_layout_job(
+        ui.style(),
+        egui::FontSelection::Default,
+        ui.text_valign(),
+    );
+    job.wrap.max_width = width;
+    job.halign = Align::Center;
+    job.justify = false;
+    ui.fonts(|f| f.layout_job(job))
+}
+
+/// 키트 아이콘 `opacity: 0.5`를 잉크 `ink`에 적용한 색. CSS는 아이콘 묶음을 한 번에 합성하므로
+/// 획이 겹친 자리도 진해지지 않는다. 바탕 `panel`이 불투명하면 그 위에 반 투명도로 합성한 불투명
+/// 색 하나로 그려 같은 결과를 낸다. 바탕이 반투명이면 바탕이 비치도록 잉크 알파만 반으로 줄인다.
+fn faded_icon_ink(ink: Color32, panel: Color32) -> Color32 {
+    if panel.a() == 255 {
+        let [r, g, b, a] = ink.to_srgba_unmultiplied();
+        let k = 0.5 * f32::from(a) / 255.0;
+        let mix = |i: u8, p: u8| (f32::from(p) + (f32::from(i) - f32::from(p)) * k).round() as u8;
+        Color32::from_rgb(mix(r, panel.r()), mix(g, panel.g()), mix(b, panel.b()))
+    } else {
+        ink.gamma_multiply(0.5)
+    }
 }
 
 fn body(ui: &mut egui::Ui, theme: &Theme, state: &mut ViewerState, tr: &Translator) {
@@ -1006,8 +1094,8 @@ fn status_pill(s: FileStatus) -> (&'static str, TagVariant) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::epaint::{ClippedShape, Stroke as PaintStroke};
-    use egui::{Event, LayerId, Order, Pos2};
+    use egui::epaint::{ClippedShape, ColorMode, PathShape, Stroke as PaintStroke};
+    use egui::{Event, LayerId, Order, Pos2, Shape};
 
     fn entry(summary: &str, author: &str) -> LogEntry {
         LogEntry {
@@ -1369,18 +1457,168 @@ mod tests {
         }
     }
 
+    /// 헤더·context strip·비-repo 아이콘과 제목의 배율별 독립 기대값(키트 값 × UI 배율 반올림,
+    /// 계획의 배율 표). Refresh 아이콘(icon-size-sm)과 간격은 [`ZOOMS`]의 `icon`·`gap`을 같이 쓴다.
+    struct IconZoom {
+        z: f32,
+        /// 헤더 `gitBranch`(icon-size-md 16).
+        md: f32,
+        /// 헤더 제목 글꼴(14).
+        title: f32,
+        /// context strip `gitTree`(13).
+        tree: f32,
+        /// 비-repo `gitBranch` 상자(30).
+        notice_icon: f32,
+        /// 비-repo 제목 글꼴(13).
+        notice_title: f32,
+    }
+
+    const ICON_ZOOMS: [IconZoom; 3] = [
+        IconZoom {
+            z: 0.85,
+            md: 14.0,
+            title: 12.0,
+            tree: 11.0,
+            notice_icon: 26.0,
+            notice_title: 11.0,
+        },
+        IconZoom {
+            z: 1.0,
+            md: 16.0,
+            title: 14.0,
+            tree: 13.0,
+            notice_icon: 30.0,
+            notice_title: 13.0,
+        },
+        IconZoom {
+            z: 1.2,
+            md: 19.0,
+            title: 17.0,
+            tree: 16.0,
+            notice_icon: 36.0,
+            notice_title: 16.0,
+        },
+    ];
+
+    /// 접근자 값은 전제로만 본다.
+    fn assert_icon_premise(msg: &str, theme: &Theme, zz: &Zoom, iz: &IconZoom) {
+        assert_eq!(iz.z, zz.z, "{msg}: 배율 표 짝");
+        assert_eq!(
+            theme.icon_glyph_size_md.value(),
+            iz.md,
+            "{msg}: icon_glyph_size_md"
+        );
+        assert_eq!(
+            theme.font_size_max.value(),
+            iz.title,
+            "{msg}: font_size_max"
+        );
+        assert_eq!(
+            theme.font_size_body.value(),
+            iz.notice_title,
+            "{msg}: font_size_body"
+        );
+    }
+
+    /// 점이 모두 `region` 안인 선(구운 아이콘 서브패스)을 그린 순서대로.
+    fn lines_in(painted: &paint_probe::Painted, region: Rect) -> Vec<(Rect, PathShape)> {
+        painted
+            .paths
+            .iter()
+            .filter(|(_, p)| p.points.iter().all(|q| region.contains(*q)))
+            .cloned()
+            .collect()
+    }
+
+    /// 선들이 구운 `icon`을 왼쪽 위 `origin`, 변 `size`인 논리 상자로 옮긴 점열(오차 0.01)과
+    /// 같고, 폭이 SVG 획 2를 같은 비율로 줄인 값이며, 잉크가 `ink`인가. 테셀레이션 전 점열을 본다.
+    fn match_icon(
+        lines: &[(Rect, PathShape)],
+        icon: &[&[[f32; 2]]],
+        origin: Pos2,
+        size: f32,
+        ink: Color32,
+    ) -> Result<(), String> {
+        if lines.len() != icon.len() {
+            return Err(format!("선 수 기대 {} 실제 {}", icon.len(), lines.len()));
+        }
+        let scale = size / 24.0;
+        for (i, ((_, line), sub)) in lines.iter().zip(icon).enumerate() {
+            if line.points.len() != sub.len() {
+                return Err(format!(
+                    "서브패스 {i} 점 수 기대 {} 실제 {}",
+                    sub.len(),
+                    line.points.len()
+                ));
+            }
+            for (g, p) in line.points.iter().zip(sub.iter()) {
+                let w = origin + vec2(p[0] * scale, p[1] * scale);
+                if g.distance(w) > 0.01 || g.x.is_nan() {
+                    return Err(format!("서브패스 {i} 점 {g:?}, 기대 {w:?}"));
+                }
+            }
+            if (line.stroke.width - 2.0 * scale).abs() > 1.0e-4 {
+                return Err(format!(
+                    "서브패스 {i} 폭 {}, 기대 {}",
+                    line.stroke.width,
+                    2.0 * scale
+                ));
+            }
+            if line.stroke.color != ColorMode::Solid(ink) {
+                return Err(format!(
+                    "서브패스 {i} 잉크 {:?}, 기대 {ink:?}",
+                    line.stroke.color
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// 첫 선의 첫 점에서 구운 `icon`의 첫 점을 빼 논리 상자 왼쪽 위를 얻는다. 나머지 점은
+    /// [`match_icon`]이 그 원점으로 대조한다.
+    fn icon_origin(lines: &[(Rect, PathShape)], icon: &[&[[f32; 2]]], size: f32) -> Option<Pos2> {
+        let first = lines.first()?.1.points.first()?;
+        let p = icon[0][0];
+        Some(*first - vec2(p[0] * size / 24.0, p[1] * size / 24.0))
+    }
+
+    /// 선마다 클립이 `want`인가.
+    fn lines_clipped_to(lines: &[(Rect, PathShape)], want: Rect) -> Result<(), String> {
+        for (i, (clip, _)) in lines.iter().enumerate() {
+            if !rect_near(*clip, want, 1.0e-3) {
+                return Err(format!(
+                    "선 {i} 클립 {}, 기대 {}",
+                    paint_probe_rect(*clip),
+                    paint_probe_rect(want)
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn rect_near(a: Rect, b: Rect, tol: f32) -> bool {
+        let off = (a.min.x - b.min.x)
+            .abs()
+            .max((a.min.y - b.min.y).abs())
+            .max((a.max.x - b.max.x).abs())
+            .max((a.max.y - b.max.y).abs());
+        off <= tol
+    }
+
     /// 헤더 제목·Refresh 오른쪽·context strip 이름·경로가 키트 좌우 여백을 쓰고, 오류 띠의 실제 원점과
-    /// 같은 열에서 시작한다. 같은 열은 글자 원점과 아이콘 viewBox 시작의 논리 좌표다.
+    /// 같은 열에서 시작한다. 여백 뒤 첫 요소는 아이콘이므로 같은 열은 아이콘 viewBox 시작의 논리
+    /// 좌표이고, 글자 원점은 그 뒤 아이콘 크기와 `space-sm`만큼 떨어진다.
     #[test]
     fn header_and_context_strip_use_the_kit_side_padding() {
         let tr = translator("en");
         let heading = tr.t("git_viewer.heading").to_string();
         let mut obs = Observed::new();
-        for (zz, edge) in ZOOMS.iter().zip(&EDGES) {
+        for ((zz, edge), iz) in ZOOMS.iter().zip(&EDGES).zip(&ICON_ZOOMS) {
             for (name, theme, ink) in themes_at(zz.z) {
                 let msg = format!("{name} 배율 {}", zz.z);
                 assert_theme_premise(&msg, &theme, zz, ink);
                 assert_edge_premise(&msg, &theme, zz, edge);
+                assert_icon_premise(&msg, &theme, zz, iz);
                 let ctx = paint_probe::probe_context();
                 let mut state = repo_state();
                 let out = popup_frame(&ctx, &theme, &mut state, &tr, SCREEN_W);
@@ -1391,11 +1629,11 @@ mod tests {
                     egui::pos2(SCREEN_W, edge.header_h + STRIP_H),
                 );
 
-                // (가) 헤더 제목 원점.
+                // (가) 헤더 제목 원점(여백 + gitBranch + space-sm).
                 let title = painted.text_in(&msg, &heading, header);
                 let title_x = obs.found(&msg, "(가) 제목", title).map(|t| t.pos.x);
                 if let Some(x) = title_x {
-                    obs.near(&msg, "(가) 제목 원점 x", zz.pad, x, 0.0);
+                    obs.near(&msg, "(가) 제목 원점 x", zz.pad + iz.md + zz.gap, x, 0.0);
                 }
 
                 // (나) 헤더 안 Refresh 상자 오른쪽.
@@ -1415,7 +1653,13 @@ mod tests {
                 let name_x =
                     match obs.found(&msg, "(다) 이름", painted.text_in(&msg, "main", strip)) {
                         Some(t) => {
-                            obs.near(&msg, "(다) 이름 원점 x", zz.pad, t.pos.x, 0.0);
+                            obs.near(
+                                &msg,
+                                "(다) 이름 원점 x",
+                                zz.pad + iz.tree + zz.gap,
+                                t.pos.x,
+                                0.0,
+                            );
                             if t.font_id != FontId::monospace(12.0) {
                                 obs.failures.push(format!(
                                     "{msg} (다) 이름 글꼴: 기대 {:?} 실제 {:?}",
@@ -1429,9 +1673,15 @@ mod tests {
                     };
 
                 // (라) 경로 클립과 레이아웃 오른쪽. 0.4 곱과 앵커 뺄셈의 f32 오차로 1e-3 허용.
+                // 이 입력은 왼쪽 항목 끝 + space-sm이 40% 선 안이라 클립 왼쪽이 그 선이다(전제).
+                let inner = SCREEN_W - 2.0 * zz.pad;
+                let left_end = left_items_right(&painted, strip, "/repo/demo");
+                assert!(
+                    left_end + zz.gap <= zz.pad + 0.4 * inner,
+                    "{msg}: 왼쪽 항목 끝 {left_end} + 간격이 40% 선 밖"
+                );
                 let path = painted.text_in(&msg, "/repo/demo", strip);
                 if let Some(t) = obs.found(&msg, "(라) 경로", path) {
-                    let inner = SCREEN_W - 2.0 * zz.pad;
                     let want = Rect::from_min_max(
                         egui::pos2(zz.pad + 0.4 * inner, edge.header_h),
                         egui::pos2(SCREEN_W - zz.pad, edge.header_h + STRIP_H),
@@ -1464,13 +1714,34 @@ mod tests {
                     );
                 }
 
-                // (마) 세 줄 정렬: 오류 띠의 실제 글자 원점에서 아이콘과 간격을 뺀 띠 원점, 제목·이름 원점이
-                // 각각 키트 여백이다.
+                // (마) 세 줄 정렬: 오류 띠·제목·이름의 실제 글자 원점에서 각 아이콘과 간격을 뺀 원점이
+                // 각각 키트 여백이다. 헤더·strip 아이콘 viewBox 시작은 실제 선에서도 잰다.
                 if let Some(x) = title_x {
-                    obs.near(&msg, "(마) 제목 원점 x", zz.pad, x, 0.0);
+                    obs.near(&msg, "(마) 제목 줄 원점 x", zz.pad, x - iz.md - zz.gap, 0.0);
                 }
                 if let Some(x) = name_x {
-                    obs.near(&msg, "(마) 이름 원점 x", zz.pad, x, 0.0);
+                    obs.near(
+                        &msg,
+                        "(마) 이름 줄 원점 x",
+                        zz.pad,
+                        x - iz.tree - zz.gap,
+                        0.0,
+                    );
+                }
+                let head_lines = lines_in(
+                    &painted,
+                    Rect::from_min_max(Pos2::ZERO, egui::pos2(SCREEN_W * 0.5, edge.header_h)),
+                );
+                if let Some(o) = icon_origin(&head_lines, baked_icons::GIT_BRANCH, iz.md) {
+                    obs.near(&msg, "(마) gitBranch viewBox 시작 x", zz.pad, o.x, 1.0e-3);
+                } else {
+                    obs.failures.push(format!("{msg} (마) gitBranch 선 없음"));
+                }
+                let strip_lines = lines_in(&painted, strip);
+                if let Some(o) = icon_origin(&strip_lines, baked_icons::GIT_TREE, iz.tree) {
+                    obs.near(&msg, "(마) gitTree viewBox 시작 x", zz.pad, o.x, 1.0e-3);
+                } else {
+                    obs.failures.push(format!("{msg} (마) gitTree 선 없음"));
                 }
                 let err = painted.find_text(&msg, "bad index");
                 if let Some(t) = obs.found(&msg, "(마) 오류 띠 글자", err) {
@@ -1480,6 +1751,709 @@ mod tests {
                         zz.pad,
                         t.pos.x - zz.icon - zz.gap,
                         0.0,
+                    );
+                }
+            }
+        }
+        obs.finish();
+    }
+
+    /// context strip 왼쪽 항목(아이콘·이름·점·branch·oid pill)의 오른쪽 끝. strip 안 글자 중 경로가
+    /// 아닌 것과 strip 바탕이 아닌 사각형(pill)의 오른쪽 끝, 아이콘 선의 점 가운데 가장 큰 값이다.
+    fn left_items_right(painted: &paint_probe::Painted, strip: Rect, path: &str) -> f32 {
+        let texts = painted
+            .texts
+            .iter()
+            .filter(|t| t.text != path && strip.contains(t.rect.center()))
+            .map(|t| t.rect.right());
+        let rects = painted
+            .rects_in(strip)
+            .into_iter()
+            .filter(|(r, _)| r.width() < strip.width() - 1.0)
+            .map(|(r, _)| r.right());
+        let lines = lines_in(painted, strip)
+            .into_iter()
+            .flat_map(|(_, p)| p.points.into_iter().map(|q| q.x));
+        texts.chain(rects).chain(lines).fold(f32::MIN, f32::max)
+    }
+
+    /// 구운 서브패스의 점이 모두 중심 `c`에서 반지름 `r`(오차 0.01)인 원 위인가.
+    fn on_circle(msg: &str, sub: &[[f32; 2]], c: [f32; 2], r: f32) {
+        for p in sub {
+            let d = (p[0] - c[0]).hypot(p[1] - c[1]);
+            assert!(
+                (d - r).abs() <= 0.01,
+                "{msg}: 점 {p:?}가 중심 {c:?}에서 {d}, 기대 {r}"
+            );
+        }
+    }
+
+    fn assert_near_point(msg: &str, got: [f32; 2], want: [f32; 2]) {
+        assert!(
+            (got[0] - want[0]).abs() <= BAKE_TOL && (got[1] - want[1]).abs() <= BAKE_TOL,
+            "{msg}: 점 {got:?}, 기대 {want:?}"
+        );
+    }
+
+    /// 구운 `gitBranch`·`gitTree`·`refresh`의 점열이 정본 SVG(tasty-icons) 도형의 중심선 좌표다.
+    /// 서브패스 수, 직선 끝점, 원의 중심·반지름, 호의 끝점·중심·반지름을 path 문자열에서 손으로
+    /// 계산한 값과 대조한다. 획 끝·닫힘 표현은 이 시험의 대상이 아니다.
+    #[test]
+    fn baked_popup_icons_follow_the_kit_shapes() {
+        // gitBranch: 원 (6,6)·(6,18)·(18,9) r 2.5, `M18 11.5a6 6 0 0 1-6 6H8.5`, `M6 8.5v7`.
+        let b = baked_icons::GIT_BRANCH;
+        assert_eq!(b.len(), 5, "GIT_BRANCH 서브패스 수 {b:?}");
+        for (i, c) in [[6.0, 6.0], [6.0, 18.0], [18.0, 9.0]]
+            .into_iter()
+            .enumerate()
+        {
+            let sub = b[i];
+            assert_eq!(sub.first(), sub.last(), "GIT_BRANCH 원 {i}는 닫힌 경로다");
+            on_circle(&format!("GIT_BRANCH 원 {i}"), sub, c, 2.5);
+            let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+            for p in sub.iter() {
+                lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+                hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+            }
+            for (k, (l, h)) in lo.iter().zip(&hi).enumerate() {
+                assert!(
+                    (l - (c[k] - 2.5)).abs() <= 0.01 && (h - (c[k] + 2.5)).abs() <= 0.01,
+                    "GIT_BRANCH 원 {i} 점 상자 {lo:?}-{hi:?}"
+                );
+            }
+        }
+        let arc = b[3];
+        assert_near_point("GIT_BRANCH 호 시작", arc[0], [18.0, 11.5]);
+        assert_near_point("GIT_BRANCH H 끝", arc[arc.len() - 1], [8.5, 17.5]);
+        assert_near_point("GIT_BRANCH 호 끝", arc[arc.len() - 2], [12.0, 17.5]);
+        on_circle("GIT_BRANCH 호", &arc[..arc.len() - 1], [12.0, 11.5], 6.0);
+        assert!(arc.len() > 3, "GIT_BRANCH 호가 평탄화되지 않았다 {arc:?}");
+        assert_points("GIT_BRANCH 세로선", b[4], &[[6.0, 8.5], [6.0, 15.5]]);
+
+        // gitTree: `M12 3v6`, 중심 (12,12) r 3 반원 두 개(왼쪽·오른쪽), `M12 15v6`.
+        let t = baked_icons::GIT_TREE;
+        assert_eq!(t.len(), 4, "GIT_TREE 서브패스 수 {t:?}");
+        assert_points("GIT_TREE 위 선", t[0], &[[12.0, 3.0], [12.0, 9.0]]);
+        assert_points("GIT_TREE 아래 선", t[3], &[[12.0, 15.0], [12.0, 21.0]]);
+        let mut sides = Vec::new();
+        for (i, half) in [t[1], t[2]].into_iter().enumerate() {
+            let msg = format!("GIT_TREE 반원 {i}");
+            assert_near_point(&msg, half[0], [12.0, 9.0]);
+            assert_near_point(&msg, half[half.len() - 1], [12.0, 15.0]);
+            on_circle(&msg, half, [12.0, 12.0], 3.0);
+            let min_x = half.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+            let max_x = half.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+            sides.push((min_x, max_x));
+        }
+        sides.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert!(
+            (sides[0].0 - 9.0).abs() <= 0.01 && sides[0].1 <= 12.0 + BAKE_TOL,
+            "GIT_TREE 왼쪽 반원 x 범위 {:?}",
+            sides[0]
+        );
+        assert!(
+            (sides[1].1 - 15.0).abs() <= 0.01 && sides[1].0 >= 12.0 - BAKE_TOL,
+            "GIT_TREE 오른쪽 반원 x 범위 {:?}",
+            sides[1]
+        );
+
+        // refresh: `M21 12a9 9 0 1 1-2.6-6.4`(큰 호), `M21 3v6h-6`.
+        // 호 중심: 현 (21,12)-(18.4,5.6)의 중점 (19.7,8.8)에서 현에 수직으로 √(81 − |현/2|²)만큼,
+        // (12,12) 쪽 후보다(큰 호이고 시계 방향).
+        let r = baked_icons::REFRESH;
+        assert_eq!(r.len(), 2, "REFRESH 서브패스 수 {r:?}");
+        let (ax, ay, bx, by) = (21.0_f64, 12.0_f64, 18.4_f64, 5.6_f64);
+        let (mx, my) = ((ax + bx) / 2.0, (ay + by) / 2.0);
+        let (dx, dy) = (bx - ax, by - ay);
+        let half = (dx * dx + dy * dy).sqrt() / 2.0;
+        let k = (81.0 - half * half).sqrt() / (2.0 * half);
+        let cands = [(mx - dy * k, my + dx * k), (mx + dy * k, my - dx * k)];
+        let center = if (cands[0].0 - 12.0).hypot(cands[0].1 - 12.0)
+            < (cands[1].0 - 12.0).hypot(cands[1].1 - 12.0)
+        {
+            cands[0]
+        } else {
+            cands[1]
+        };
+        let c = [center.0 as f32, center.1 as f32];
+        let arc = r[0];
+        assert_near_point("REFRESH 호 시작", arc[0], [21.0, 12.0]);
+        assert_near_point("REFRESH 호 끝", arc[arc.len() - 1], [18.4, 5.6]);
+        on_circle("REFRESH 호", arc, c, 9.0);
+        let min_x = arc.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+        assert!(
+            (min_x - (c[0] - 9.0)).abs() <= 0.01,
+            "REFRESH 큰 호가 왼쪽 끝 {}에 닿아야 함, 실제 {min_x}",
+            c[0] - 9.0
+        );
+        assert_points(
+            "REFRESH 화살촉",
+            r[1],
+            &[[21.0, 3.0], [21.0, 9.0], [15.0, 9.0]],
+        );
+    }
+
+    /// 헤더 왼쪽에 키트 `gitBranch`(icon-size-md, text-muted)를 여백 뒤 세로 가운데에, 제목을 그 뒤
+    /// `space-sm`에 proportional 14 계열·text-primary로 그리고, 둘 다 Refresh 왼쪽 − `space-sm`에서
+    /// 끝나는 클립 안이다. Refresh 버튼 안 왼쪽에 `refresh`(icon-size-sm, 버튼 아이콘 잉크), context
+    /// strip 이름 앞에 `gitTree`(13, text-muted)를 여백 뒤 세로 가운데에 그린다.
+    /// 제목 굵기는 디자인이 받아들인 크기·색 근사라 600 굵기는 보지 않는다.
+    #[test]
+    fn header_and_strip_draw_the_kit_icons() {
+        let tr = translator("en");
+        let heading = tr.t("git_viewer.heading").to_string();
+        let refresh_label = tr.t("git_viewer.refresh").to_string();
+        let mut obs = Observed::new();
+        for ((zz, edge), iz) in ZOOMS.iter().zip(&EDGES).zip(&ICON_ZOOMS) {
+            for (name, theme, ink) in themes_at(zz.z) {
+                let msg = format!("{name} 배율 {}", zz.z);
+                assert_theme_premise(&msg, &theme, zz, ink);
+                assert_edge_premise(&msg, &theme, zz, edge);
+                assert_icon_premise(&msg, &theme, zz, iz);
+                let muted = theme.text_muted().to_egui();
+                let ctx = paint_probe::probe_context();
+                let mut state = repo_state();
+                let out = popup_frame(&ctx, &theme, &mut state, &tr, SCREEN_W);
+                let painted = paint_probe::collect(&ctx, &out);
+                let header = Rect::from_min_max(Pos2::ZERO, egui::pos2(SCREEN_W, edge.header_h));
+                let strip = Rect::from_min_max(
+                    egui::pos2(0.0, edge.header_h),
+                    egui::pos2(SCREEN_W, edge.header_h + STRIP_H),
+                );
+                let refresh = obs.found(
+                    &msg,
+                    "Refresh 상자",
+                    painted.rect_with_fill_in(&msg, theme.button_secondary_bg().to_egui(), header),
+                );
+                let Some(refresh) = refresh else {
+                    continue;
+                };
+                let left_clip = Rect::from_min_max(
+                    Pos2::ZERO,
+                    egui::pos2(refresh.left() - zz.gap, edge.header_h),
+                );
+
+                // (가) 헤더 gitBranch.
+                let lines = lines_in(
+                    &painted,
+                    Rect::from_min_max(Pos2::ZERO, egui::pos2(refresh.left(), edge.header_h)),
+                );
+                let origin = egui::pos2(zz.pad, edge.header_h * 0.5 - iz.md * 0.5);
+                obs.check(
+                    &msg,
+                    "(가) 헤더 gitBranch",
+                    match_icon(&lines, baked_icons::GIT_BRANCH, origin, iz.md, muted),
+                );
+                obs.check(
+                    &msg,
+                    "(가) 헤더 아이콘 클립",
+                    lines_clipped_to(&lines, left_clip),
+                );
+
+                // (나) 헤더 제목.
+                if let Some(t) =
+                    obs.found(&msg, "(나) 제목", painted.text_in(&msg, &heading, header))
+                {
+                    obs.near(
+                        &msg,
+                        "(나) 제목 원점 x",
+                        zz.pad + iz.md + zz.gap,
+                        t.pos.x,
+                        0.0,
+                    );
+                    let want = FontId::proportional(iz.title);
+                    if t.font_id != want {
+                        obs.failures.push(format!(
+                            "{msg} (나) 제목 글꼴: 기대 {want:?} 실제 {:?}",
+                            t.font_id
+                        ));
+                    }
+                    obs.check(
+                        &msg,
+                        "(나) 제목 잉크",
+                        paint_probe::check_glyph_ink(&msg, t, theme.text_primary().to_egui()),
+                    );
+                    if !rect_near(t.clip, left_clip, 1.0e-3) {
+                        obs.failures.push(format!(
+                            "{msg} (나) 제목 클립 {}, 기대 {}",
+                            paint_probe_rect(t.clip),
+                            paint_probe_rect(left_clip)
+                        ));
+                    }
+                }
+
+                // (다) Refresh 안 refresh 아이콘: 버튼 세로 가운데, 버튼 왼쪽과 라벨 사이.
+                let rlines = lines_in(&painted, refresh);
+                match icon_origin(&rlines, baked_icons::REFRESH, zz.icon) {
+                    Some(o) => {
+                        obs.check(
+                            &msg,
+                            "(다) refresh",
+                            match_icon(
+                                &rlines,
+                                baked_icons::REFRESH,
+                                o,
+                                zz.icon,
+                                theme.text_secondary().to_egui(),
+                            ),
+                        );
+                        obs.near(
+                            &msg,
+                            "(다) refresh 세로 가운데",
+                            refresh.center().y,
+                            o.y + zz.icon * 0.5,
+                            1.0e-3,
+                        );
+                        let label = painted.text_in(&msg, &refresh_label, refresh);
+                        if let Some(l) = obs.found(&msg, "(다) Refresh 라벨", label)
+                            && (o.x < refresh.left() || o.x + zz.icon > l.pos.x)
+                        {
+                            obs.failures.push(format!(
+                                "{msg} (다) refresh 상자 x {}..{}가 버튼 왼쪽 {}과 라벨 {} 사이가 아님",
+                                o.x,
+                                o.x + zz.icon,
+                                refresh.left(),
+                                l.pos.x
+                            ));
+                        }
+                    }
+                    None => obs.failures.push(format!("{msg} (다) refresh 선 없음")),
+                }
+
+                // (라) strip gitTree.
+                let slines = lines_in(&painted, strip);
+                let origin = egui::pos2(zz.pad, edge.header_h + STRIP_H * 0.5 - iz.tree * 0.5);
+                obs.check(
+                    &msg,
+                    "(라) strip gitTree",
+                    match_icon(&slines, baked_icons::GIT_TREE, origin, iz.tree, muted),
+                );
+            }
+        }
+        obs.finish();
+    }
+
+    /// 화면 `width × height`, ppp 1, 시간 0의 팝업 한 프레임.
+    fn popup_frame_sized(
+        ctx: &egui::Context,
+        theme: &Theme,
+        state: &mut ViewerState,
+        tr: &Translator,
+        width: f32,
+        height: f32,
+    ) -> egui::FullOutput {
+        let mut input = screen_input(width);
+        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height)));
+        ctx.run(input, |ctx| draw(ctx, theme, state, tr))
+    }
+
+    /// 키트 `opacity: 0.5`를 불투명 바탕 위에 합성한 색(채널별, sRGB 값 공간).
+    fn expected_faded(ink: Color32, panel: Color32) -> Color32 {
+        let [r, g, b, a] = ink.to_srgba_unmultiplied();
+        let k = 0.5 * a as f32 / 255.0;
+        let mix = |i: u8, p: u8| (p as f32 + (i as f32 - p as f32) * k).round() as u8;
+        Color32::from_rgb(mix(r, panel.r()), mix(g, panel.g()), mix(b, panel.b()))
+    }
+
+    /// 비-repo 안내: 키트 `gitBranch` 상자(30 계열)를 가로 가운데, 제목 위 `space-sm`에 놓고, 아이콘
+    /// 상자 위끝~보조 문구 아래끝 묶음을 본문 세로 가운데에 둔다. 제목은 proportional 13 계열·
+    /// text-secondary다. 아이콘 잉크는 mesh 입력만 본다: 불투명 바탕에서는 정점이 합성색 `T`와
+    /// feathering의 투명색뿐이고, 반투명 바탕에서는 text-muted 알파를 반으로 줄인 색이다.
+    #[test]
+    fn nonrepo_notice_centers_the_faded_kit_icon() {
+        let tr = translator("en");
+        let title = tr.t("git_viewer.no_repo_title").to_string();
+        let hint = tr.t("git_viewer.no_repo").to_string();
+        let mut obs = Observed::new();
+        for ((zz, edge), iz) in ZOOMS.iter().zip(&EDGES).zip(&ICON_ZOOMS) {
+            for (name, theme, ink) in themes_at(zz.z) {
+                let msg = format!("{name} 배율 {}", zz.z);
+                assert_theme_premise(&msg, &theme, zz, ink);
+                assert_edge_premise(&msg, &theme, zz, edge);
+                assert_icon_premise(&msg, &theme, zz, iz);
+                let muted = theme.text_muted().to_egui();
+                let panel = theme.bg_panel().to_egui();
+                assert_eq!(panel.a(), 255, "{msg}: 패널 바탕은 불투명하다");
+                assert_eq!(muted.a(), 255, "{msg}: text_muted는 불투명하다");
+                let faded = expected_faded(muted, panel);
+                assert_ne!(faded, muted, "{msg}: 흐림 색과 text_muted");
+
+                for height in [640.0, 420.0] {
+                    let msg = format!("{msg} 높이 {height}");
+                    let ctx = paint_probe::probe_context();
+                    let mut state = ViewerState::default();
+                    let out = popup_frame_sized(&ctx, &theme, &mut state, &tr, SCREEN_W, height);
+                    let painted = paint_probe::collect(&ctx, &out);
+                    let body = Rect::from_min_max(
+                        egui::pos2(0.0, edge.header_h + STRIP_H),
+                        egui::pos2(SCREEN_W, height),
+                    );
+                    let lines = lines_in(&painted, body);
+                    let Some(o) = icon_origin(&lines, baked_icons::GIT_BRANCH, iz.notice_icon)
+                    else {
+                        obs.failures.push(format!("{msg} 아이콘 선 없음"));
+                        continue;
+                    };
+                    obs.check(
+                        &msg,
+                        "gitBranch",
+                        match_icon(&lines, baked_icons::GIT_BRANCH, o, iz.notice_icon, faded),
+                    );
+                    obs.near(
+                        &msg,
+                        "아이콘 가로 가운데",
+                        (SCREEN_W - iz.notice_icon) * 0.5,
+                        o.x,
+                        0.01,
+                    );
+                    let t = obs.found(&msg, "제목", painted.find_text(&msg, &title));
+                    let h = obs.found(&msg, "보조 문구", painted.find_text(&msg, &hint));
+                    if let Some(t) = t {
+                        obs.near(
+                            &msg,
+                            "아이콘~제목 간격",
+                            zz.gap,
+                            t.pos.y - (o.y + iz.notice_icon),
+                            0.01,
+                        );
+                        let want = FontId::proportional(iz.notice_title);
+                        if t.font_id != want {
+                            obs.failures.push(format!(
+                                "{msg} 제목 글꼴: 기대 {want:?} 실제 {:?}",
+                                t.font_id
+                            ));
+                        }
+                        obs.check(
+                            &msg,
+                            "제목 잉크",
+                            paint_probe::check_glyph_ink(&msg, t, theme.text_secondary().to_egui()),
+                        );
+                    }
+                    if let Some(h) = h {
+                        let above = o.y - body.top();
+                        let below = body.bottom() - (h.pos.y + h.galley.size().y);
+                        println!("{msg}: 묶음 위 여백 {above}, 아래 여백 {below}");
+                        if (above - below).abs() > 0.5 || above.is_nan() {
+                            obs.failures.push(format!(
+                                "{msg} 세로 가운데: 위 여백 {above}, 아래 여백 {below}"
+                            ));
+                        }
+                    }
+                }
+
+                // 정점 색: feathering을 켠 Context에서 아이콘 선만 테셀레이트한다.
+                let ctx = egui::Context::default();
+                let mut state = ViewerState::default();
+                let out = popup_frame(&ctx, &theme, &mut state, &tr, SCREEN_W);
+                let body = Rect::from_min_max(
+                    egui::pos2(0.0, edge.header_h + STRIP_H),
+                    egui::pos2(SCREEN_W, 640.0),
+                );
+                obs.check(&msg, "정점 색", icon_vertex_colors(&ctx, &out, body, faded));
+            }
+        }
+
+        // 반투명 바탕: 잉크 알파만 반으로 줄인 색(premultiplied 채널 × 0.5)으로 그린다.
+        let file = tasty_themes::ThemeFile::parse("[palette]\nbase = \"#1e1e2e80\"\n")
+            .expect("반투명 테마");
+        let (partial, _) = file.to_partial();
+        let mut colors = tasty_themes::mocha_fallback_colors();
+        colors.apply_partial(&partial);
+        let theme = Theme::with_colors_and_zoom(colors, false, 1.0);
+        let panel = theme.bg_panel().to_egui();
+        assert!(panel.a() < 255, "반투명 바탕 전제 {panel:?}");
+        let muted = theme.text_muted().to_egui();
+        let half = |c: u8| (c as f32 * 0.5).round() as u8;
+        let want = Color32::from_rgba_premultiplied(
+            half(muted.r()),
+            half(muted.g()),
+            half(muted.b()),
+            half(muted.a()),
+        );
+        assert_ne!(
+            want,
+            expected_faded(muted, panel),
+            "반투명 바탕 기대와 불투명 합성색"
+        );
+        let ctx = paint_probe::probe_context();
+        let mut state = ViewerState::default();
+        let out = popup_frame(&ctx, &theme, &mut state, &tr, SCREEN_W);
+        let painted = paint_probe::collect(&ctx, &out);
+        let body = Rect::from_min_max(egui::pos2(0.0, 78.0), egui::pos2(SCREEN_W, 640.0));
+        let lines = lines_in(&painted, body);
+        match icon_origin(&lines, baked_icons::GIT_BRANCH, 30.0) {
+            Some(o) => obs.check(
+                "반투명 바탕",
+                "gitBranch",
+                match_icon(&lines, baked_icons::GIT_BRANCH, o, 30.0, want),
+            ),
+            None => obs.failures.push("반투명 바탕 아이콘 선 없음".to_string()),
+        }
+        obs.finish();
+    }
+
+    /// `region` 안 아이콘 선을 테셀레이트한 정점이 불투명 `opaque`와 feathering의 투명색뿐이고,
+    /// 둘 다 하나 이상인가.
+    fn icon_vertex_colors(
+        ctx: &egui::Context,
+        out: &egui::FullOutput,
+        region: Rect,
+        opaque: Color32,
+    ) -> Result<(), String> {
+        let mut shapes = Vec::new();
+        for clipped in &out.shapes {
+            collect_paths(clipped.clip_rect, &clipped.shape, region, &mut shapes);
+        }
+        if shapes.is_empty() {
+            return Err("아이콘 선 없음".to_string());
+        }
+        let prims = ctx.tessellate(shapes, out.pixels_per_point);
+        let (mut solid, mut clear) = (0usize, 0usize);
+        for prim in &prims {
+            let egui::epaint::Primitive::Mesh(mesh) = &prim.primitive else {
+                continue;
+            };
+            for v in &mesh.vertices {
+                if v.color == opaque {
+                    solid += 1;
+                } else if v.color == Color32::TRANSPARENT {
+                    clear += 1;
+                } else {
+                    return Err(format!("정점 색 {:?}, 기대 {opaque:?} 또는 투명", v.color));
+                }
+            }
+        }
+        if solid == 0 || clear == 0 {
+            return Err(format!("불투명 정점 {solid}개, 투명 정점 {clear}개"));
+        }
+        Ok(())
+    }
+
+    fn collect_paths(clip: Rect, shape: &Shape, region: Rect, out: &mut Vec<ClippedShape>) {
+        match shape {
+            Shape::Vec(v) => v.iter().for_each(|s| collect_paths(clip, s, region, out)),
+            Shape::Path(p) if p.points.iter().all(|q| region.contains(*q)) => {
+                out.push(ClippedShape {
+                    clip_rect: clip,
+                    shape: shape.clone(),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// already-open 안내(`draw_busy`) 본문에는 아이콘을 더하지 않는다(키트 busy 본문에 아이콘이 없다).
+    /// 대조값으로 같은 배율의 비-repo 프레임 선 수를 함께 본다.
+    #[test]
+    fn busy_notice_draws_no_icon() {
+        let tr = translator("en");
+        for zz in &ZOOMS {
+            for (name, theme, _) in themes_at(zz.z) {
+                let msg = format!("{name} 배율 {}", zz.z);
+                let ctx = paint_probe::probe_context();
+                let out = busy_frame(&ctx, &theme, &tr, SCREEN_W);
+                let busy = paint_probe::collect(&ctx, &out);
+                let ctx = paint_probe::probe_context();
+                let mut state = ViewerState::default();
+                let out = popup_frame(&ctx, &theme, &mut state, &tr, SCREEN_W);
+                let nonrepo = paint_probe::collect(&ctx, &out);
+                println!(
+                    "{msg}: already-open 선 {}개·원 {}개, 비-repo 선 {}개",
+                    busy.paths.len(),
+                    busy.circles.len(),
+                    nonrepo.paths.len()
+                );
+                assert!(!nonrepo.paths.is_empty(), "{msg}: 대조 비-repo 선 없음");
+                assert!(
+                    busy.paths.is_empty() && busy.circles.is_empty(),
+                    "{msg}: already-open 본문에 아이콘 도형"
+                );
+            }
+        }
+    }
+
+    /// 좁은 팝업에서 헤더 제목·아이콘은 Refresh 왼쪽 − `space-sm`에서 잘리고, context strip 경로는
+    /// 왼쪽 항목 끝 + `space-sm` 앞으로 오지 않는다. 왼쪽 항목 끝 + `space-sm`이 40% 선 안이면
+    /// 경로 클립 왼쪽은 그 선이고, 선 바깥이면 왼쪽 항목 끝 + `space-sm`이다.
+    #[test]
+    fn narrow_popup_keeps_header_and_strip_text_apart() {
+        let tr = translator("en");
+        let heading = tr.t("git_viewer.heading").to_string();
+        const LONG_PATH: &str = "/repo/a-checkout-with-a-long-path";
+        let long_state = || {
+            let mut s = repo_state();
+            s.repo_path = Some(std::path::PathBuf::from(LONG_PATH));
+            s.worktrees[0].name = "feature-worktree-with-a-long-name".to_string();
+            s.worktrees[0].branch = Some("work/a-very-long-branch-name-for-the-strip".to_string());
+            s
+        };
+        let mut obs = Observed::new();
+        for ((zz, edge), iz) in ZOOMS.iter().zip(&EDGES).zip(&ICON_ZOOMS) {
+            for (name, theme, ink) in themes_at(zz.z) {
+                let msg = format!("{name} 배율 {}", zz.z);
+                assert_theme_premise(&msg, &theme, zz, ink);
+                assert_icon_premise(&msg, &theme, zz, iz);
+                let header_at =
+                    |w: f32| Rect::from_min_max(Pos2::ZERO, egui::pos2(w, edge.header_h));
+                let strip_at = |w: f32| {
+                    Rect::from_min_max(
+                        egui::pos2(0.0, edge.header_h),
+                        egui::pos2(w, edge.header_h + STRIP_H),
+                    )
+                };
+
+                // 960 폭에서 제목 폭·Refresh 폭을 재 헤더 겹침이 시작되는 폭을 정한다.
+                let ctx = paint_probe::probe_context();
+                let mut state = repo_state();
+                let out = popup_frame(&ctx, &theme, &mut state, &tr, SCREEN_W);
+                let wide = paint_probe::collect(&ctx, &out);
+                let t = wide
+                    .text_in(&msg, &heading, header_at(SCREEN_W))
+                    .expect("제목");
+                let r = wide
+                    .rect_with_fill_in(
+                        &msg,
+                        theme.button_secondary_bg().to_egui(),
+                        header_at(SCREEN_W),
+                    )
+                    .expect("Refresh");
+                assert!(
+                    t.clip.contains_rect(t.rect),
+                    "{msg}: 960 폭 제목 {}가 클립 {} 안이어야 함",
+                    paint_probe_rect(t.rect),
+                    paint_probe_rect(t.clip)
+                );
+                let title_w = t.galley.size().x;
+                let start = zz.pad + iz.md + zz.gap + title_w + zz.gap + r.width() + zz.pad;
+                let base_refresh_w = r.width() - zz.icon - theme.button_gap().value();
+                let base_start = zz.pad + title_w + base_refresh_w + zz.pad;
+                println!(
+                    "{msg}: 헤더 겹침 시작 폭 이 lane {start} (기점 {base_start}), 제목 폭 {title_w}, Refresh 폭 {}",
+                    r.width()
+                );
+
+                // 960, 제목 끝이 막 잘리는 폭, 제목이 다 잘리는 폭, 아이콘까지 반쯤 잘리는 폭.
+                let icon_cut = zz.pad + iz.md * 0.5 + zz.gap + r.width() + zz.pad;
+                let widths = [
+                    SCREEN_W,
+                    start.floor() - 1.0,
+                    start - title_w - zz.gap,
+                    icon_cut,
+                ];
+                for w in widths {
+                    let msg = format!("{msg} 폭 {w}");
+                    let ctx = paint_probe::probe_context();
+                    let mut state = repo_state();
+                    let out = popup_frame(&ctx, &theme, &mut state, &tr, w);
+                    let painted = paint_probe::collect(&ctx, &out);
+                    let header = header_at(w);
+                    let refresh = painted.rect_with_fill_in(
+                        &msg,
+                        theme.button_secondary_bg().to_egui(),
+                        header,
+                    );
+                    let Some(refresh) = obs.found(&msg, "Refresh", refresh) else {
+                        continue;
+                    };
+                    let limit = refresh.left() - zz.gap;
+                    if let Some(t) =
+                        obs.found(&msg, "제목", painted.text_in(&msg, &heading, header))
+                    {
+                        if t.clip.right() > limit + 1.0e-3 {
+                            obs.failures.push(format!(
+                                "{msg} 제목 클립 오른쪽 {} > Refresh 왼쪽 − 간격 {limit}",
+                                t.clip.right()
+                            ));
+                        }
+                        // 겹침 시작 폭보다 좁으면 제목 끝이 실제로 잘린다(이 폭이 자르는 경우임을 확인).
+                        if w < start && t.rect.right() <= t.clip.right() {
+                            obs.failures.push(format!(
+                                "{msg} 전제: 제목 {}가 클립 {} 안이라 자르는 폭이 아님",
+                                paint_probe_rect(t.rect),
+                                paint_probe_rect(t.clip)
+                            ));
+                        }
+                    }
+                    let lines: Vec<_> = lines_in(&painted, header)
+                        .into_iter()
+                        .filter(|(_, p)| !p.points.iter().all(|q| refresh.contains(*q)))
+                        .collect();
+                    if lines.len() != baked_icons::GIT_BRANCH.len() {
+                        obs.failures
+                            .push(format!("{msg} 헤더 gitBranch 선 {}개", lines.len()));
+                    }
+                    for (clip, _) in &lines {
+                        if clip.right() > limit + 1.0e-3 {
+                            obs.failures.push(format!(
+                                "{msg} 헤더 아이콘 클립 오른쪽 {} > {limit}",
+                                clip.right()
+                            ));
+                        }
+                    }
+                }
+
+                // strip: 긴 이름·branch.
+                for w in [SCREEN_W, 260.0, 200.0] {
+                    let msg = format!("{msg} 긴 strip 폭 {w}");
+                    let ctx = paint_probe::probe_context();
+                    let mut state = long_state();
+                    let out = popup_frame(&ctx, &theme, &mut state, &tr, w);
+                    let painted = paint_probe::collect(&ctx, &out);
+                    let strip = strip_at(w);
+                    let left_end = left_items_right(&painted, strip, LONG_PATH);
+                    let line = zz.pad + 0.4 * (w - 2.0 * zz.pad);
+                    let want_left = line.max(left_end + zz.gap);
+                    match painted.text_in(&msg, LONG_PATH, strip) {
+                        Ok(p) => {
+                            if p.clip.left() < left_end + zz.gap - 1.0e-3 {
+                                obs.failures.push(format!(
+                                    "{msg} 경로 클립 왼쪽 {} < 왼쪽 항목 끝 {left_end} + 간격",
+                                    p.clip.left()
+                                ));
+                            }
+                            obs.near(&msg, "경로 클립 왼쪽", want_left, p.clip.left(), 1.0e-3);
+                        }
+                        Err(_) => {
+                            if want_left < w - zz.pad {
+                                obs.failures.push(format!(
+                                    "{msg} 경로가 그려질 폭({want_left}..{})이 있는데 없음",
+                                    w - zz.pad
+                                ));
+                            }
+                        }
+                    }
+                    if w == SCREEN_W && left_end + zz.gap <= line {
+                        obs.failures.push(format!(
+                            "{msg} 전제: 긴 왼쪽 항목 끝 {left_end}이 40% 선 {line} 안"
+                        ));
+                    }
+                }
+
+                // 왼쪽 항목 끝이 40% 선 안이지만 선과의 거리가 space-sm보다 작은 폭: 클립 왼쪽은
+                // 왼쪽 항목 끝 + space-sm(기점의 40% 선과 다름).
+                let strip = strip_at(SCREEN_W);
+                let short_end = left_items_right(&wide, strip, "/repo/demo");
+                let w = (short_end + zz.gap * 0.5 - zz.pad) / 0.4 + 2.0 * zz.pad;
+                let msg = format!("{msg} 간격 안쪽 폭 {w}");
+                let ctx = paint_probe::probe_context();
+                let mut state = repo_state();
+                let out = popup_frame(&ctx, &theme, &mut state, &tr, w);
+                let painted = paint_probe::collect(&ctx, &out);
+                let strip = strip_at(w);
+                let left_end = left_items_right(&painted, strip, "/repo/demo");
+                let line = zz.pad + 0.4 * (w - 2.0 * zz.pad);
+                assert!(
+                    left_end < line && line - left_end < zz.gap,
+                    "{msg}: 전제 왼쪽 항목 끝 {left_end}, 40% 선 {line}"
+                );
+                if let Some(p) = obs.found(&msg, "경로", painted.text_in(&msg, "/repo/demo", strip))
+                {
+                    obs.near(
+                        &msg,
+                        "경로 클립 왼쪽",
+                        left_end + zz.gap,
+                        p.clip.left(),
+                        1.0e-3,
                     );
                 }
             }

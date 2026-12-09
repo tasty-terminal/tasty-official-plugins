@@ -16,8 +16,13 @@
 ## 레이아웃
 
 960×640. `header + context strip + body`.
-- **header** — `Git` 타이틀 + `Refresh`(secondary). 하단 `separator`.
-- **context strip** — `bg-sidebar` 밴드: 활성 worktree · branch · HEAD oid pill · repo path(우측, ellipsis).
+- **header** — `gitBranch` 아이콘(icon-size-md, `text-muted`) + `Git` 타이틀 + `Refresh`(secondary, 앞에
+  `refresh` 아이콘 icon-size-sm). 팝업이 좁으면 타이틀 끝이 Refresh 앞 `space-sm`에서 잘린다. 하단 `separator`.
+  타이틀 굵기(키트 600)는 tasty `docs/design/systems/design-parity-notes.md`의 "타이포그래피 — font-weight
+  세분화 미지원" 근사를 따라 크기·색만 맞추고 굵기는 재현하지 않는다. 글꼴은 키트 D2Coding이 아니라
+  egui 기본 Proportional이다.
+- **context strip** — `bg-sidebar` 밴드: `gitTree` 아이콘(13, `text-muted`) · 활성 worktree · branch · HEAD
+  oid pill · repo path(우측, ellipsis). path는 왼쪽 항목 끝 `space-sm` 앞으로 오지 않는다.
 - **body** — 좌 **worktree rail**(고정 232px) | 우 **right column**. right column 은 상 **Changes** /
   하 **Commits↔Diff** 로 50/50 분할.
 
@@ -92,7 +97,8 @@ popup을 닫으면 핸들을 해제한다. 다중 thread dispatch나 저장소 �
 
 ## 상태별 시각
 
-- repo / 비-repo(중앙 안내) / detached(branch 자리에 `detached`).
+- repo / 비-repo(중앙 안내: 흐린 `gitBranch` 아이콘(30, `text-muted` 반 투명도) · 제목 · 보조 문구를
+  본문 세로 가운데에 쌓는다. 제목 굵기는 header 타이틀과 같은 근사) / detached(branch 자리에 `detached`).
 - worktree: current(녹색 dot pill) / linked / locked(노랑 dot pill, 사유 hover) / invalid(빨강 dot pill) /
   worktree 0개(`no_worktrees`).
 - 빈/없음 안내(Changes `no_changes` · Commits `no_commits` · rail `no_worktrees`)는 해당 pane 중앙 한 줄. 커밋 행 **안의** 빈 summary/author 는 그 자리에 `no_message` / `unknown_author` 로 대체된다(git-core 는 빈 문자열만 준다).
