@@ -13026,6 +13026,20 @@ fn a_feature_another_plugin_turns_on_asks_for_a_bump() {
     );
 }
 
+/// CI sets CARGO_TERM_COLOR=always. The cargo tree output that the dependency closure and
+/// the feature resolve read stays without color codes, so the same change is judged.
+#[test]
+fn a_feature_demand_is_judged_with_cargo_color_forced_on() {
+    let f = FeatFixture::new();
+    f.alpha_turns_on_extra();
+    f.commit("feat(alpha): turn on extra");
+    let mut cmd = f.command();
+    cmd.env("CARGO_TERM_COLOR", "always");
+    let r = run(cmd, &HEAD_RANGE);
+    assert!(!r.1.contains('\u{1b}'), "{}", r.1);
+    assert_beta_unified(&r, "tasty-feat v0.1.0: no features → extra");
+}
+
 /// A manifest change that turns on nothing adds no feature reason.
 #[test]
 fn a_version_only_manifest_change_adds_no_feature_demand() {

@@ -109,8 +109,10 @@ closure_of() {
     CLOSURE_FILE="$cache"
     CLOSURE_PATHS="$cache.paths"
     [ -f "$cache" ] && return 0
-    if ! cargo tree -p "$pname" -e normal,build --target all --prefix none --offline 2>"$cache.err" \
-        > "$cache.raw"; then
+    # --color never: CARGO_TERM_COLOR=always (as in CI) or term.color would put color codes
+    # into the lines read below.
+    if ! cargo tree -p "$pname" -e normal,build --target all --prefix none --color never --offline \
+        2>"$cache.err" > "$cache.raw"; then
         if grep -q 'failed to download' "$cache.err"; then
             die "cargo tree failed ($pname): a crate for some target is not downloaded. The check reads the dependencies of every target offline; run cargo fetch --locked first. cargo's stderr:
 $(cat "$cache.err")"
@@ -4454,9 +4456,10 @@ feature_tree_run() {  # <dir> <target> <out> <cargo tree arguments>...
     shift 3
     feature_rustc
     # real is read before the command: its RUSTC= assignment is in effect for the ones after it.
+    # --color never, as in closure_of: the records are read from this output.
     (cd "$dir" && RUSTC="$FEAT_RUSTC" TASTY_FEAT_REAL_RUSTC="$real" TASTY_FEAT_HOST="$t" \
         CARGO_CACHE_RUSTC_INFO=0 cargo tree "$@" -e normal,build --target "$t" --prefix indent \
-        --charset ascii -f '{p}|{f}' --offline) > "$out.raw" 2> "$out.err"
+        --charset ascii -f '{p}|{f}' --color never --offline) > "$out.raw" 2> "$out.err"
 }
 feature_resolve() {  # <side> <dir> <target> <out>
     local side="$1" dir="$2" t="$3" out="$4" p sel=() locked=()
