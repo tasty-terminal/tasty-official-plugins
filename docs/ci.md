@@ -12,7 +12,7 @@ workflow.
 | File | Trigger | What it does |
 |---|---|---|
 | `.github/workflows/ci.yml` | push to `develop`, `release`, or `main`, pull request to one of them, manual | `check` job: fmt, clippy, test on Linux, then the WebKitGTK tests, then a check that the tests left nothing in their temp folder. `test` job: clippy, unit tests, and the `plugin-guards` source checks on Windows x64 and macOS arm64, and on macOS also the `repo-gates` integration tests. `lint` job: shellcheck on every shell script and actionlint on every workflow. `audit` job: runs `cargo audit` on `Cargo.lock`. `licenses` job: checks the dependency licenses against `deny.toml` with cargo-deny. `build` job: builds the plugin crates for Windows x64, macOS arm64, and Linux x64. On Windows it also checks that the binaries link the C runtime statically. Windows ARM64 and Linux ARM64 are built and checked only by `release.yml` |
-| `.github/workflows/release.yml` | push of a `v*` tag; manual (`workflow_dispatch`) | On a tag, publishes the plugins as a pre-release on a GitHub Release of this repository, never as Latest (see [Releases](#releases)). A manual run builds the same release files as workflow artifacts and creates no Release. It is the only workflow that builds all five platforms, and the only one that builds Windows ARM64 and Linux ARM64 |
+| `.github/workflows/release.yml` | push of a `v*` tag; manual (`workflow_dispatch`) | On a tag, publishes the plugins as a pre-release on a GitHub Release of this repository, never as Latest (see [Releases](#releases)). A manual run builds the same release files as workflow artifacts and creates no Release. Both runs check `Cargo.lock` as the `audit` job of `ci.yml` does, and a tag run publishes only after that check passes (see [Advisory check](#advisory-check)). It is the only workflow that builds all five platforms, and the only one that builds Windows ARM64 and Linux ARM64 |
 | `.github/workflows/promote.yml` | manual (`workflow_dispatch`) from `main` | Marks a published pre-release as Latest after a published Tasty release bundles it (see [Promotion](#promotion)) |
 | `.github/workflows/plugin-version-check.yml` | push to `develop`, `release`, or `main`, pull request to one of them, for changes outside Markdown and `docs/` (the notice files `THIRD_PARTY_LICENSES.md` and `LICENSES/` count); manual | Checks that each plugin whose build output changed raised its version (see [Plugin version check](#plugin-version-check)), then runs the `repo-gates` tests |
 
@@ -64,7 +64,7 @@ Linux runner is registered:
 |---|---|---|
 | `ci.yml` | `check`, `lint`, `audit`, `licenses`, `build linux-x64` | none |
 | `plugin-version-check.yml` | `check` | none |
-| `release.yml` | none | `create-release`, `release-meta`, `publish`, `package linux-x64` |
+| `release.yml` | none | `create-release`, `release-meta`, `audit`, `publish`, `package linux-x64` |
 | `promote.yml` | none | `promote` |
 
 `build linux-x64` of `ci.yml` is a check: it builds the plugins and uploads nothing.
@@ -129,8 +129,8 @@ Each runner needs:
 | All self-hosted | Git, and rustup with the toolchain in `rust-toolchain.toml` (Rust 1.96.0 with `rustfmt` and `clippy`). For `release.yml`, GNU tar or bsdtar, `gzip`, `od`, `awk`, and `sha256sum` or `shasum` (`scripts/package-plugin.sh`; Git for Windows provides them on Windows, but MinGit lacks `od`). On Linux the jobs add `$HOME/.cargo/bin` to `PATH`, as tasty does |
 | Windows (both) | Git for Windows, whose bash runs `scripts/check.sh` (bash need not be on `PATH`: the jobs find `bin\bash.exe` from the location of `git` and put that folder first on `PATH`, ahead of the WSL bash in System32), PowerShell 7 (`pwsh`), and Visual Studio Build Tools with the MSVC x64 tools, `vswhere.exe`, and `dumpbin.exe` |
 | `[win-arm64]` | Used only by `package windows-arm64` of `release.yml`. In addition, the MSVC ARM64 build tools (C dependencies are compiled for ARM64) and the `aarch64-pc-windows-msvc` Rust target installed for the toolchain above |
-| `[X64-check]` | Takes the Linux checks of `ci.yml` and `plugin-version-check.yml`. For `plugin-version-check.yml`, `rustfmt` from the toolchain and access to GitHub to install `strip-cfg-test` and to fetch tasty commits that the Cargo git cache does not have, and to crates.io for crates that only the Cargo.lock at the start of the range locks. `pkg-config` and the WebKitGTK 4.1 development files (`libwebkit2gtk-4.1-dev` on Debian and Ubuntu, which brings the GTK 3, JavaScriptCore, and libsoup 3 headers) for the `check` job, `xvfb-run` (`xvfb`) with the `-f`/`--auth-file` option for the WebKitGTK tests, and a C compiler. The `audit` job installs `cargo-audit` into the runner tool cache. The `lint` job needs no installed tools: it downloads shellcheck and actionlint into the runner tool cache, which needs access to GitHub, `curl`, and `tar` with `xz`. The `lint` and `licenses` downloads check their SHA-256 sums with `sha256sum` or `shasum`, and `awk` (`scripts/lib/tool-cache.sh`) |
-| `[self-hosted, Linux, X64]` | The x64 Linux runner of the releases. It also carries `X64-check`, so it needs everything in the row above. In addition, the `release-meta` job of `release.yml` needs `jq` or Python 3 (`scripts/release-meta.sh`), and it builds the `plugin-pin-check` tests. The `create-release` and `publish` jobs need the GitHub CLI (`gh`) and `sha256sum`. The `promote` job of `promote.yml` needs `gh`, `sha256sum`, `awk`, and `sed`. `gh` must accept `--prerelease` on `release create` and `release edit`, and `--latest` on `release edit` |
+| `[X64-check]` | Takes the Linux checks of `ci.yml` and `plugin-version-check.yml`. For `plugin-version-check.yml`, `rustfmt` from the toolchain and access to GitHub to install `strip-cfg-test` and to fetch tasty commits that the Cargo git cache does not have, and to crates.io for crates that only the Cargo.lock at the start of the range locks. `pkg-config` and the WebKitGTK 4.1 development files (`libwebkit2gtk-4.1-dev` on Debian and Ubuntu, which brings the GTK 3, JavaScriptCore, and libsoup 3 headers) for the `check` job, `xvfb-run` (`xvfb`) with the `-f`/`--auth-file` option for the WebKitGTK tests, and a C compiler. The `audit` job installs `cargo-audit` into the runner tool cache. The runner service keeps the default Cargo home, `$HOME/.cargo` (no `CARGO_HOME` in its environment), and that Cargo home holds no `audit.toml`: `cargo audit` reads `audit.toml` from the Cargo home when the checkout has no `.cargo/audit.toml`, and Cargo runs a `cargo-audit` from a Cargo home `bin` that is not on `PATH` before the one in the tool cache. With these two, the `audit` jobs of `ci.yml` and `release.yml` decide on the repository's settings alone on either runner. The `lint` job needs no installed tools: it downloads shellcheck and actionlint into the runner tool cache, which needs access to GitHub, `curl`, and `tar` with `xz`. The `lint` and `licenses` downloads check their SHA-256 sums with `sha256sum` or `shasum`, and `awk` (`scripts/lib/tool-cache.sh`) |
+| `[self-hosted, Linux, X64]` | The x64 Linux runner of the releases. It also carries `X64-check`, so it needs everything in the row above. The `audit` job of `release.yml` installs `cargo-audit` into the runner tool cache as the `audit` job of `ci.yml` does. In addition, the `release-meta` job of `release.yml` needs `jq` or Python 3 (`scripts/release-meta.sh`), and it builds the `plugin-pin-check` tests. The `create-release` and `publish` jobs need the GitHub CLI (`gh`) and `sha256sum`. The `promote` job of `promote.yml` needs `gh`, `sha256sum`, `awk`, and `sed`. `gh` must accept `--prerelease` on `release create` and `release edit`, and `--latest` on `release edit` |
 | `[self-hosted, macOS, ARM64]` | The Xcode command line tools, and access to GitHub to install `strip-cfg-test` into the runner tool cache for the `repo-gates` tests |
 | `ubuntu-24.04-arm` (GitHub-hosted) | Used only by `package linux-arm64` of `release.yml`. From the image: `curl`, `sha256sum`, a C compiler (`cc`), GNU tar or bsdtar, `gzip`, `od`, and `awk`. The job checks for them and installs none. It installs Rust itself (see above) and needs no system packages, because it builds no dev-dependencies |
 
@@ -452,6 +452,18 @@ updated here with `cargo update -p <crate>`, with a patch bump of each plugin wh
 dependency closure holds it ([Plugin version check](#plugin-version-check)). A crate of
 the egui family and a tasty crate are fixed in tasty and arrive with a pin move. If the
 log shows that fetching the database failed, rerun the job.
+
+`release.yml` runs the same check in its own `audit` job, on the tag run and on the
+manual run of a candidate, and `publish` needs it, so no release is published with a
+vulnerable dependency. This matters because a hotfix candidate branch is not a push
+branch of `ci.yml`, and `release.yml` does not wait for `ci.yml`. The job uses the same
+`CARGO_AUDIT_VERSION`, the same install step, and `scripts/check.sh audit` on the commit
+of the run; when updating the tool, change both workflows. The `audit` job of `ci.yml`
+stays to report a new advisory early on `develop`. The tests
+`release_workflow_runs_the_advisory_check_of_ci_before_publish` and
+`the_release_audit_check_catches_each_way_to_drop_it` in
+`crates/repo-gates/tests/release_check.rs` keep the two jobs the same and `publish`
+waiting for the check.
 
 ## License check
 
@@ -939,9 +951,11 @@ A release has two stages:
 | `create-release` | `[self-hosted, Linux, X64]` | `contents: write` | Tag runs only. Fails unless the tag commit is an ancestor of `origin/main` and the tag equals `v` + `VERSION` in the form `scripts/release-check.sh tag` accepts. Fails if a published Release with the tag exists. Reuses a draft Release only if the `Commit:` line of its marker block names the same commit, and fails otherwise. Without a Release, creates a draft pre-release whose notes end with the marker block (see [Release notes](#release-notes)) |
 | `release-meta` | `[self-hosted, Linux, X64]` | `contents: read` | First runs the ignored `pin` test `promotion_reads_the_minimum_tasty_of_each_manifest_at_release` by name, which reads each manifest's `min_tasty_version` with the reading of promotion check 8 (see [Minimum Tasty version](#minimum-tasty-version)); the job fails unless the test ran and passed. Then writes `release-meta.toml` with `scripts/release-meta.sh`. Then runs the ignored `pin` test `the_locked_epaint_is_the_tasty_fork_row_at_release` by name, which ties the locked `epaint` to the `epaint` row of tasty at the pin and reads the written file as tasty reads it (see that test in `crates/plugin-pin-check/tests/pin.rs`); the job fails unless the test ran and passed. Last, uploads that same file as the artifact `release-meta`. This is the only place the two tests run, so they run on the candidate run and on the tag run, not on pushes |
 | `package` | the five platform runners of [Platforms and runners](#platforms-and-runners): four self-hosted, and `ubuntu-24.04-arm` for `linux-arm64` | `contents: read` | Builds and packages the nine plugins and uploads the artifact `plugins-<platform>`. On `linux-arm64` it first installs Rust (see [What the runners need](#what-the-runners-need)). On the two Windows platforms it checks the static C runtime of the staged executables (see [Static C runtime on Windows](#static-c-runtime-on-windows)) |
+| `audit` | `[self-hosted, Linux, X64]` | `contents: read` | Candidate and tag runs; `publish` needs it. Runs the advisory check of `ci.yml` on the commit of the run (see [Advisory check](#advisory-check)) |
 | `publish` | `[self-hosted, Linux, X64]` | `contents: write` | Tag runs only. Downloads the artifacts. For each platform, reads `SHA256SUMS-<platform>.txt` with `scripts/release-check.sh sums`, the line check that check 7 of promotion also uses, checks that the list names exactly the archives of the artifact, whose file names `scripts/release-check.sh archives` reads, runs `sha256sum -c`, and checks that there are 9 archives. Checks `plugins-<platform>.tsv` against that list with `scripts/release-check.sh rows`, the row check that check 7 also uses. Then checks that `release-meta.toml` has the `tag` and `commit` lines of this run and 9 `[[plugin]]` tables, and that there are 56 files. Uploads only these checked files to the draft. Settles and checks the marker block against `release-meta.toml`, then publishes the Release as a pre-release with the checked notes. Last, checks that the Release is a published pre-release and not Latest |
 
 On a tag run, `release-meta` and `package` start only after `create-release` succeeds.
+`audit` does not wait for `create-release`.
 `publish` checks out the tag commit only for `scripts/release-check.sh`.
 
 ### Release files
@@ -998,6 +1012,28 @@ overwrite an asset: an asset already on the draft is skipped if its SHA-256 equa
 new file, and the job fails if it differs. The job also fails if the draft has an asset
 that is not one of the 56 files. In that case, delete the draft (or the asset) by hand
 and rerun.
+
+A rerun uses the files of the tag commit, so it cannot fix a cause inside that commit.
+Rerun the same tag when the cause is outside the tag commit: a runner or network
+failure, or a failed fetch of the advisory database. When the cause is inside the tag
+commit, such as a build failure, delete the draft by hand, check a candidate with the fix
+([Release run of the candidate](branching.md#release-run-of-the-candidate)), and release
+it under the next patch tag; the old tag stays unpublished.
+
+If `audit` fails, `publish` does not start and nothing is published. `audit` does not
+wait for `create-release`, so whether a draft is left depends on `create-release` alone:
+the draft it made or reused stays a draft, and when `create-release` failed before making
+one there is none. The result of `audit` depends on the advisory database as well as on
+`Cargo.lock` (see [Advisory check](#advisory-check)), so decide by the cause:
+
+- The log shows that fetching the database failed, or a runner problem: rerun the same
+  tag.
+- The advisory was withdrawn, or its affected versions were corrected so that the locked
+  version is no longer in them (check the advisory on RustSec): rerun the same tag.
+  cargo-audit leaves withdrawn advisories out.
+- Any other finding (a valid advisory whose affected versions hold the locked version):
+  the fix is a change of `Cargo.lock` in a new commit. Delete the draft by hand, if there
+  is one, check a candidate with the fix, and release it under the next patch tag.
 
 A failure after the publish request (in "Check the published state") leaves the Release
 published. A rerun does not repair it, and neither path writes to the published

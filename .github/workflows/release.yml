@@ -2,13 +2,15 @@ name: Release
 
 # A v* tag push releases the plugins as a pre-release: create-release checks the
 # tag and opens a draft pre-release, release-meta and package build the release
-# files on every platform as workflow artifacts, and publish uploads them to the
-# draft and publishes it as a pre-release, never as Latest. If create-release
-# fails, no Release is created; if a later job fails before the publish request,
-# the Release stays a draft. If the check after the publish request fails, the
-# Release stays published (see docs/ci.md#failures-and-reruns). Only promote.yml marks a Release as Latest, after a published Tasty release
-# bundles it. A manual run (workflow_dispatch) builds the same files as workflow
-# artifacts and creates no Release. The packages are not signed. See docs/ci.md.
+# files on every platform as workflow artifacts, audit checks the advisories of
+# Cargo.lock, and publish uploads the files to the draft and publishes it as a
+# pre-release, never as Latest. If create-release fails, no Release is created;
+# if a later job fails before the publish request, the Release stays a draft. If
+# the check after the publish request fails, the Release stays published (see
+# docs/ci.md#failures-and-reruns). Only promote.yml marks a Release as Latest,
+# after a published Tasty release bundles it. A manual run (workflow_dispatch)
+# builds the same files as workflow artifacts, runs the same audit, and creates no
+# Release. The packages are not signed. See docs/ci.md.
 
 on:
   push:
@@ -183,6 +185,47 @@ jobs:
           name: release-meta
           path: ${{ runner.temp }}/release-meta/release-meta.toml
           if-no-files-found: error
+
+  # The same check as the audit job of ci.yml, run here so that no release is
+  # published with a dependency that has an advisory: a candidate run and a tag
+  # run both run it, and publish needs it. The result can change without a new
+  # commit, when an advisory is published or withdrawn. The version, the install
+  # step, and the command are those of ci.yml; see docs/ci.md#advisory-check.
+  audit:
+    name: cargo audit
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 15
+    env:
+      CARGO_AUDIT_VERSION: 0.22.2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The runner service may start without the rustup proxies on PATH, as on
+      # tasty's Linux runners.
+      - name: Setup PATH
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      # The toolchain in rust-toolchain.toml must already be on the runner; see
+      # docs/ci.md. Jobs do not install toolchains, targets, or packages.
+      - name: Show toolchain
+        run: |
+          if ! rustup show active-toolchain || ! cargo --version; then
+            echo "::error::The toolchain in rust-toolchain.toml is not installed on this runner; see docs/ci.md#what-the-runners-need"
+            exit 1
+          fi
+
+      # Installed under this runner's tool cache, not in ~/.cargo/bin, and reused
+      # by later runs of the same version.
+      - name: Install cargo-audit (runner tool cache)
+        run: |
+          root="$RUNNER_TOOL_CACHE/cargo-audit/$CARGO_AUDIT_VERSION"
+          if [ ! -x "$root/bin/cargo-audit" ]; then
+            cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked --root "$root"
+          fi
+          echo "$root/bin" >> "$GITHUB_PATH"
+
+      - name: cargo audit
+        run: scripts/check.sh audit
 
   package:
     name: package ${{ matrix.platform }}
@@ -393,12 +436,13 @@ jobs:
           path: ${{ env.PKG_OUT }}/${{ matrix.platform }}/dist/
           if-no-files-found: error
 
-  # Runs only when every job above succeeded. Otherwise the Release stays a
-  # draft. Files are uploaded without --clobber: a file already on the draft is
-  # kept only if its hash matches, so a published file never changes. The
-  # Release is published as a pre-release; promote.yml marks it Latest later.
+  # Runs only when every job above succeeded. Otherwise nothing is published; a
+  # draft that create-release made or reused stays a draft. Files are uploaded
+  # without --clobber: a file already on the draft is kept only if its hash
+  # matches, so a published file never changes. The Release is published as a
+  # pre-release; promote.yml marks it Latest later.
   publish:
-    needs: [create-release, release-meta, package]
+    needs: [create-release, release-meta, package, audit]
     if: github.event_name == 'push'
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 30

@@ -65,8 +65,12 @@ The tag push starts `release.yml`, which checks that the tag commit is on `main`
 that the tag equals `v` + `VERSION`, then publishes the Release of the tag as a
 pre-release, not as Latest ([CI and release workflows](ci.md#releases)). If
 `create-release` fails, no Release is created. If a later job fails before the publish
-request, the Release stays a draft: fix the cause and rerun the workflow for the same
-tag. A failure after the publish request leaves the Release published, and a rerun
+request, the Release stays a draft. If the cause is outside the tag commit (a runner,
+the network, fetching the advisory database), rerun the workflow for the same tag. If
+the cause is inside the tag commit (a build failure, or a dependency with a valid
+advisory), delete the draft, check a candidate with the fix, and tag the next patch
+version; [Failures and reruns](ci.md#failures-and-reruns) has the details, including
+when a failed advisory check may be rerun for the same tag. A failure after the publish request leaves the Release published, and a rerun
 stops without changing it (a full rerun in `create-release`, a rerun of the failed jobs
 in the upload step of `publish`); check the Release by hand as
 [Failures and reruns](ci.md#failures-and-reruns) describes.
@@ -101,9 +105,11 @@ next `release` to `main` promotion cannot fast-forward.
 
 The push and pull request workflows do not build Windows ARM64 or Linux ARM64
 ([Platforms and runners](ci.md#platforms-and-runners)). A manual run of `release.yml`
-on the candidate builds them before the tag. It runs `release-meta` and the five
-`package` jobs and skips `create-release` and `publish`, so it checks the packaging and
-the metadata and creates no Release. The metadata check includes the tie of `epaint` to
+on the candidate builds them before the tag. It runs `release-meta`, `audit`, and the
+five `package` jobs and skips `create-release` and `publish`, so it checks the packaging,
+the metadata, and the advisories of `Cargo.lock`, and creates no Release. A hotfix
+candidate branch is not a push branch of `ci.yml`, so for a hotfix this run is the first
+advisory check of the candidate ([Advisory check](ci.md#advisory-check)). The metadata check includes the tie of `epaint` to
 the `epaint` row of tasty and the reading of each manifest's `min_tasty_version` as
 promotion reads it, which run only in release runs ([Jobs](ci.md#jobs)), so this run is
 the first to check them. Every step below uses one run, found by its ID; a
@@ -118,7 +124,8 @@ wait or a check on every run of the commit can count another run.
    request.
 3. Wait on that ID only: `gh run watch <ID> --exit-status`. Then
    `gh run view <ID> --json headSha,status,conclusion,jobs` must show `S`, `completed`,
-   and `success`, with `release-meta` and the five `package` jobs successful. In the jobs
+   and `success`, with the jobs `release-meta`, `cargo audit` (the `audit` job), and the
+   five `package` jobs successful, by the names in `jobs`. In the jobs
    of `gh api repos/{owner}/{repo}/actions/runs/<ID>/jobs`, `package linux-arm64` must
    have the label `ubuntu-24.04-arm`, and the step "Inspect DLL imports with dumpbin
    (Windows)" must have succeeded in both Windows `package` jobs. A run of a workflow

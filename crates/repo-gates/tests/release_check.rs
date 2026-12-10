@@ -4,7 +4,8 @@
 //! script on notes, release-meta.toml files, and lists in a temporary folder, and check
 //! that release.yml calls it where a tag release settles and checks its notes. They also
 //! run the step of the publish job that checks the release files, and check that the
-//! release-meta job runs the epaint release test of crates/plugin-pin-check/tests/pin.rs.
+//! release-meta job runs the epaint release test of crates/plugin-pin-check/tests/pin.rs
+//! and that the audit job runs the advisory check of ci.yml before publish.
 
 #![cfg(unix)]
 
@@ -1960,8 +1961,8 @@ fn the_epaint_release_tie_check_catches_each_way_to_drop_it() {
         (
             "publish does not need release-meta",
             swap(
-                "needs: [create-release, release-meta, package]",
-                "needs: [create-release, package]",
+                "needs: [create-release, release-meta, package, audit]",
+                "needs: [create-release, package, audit]",
             ),
             meta_sh.clone(),
         ),
@@ -2086,8 +2087,8 @@ fn the_min_tasty_release_check_catches_each_way_to_drop_it() {
             "publish does not need release-meta",
             swap(
                 &wf,
-                "needs: [create-release, release-meta, package]",
-                "needs: [create-release, package]",
+                "needs: [create-release, release-meta, package, audit]",
+                "needs: [create-release, package, audit]",
             ),
             pin.clone(),
         ),
@@ -2099,6 +2100,419 @@ fn the_min_tasty_release_check_catches_each_way_to_drop_it() {
     ];
     for (why, wf, pin) in cases {
         let p = min_tasty_release_problems(&wf, &pin);
+        assert!(!p.is_empty(), "{why}: not caught");
+    }
+}
+
+const AUDIT_RUN: &str = "scripts/check.sh audit";
+const AUDIT_INSTALL_STEP: &str = "Install cargo-audit (runner tool cache)";
+const RELEASE_RUNNER: &str = "runs-on: [self-hosted, Linux, X64]";
+/// The condition of publish: GitHub adds `success() &&` to a condition without a status
+/// function, so publish starts only when every job it needs succeeded.
+const PUBLISH_IF: &str = "if: github.event_name == 'push'";
+/// Top-level env keys that would change the installed cargo-audit, the tool that
+/// `cargo audit` finds, or the toolchain.
+const AUDIT_TOOL_ENV_KEYS: [&str; 4] = [
+    "CARGO_AUDIT_VERSION",
+    "CARGO_HOME",
+    "PATH",
+    "RUSTUP_TOOLCHAIN",
+];
+
+/// The value of the one-line `run:` of a step item, if it has one.
+fn step_run_line(step: &str) -> Option<&str> {
+    step.lines()
+        .map(|l| l.trim().trim_start_matches("- "))
+        .find_map(|l| l.strip_prefix("run: "))
+        .map(str::trim)
+        .filter(|v| *v != "|")
+}
+
+/// A step item without its comment and blank lines.
+fn step_body(step: &str) -> String {
+    step.lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .map(|l| format!("{}\n", l.trim_end()))
+        .collect()
+}
+
+/// The lines of the block under the key line `key` (such as `env:`) at `indent` spaces in
+/// `text`, up to the first line indented no deeper.
+fn block(text: &str, key: &str, indent: usize) -> Option<String> {
+    let head = format!("\n{}{key}\n", " ".repeat(indent));
+    let at = text.find(&head)? + head.len();
+    let mut out = String::new();
+    for line in text[at..].lines() {
+        if !line.trim().is_empty() && line.len() - line.trim_start().len() <= indent {
+            break;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    Some(out)
+}
+
+/// The part of a job before its `steps:` key.
+fn job_head(job: &str) -> &str {
+    &job[..job.find("\n    steps:\n").unwrap_or(job.len())]
+}
+
+/// The audit job of `wf`, or why `wf` does not have exactly one.
+fn audit_job(wf: &str, which: &str) -> Result<String, String> {
+    match wf.matches("\n  audit:\n").count() {
+        1 => Ok(job(wf, "audit")),
+        n => Err(format!("{which} has {n} audit jobs")),
+    }
+}
+
+/// Whether the step item `item` has the name `name`.
+fn is_named(item: &str, name: &str) -> bool {
+    item.lines().next().unwrap_or("").trim() == format!("- name: {name}")
+}
+
+/// A step the audit job must hold: its name in messages, and whether a step item is it.
+type StepFinder = (&'static str, fn(&String) -> bool);
+
+/// The indices in `items` of the checkout, the PATH setup, the toolchain, the install,
+/// and the audit steps, or why one of them is not there exactly once.
+fn audit_step_order(items: &[String], which: &str) -> Result<[usize; 5], String> {
+    let finders: [StepFinder; 5] = [
+        ("checkout", |i| i.contains("uses: actions/checkout@")),
+        ("Setup PATH", |i| is_named(i, "Setup PATH")),
+        ("Show toolchain", |i| is_named(i, "Show toolchain")),
+        (AUDIT_INSTALL_STEP, |i| is_named(i, AUDIT_INSTALL_STEP)),
+        (AUDIT_RUN, |i| step_run_line(i) == Some(AUDIT_RUN)),
+    ];
+    let mut at = [0; 5];
+    for (k, (what, find)) in finders.iter().enumerate() {
+        let hits: Vec<usize> = (0..items.len()).filter(|&j| find(&items[j])).collect();
+        let [j] = hits.as_slice() else {
+            return Err(format!(
+                "the {which} audit job has {} {what} steps",
+                hits.len()
+            ));
+        };
+        at[k] = *j;
+    }
+    if !at.windows(2).all(|w| w[0] < w[1]) {
+        return Err(format!(
+            "the {which} audit job runs its steps out of order: {at:?}"
+        ));
+    }
+    Ok(at)
+}
+
+/// Why the release run of `release_wf` might publish without the advisory check that the
+/// audit job of `ci_wf` runs, on the commit it releases.
+fn release_audit_problems(release_wf: &str, ci_wf: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (wf, which) in [(release_wf, "release.yml"), (ci_wf, "ci.yml")] {
+        let env = block(wf, "env:", 0).unwrap_or_default();
+        for key in AUDIT_TOOL_ENV_KEYS {
+            if env
+                .lines()
+                .any(|l| l.trim_start().starts_with(&format!("{key}:")))
+            {
+                out.push(format!("the top-level env of {which} sets {key}"));
+            }
+        }
+    }
+    for needle in ["\n  workflow_dispatch:\n", "\n  push:\n    tags: ['v*']\n"] {
+        if !release_wf.contains(needle) {
+            out.push(format!("release.yml lacks the trigger {needle:?}"));
+        }
+    }
+    let publish = job(release_wf, "publish");
+    let publish_head = job_head(&publish);
+    let publish_ifs: Vec<&str> = publish_head
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("if:"))
+        .collect();
+    if publish_ifs != [PUBLISH_IF] {
+        out.push(format!(
+            "publish may start after a failed job: {publish_ifs:?}"
+        ));
+    }
+    if publish_head.contains("continue-on-error") {
+        out.push("publish may fail and go on".to_owned());
+    }
+    let needs = publish_head
+        .lines()
+        .find(|l| l.trim_start().starts_with("needs:"))
+        .unwrap_or("");
+    // A comment is not a need: `needs: [a] # audit` does not wait for audit.
+    let needs = needs.split('#').next().unwrap_or("");
+    if !needs
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .any(|n| n == "audit")
+    {
+        out.push(format!("publish does not need audit: {needs}"));
+    }
+
+    let (rel, ci) = match (
+        audit_job(release_wf, "release.yml"),
+        audit_job(ci_wf, "ci.yml"),
+    ) {
+        (Ok(rel), Ok(ci)) => (rel, ci),
+        (rel, ci) => {
+            out.extend(rel.err());
+            out.extend(ci.err());
+            return out;
+        }
+    };
+    let head = job_head(&rel);
+    for key in ["needs:", "if:", "continue-on-error"] {
+        if head.lines().any(|l| l.trim_start().starts_with(key)) {
+            out.push(format!("the release.yml audit job has {key} on the job"));
+        }
+    }
+    let runs_on: Vec<&str> = head
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("runs-on:"))
+        .collect();
+    if runs_on != [RELEASE_RUNNER] {
+        out.push(format!("the release.yml audit job runs on {runs_on:?}"));
+    }
+    for line in rel.lines().map(|l| l.trim().trim_start_matches("- ")) {
+        if line.starts_with("if:") || line.starts_with("continue-on-error") {
+            out.push(format!("the release.yml audit job has {line}"));
+        }
+    }
+    if rel.contains("working-directory") {
+        out.push("the release.yml audit job sets a working directory".to_owned());
+    }
+    let env = |j: &str| block(job_head(j), "env:", 4).unwrap_or_default();
+    let version = |j: &str| {
+        env(j)
+            .lines()
+            .find_map(|l| {
+                l.trim()
+                    .strip_prefix("CARGO_AUDIT_VERSION:")
+                    .map(|v| v.trim().to_owned())
+            })
+            .unwrap_or_default()
+    };
+    if version(&rel).is_empty() || version(&rel) != version(&ci) {
+        out.push(format!(
+            "the release.yml audit job installs cargo-audit {:?}, ci.yml {:?}",
+            version(&rel),
+            version(&ci)
+        ));
+    }
+    if env(&rel) != env(&ci) {
+        out.push("the env of the two audit jobs differs".to_owned());
+    }
+
+    let (rel_items, ci_items) = (steps(&rel), steps(&ci));
+    let order = (
+        audit_step_order(&rel_items, "release.yml"),
+        audit_step_order(&ci_items, "ci.yml"),
+    );
+    let (Ok(r), Ok(c)) = order else {
+        out.extend(order.0.err());
+        out.extend(order.1.err());
+        return out;
+    };
+    let checkout = &rel_items[r[0]];
+    if step_body(checkout)
+        .lines()
+        .any(|l| l.trim_start().starts_with("with:"))
+    {
+        out.push("the checkout of the release.yml audit job has with:".to_owned());
+    }
+    let pin = |i: &str| {
+        i.lines()
+            .map(str::trim)
+            .find(|l| l.contains("uses: actions/checkout@"))
+            .map(str::to_owned)
+    };
+    if pin(checkout) != pin(&ci_items[c[0]]) {
+        out.push("the two audit jobs check out with another action".to_owned());
+    }
+    let (rel_install, ci_install) = (step_run(&rel_items[r[3]]), step_run(&ci_items[c[3]]));
+    if rel_install.is_empty() || rel_install != ci_install {
+        out.push("the two audit jobs install cargo-audit differently".to_owned());
+    }
+    for k in [1, 3, 4] {
+        if step_body(&rel_items[r[k]]) != step_body(&ci_items[c[k]]) {
+            out.push(format!("the step {k} of the two audit jobs differs"));
+        }
+        if ci_items[c[k]]
+            .lines()
+            .any(|l| l.trim_start().starts_with("env:"))
+        {
+            out.push(format!("the step {k} of the ci.yml audit job has env:"));
+        }
+    }
+    out
+}
+
+fn audit_files() -> (String, String) {
+    let read = |rel: &str| {
+        std::fs::read_to_string(support::repo_file(rel))
+            .unwrap_or_else(|e| panic!("read {rel}: {e}"))
+    };
+    (
+        read(".github/workflows/release.yml"),
+        read(".github/workflows/ci.yml"),
+    )
+}
+
+/// A dependency with an advisory in a published release is a release problem, and a
+/// hotfix candidate branch is not a ci.yml push branch, so every release run must run the
+/// advisory check of ci.yml on the commit it releases, and publish must wait for it.
+#[test]
+fn release_workflow_runs_the_advisory_check_of_ci_before_publish() {
+    let (rel, ci) = audit_files();
+    let p = release_audit_problems(&rel, &ci);
+    assert!(p.is_empty(), "{p:#?}");
+}
+
+/// Each way of dropping the advisory check from a release run, or of making it check
+/// something else than ci.yml checks, is caught.
+#[test]
+fn the_release_audit_check_catches_each_way_to_drop_it() {
+    let (wf, ci) = audit_files();
+    let aj = job(&wf, "audit");
+    let pj = job(&wf, "publish");
+    let swap = |text: &str, from: &str, to: &str| {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text.replace(from, to)
+    };
+    let in_audit = |from: &str, to: &str| swap(&wf, &aj, &swap(&aj, from, to));
+    let in_publish = |from: &str, to: &str| swap(&wf, &pj, &swap(&pj, from, to));
+    let at = aj.find("\n    steps:\n").expect("the steps of audit") + "\n    steps:\n".len();
+    let items = steps(&aj);
+    assert_eq!(
+        format!("{}{}", &aj[..at], items.concat()),
+        aj,
+        "the steps rebuild the job"
+    );
+    let reorder = |order: &[usize]| {
+        let moved: String = order.iter().map(|&i| items[i].as_str()).collect();
+        swap(&wf, &aj, &format!("{}{moved}", &aj[..at]))
+    };
+    let n = items.len();
+    assert_eq!(n, 5, "the five steps of the audit job");
+    let run_step = "      - name: cargo audit\n";
+    let install_step = format!("      - name: {AUDIT_INSTALL_STEP}\n");
+    let cases = [
+        ("no audit job", swap(&wf, "\n  audit:\n", "\n  audit-x:\n")),
+        ("two audit jobs", swap(&wf, &aj, &format!("{aj}{aj}"))),
+        (
+            "job if: false",
+            in_audit("    runs-on:", "    if: false\n    runs-on:"),
+        ),
+        (
+            "job continue-on-error",
+            in_audit("    runs-on:", "    continue-on-error: true\n    runs-on:"),
+        ),
+        (
+            "job needs",
+            in_audit("    runs-on:", "    needs: create-release\n    runs-on:"),
+        ),
+        (
+            "step if: false",
+            in_audit(run_step, &format!("{run_step}        if: false\n")),
+        ),
+        (
+            "step continue-on-error",
+            in_audit(
+                run_step,
+                &format!("{run_step}        continue-on-error: true\n"),
+            ),
+        ),
+        (
+            "another command",
+            in_audit(
+                "run: scripts/check.sh audit\n",
+                "run: scripts/check.sh licenses\n",
+            ),
+        ),
+        (
+            "a run block",
+            in_audit(
+                "run: scripts/check.sh audit\n",
+                "run: |\n          scripts/check.sh audit || true\n",
+            ),
+        ),
+        (
+            "another version",
+            in_audit("CARGO_AUDIT_VERSION: 0.22.2", "CARGO_AUDIT_VERSION: 0.21.0"),
+        ),
+        ("another install", in_audit(" --locked --root", " --root")),
+        (
+            "the check runner",
+            in_audit("runs-on: [self-hosted, Linux, X64]", "runs-on: [X64-check]"),
+        ),
+        (
+            "another ref",
+            in_audit(
+                "# v7.0.1\n",
+                "# v7.0.1\n        with:\n          ref: develop\n",
+            ),
+        ),
+        (
+            "publish does not need audit",
+            in_publish(
+                "needs: [create-release, release-meta, package, audit]",
+                "needs: [create-release, release-meta, package]",
+            ),
+        ),
+        (
+            "audit only in a comment of needs",
+            in_publish(
+                "needs: [create-release, release-meta, package, audit]",
+                "needs: [create-release, release-meta, package] # audit",
+            ),
+        ),
+        (
+            "publish always",
+            in_publish(
+                PUBLISH_IF,
+                "if: ${{ always() && github.event_name == 'push' }}",
+            ),
+        ),
+        (
+            "publish not cancelled",
+            in_publish(
+                PUBLISH_IF,
+                "if: ${{ !cancelled() && github.event_name == 'push' }}",
+            ),
+        ),
+        ("install after the check", reorder(&[0, 1, 2, 4, 3])),
+        ("the check before checkout", reorder(&[4, 0, 1, 2, 3])),
+        ("no manual run", swap(&wf, "\n  workflow_dispatch:\n", "\n")),
+        (
+            "step env of the version",
+            in_audit(
+                &install_step,
+                &format!("{install_step}        env:\n          CARGO_AUDIT_VERSION: 0.21.0\n"),
+            ),
+        ),
+        (
+            "step env of the Cargo home",
+            in_audit(
+                run_step,
+                &format!("{run_step}        env:\n          CARGO_HOME: /tmp/x\n"),
+            ),
+        ),
+        (
+            "job env of the Cargo home",
+            in_audit(
+                "      CARGO_AUDIT_VERSION: 0.22.2\n",
+                "      CARGO_AUDIT_VERSION: 0.22.2\n      CARGO_HOME: /tmp/x\n",
+            ),
+        ),
+        (
+            "top-level env of the toolchain",
+            swap(&wf, "\nenv:\n", "\nenv:\n  RUSTUP_TOOLCHAIN: stable\n"),
+        ),
+    ];
+    for (why, wf) in cases {
+        let p = release_audit_problems(&wf, &ci);
         assert!(!p.is_empty(), "{why}: not caught");
     }
 }
