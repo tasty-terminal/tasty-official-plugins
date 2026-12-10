@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.claude"
 name = "Claude Code"
-version = "0.3.51"
+version = "0.3.52"
 description = "Claude Code CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -145,7 +145,7 @@ subcommands = [
 flags = [
     { name = "workspace", type = "string", flag = "--workspace", required = false, help = "Workspace name to create (defaults to \"claude\")", help_i18n_key = "claude.cli.arg.launch_args.workspace.help" },
     { name = "directory", type = "string", flag = "--directory", required = false, path_kind = "directory", help = "Working directory to cd into before launching claude", help_i18n_key = "claude.cli.arg.launch_args.directory.help" },
-    { name = "task",      type = "string", flag = "--task",      required = false, help = "Initial task passed to claude as its first prompt", help_i18n_key = "claude.cli.arg.launch_args.task.help" },
+    { name = "task",      type = "string", flag = "--task",      required = false, allow_hyphen_values = true, help = "Initial task passed to claude as its first prompt", help_i18n_key = "claude.cli.arg.launch_args.task.help" },
     { name = "profile_file", type = "string", flag = "--profile-file", required = false, path_kind = "file", reject_repeat = true, help = "Claude session profile (settings JSON) injected via --settings when launching claude. Mutually exclusive with --profile", help_i18n_key = "claude.cli.arg.launch_args.profile_file.help" },
     { name = "profile", type = "string", flag = "--profile", required = false, help = "Registered Claude session profile or Stop-hook gate name(s) to attach, comma-separated for multiple (merged into one file — see 'claude profile-register' and 'claude gate-register'). Mutually exclusive with --profile-file", help_i18n_key = "claude.cli.arg.launch_args.profile.help" },
     { name = "permission_mode", type = "string", flag = "--permission-mode", required = false, help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An unknown saved value stops the call with an error instead of being ignored. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode.", help_i18n_key = "claude.cli.arg.launch_args.permission_mode.help" },
@@ -159,7 +159,7 @@ flags = [
     { name = "cwd",       type = "string", flag = "--cwd",       required = false, path_kind = "directory", help = "Working directory for the child Claude process", help_i18n_key = "claude.cli.arg.spawn_args.cwd.help" },
     { name = "role",      type = "string", flag = "--role",      required = false, help = "Role label attached to the child (used by broadcast --role)", help_i18n_key = "claude.cli.arg.spawn_args.role.help" },
     { name = "nickname",  type = "string", flag = "--nickname",  required = false, help = "Display nickname shown on the tab", help_i18n_key = "claude.cli.arg.spawn_args.nickname.help" },
-    { name = "prompt",    type = "string", flag = "--prompt",    required = false, help = "Initial prompt sent to the child after spawn", help_i18n_key = "claude.cli.arg.spawn_args.prompt.help" },
+    { name = "prompt",    type = "string", flag = "--prompt",    required = false, allow_hyphen_values = true, help = "Initial prompt sent to the child after spawn", help_i18n_key = "claude.cli.arg.spawn_args.prompt.help" },
     { name = "profile_file", type = "string", flag = "--profile-file", required = false, path_kind = "file", reject_repeat = true, help = "Claude session profile (settings JSON) injected via --settings when launching the child. Mutually exclusive with --profile", help_i18n_key = "claude.cli.arg.spawn_args.profile_file.help" },
     { name = "profile", type = "string", flag = "--profile", required = false, help = "Registered Claude session profile or Stop-hook gate name(s) to attach, comma-separated for multiple (merged into one file — see 'claude profile-register' and 'claude gate-register'). Mutually exclusive with --profile-file", help_i18n_key = "claude.cli.arg.spawn_args.profile.help" },
     { name = "permission_mode", type = "string", flag = "--permission-mode", required = false, help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An unknown saved value stops the call with an error instead of being ignored. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode.", help_i18n_key = "claude.cli.arg.spawn_args.permission_mode.help" },
@@ -200,11 +200,11 @@ flags = [
 
 [contributes.cli.arg_groups.tell_args]
 positional = [
-    { name = "message", type = "string", required = true, help = "Message text to send. Newlines are preserved; the message is submitted automatically.", help_i18n_key = "claude.cli.arg.tell_args.message.help" },
+    { name = "message", type = "string", required = true, allow_hyphen_values = true, help = "Message text to send. Newlines are preserved; the message is submitted automatically.", help_i18n_key = "claude.cli.arg.tell_args.message.help" },
 ]
 flags = [
-    { name = "surface",        type = "u32",  flag = "--surface",        required = false, help = "Target Claude surface ID to send the message to (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "claude.cli.arg.tell_args.surface.help" },
-    { name = "caller_surface", type = "u32",  flag = "--caller-surface", required = false, help = "Surface that should receive the completion notification (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "claude.cli.arg.tell_args.caller_surface.help" },
+    { name = "surface",        type = "u32",  flag = "--surface",        required = false, allow_hyphen_values = true, help = "Target Claude surface ID to send the message to (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "claude.cli.arg.tell_args.surface.help" },
+    { name = "caller_surface", type = "u32",  flag = "--caller-surface", required = false, allow_hyphen_values = true, help = "Surface that should receive the completion notification (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "claude.cli.arg.tell_args.caller_surface.help" },
 ]
 
 [contributes.cli.arg_groups.notify_done_args]
@@ -248,7 +248,7 @@ flags = [
     { name = "cwd",      type = "string", flag = "--cwd",      required = false, path_kind = "directory", help = "Override working directory for the respawned process", help_i18n_key = "claude.cli.arg.respawn_args.cwd.help" },
     { name = "role",     type = "string", flag = "--role",     required = false, help = "Replace the role label of the child", help_i18n_key = "claude.cli.arg.respawn_args.role.help" },
     { name = "nickname", type = "string", flag = "--nickname", required = false, help = "Replace the display nickname of the child", help_i18n_key = "claude.cli.arg.respawn_args.nickname.help" },
-    { name = "prompt",   type = "string", flag = "--prompt",   required = false, help = "Initial prompt sent to the respawned child", help_i18n_key = "claude.cli.arg.respawn_args.prompt.help" },
+    { name = "prompt",   type = "string", flag = "--prompt",   required = false, allow_hyphen_values = true, help = "Initial prompt sent to the respawned child", help_i18n_key = "claude.cli.arg.respawn_args.prompt.help" },
     { name = "profile_file", type = "string", flag = "--profile-file", required = false, path_kind = "file", reject_repeat = true, help = "Claude session profile (settings JSON) injected via --settings when relaunching the child. Mutually exclusive with --profile", help_i18n_key = "claude.cli.arg.respawn_args.profile_file.help" },
     { name = "profile", type = "string", flag = "--profile", required = false, help = "Registered Claude session profile or Stop-hook gate name(s) to attach, comma-separated for multiple (merged into one file — see 'claude profile-register' and 'claude gate-register'). Mutually exclusive with --profile-file", help_i18n_key = "claude.cli.arg.respawn_args.profile.help" },
     { name = "permission_mode", type = "string", flag = "--permission-mode", required = false, help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An unknown saved value stops the call with an error instead of being ignored. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode.", help_i18n_key = "claude.cli.arg.respawn_args.permission_mode.help" },
@@ -268,7 +268,7 @@ flags = [
 flags = [
     { name = "surface", type = "u32",    flag = "--surface", required = false, help = "Target Claude surface ID (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "claude.cli.arg.reboot_args.surface.help" },
     { name = "delay",   type = "u32",    flag = "--delay",   required = false, help = "Seconds to wait before killing Claude (default: 5)", help_i18n_key = "claude.cli.arg.reboot_args.delay.help" },
-    { name = "prompt",  type = "string", flag = "--prompt",  required = false, help = "Extra text appended to the reboot notice prompt sent to the restarted Claude", help_i18n_key = "claude.cli.arg.reboot_args.prompt.help" },
+    { name = "prompt",  type = "string", flag = "--prompt",  required = false, allow_hyphen_values = true, help = "Extra text appended to the reboot notice prompt sent to the restarted Claude", help_i18n_key = "claude.cli.arg.reboot_args.prompt.help" },
     { name = "profile_file", type = "string", flag = "--profile-file", required = false, path_kind = "file", reject_repeat = true, help = "Claude session profile (settings JSON) to attach via --settings on resume. Persists on the surface and is inherited by future reboots until cleared with --clear-profile. Mutually exclusive with --profile", help_i18n_key = "claude.cli.arg.reboot_args.profile_file.help" },
     { name = "profile", type = "string", flag = "--profile", required = false, help = "Registered Claude session profile or Stop-hook gate name(s) to attach, comma-separated for multiple (merged into one file — see 'claude profile-register' and 'claude gate-register'). Persists on the surface (re-resolved from the registry on each future reboot, so edits to the profile or gate are picked up) and is inherited until cleared with --clear-profile. Mutually exclusive with --profile-file", help_i18n_key = "claude.cli.arg.reboot_args.profile.help" },
     { name = "clear_profile", type = "bool", flag = "--clear-profile", required = false, help = "Detach a previously attached session profile (path- or name-based) before resuming", help_i18n_key = "claude.cli.arg.reboot_args.clear_profile.help" },
@@ -280,7 +280,7 @@ flags = [
     { name = "surface", type = "u32", flag = "--surface", required = false, help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "claude.cli.arg.child_profile_args.surface.help" },
     { name = "child_index", type = "u32", flag = "--child", required = true, help = "Child index to attach the profile to (as reported by 'claude children')", help_i18n_key = "claude.cli.arg.child_profile_args.child_index.help" },
     { name = "delay",   type = "u32",    flag = "--delay",   required = false, help = "Seconds to wait before killing the child's Claude (default: 5)", help_i18n_key = "claude.cli.arg.child_profile_args.delay.help" },
-    { name = "prompt",  type = "string", flag = "--prompt",  required = false, help = "Extra text appended to the reboot notice prompt sent to the restarted child", help_i18n_key = "claude.cli.arg.child_profile_args.prompt.help" },
+    { name = "prompt",  type = "string", flag = "--prompt",  required = false, allow_hyphen_values = true, help = "Extra text appended to the reboot notice prompt sent to the restarted child", help_i18n_key = "claude.cli.arg.child_profile_args.prompt.help" },
     { name = "profile_file", type = "string", flag = "--profile-file", required = false, path_kind = "file", reject_repeat = true, help = "Claude session profile (settings JSON) to attach to the child via --settings on resume. Persists on the child surface and is inherited by its future reboots until cleared with --clear-profile. Mutually exclusive with --profile", help_i18n_key = "claude.cli.arg.child_profile_args.profile_file.help" },
     { name = "profile", type = "string", flag = "--profile", required = false, help = "Registered Claude session profile or Stop-hook gate name(s) to attach to the child, comma-separated for multiple (merged into one file — see 'claude profile-register' and 'claude gate-register'). Persists on the child surface (re-resolved from the registry on each future reboot) and is inherited until cleared with --clear-profile. Mutually exclusive with --profile-file", help_i18n_key = "claude.cli.arg.child_profile_args.profile.help" },
     { name = "clear_profile", type = "bool", flag = "--clear-profile", required = false, help = "Detach the child's previously attached session profile (path- or name-based) before resuming", help_i18n_key = "claude.cli.arg.child_profile_args.clear_profile.help" },

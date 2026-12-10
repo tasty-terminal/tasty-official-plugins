@@ -2,7 +2,7 @@
 manifest_version = 1
 id = "com.tasty.pi"
 name = "pi"
-version = "0.1.42"
+version = "0.1.43"
 description = "pi coding agent integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -50,7 +50,7 @@ subcommands = [
 flags = [
     { name = "workspace", type = "string", flag = "--workspace", required = false, help = "Workspace name to create (defaults to \"pi\")", help_i18n_key = "pi.cli.arg.launch_args.workspace.help" },
     { name = "directory", type = "string", flag = "--directory", required = false, path_kind = "directory", help = "Working directory of the new terminal", help_i18n_key = "pi.cli.arg.launch_args.directory.help" },
-    { name = "task",      type = "string", flag = "--task",      required = false, help = "First message passed to pi", help_i18n_key = "pi.cli.arg.launch_args.task.help" },
+    { name = "task",      type = "string", flag = "--task",      required = false, allow_hyphen_values = true, help = "First message passed to pi", help_i18n_key = "pi.cli.arg.launch_args.task.help" },
 ]
 
 [contributes.cli.arg_groups.spawn_args]
@@ -59,18 +59,18 @@ flags = [
     { name = "workspace", type = "string", flag = "--workspace", required = true,  help = "Target workspace (ID or name)", help_i18n_key = "pi.cli.arg.spawn_args.workspace.help" },
     { name = "pane",      type = "u32",    flag = "--pane",      required = false, help = "Target pane ID (defaults to the first pane in the workspace)", help_i18n_key = "pi.cli.arg.spawn_args.pane.help" },
     { name = "cwd",       type = "string", flag = "--cwd",       required = false, path_kind = "directory", help = "Working directory for the child pi process", help_i18n_key = "pi.cli.arg.spawn_args.cwd.help" },
-    { name = "prompt",    type = "string", flag = "--prompt",    required = false, help = "First message passed to the child pi", help_i18n_key = "pi.cli.arg.spawn_args.prompt.help" },
+    { name = "prompt",    type = "string", flag = "--prompt",    required = false, allow_hyphen_values = true, help = "First message passed to the child pi", help_i18n_key = "pi.cli.arg.spawn_args.prompt.help" },
     { name = "role",      type = "string", flag = "--role",      required = false, help = "Role label attached to the child", help_i18n_key = "pi.cli.arg.spawn_args.role.help" },
     { name = "nickname",  type = "string", flag = "--nickname",  required = false, help = "Display nickname shown on the tab", help_i18n_key = "pi.cli.arg.spawn_args.nickname.help" },
 ]
 
 [contributes.cli.arg_groups.tell_args]
 positional = [
-    { name = "message", type = "string", required = true, help = "Message text to send. Newlines are preserved; the message is submitted automatically.", help_i18n_key = "pi.cli.arg.tell_args.message.help" },
+    { name = "message", type = "string", required = true, allow_hyphen_values = true, help = "Message text to send. Newlines are preserved; the message is submitted automatically.", help_i18n_key = "pi.cli.arg.tell_args.message.help" },
 ]
 flags = [
-    { name = "surface",        type = "u32", flag = "--surface",        required = false, help = "Target pi surface ID to send the message to (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "pi.cli.arg.tell_args.surface.help" },
-    { name = "caller_surface", type = "u32", flag = "--caller-surface", required = false, help = "Surface that should receive the completion notification (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "pi.cli.arg.tell_args.caller_surface.help" },
+    { name = "surface",        type = "u32", flag = "--surface",        required = false, allow_hyphen_values = true, help = "Target pi surface ID to send the message to (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "pi.cli.arg.tell_args.surface.help" },
+    { name = "caller_surface", type = "u32", flag = "--caller-surface", required = false, allow_hyphen_values = true, help = "Surface that should receive the completion notification (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "pi.cli.arg.tell_args.caller_surface.help" },
 ]
 
 # 훅 명령의 꼬리는 셋 모두 필수다. pi에는 꼬리 없이 등록한 옛 훅이 없다. 무장 id는 u32를 넘으므로 i64다.

@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.codex"
 name = "Codex"
-version = "0.3.60"
+version = "0.3.61"
 description = "Codex CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -83,7 +83,7 @@ subcommands = [
 flags = [
     { name = "workspace", type = "string", flag = "--workspace", required = false, help = "Workspace name to create (defaults to \"codex\")", help_i18n_key = "codex.cli.arg.launch_args.workspace.help" },
     { name = "directory", type = "string", flag = "--directory", required = false, path_kind = "directory", help = "Working directory to cd into before launching codex", help_i18n_key = "codex.cli.arg.launch_args.directory.help" },
-    { name = "task",      type = "string", flag = "--task",      required = false, help = "Initial task passed as the Codex prompt argument", help_i18n_key = "codex.cli.arg.launch_args.task.help" },
+    { name = "task",      type = "string", flag = "--task",      required = false, allow_hyphen_values = true, help = "Initial task passed as the Codex prompt argument", help_i18n_key = "codex.cli.arg.launch_args.task.help" },
     { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting.", help_i18n_key = "codex.cli.arg.launch_args.approval.help" },
     { name = "sandbox",   type = "string", flag = "--sandbox",   required = false, help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only", help_i18n_key = "codex.cli.arg.launch_args.sandbox.help" },
     { name = "full_auto", type = "bool",   flag = "--full-auto", required = false, help = "Bypass approvals and sandbox entirely (--dangerously-bypass-approvals-and-sandbox). Cannot be combined with --approval/--sandbox", help_i18n_key = "codex.cli.arg.launch_args.full_auto.help" },
@@ -119,11 +119,11 @@ flags = [
 
 [contributes.cli.arg_groups.tell_args]
 positional = [
-    { name = "message", type = "string", required = true, help = "Message text to send. Newlines are preserved; the message is submitted automatically.", help_i18n_key = "codex.cli.arg.tell_args.message.help" },
+    { name = "message", type = "string", required = true, allow_hyphen_values = true, help = "Message text to send. Newlines are preserved; the message is submitted automatically.", help_i18n_key = "codex.cli.arg.tell_args.message.help" },
 ]
 flags = [
-    { name = "surface",        type = "u32", flag = "--surface",        required = false, help = "Target Codex surface ID to send the message to (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "codex.cli.arg.tell_args.surface.help" },
-    { name = "caller_surface", type = "u32", flag = "--caller-surface", required = false, help = "Surface ID to notify when the target reaches a terminal state (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "codex.cli.arg.tell_args.caller_surface.help" },
+    { name = "surface",        type = "u32", flag = "--surface",        required = false, allow_hyphen_values = true, help = "Target Codex surface ID to send the message to (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "codex.cli.arg.tell_args.surface.help" },
+    { name = "caller_surface", type = "u32", flag = "--caller-surface", required = false, allow_hyphen_values = true, help = "Surface ID to notify when the target reaches a terminal state (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "codex.cli.arg.tell_args.caller_surface.help" },
 ]
 
 [contributes.cli.arg_groups.spawn_args]
@@ -134,7 +134,7 @@ flags = [
     { name = "workspace", type = "string", flag = "--workspace", required = true,  help = "Target workspace (ID or name)", help_i18n_key = "codex.cli.arg.spawn_args.workspace.help" },
     { name = "pane",      type = "u32",    flag = "--pane",      required = false, help = "Target pane ID (defaults to the first pane in the workspace)", help_i18n_key = "codex.cli.arg.spawn_args.pane.help" },
     { name = "cwd",       type = "string", flag = "--cwd",       required = false, path_kind = "directory", help = "Working directory for the child Codex process", help_i18n_key = "codex.cli.arg.spawn_args.cwd.help" },
-    { name = "prompt",    type = "string", flag = "--prompt",    required = false, help = "Initial prompt sent to the child after spawn", help_i18n_key = "codex.cli.arg.spawn_args.prompt.help" },
+    { name = "prompt",    type = "string", flag = "--prompt",    required = false, allow_hyphen_values = true, help = "Initial prompt sent to the child after spawn", help_i18n_key = "codex.cli.arg.spawn_args.prompt.help" },
     { name = "role",      type = "string", flag = "--role",      required = false, help = "Role label attached to the child (used by broadcast --role)", help_i18n_key = "codex.cli.arg.spawn_args.role.help" },
     { name = "nickname",  type = "string", flag = "--nickname",  required = false, help = "Display nickname shown on the tab", help_i18n_key = "codex.cli.arg.spawn_args.nickname.help" },
     { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting.", help_i18n_key = "codex.cli.arg.spawn_args.approval.help" },
@@ -182,7 +182,7 @@ flags = [
     { name = "workspace", type = "string", flag = "--workspace", required = false, help = "Workspace (ID or name) of the children. Used only when called from a Codex conversation whose children are in more than one workspace", help_i18n_key = "codex.cli.arg.respawn_args.workspace.help" },
     { name = "child",     type = "u32",    flag = "--child",     required = true,  help = "Child index to respawn", help_i18n_key = "codex.cli.arg.respawn_args.child.help" },
     { name = "cwd",       type = "string", flag = "--cwd",       required = false, path_kind = "directory", help = "Override working directory for the respawned process", help_i18n_key = "codex.cli.arg.respawn_args.cwd.help" },
-    { name = "prompt",    type = "string", flag = "--prompt",    required = false, help = "Initial prompt sent to the respawned child", help_i18n_key = "codex.cli.arg.respawn_args.prompt.help" },
+    { name = "prompt",    type = "string", flag = "--prompt",    required = false, allow_hyphen_values = true, help = "Initial prompt sent to the respawned child", help_i18n_key = "codex.cli.arg.respawn_args.prompt.help" },
     { name = "role",      type = "string", flag = "--role",      required = false, help = "Replace the role label of the child", help_i18n_key = "codex.cli.arg.respawn_args.role.help" },
     { name = "nickname",  type = "string", flag = "--nickname",  required = false, help = "Replace the display nickname of the child", help_i18n_key = "codex.cli.arg.respawn_args.nickname.help" },
     { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting.", help_i18n_key = "codex.cli.arg.respawn_args.approval.help" },
@@ -200,7 +200,7 @@ flags = [
 flags = [
     { name = "surface",   type = "u32",    flag = "--surface",   required = false, help = "Target Codex surface ID (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "codex.cli.arg.reboot_args.surface.help" },
     { name = "delay",     type = "u32",    flag = "--delay",     required = false, help = "Seconds to wait before killing Codex (default: 5)", help_i18n_key = "codex.cli.arg.reboot_args.delay.help" },
-    { name = "prompt",    type = "string", flag = "--prompt",    required = false, help = "Extra text appended to the reboot notice prompt sent to the restarted Codex", help_i18n_key = "codex.cli.arg.reboot_args.prompt.help" },
+    { name = "prompt",    type = "string", flag = "--prompt",    required = false, allow_hyphen_values = true, help = "Extra text appended to the reboot notice prompt sent to the restarted Codex", help_i18n_key = "codex.cli.arg.reboot_args.prompt.help" },
     { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting.", help_i18n_key = "codex.cli.arg.reboot_args.approval.help" },
     { name = "sandbox",   type = "string", flag = "--sandbox",   required = false, help = "Sandbox mode for the resumed session (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only", help_i18n_key = "codex.cli.arg.reboot_args.sandbox.help" },
     { name = "full_auto", type = "bool",   flag = "--full-auto", required = false, help = "Bypass approvals and sandbox entirely (--dangerously-bypass-approvals-and-sandbox). Cannot be combined with --approval/--sandbox", help_i18n_key = "codex.cli.arg.reboot_args.full_auto.help" },
