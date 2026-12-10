@@ -139,6 +139,14 @@ impl ShareError {
     }
 }
 
+/// 새 홈(추가 확정)인가, 이미 있는 계정인가. 로그인이 만든 폴더를 공유 루트로 옮기는 것은
+/// 새 홈에서만 한다.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HomeKind {
+    New,
+    Existing,
+}
+
 /// 있는 가장 가까운 상위까지 정규화하고 나머지 구성 요소를 붙인다(아직 없는 경로도 비교할 수 있게).
 fn canonical_lenient(path: &Path) -> std::io::Result<PathBuf> {
     let mut rest = Vec::new();
@@ -233,6 +241,28 @@ fn make_link(target: &Path, link: &Path, dir: bool) -> std::io::Result<bool> {
         make_dir_link(target, link).map(|()| true)
     } else {
         make_file_link(target, link)
+    }
+}
+
+/// 새 홈에서 로그인이 만든 폴더를 공유 루트의 같은 이름으로 옮긴다. 공유 루트에 그 이름이 먼저
+/// 생겼으면 옮기지 않고 `Ok(false)`다.
+///
+/// rename은 빈 폴더를 덮는다(Unix, 그리고 `FileRenameInfoEx`를 쓰는 Windows). 그래서 먼저 공유 루트에
+/// 빈 폴더를 배타적으로 만들고(이미 있으면 남의 것이다) 자기가 만든 그 폴더만 덮는다. 그 사이 누가 그
+/// 폴더에 쓰면 비어 있지 않아 rename이 실패하고, 그 폴더는 남긴다.
+fn adopt_dir(local: &Path, shared: &Path) -> std::io::Result<bool> {
+    match std::fs::create_dir(shared) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(e),
+    }
+    match std::fs::rename(local, shared) {
+        Ok(()) => Ok(true),
+        Err(e) => {
+            // 비어 있을 때만 지워진다. 그 사이 누가 쓴 내용은 남는다.
+            let _ = std::fs::remove_dir(shared);
+            Err(e)
+        }
     }
 }
 
@@ -361,7 +391,7 @@ impl AccountStore {
         let guard = self
             .lock_home(id)
             .map_err(|e| ShareError::io(&self.home_path(id), &e))?;
-        let result = self.share_locked(&guard, root, spec);
+        let result = self.share_locked(&guard, root, spec, HomeKind::Existing);
         drop(guard);
         result
     }
@@ -373,6 +403,7 @@ impl AccountStore {
         guard: &HomeLock,
         root: &Path,
         spec: &ShareSpec,
+        kind: HomeKind,
     ) -> Result<ShareReady, ShareError> {
         let home = guard.home();
         if !fsio::is_real_dir(home) {
@@ -438,7 +469,7 @@ impl AccountStore {
                 );
                 continue;
             }
-            let state = self.share_item(home, &root, &record, name, spec);
+            let state = self.share_item(home, &root, &record, name, spec, kind);
             report.push(name, state);
         }
 
@@ -488,6 +519,7 @@ impl AccountStore {
         record: &ShareRecord,
         name: &str,
         spec: &ShareSpec,
+        kind: HomeKind,
     ) -> ShareState {
         let shared = root.join(name);
         let local = home.join(name);
@@ -502,8 +534,23 @@ impl AccountStore {
         };
         let root_exists = std::fs::symlink_metadata(&shared).is_ok();
         if !root_exists {
-            // ensure_dirs 이름이다. 홈에 실제 항목이 있으면 건드리지 않는다.
+            // ensure_dirs 이름이다. 새 홈에서 로그인이 만든 실제 폴더면 공유 루트로 옮긴다.
             match &local_meta {
+                Some(m) if !fsio::is_link(m) && m.is_dir() && kind == HomeKind::New => {
+                    let _ = self.faults.fail(Point::BeforeAdopt);
+                    return match adopt_dir(&local, &shared) {
+                        Ok(true) => match make_dir_link(&shared, &local) {
+                            Ok(()) => {
+                                self.faults.note(|| format!("link:{name}"));
+                                ShareState::Adopted
+                            }
+                            Err(e) => ShareState::Failed {
+                                error: e.to_string(),
+                            },
+                        },
+                        Ok(false) | Err(_) => ShareState::Conflict,
+                    };
+                }
                 Some(m) if !fsio::is_link(m) => return ShareState::Conflict,
                 _ => {
                     if let Err(e) = std::fs::create_dir(&shared) {

@@ -63,6 +63,14 @@ pub(crate) fn ok_discard(_home: &Path) -> Result<(), DiscardError> {
     Ok(())
 }
 
+pub(crate) fn ok_prepare(_home: &Path, _report: &ShareReport) -> std::io::Result<()> {
+    Ok(())
+}
+
+pub(crate) fn gone(_mark: Option<&ProcessMark>, _res: &JobResources) -> Liveness {
+    Liveness::Gone
+}
+
 /// 대표 명세: 인증 파일은 분리, `settings.json`은 파일 링크 허용, `projects`는 루트에 없으면 만든다.
 pub(crate) fn spec() -> ShareSpec {
     ShareSpec {
@@ -99,8 +107,63 @@ pub(crate) fn fail_at(store: &AccountStore, point: Point, skip: usize, times: Op
     store.faults.inject(point, skip, times, Action::Fail);
 }
 
+pub(crate) fn crash_at(store: &AccountStore, point: Point, skip: usize) {
+    store.faults.inject(point, skip, Some(1), Action::Crash);
+}
+
+/// 폴더 안의 이름 목록(없으면 빈 목록).
+pub(crate) fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// 뿌리 아래 계정 홈(ID 형식 이름) 목록.
+pub(crate) fn homes(store: &AccountStore) -> Vec<String> {
+    names_in(store.root())
+        .into_iter()
+        .filter(|n| is_account_id(n))
+        .collect()
+}
+
+/// 이 환경에서 Unix 권한이 지켜지는가(root로 돌면 아니다).
+#[cfg(unix)]
+pub(crate) fn permissions_enforced(base: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let probe = base.join("perm-probe");
+    std::fs::create_dir_all(&probe).unwrap();
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let denied = std::fs::write(probe.join("x"), "x").is_err();
+    std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::remove_dir_all(&probe).unwrap();
+    denied
+}
+
 #[cfg(unix)]
 pub(crate) fn chmod(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// 추가를 끝까지 성공시킨다.
+pub(crate) fn add_account(store: &AccountStore, name: &str, shared: &Path) -> AccountId {
+    let job = store.begin_add(name).unwrap();
+    match store.finish_add(
+        job,
+        LoginOutcome::Success,
+        shared,
+        &spec(),
+        &mut ok_prepare,
+        &mut ok_discard,
+    ) {
+        AddEnd::Done(done) => done.id,
+        other => panic!("add failed: {other:?}"),
+    }
 }

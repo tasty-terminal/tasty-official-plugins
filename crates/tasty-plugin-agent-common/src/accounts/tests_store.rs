@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::faults::Point;
+use super::fsio::{self, TryLock};
 use super::tests_support::*;
 use super::*;
 
@@ -215,6 +216,20 @@ fn delete_waits_for_the_home_lock() {
     assert!(!env.store.home_path(&a).exists());
 }
 
+#[test]
+fn store_lock_handles_block_each_other() {
+    let env = env();
+    let held = env.store.lock_store().unwrap();
+    let path = env.root().join(".lock");
+    let other = std::thread::spawn(move || matches!(fsio::try_lock_existing(&path), TryLock::Busy));
+    assert!(other.join().unwrap());
+    drop(held);
+    assert!(matches!(
+        fsio::try_lock_existing(&env.root().join(".lock")),
+        TryLock::Locked(_)
+    ));
+}
+
 fn write_meta(env: &Env, value: serde_json::Value) {
     std::fs::create_dir_all(env.root()).unwrap();
     std::fs::write(env.root().join("accounts.json"), value.to_string()).unwrap();
@@ -269,6 +284,7 @@ fn corrupt_metadata_is_never_read_or_overwritten() {
                 .is_err()
         );
         assert!(env.store.delete(&a, &mut ok_discard).is_err());
+        assert!(env.store.begin_add("New").is_err());
         assert_eq!(meta_bytes(&env.store), before, "{rule:?}");
         assert!(env.store.home_path(&a).is_dir());
     }

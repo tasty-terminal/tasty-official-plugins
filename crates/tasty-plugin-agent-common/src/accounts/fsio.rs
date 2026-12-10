@@ -1,4 +1,4 @@
-//! 원자 쓰기, 디렉터리 동기화, 비공개 폴더, OS 권고 잠금.
+//! 원자 쓰기, 배타 생성, 디렉터리 동기화, 비공개 폴더, OS 권고 잠금.
 //!
 //! 원자 쓰기의 결과는 세 갈래다: 교체됨(`Ok`), 교체 전 실패(`NotReplaced`, 파일 그대로),
 //! 교체 뒤 디렉터리 동기화 실패(`Unknown`, 결과 불명). 같은 크레이트의 `remote_results::write`는
@@ -26,6 +26,7 @@ pub(crate) enum Written {
 #[derive(Clone, Copy)]
 pub(crate) enum Target {
     Meta,
+    Marker,
     ShareRoots,
 }
 
@@ -33,6 +34,7 @@ impl Target {
     fn before_rename(self) -> Point {
         match self {
             Target::Meta => Point::MetaBeforeRename,
+            Target::Marker => Point::MarkerBeforeRename,
             Target::ShareRoots => Point::ShareRootsBeforeRename,
         }
     }
@@ -40,6 +42,7 @@ impl Target {
     fn sync(self) -> Point {
         match self {
             Target::Meta => Point::MetaSync,
+            Target::Marker => Point::MarkerSync,
             Target::ShareRoots => Point::ShareRootsSync,
         }
     }
@@ -91,6 +94,16 @@ pub(crate) fn private_root(path: &Path) -> std::io::Result<()> {
             }
             Ok(())
         }
+        Err(e) => Err(e),
+    }
+}
+
+/// 경로에 항목(링크 포함)이 있는가. 없음(`NotFound`)만 `false`이고, 조회 오류는 오류로 돌려준다
+/// (접근 오류를 없음으로 읽어 살아 있는 작업의 자원을 회수하지 않게).
+pub(crate) fn present(path: &Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
     }
 }
@@ -213,6 +226,26 @@ pub(crate) fn write_atomic(faults: &Faults, target: Target, path: &Path, bytes: 
     }
 }
 
+/// 최종 경로를 배타적으로 만든다. 이미 있으면 `Ok(false)`. 내용을 다 쓴 임시 파일을 hard link로
+/// 붙이므로 중단돼도 최종 경로에는 완성된 내용만 보인다.
+pub(crate) fn create_exclusive(path: &Path, content: &[u8]) -> std::io::Result<bool> {
+    let (dir, name) = split(path)?;
+    let tmp = synced_temp(dir, &name, content)?;
+    let linked = std::fs::hard_link(&tmp, path);
+    remove_quietly(&tmp);
+    match linked {
+        Ok(()) => {
+            if let Err(e) = sync_dir(dir) {
+                remove_quietly(path);
+                return Err(e);
+            }
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// 상한을 넘지 않는 파일을 읽는다. 없으면 `None`.
 pub(crate) fn read_bounded(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     let meta = match std::fs::metadata(path) {
@@ -247,4 +280,27 @@ pub(crate) fn lock_file(path: &Path) -> std::io::Result<File> {
     let file = open_lock_file(path)?;
     file.lock()?;
     Ok(file)
+}
+
+/// 잠금 시도 결과.
+pub(crate) enum TryLock {
+    /// 잠갔다(주인 없음).
+    Locked(File),
+    /// 다른 핸들이 잡고 있다.
+    Busy,
+    /// 판정할 수 없다.
+    Error(std::io::Error),
+}
+
+/// 있는 잠금 파일만 열어 잠금을 시도한다.
+pub(crate) fn try_lock_existing(path: &Path) -> TryLock {
+    let file = match OpenOptions::new().write(true).open(path) {
+        Ok(f) => f,
+        Err(e) => return TryLock::Error(e),
+    };
+    match file.try_lock() {
+        Ok(()) => TryLock::Locked(file),
+        Err(std::fs::TryLockError::WouldBlock) => TryLock::Busy,
+        Err(std::fs::TryLockError::Error(e)) => TryLock::Error(e),
+    }
 }

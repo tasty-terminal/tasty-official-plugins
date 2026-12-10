@@ -21,6 +21,9 @@ pub type StatusFn = dyn Fn(&AccountId, &Path) -> AccountStatus;
 pub(crate) const META_FILE: &str = "accounts.json";
 /// 저장소 잠금 파일 이름.
 pub(crate) const STORE_LOCK: &str = ".lock";
+pub(crate) const STAGING_DIR: &str = ".staging";
+pub(crate) const NAMES_DIR: &str = ".names";
+pub(crate) const JOBS_DIR: &str = ".jobs";
 pub(crate) const HOME_LOCKS_DIR: &str = ".home-locks";
 /// 계정 홈마다 링크에 쓴 공유 루트 기록(`<id>.json`). [`super::share`] 참조.
 pub(crate) const SHARE_ROOTS_DIR: &str = ".share-roots";
@@ -81,6 +84,10 @@ pub(crate) struct Meta {
 impl Meta {
     pub(crate) fn has(&self, id: &AccountId) -> bool {
         self.rows.iter().any(|(row, _)| row == id)
+    }
+
+    pub(crate) fn has_name_key(&self, key: &str) -> bool {
+        self.rows.iter().any(|(_, name)| name.to_lowercase() == key)
     }
 
     fn to_bytes(&self) -> Vec<u8> {

@@ -30,11 +30,18 @@
 
 mod faults;
 mod fsio;
+mod jobs;
+mod login;
 mod model;
 mod paths;
+mod recover;
 mod share;
 mod store;
 
+#[cfg(test)]
+mod tests_login;
+#[cfg(test)]
+mod tests_recover;
 #[cfg(test)]
 mod tests_share;
 #[cfg(test)]
@@ -42,13 +49,18 @@ mod tests_store;
 #[cfg(test)]
 mod tests_support;
 
+pub use jobs::{LoginJobs, TransitionError};
+pub use login::{
+    AddDone, AddEnd, AddJob, BeginError, ProcessMark, ReauthJob, ReauthStore, SpawnState,
+};
 pub use model::{
     AccountArg, AccountId, AccountList, AccountRef, AccountRow, AccountStatus, AddError, Cleanup,
-    CleanupReason, CorruptRule, DefaultAccount, DeleteError, Deleted, DiscardError, JobId,
-    LoginFailure, LoginKind, LoginOutcome, ResumeTargets, RunFailure, SYSTEM_DEFAULT_ARG, Step,
-    StoreError, is_account_id, normalize_name,
+    CleanupReason, CorruptRule, DefaultAccount, DeleteError, Deleted, DiscardError, FailReason,
+    JobId, LoginFailure, LoginJob, LoginKind, LoginOutcome, LoginState, ResumeTargets, RunFailure,
+    SYSTEM_DEFAULT_ARG, Step, StoreError, is_account_id, normalize_name,
 };
 pub use paths::{PathRejected, RejectWhy, checked_rel, home_local_path};
+pub use recover::{DeferReason, JobResources, Liveness, RecoverReport};
 pub use share::{
     ShareError, ShareItem, ShareReady, ShareReport, ShareSpec, ShareState, UnsharedReason,
 };

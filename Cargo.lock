@@ -2316,6 +2316,7 @@ dependencies = [
  "junction",
  "serde",
  "serde_json",
+ "sha2",
  "tasty-plugin-protocol",
  "tasty-plugin-sdk",
  "tasty-utils",
@@ -2341,7 +2342,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-claude"
-version = "0.3.55"
+version = "0.3.56"
 dependencies = [
  "anyhow",
  "directories",
@@ -2388,7 +2389,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-codex"
-version = "0.3.63"
+version = "0.3.64"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -2516,7 +2517,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-pi"
-version = "0.1.45"
+version = "0.1.46"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",

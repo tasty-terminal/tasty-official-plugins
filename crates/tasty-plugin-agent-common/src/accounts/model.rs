@@ -40,6 +40,10 @@ impl AccountId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    pub(crate) fn generate() -> std::io::Result<AccountId> {
+        random_hex(ID_HEX_LEN / 2).map(AccountId)
+    }
 }
 
 impl fmt::Display for AccountId {
@@ -59,6 +63,10 @@ impl JobId {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub(crate) fn generate() -> std::io::Result<JobId> {
+        random_hex(ID_HEX_LEN / 2).map(JobId)
     }
 }
 
@@ -101,6 +109,31 @@ pub struct AccountList {
 pub enum LoginKind {
     Add { name: String },
     Reauth { id: AccountId },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoginState {
+    SigningIn,
+    Cancelled,
+    Failed(FailReason),
+    Done,
+}
+
+impl LoginState {
+    /// 끝 상태인가(`SigningIn`만 아니다).
+    pub fn is_terminal(&self) -> bool {
+        !matches!(self, LoginState::SigningIn)
+    }
+}
+
+/// 메모리 표([`super::LoginJobs`])의 한 작업.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoginJob {
+    pub job_id: JobId,
+    pub kind: LoginKind,
+    pub state: LoginState,
+    /// 취소가 요청됐는가. `SigningIn`에서만 표시된다. 로그인 프로세스 종료는 제품 몫이다.
+    pub cancel_requested: bool,
 }
 
 /// 제품이 `finish_*`에 넘기는 로그인 결과. 제품은 로그인 자식의 종료를 기다린 뒤 부른다.
@@ -168,6 +201,99 @@ pub enum CorruptRule {
     UnknownDefault,
     /// 파일이 상한보다 크다.
     TooLarge,
+}
+
+/// 로그인 작업의 실패 사유.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FailReason {
+    /// 저장 방식이 이 확정 순서를 지원하지 않는다(OS 키 저장소의 재인증).
+    Unsupported,
+    LoginFailed(LoginFailure),
+    NameDuplicate,
+    AccountMissing,
+    /// `message`는 OS 오류 메시지, `path`는 저장소가 만든 경로뿐이다.
+    Io {
+        step: Step,
+        path: PathBuf,
+        message: String,
+    },
+    /// 행이 게시되지 않은 홈(또는 재인증 임시 파일)을 정리하지 못했다. 다음 복구가 다시 한다.
+    CleanupFailed {
+        reason: CleanupReason,
+        left: Vec<PathBuf>,
+    },
+    /// 재인증 교체 단계 도중 실패. 항목 사이 교체는 원자적이지 않다.
+    PartialReplace {
+        replaced: Vec<String>,
+        failed: Vec<String>,
+    },
+    PathRejected(super::PathRejected),
+    /// 행 게시 결과를 모른다. 홈과 이름 예약을 남겼고 다음 복구가 판정한다.
+    OutcomeUnknown {
+        home: PathBuf,
+    },
+    StoreCorrupt {
+        rule: CorruptRule,
+    },
+    /// 새 홈의 공유 구성이 실패했다.
+    Share(super::ShareError),
+    /// 시험의 중단 주입. 그 자리에서 프로세스가 죽은 것처럼 남은 정리를 하지 않았다.
+    #[cfg(test)]
+    InjectedCrash,
+}
+
+impl FailReason {
+    /// 중단 주입 자리의 결과. 일반 빌드에서는 주입이 없어 쓰이지 않는다.
+    pub(crate) fn crashed() -> FailReason {
+        #[cfg(test)]
+        {
+            FailReason::InjectedCrash
+        }
+        #[cfg(not(test))]
+        {
+            FailReason::Io {
+                step: Step::Lock,
+                path: PathBuf::new(),
+                message: "interrupted".to_owned(),
+            }
+        }
+    }
+
+    pub(crate) fn io(step: Step, path: impl Into<PathBuf>, err: &std::io::Error) -> FailReason {
+        FailReason::Io {
+            step,
+            path: path.into(),
+            message: err.to_string(),
+        }
+    }
+}
+
+impl From<StoreError> for FailReason {
+    fn from(err: StoreError) -> FailReason {
+        match err {
+            StoreError::Corrupt { rule } => FailReason::StoreCorrupt { rule },
+            StoreError::Io {
+                step,
+                path,
+                message,
+            } => FailReason::Io {
+                step,
+                path,
+                message,
+            },
+            StoreError::NotReplaced { path, message } => FailReason::Io {
+                step: Step::WriteMeta,
+                path,
+                message,
+            },
+            StoreError::WriteUnknown { path, message } => FailReason::Io {
+                step: Step::SyncDir,
+                path,
+                message,
+            },
+            StoreError::AccountMissing => FailReason::AccountMissing,
+        }
+    }
 }
 
 /// 계정 실행이 거절되는 사유. 쓰는 곳은 제품이다.

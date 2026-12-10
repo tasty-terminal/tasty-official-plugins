@@ -13,9 +13,10 @@ tasty-plugin-protocol.workspace = true
 tasty-utils.workspace = true
 serde_json = "1"
 tracing = "0.1"
-# 계정 저장소(accounts): 메타데이터 형식, 임시 파일 이름 난수.
+# 계정 저장소(accounts): 메타데이터·작업 표지 형식, 계정·작업 ID 난수, 이름 예약 파일 이름.
 serde = { version = "1", features = ["derive"] }
 getrandom = "0.3"
+sha2 = "0.10"
 
 # 계정 홈의 폴더 링크는 Windows에서 정션으로 만든다(관리자 권한이 필요 없다).
 [target.'cfg(windows)'.dependencies]
