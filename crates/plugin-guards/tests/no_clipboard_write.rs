@@ -18,6 +18,34 @@
 //! hold the exact rules. Copies done by an eframe widget, a WebView, or a
 //! page script are not Rust calls and are outside this check.
 //!
+//! Known limits. The reader misses or wrongly reports the shapes below, except the one
+//! marked untested, which it reads right with no test to keep it so. No code in this
+//! repository has these shapes today.
+//! - Missed: a `.write_text(` call on a later line of a closure block whose parameter
+//!   list alone names the clipboard, as in `|c: ClipboardPort| {` then `c.write_text(t)`.
+//! - Missed: the clipboard named in a closure parameter before a comma, with the call on
+//!   a later line, as in `|c: ClipboardPort, t: &str|` then `c.write_text(t)`.
+//! - Reported: an unclosed `::<` in macro arguments, with or without a bracket group in
+//!   it, pairs with a later comparison `>`, so a word in an earlier argument counts, as
+//!   in `emit!(tag::<A, clipboard_data, 2 > port` then `.write_text(t));`.
+//! - Either: brackets of different kinds pair up, as `(` closing at `]` in `( [ ) ]`,
+//!   and a bracket with no partner, as in `( [ ]`, is read differently by each caller.
+//!   Neither compiles.
+//! - Missed: a copy command joined by a bitwise or to `name & if ...` right after a `{`
+//!   or an argument comma, as in `{ CopyText(t) | route & if c { a } else { b }; }` or
+//!   `emit!(x, CopyText(t) | route & if c { a } else { b })`. After `return` the same
+//!   expression is reported.
+//! - Untested: no negative test keeps the `&` skip after `|` or the `[` alternative;
+//!   without them `CopyText(_) | &CopyImage(_) =>` and `[CopyText(_)] | [_] =>` would
+//!   count as writes.
+//! - Reported: in a match arm, a copy command pattern next to an alternative that starts
+//!   with `<`, `-`, or a char or string literal, as in
+//!   `Some(CopyText(_)) | <M as F>::EMPTY`, `CopyText(_) | -1`, or `CopyText(_) | 'x'`,
+//!   each followed by `=>`.
+//! - Reported: a tuple variant declared with the name `CopyText` or `CopyImage`, or with
+//!   a name a `use ... as` in the file gives them, as in `enum E { CopyText(String) }` or
+//!   `enum Other { Ct(String) }` next to `use egui::OutputCommand::CopyText as Ct;`.
+//!
 //! One exception: the test double `ScanHost::set_text` in the claude plugin's
 //! `error_scan.rs` shares the arboard name and only sets the text of a fake screen. Its
 //! `.set_text(` calls pass when the receiver is `host` or `restarted_host` and the
