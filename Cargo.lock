@@ -2252,7 +2252,7 @@ checksum = "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
 [[package]]
 name = "tasty-dag-layout"
 version = "0.1.0"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "rust-sugiyama",
  "tasty-type-geometry",
@@ -2261,12 +2261,12 @@ dependencies = [
 [[package]]
 name = "tasty-doc-guards"
 version = "0.1.0"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 
 [[package]]
 name = "tasty-egui-theme"
 version = "0.1.1"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "egui",
  "tasty-i18n",
@@ -2278,7 +2278,7 @@ dependencies = [
 [[package]]
 name = "tasty-git-core"
 version = "0.1.0"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "anyhow",
  "git2",
@@ -2290,7 +2290,7 @@ dependencies = [
 [[package]]
 name = "tasty-i18n"
 version = "0.1.0"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "ab_glyph",
  "tasty-utils",
@@ -2302,7 +2302,7 @@ dependencies = [
 [[package]]
 name = "tasty-icons"
 version = "0.1.0"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "egui",
  "resvg",
@@ -2326,7 +2326,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-agent-stream"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "anyhow",
  "directories",
@@ -2342,7 +2342,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-claude"
-version = "0.3.56"
+version = "0.3.57"
 dependencies = [
  "anyhow",
  "directories",
@@ -2365,7 +2365,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-clipboard-viewer"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2389,7 +2389,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-codex"
-version = "0.3.64"
+version = "0.3.65"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -2411,7 +2411,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-git-viewer"
-version = "0.2.28"
+version = "0.2.29"
 dependencies = [
  "anyhow",
  "egui",
@@ -2436,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-html"
-version = "0.2.19"
+version = "0.2.20"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -2448,7 +2448,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-image"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2472,7 +2472,7 @@ dependencies = [
 [[package]]
 name = "tasty-plugin-manifest"
 version = "0.1.9"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "anyhow",
  "semver",
@@ -2489,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-markdown"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "ammonia",
  "anyhow",
@@ -2517,7 +2517,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-pi"
-version = "0.1.46"
+version = "0.1.47"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -2538,7 +2538,7 @@ dependencies = [
 [[package]]
 name = "tasty-plugin-protocol"
 version = "0.2.16"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "bytemuck",
  "egui",
@@ -2552,7 +2552,7 @@ dependencies = [
 [[package]]
 name = "tasty-plugin-sdk"
 version = "0.1.22"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "anyhow",
  "egui",
@@ -2573,7 +2573,7 @@ dependencies = [
 [[package]]
 name = "tasty-reaper"
 version = "0.1.0"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "libc",
  "tracing",
@@ -2583,7 +2583,7 @@ dependencies = [
 [[package]]
 name = "tasty-shm"
 version = "0.1.0"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "libc",
  "thiserror 1.0.69",
@@ -2593,7 +2593,7 @@ dependencies = [
 [[package]]
 name = "tasty-test-support"
 version = "0.1.0"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "tasty-plugin-manifest",
  "tasty-utils",
@@ -2603,7 +2603,7 @@ dependencies = [
 [[package]]
 name = "tasty-themes"
 version = "0.1.0"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "serde",
  "tasty-type-appearance",
@@ -2616,7 +2616,7 @@ dependencies = [
 [[package]]
 name = "tasty-type-appearance"
 version = "0.1.0"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "bytemuck",
  "egui",
@@ -2627,7 +2627,7 @@ dependencies = [
 [[package]]
 name = "tasty-type-geometry"
 version = "0.1.0"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "serde",
 ]
@@ -2635,7 +2635,7 @@ dependencies = [
 [[package]]
 name = "tasty-ui-widgets"
 version = "0.1.0"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "egui",
  "egui_extras",
@@ -2651,7 +2651,7 @@ dependencies = [
 [[package]]
 name = "tasty-utils"
 version = "0.1.0"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "directories",
  "libc",
@@ -2775,7 +2775,7 @@ dependencies = [
 [[package]]
 name = "tiny_http"
 version = "0.12.0"
-source = "git+https://github.com/tasty-terminal/tasty?rev=7d15408baa93c00bd7738a38043035272448952b#7d15408baa93c00bd7738a38043035272448952b"
+source = "git+https://github.com/tasty-terminal/tasty?rev=5fa539024aec409e955dd4657b927f3ceb285926#5fa539024aec409e955dd4657b927f3ceb285926"
 dependencies = [
  "ascii",
  "chunked_transfer",

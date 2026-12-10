@@ -120,6 +120,10 @@ fn a_declared_method_goes_through_the_sdk_entry_to_the_host() {
         env!("CARGO_PKG_VERSION"),
         "{hello}"
     );
+    // pi calls nothing from on_start, so the SDK's end-of-start event comes right after hello,
+    // before the plugin takes any request.
+    let started = read_json(&mut reader);
+    assert_eq!(started["event"]["kind"], "start_finished", "{started}");
 
     send(
         &mut stream,
