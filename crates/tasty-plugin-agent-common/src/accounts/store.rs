@@ -22,6 +22,8 @@ pub(crate) const META_FILE: &str = "accounts.json";
 /// 저장소 잠금 파일 이름.
 pub(crate) const STORE_LOCK: &str = ".lock";
 pub(crate) const HOME_LOCKS_DIR: &str = ".home-locks";
+/// 계정 홈마다 링크에 쓴 공유 루트 기록(`<id>.json`). [`super::share`] 참조.
+pub(crate) const SHARE_ROOTS_DIR: &str = ".share-roots";
 /// 메타데이터 형식 판.
 const META_VERSION: u32 = 1;
 
@@ -356,7 +358,10 @@ impl AccountStore {
         // 시험이 회수 도중에 다른 호출을 걸어 둘 자리.
         let _ = self.faults.fail(Point::InReclaim);
         match std::fs::symlink_metadata(&home) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Cleanup::Complete,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.forget_share_roots(guard.id());
+                return Cleanup::Complete;
+            }
             Ok(m) if !fsio::is_link(&m) && m.is_dir() => {}
             Ok(_) => {
                 tracing::warn!(
@@ -392,8 +397,14 @@ impl AccountStore {
             .fail(Point::RemoveHome)
             .and_then(|()| std::fs::remove_dir_all(&home));
         match removed {
-            Ok(()) => Cleanup::Complete,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Cleanup::Complete,
+            Ok(()) => {
+                self.forget_share_roots(guard.id());
+                Cleanup::Complete
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                self.forget_share_roots(guard.id());
+                Cleanup::Complete
+            }
             Err(e) => {
                 tracing::warn!("accounts: could not remove {}: {e}", home.display());
                 Cleanup::Pending {

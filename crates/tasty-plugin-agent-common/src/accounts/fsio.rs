@@ -26,18 +26,21 @@ pub(crate) enum Written {
 #[derive(Clone, Copy)]
 pub(crate) enum Target {
     Meta,
+    ShareRoots,
 }
 
 impl Target {
     fn before_rename(self) -> Point {
         match self {
             Target::Meta => Point::MetaBeforeRename,
+            Target::ShareRoots => Point::ShareRootsBeforeRename,
         }
     }
 
     fn sync(self) -> Point {
         match self {
             Target::Meta => Point::MetaSync,
+            Target::ShareRoots => Point::ShareRootsSync,
         }
     }
 }

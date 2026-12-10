@@ -1187,6 +1187,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "junction"
+version = "1.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8cfc352a66ba903c23239ef51e809508b6fc2b0f90e3476ac7a9ff47e863ae95"
+dependencies = [
+ "scopeguard",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "kurbo"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2303,6 +2313,7 @@ name = "tasty-plugin-agent-common"
 version = "0.2.0"
 dependencies = [
  "getrandom 0.3.4",
+ "junction",
  "serde",
  "serde_json",
  "tasty-plugin-protocol",
@@ -2330,7 +2341,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-claude"
-version = "0.3.54"
+version = "0.3.55"
 dependencies = [
  "anyhow",
  "directories",
@@ -2377,7 +2388,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-codex"
-version = "0.3.62"
+version = "0.3.63"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -2505,7 +2516,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-pi"
-version = "0.1.44"
+version = "0.1.45"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",

@@ -17,6 +17,10 @@ tracing = "0.1"
 serde = { version = "1", features = ["derive"] }
 getrandom = "0.3"
 
+# 계정 홈의 폴더 링크는 Windows에서 정션으로 만든다(관리자 권한이 필요 없다).
+[target.'cfg(windows)'.dependencies]
+junction = "1"
+
 [dev-dependencies]
 tempfile = "3"
 

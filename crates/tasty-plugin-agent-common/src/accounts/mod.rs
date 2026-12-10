@@ -1,4 +1,5 @@
-//! 계정 전환 공통 저장소: Claude·Codex 플러그인이 같이 쓰는 계정 모델과 메타데이터 저장.
+//! 계정 전환 공통 저장소: Claude·Codex 플러그인이 같이 쓰는 계정 모델, 메타데이터 저장,
+//! 로그인 작업(추가·재인증)의 확정 순서, 재시작 복구, 공유 홈 구성.
 //!
 //! 계정마다 나누는 것은 인증 저장분뿐이다. 그 밖의 항목(스킬·지침·설정·대화 기록)은 계정 홈에서
 //! 공유 루트(System default 실행이 쓰는 홈)의 같은 항목을 가리키는 링크로 둔다([`share`]).
@@ -30,8 +31,12 @@
 mod faults;
 mod fsio;
 mod model;
+mod paths;
+mod share;
 mod store;
 
+#[cfg(test)]
+mod tests_share;
 #[cfg(test)]
 mod tests_store;
 #[cfg(test)]
@@ -42,5 +47,9 @@ pub use model::{
     CleanupReason, CorruptRule, DefaultAccount, DeleteError, Deleted, DiscardError, JobId,
     LoginFailure, LoginKind, LoginOutcome, ResumeTargets, RunFailure, SYSTEM_DEFAULT_ARG, Step,
     StoreError, is_account_id, normalize_name,
+};
+pub use paths::{PathRejected, RejectWhy, checked_rel, home_local_path};
+pub use share::{
+    ShareError, ShareItem, ShareReady, ShareReport, ShareSpec, ShareState, UnsharedReason,
 };
 pub use store::{AccountStore, HomeLock, StatusFn};

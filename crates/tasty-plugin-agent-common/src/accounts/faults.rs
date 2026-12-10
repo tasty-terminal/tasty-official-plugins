@@ -17,6 +17,14 @@ pub(crate) enum Point {
     RemoveHome,
     /// 실패 회수가 홈 잠금을 잡은 뒤·`discard` 전(대기 자리).
     InReclaim,
+    /// `share_locked` 안(대기 자리).
+    InShare,
+    /// 링크 수리의 새 링크 만들기.
+    RepairCreate,
+    /// 공유 루트 기록 rename 전.
+    ShareRootsBeforeRename,
+    /// 공유 루트 기록 rename 뒤 디렉터리 동기화.
+    ShareRootsSync,
 }
 
 #[cfg(test)]
@@ -38,6 +46,9 @@ mod imp {
         pub(crate) fn fail(&self, _point: Point) -> std::io::Result<()> {
             Ok(())
         }
+
+        #[inline]
+        pub(crate) fn note(&self, _f: impl FnOnce() -> String) {}
     }
 }
 
@@ -45,11 +56,17 @@ mod imp {
 mod imp {
     use super::Point;
     use std::sync::Mutex;
+    use std::sync::mpsc::{Receiver, Sender};
 
     /// 주입할 동작.
     pub(crate) enum Action {
         /// 주입 오류를 돌려준다.
         Fail,
+        /// 도착을 알리고 신호를 기다린다.
+        Pause {
+            reached: Sender<()>,
+            resume: Receiver<()>,
+        },
     }
 
     struct Rule {
@@ -64,6 +81,7 @@ mod imp {
     #[derive(Default)]
     pub(crate) struct Faults {
         rules: Mutex<Vec<Rule>>,
+        trace: Mutex<Vec<String>>,
     }
 
     enum Hit {
@@ -92,6 +110,14 @@ mod imp {
             });
         }
 
+        pub(crate) fn trace(&self) -> Vec<String> {
+            self.trace.lock().unwrap().clone()
+        }
+
+        pub(crate) fn note(&self, f: impl FnOnce() -> String) {
+            self.trace.lock().unwrap().push(f());
+        }
+
         fn hit(&self, point: Point) -> Hit {
             let mut rules = self.rules.lock().unwrap();
             let Some(index) = rules.iter_mut().position(|rule| {
@@ -106,12 +132,23 @@ mod imp {
             }) else {
                 return Hit::None;
             };
+            if matches!(rules[index].action, Action::Pause { .. }) {
+                // 대기는 한 번만 건다. 기다리는 동안 다른 주입점을 막지 않도록 규칙을 빼서 기다린다.
+                let rule = rules.remove(index);
+                drop(rules);
+                if let Action::Pause { reached, resume } = rule.action {
+                    let _sent = reached.send(());
+                    let _resumed = resume.recv();
+                }
+                return Hit::None;
+            }
             let rule = &mut rules[index];
             if let Some(times) = rule.times.as_mut() {
                 *times -= 1;
             }
             match rule.action {
                 Action::Fail => Hit::Fail,
+                Action::Pause { .. } => Hit::None,
             }
         }
 
