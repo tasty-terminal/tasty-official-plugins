@@ -13,6 +13,9 @@ tasty-plugin-protocol.workspace = true
 tasty-utils.workspace = true
 serde_json = "1"
 tracing = "0.1"
+# 계정 저장소(accounts): 메타데이터 형식, 임시 파일 이름 난수.
+serde = { version = "1", features = ["derive"] }
+getrandom = "0.3"
 
 [dev-dependencies]
 tempfile = "3"

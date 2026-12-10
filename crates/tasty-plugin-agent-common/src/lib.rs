@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 //! Claude와 Codex 플러그인의 공용 헬퍼: 프롬프트 파일, 자식 조회, 요청 인자, 완료 알림 훅과 그 판정,
-//! agent task 턴 보고.
+//! agent task 턴 보고, 계정 전환 저장소(`accounts`).
 //!
 //! CLI별 종료 대기 시간·키 입력·이벤트 목록은 각 플러그인에서 정한다.
 //! 오류 판정은 공유하지만 메시지와 번역 키는 각 플러그인이 제공한다.
@@ -17,6 +17,7 @@
 //! 영향을 주면 의존하는 두 플러그인의 버전도 갱신해야 한다
 //! (docs/dev-guide/release.md#플러그인-버전-비교).
 
+pub mod accounts;
 pub mod children;
 pub mod completion_gate;
 pub mod host_call;

@@ -2302,6 +2302,8 @@ dependencies = [
 name = "tasty-plugin-agent-common"
 version = "0.2.0"
 dependencies = [
+ "getrandom 0.3.4",
+ "serde",
  "serde_json",
  "tasty-plugin-protocol",
  "tasty-plugin-sdk",
@@ -2328,7 +2330,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-claude"
-version = "0.3.53"
+version = "0.3.54"
 dependencies = [
  "anyhow",
  "directories",
@@ -2375,7 +2377,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-codex"
-version = "0.3.61"
+version = "0.3.62"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -2503,7 +2505,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-pi"
-version = "0.1.43"
+version = "0.1.44"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
