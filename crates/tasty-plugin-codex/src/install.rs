@@ -179,8 +179,7 @@ pub(crate) fn new_matcher_group(event_kebab: &str) -> toml::Value {
     toml::Value::Table(group)
 }
 
-/// 시험에서 Tasty 표식이 있는 훅을 찾는다.
-#[cfg(test)]
+/// Tasty 표식이 있는 훅 그룹인가.
 pub(crate) fn matcher_group_has_marker(item: &toml::Value, marker: &str) -> bool {
     let Some(group) = item.as_table() else {
         return false;
@@ -237,6 +236,23 @@ pub(crate) fn merge_install(mut value: toml::Value) -> toml::Value {
         arr.push(new_matcher_group(kebab));
     }
     value
+}
+
+/// 설치하는 모든 이벤트에 Tasty 훅 그룹이 있는가. 신뢰 여부는 보지 않는다.
+pub(crate) fn hooks_installed_in(value: &toml::Value) -> bool {
+    let Some(hooks) = value.get("hooks").and_then(toml::Value::as_table) else {
+        return false;
+    };
+    HOOK_EVENTS.iter().all(|(event_key, _, _)| {
+        hooks
+            .get(*event_key)
+            .and_then(toml::Value::as_array)
+            .is_some_and(|groups| {
+                groups
+                    .iter()
+                    .any(|group| matcher_group_has_marker(group, HOOK_MARKER))
+            })
+    })
 }
 
 /// 설치한 이벤트의 신뢰 기록에 비어 있지 않은 sha256: 해시가 있는지 확인한다.

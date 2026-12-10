@@ -418,3 +418,51 @@ conflict = "auto_bypass 已开启，但同时设置了 {keys}。bypass 已关闭
 rejected = "插件进程找到的 codex（{path}）拒绝了它：{line}。PATH 找到其他 codex 的终端结果可能不同。"
 accepted = "插件进程找到的 codex（{path}）接受了它。PATH 找到其他 codex 的终端结果可能不同。"
 unchecked = "无法用已安装的 codex 确认：{reason}"
+
+[codex.cli.sub.account-list]
+description = "列出 Codex 账户：默认账户、每个账户的状态、其主目录是否共享 Tasty 钩子配置，以及是否已在该账户中审核钩子"
+
+[codex.cli.sub.account-add]
+description = "添加 Codex 账户：在新的账户主目录中运行官方 codex login 并返回任务 ID。只有登录成功后账户才会出现在 account-list 中"
+
+[codex.cli.sub.account-reauth]
+description = "重新登录 Codex 账户。只有新的登录成功时凭据才会改变。返回任务 ID"
+
+[codex.cli.sub.account-login-status]
+description = "显示账户登录任务的状态：signing_in、cancelled、failed 或 done"
+
+[codex.cli.sub.account-login-cancel]
+description = "取消账户登录任务。登录进程结束，不会添加或更改任何内容"
+
+[codex.cli.sub.account-default]
+description = "设置新会话的默认 Codex 账户（账户 ID，或使用 shell 的 Codex 主目录的 system）"
+
+[codex.cli.sub.account-delete]
+description = "删除 Codex 账户及其凭据。默认账户不能删除。共享的技能、设置和对话会保留"
+
+[codex.cli.arg.account_add_args.name]
+help = "新账户的显示名称"
+
+[codex.cli.arg.account_reauth_args.account]
+help = "要重新登录的账户 ID"
+
+[codex.cli.arg.account_job_args.job]
+help = "account-add 或 account-reauth 返回的登录任务 ID"
+
+[codex.cli.arg.account_select_args.account]
+help = "账户 ID，或使用 shell 的 Codex 主目录的 system"
+
+[codex.accounts]
+missing = "没有该 ID 的 Codex 账户。用 tasty codex account-list 查看。"
+bad_account = "请给出 tasty codex account-list 中的账户 ID 或 system。"
+store_failed = "无法读取或写入 Codex 账户存储：{detail}"
+system_not_deletable = "system 不是账户，而是 shell 的 Codex 主目录，不能删除。"
+default_blocked = "默认账户不能删除。请先用 tasty codex account-default 选择其他默认账户。"
+delete_unknown = "不知道账户是否已从列表中删除。主目录已保留：{path}。用 tasty codex account-list 查看。"
+no_job = "此插件进程中没有该 ID 的登录任务。"
+no_share_root = "找不到与账户共享的 Codex 主目录（{detail}）。请为 Tasty 设置 CODEX_HOME 或 HOME。"
+store_unsupported = "账户只支持保存在文件中的凭据。Codex 设置或管理员设置选择了其他存储方式（cli_auth_credentials_store），因此未启动任何操作。"
+login_failed = "无法开始账户登录（{reason}）。未添加或更改任何内容。"
+name_empty = "请为账户指定名称。"
+name_duplicate = "同名账户已存在或正在添加。"
+login_params = "添加账户请给出 --name，重新登录请给出 --account。"

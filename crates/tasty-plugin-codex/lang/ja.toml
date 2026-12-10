@@ -418,3 +418,51 @@ conflict = "auto_bypass がオンですが、{keys} も設定されています�
 rejected = "プラグインプロセスで見つけた codex（{path}）が拒否しました: {line}。PATH が別の codex を見つける端末では結果が異なる場合があります。"
 accepted = "プラグインプロセスで見つけた codex（{path}）が受け付けました。PATH が別の codex を見つける端末では結果が異なる場合があります。"
 unchecked = "インストール済みの codex で確認できませんでした: {reason}"
+
+[codex.cli.sub.account-list]
+description = "Codex アカウントを一覧表示します。既定のアカウント、各アカウントの状態、そのホームが Tasty のフック設定を共有しているか、そのアカウントでフックを確認したかを示します"
+
+[codex.cli.sub.account-add]
+description = "Codex アカウントを追加します。新しいアカウントホームで公式の codex login を実行し、ジョブ ID を返します。アカウントはログインが成功した後にだけ account-list に表示されます"
+
+[codex.cli.sub.account-reauth]
+description = "Codex アカウントに再ログインします。認証は新しいログインが成功したときだけ変わります。ジョブ ID を返します"
+
+[codex.cli.sub.account-login-status]
+description = "アカウントのログインジョブの状態を表示します：signing_in、cancelled、failed、done"
+
+[codex.cli.sub.account-login-cancel]
+description = "アカウントのログインジョブを取り消します。ログインプロセスは終了し、何も追加・変更しません"
+
+[codex.cli.sub.account-default]
+description = "新しいセッションの既定の Codex アカウントを設定します（アカウント ID、またはシェルの Codex ホームを使う system）"
+
+[codex.cli.sub.account-delete]
+description = "Codex アカウントとその認証を削除します。既定のアカウントは削除できません。共有したスキル・設定・会話は残ります"
+
+[codex.cli.arg.account_add_args.name]
+help = "新しいアカウントの表示名"
+
+[codex.cli.arg.account_reauth_args.account]
+help = "再ログインするアカウント ID"
+
+[codex.cli.arg.account_job_args.job]
+help = "account-add または account-reauth が返したログインジョブ ID"
+
+[codex.cli.arg.account_select_args.account]
+help = "アカウント ID、またはシェルの Codex ホームを使う system"
+
+[codex.accounts]
+missing = "その ID の Codex アカウントはありません。tasty codex account-list で確認してください。"
+bad_account = "tasty codex account-list のアカウント ID か system を指定してください。"
+store_failed = "Codex アカウントの保存先を読み書きできませんでした: {detail}"
+system_not_deletable = "system はアカウントではなくシェルの Codex ホームなので削除できません。"
+default_blocked = "既定のアカウントは削除できません。先に tasty codex account-default で別の既定を選んでください。"
+delete_unknown = "アカウントが一覧から削除されたか分かりません。ホームは残しました: {path}。tasty codex account-list で確認してください。"
+no_job = "このプラグインプロセスにその ID のログインジョブはありません。"
+no_share_root = "アカウントと共有する Codex ホームが見つかりませんでした（{detail}）。Tasty に CODEX_HOME か HOME を設定してください。"
+store_unsupported = "アカウントはファイルに保存した認証だけに対応します。Codex 設定または管理者設定が別の保存方式（cli_auth_credentials_store）を選んでいるため、何も開始しませんでした。"
+login_failed = "アカウントのログインを開始できませんでした（{reason}）。何も追加・変更していません。"
+name_empty = "アカウント名を指定してください。"
+name_duplicate = "同じ名前のアカウントがすでにあるか、追加中です。"
+login_params = "アカウントを追加するには --name を、再ログインするには --account を指定してください。"

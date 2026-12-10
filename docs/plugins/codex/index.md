@@ -790,6 +790,92 @@ tasty codex result <event_id>
 응답은 provider·status·body·body_truncated·child_surface·child_session·completion_key·attempt_id와
 전달 상태를 담는다. 읽어도 본문은 지워지지 않으며 읽은 횟수와 처음 읽은 시각만 기록한다.
 
+## 계정
+
+여러 Codex 계정을 등록해 두고 세션마다 고른다. 목적은 사용량 한도 때문에 계정을 바꿔 쓰는 것이라,
+계정마다 나누는 것은 인증처럼 나눌 수밖에 없는 항목뿐이고 스킬·지침·설정·대화 기록은 모두 공유한다.
+
+- 저장 위치: 플러그인 데이터 폴더의 `accounts/`(공통 계정 저장소, `tasty-plugin-agent-common`의
+  `accounts` 모듈). 계정 홈은 `accounts/<id>/`다.
+- 공유 루트: 처음 계정을 추가할 때 플러그인 프로세스 환경의 System default 홈(`CODEX_HOME`, 없으면
+  `HOME`/`USERPROFILE` 아래 `.codex`)으로 정해 `accounts-share-root.json`에 기록하고 그 뒤로 바꾸지
+  않는다. 계정은 처음 추가할 때의 Codex 홈과 공유한다. 계정 홈의 공유 항목은 그 루트의 같은 항목을
+  가리키는 링크다(폴더는 폴더 링크, 파일은 아래 표에서 허용한 것만 파일 링크). 링크 자리에 실제
+  파일·폴더가 있으면 지우거나 덮지 않고 보고한다.
+- `system`은 계정이 아니라 셸의 Codex 홈을 그대로 쓰는 실행이다.
+
+### 명령
+
+| CLI(`tasty codex …`) | IPC | 동작 |
+|---|---|---|
+| `account-list` | `codex.accounts_list` | `{default, rows[{id, name, status, share{required, issues}, hooks_trust}], share_root, revision}` |
+| `account-add --name <이름>` | `codex.accounts_login {name}` | 새 계정 홈에서 공식 `codex login`을 플러그인 프로세스의 자식으로 실행하고 `job_id`를 돌려준다 |
+| `account-reauth --account <id>` | `codex.accounts_login {account}` | `accounts/.staging/<job>`에서 로그인하고, 성공했을 때만 그 계정의 `auth.json`을 바꾼다 |
+| `account-login-status --job <id>` | `codex.accounts_login_status` | `signing_in`·`cancelled`·`failed`(`reason`)·`done`. 추가가 끝나면 `account`·`share`·`hooks_trust`를 싣는다 |
+| `account-login-cancel --job <id>` | `codex.accounts_login_cancel` | 로그인 자식의 프로세스 그룹을 끝내고 아무것도 추가·변경하지 않는다 |
+| `account-default --account <id\|system>` | `codex.accounts_set_default` | 새 실행의 기본 계정 |
+| `account-delete --account <id>` | `codex.accounts_delete` | 계정과 그 홈(인증 포함)을 지운다. 기본 계정은 거절한다. 공유 루트는 건드리지 않는다 |
+
+- `revision`은 목록·기본 계정·로그인 상태가 바뀔 때마다 오르는 번호다(이 플러그인 프로세스 안).
+  호스트 이벤트 버스로는 알리지 않는다.
+- 로그인 자식: `codex -c cli_auth_credentials_store="file" login`, `CODEX_HOME` = 추가는 새 계정 홈,
+  재인증은 스테이징 홈. `CODEX_API_KEY`·`OPENAI_API_KEY`·`CODEX_SQLITE_HOME`·`CODEX_THREAD_ID`는
+  넘기지 않는다. 출력은 데이터 폴더의 0600 로그로 가고 끝나면 지운다(브라우저를 열 수 없는 환경에서
+  로그인 URL을 보여 주는 화면은 아직 없다). 15분 안에 끝나지 않으면 끝내고 `login_timeout`이다.
+- 성공 판정: 종료 코드 0이고 그 홈에 `auth.json`이 생겼을 때만 성공이다. 관리자 설정이 다른 저장
+  방식을 강제해 파일이 없으면 `login_unsupported`로 실패하고 아무것도 추가하지 않는다.
+- 저장 방식: 계정은 파일 저장 인증만 지원한다. 공유 루트 `config.toml`이나 관리자 층(Unix
+  `/etc/codex/requirements.toml`·`/etc/codex/managed_config.toml`, Windows `%ProgramData%\OpenAI\Codex`의
+  같은 이름)이 `cli_auth_credentials_store`를 `file`이 아닌 값으로 정하면 로그인을 시작하지 않는다.
+  사용자 설정은 바꾸지 않는다. macOS MDM 층은 읽지 못하므로 위 성공 판정이 막는다.
+- 상태: 계정 홈에 `auth.json`이 있으면 `ready`, 없으면 `expired`, 홈을 읽지 못하면 `unreadable`.
+  `codex login status`도 그 홈의 저장분을 읽기만 하므로(`codex-rs/cli/src/login.rs`
+  `run_login_status`) 파일 저장에서는 같은 판정이다. 토큰 만료는 판정하지 않는다.
+- 삭제·회수의 자격 증명 정리: 인증은 파일로만 만들므로 계정 홈과 함께 지운다. `codex logout`은
+  부르지 않는다.
+- 시작 복구: 플러그인이 시작할 때 끝나지 않은 로그인 작업의 홈·스테이징을 회수한다. 로그인 자식의
+  생존은 Linux에서 `/proc/<pid>/environ`의 `CODEX_HOME`으로 판정하고, 다른 OS는 판정하지 못해
+  다음 시작까지 남긴다.
+
+### 필수 공유 항목과 훅 검토
+
+`config.toml`에는 Tasty 훅이 들어 있어 모든 계정이 공유해야 한다. `share.required`는 이것을 본다:
+`ok`, `config_missing`(공유 루트에 `config.toml`이 없다. `tasty codex install --codex-home '<공유 루트>'`로
+만든다), `hooks_missing`(공유 루트 설정에 Tasty 훅이 없다. 같은 명령), `link_privilege`(Windows에서
+파일 링크 권한이 없다. 개발자 모드), `conflict`(계정 홈의 `config.toml` 자리에 실제 파일이 있다),
+`unlinked`(링크가 아직 없거나 다른 곳을 가리킨다).
+
+Codex는 훅 신뢰 기록의 키에 그 실행의 `<CODEX_HOME>/config.toml` 경로를 쓴다
+(`codex-rs/config/src/loader/local.rs` 122행 `codex_home.join(CONFIG_TOML_FILE)`,
+`codex-rs/hooks/src/engine/discovery.rs` 196~205행 `key_source`, 1004~1016행 신뢰 판정, 917~924행
+신뢰된 훅만 실행). 그래서 System default 홈에서 `/hooks`로 검토한 기록은 계정 세션에 적용되지 않는다.
+계정마다 그 계정 세션에서 `/hooks`로 한 번 검토한다. 검토 기록은 공유 `config.toml`에 쓰이고
+(편집은 링크 대상을 풀어 쓴다, `codex-rs/core/src/config/edit.rs` 757행) 그 계정에 계속 적용된다.
+Tasty는 대신 승인하지 않는다(아래 "훅 검토를 우회하지 않는다"). `hooks_trust`가 그 계정 경로의
+기록이 있는지(`trusted`·`needs_review`) 보여 준다.
+
+### 공유·분리 항목 (codex-cli 0.167.1)
+
+근거는 openai/codex `rust-v0.167.1`의 `codex-rs/` 아래 파일·행이다. 설치 버전을 올리면 다시 확인한다.
+목록의 정본은 `crates/tasty-plugin-codex/src/accounts/share.rs`다.
+
+| 항목 | 처리 | 근거 |
+|---|---|---|
+| `auth.json` | 분리(재인증 항목) | `login/src/auth/storage.rs` 168행 `codex_home.join("auth.json")` |
+| `auth.lock` | 분리 | `login/src/auth/storage.rs` 206행: 인증 쓰기의 프로세스 간 잠금. 인증 파일과 같은 홈에 있어야 한다 |
+| keyring 항목 | 해당 없음(파일 저장만 지원) | 키는 정규화한 홈 경로의 해시라 홈마다 따로다(`login/src/auth/storage.rs` 310~314행 `compute_store_key`) |
+| `app-server-daemon`, `app-server-control` | 분리 | `app-server-daemon/src/managed_install.rs` 27행: 공유 daemon의 상태 폴더. daemon은 그 홈의 인증으로 돈다. 링크하면 계정 실행이 다른 계정의 daemon에 붙는다 |
+| `config.toml` | 파일 링크(필수) | `core/src/config/edit.rs` 757행 `resolve_symlink_write_paths`: 편집이 링크 대상을 풀어 쓴다 |
+| `AGENTS.md` | 파일 링크 | CLI는 읽기만 한다 |
+| `history.jsonl` | 파일 링크 | `message-history/src/lib.rs` 144~148행: 추가 모드로 연다 |
+| `installation_id` | 파일 링크 | `core/src/installation_id.rs` 23~57행: 제자리 읽기·쓰기 |
+| `models_cache.json` | 파일 링크 | `models-manager/src/cache.rs` 262행 `fs::write`(제자리 쓰기) |
+| `session_index.jsonl`(+`.lock`) | 공유 불가, 계정 홈 고유 | `rollout/src/session_index.rs` 105~112행: 이름 항목을 지울 때 임시 파일을 그 경로로 rename해 링크가 끊긴다. 대화 이름 색인은 계정마다 따로 보인다(대화 기록 `sessions/`는 공유) |
+| `mention_usage.json`(+`.lock`) | 링크 안 함, 계정 홈 고유 | 쓰기 방식을 확인하지 않았다(`tui/src/bottom_pane/mention_usage.rs` 164행). 근거 없이 파일 링크를 허용하지 않는다 |
+| SQLite(`*.sqlite`, `-wal`, `-shm`) | 파일 링크 안 함. 계정 실행에 `CODEX_SQLITE_HOME` = 공유 루트([세션 실행](#세션-실행-전용-app-server)) | `state/src/lib.rs` 145행 `SQLITE_HOME_ENV`, `core/src/config/mod.rs` 276행·4324행. 설정 `sqlite_home`이 있으면 그 값이 이긴다(공유 설정이라 모든 계정이 같은 값) |
+| 그 밖의 폴더(`sessions`·`archived_sessions`·`skills`·`memories`·`rules`·`plugins`·`log`·`cache`·`shell_snapshots`·`packages` 등) | 폴더 링크 | 기본. `sessions`·`archived_sessions`·`skills`는 공유 루트에 없으면 만들어 링크한다 |
+| 그 밖의 파일 | 링크 안 함, 계정 홈 고유 | 파일 링크는 쓰기 방식의 근거가 있을 때만 허용한다 |
+
 ## 훅 설치 대상 선택
 
 `tasty codex install --codex-home <절대 디렉터리>` 는 그 Codex home 의 hook 을 설치한다.

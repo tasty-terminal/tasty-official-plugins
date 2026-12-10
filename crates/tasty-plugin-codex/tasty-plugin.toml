@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.codex"
 name = "Codex"
-version = "0.3.68"
+version = "0.3.69"
 description = "Codex CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -76,6 +76,13 @@ subcommands = [
     { name = "install",       ipc_method = "codex.install",       args = "install_args",            description = "Install Tasty hook into Codex CLI configuration", description_i18n_key = "codex.cli.sub.install.description" },
     { name = "uninstall",     ipc_method = "codex.uninstall",     args = "install_args",            description = "Uninstall Tasty hook from Codex CLI configuration", description_i18n_key = "codex.cli.sub.uninstall.description" },
     { name = "settings-check", ipc_method = "codex.settings_check", args = "settings_check_args", description = "Check the approval, sandbox and auto_bypass settings without changing them. Prints JSON: each item's status, whether the codex found from the plugin process accepts it, and whether saving would be allowed. --proposed checks the state after saving the given JSON object of settings.", description_i18n_key = "codex.cli.sub.settings-check.description" },
+    { name = "account-list",         ipc_method = "codex.accounts_list",         args = "account_list_args",    description = "List Codex accounts: the default account, each account's status, whether its home shares the Tasty hook configuration, and whether the hooks were reviewed for that account", description_i18n_key = "codex.cli.sub.account-list.description" },
+    { name = "account-add",          ipc_method = "codex.accounts_login",        args = "account_add_args",     description = "Add a Codex account: runs the official codex login in a new account home and returns a job id. The account appears in account-list only after the login succeeds", description_i18n_key = "codex.cli.sub.account-add.description" },
+    { name = "account-reauth",       ipc_method = "codex.accounts_login",        args = "account_reauth_args",  description = "Sign in to a Codex account again. Its credentials change only when the new login succeeds; returns a job id", description_i18n_key = "codex.cli.sub.account-reauth.description" },
+    { name = "account-login-status", ipc_method = "codex.accounts_login_status", args = "account_job_args",     description = "Show the state of an account login job: signing_in, cancelled, failed or done", description_i18n_key = "codex.cli.sub.account-login-status.description" },
+    { name = "account-login-cancel", ipc_method = "codex.accounts_login_cancel", args = "account_job_args",     description = "Cancel an account login job. The login process ends and nothing is added or changed", description_i18n_key = "codex.cli.sub.account-login-cancel.description" },
+    { name = "account-default",      ipc_method = "codex.accounts_set_default",  args = "account_select_args",  description = "Set the default Codex account for new sessions (an account id, or system for the Codex home of the shell)", description_i18n_key = "codex.cli.sub.account-default.description" },
+    { name = "account-delete",       ipc_method = "codex.accounts_delete",       args = "account_select_args",  description = "Delete a Codex account and its credentials. The default account cannot be deleted; shared skills, settings and conversations stay", description_i18n_key = "codex.cli.sub.account-delete.description" },
     { name = "hook", internal = true, ipc_method = "codex.hook",          args = "hook_args",          stdin_json = true, description = "Codex hook integration (called by Codex CLI's hook system). Reads JSON payload from stdin (session_id, prompt, last_assistant_message, model, turn_id, tool_response) when invoked by Codex's hook system.", description_i18n_key = "codex.cli.sub.hook.description" },
 ]
 
@@ -87,6 +94,29 @@ flags = [
     { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting.", help_i18n_key = "codex.cli.arg.launch_args.approval.help" },
     { name = "sandbox",   type = "string", flag = "--sandbox",   required = false, help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only", help_i18n_key = "codex.cli.arg.launch_args.sandbox.help" },
     { name = "full_auto", type = "bool",   flag = "--full-auto", required = false, help = "Bypass approvals and sandbox entirely (--dangerously-bypass-approvals-and-sandbox). Cannot be combined with --approval/--sandbox", help_i18n_key = "codex.cli.arg.launch_args.full_auto.help" },
+]
+
+[contributes.cli.arg_groups.account_list_args]
+flags = []
+
+[contributes.cli.arg_groups.account_add_args]
+flags = [
+    { name = "name", type = "string", flag = "--name", required = true, help = "Display name of the new account", help_i18n_key = "codex.cli.arg.account_add_args.name.help" },
+]
+
+[contributes.cli.arg_groups.account_reauth_args]
+flags = [
+    { name = "account", type = "string", flag = "--account", required = true, help = "Account id to sign in again", help_i18n_key = "codex.cli.arg.account_reauth_args.account.help" },
+]
+
+[contributes.cli.arg_groups.account_job_args]
+flags = [
+    { name = "job", type = "string", flag = "--job", required = true, help = "Login job id returned by account-add or account-reauth", help_i18n_key = "codex.cli.arg.account_job_args.job.help" },
+]
+
+[contributes.cli.arg_groups.account_select_args]
+flags = [
+    { name = "account", type = "string", flag = "--account", required = true, help = "Account id, or system for the Codex home of the shell", help_i18n_key = "codex.cli.arg.account_select_args.account.help" },
 ]
 
 [contributes.cli.arg_groups.parent_args]

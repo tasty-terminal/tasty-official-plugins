@@ -418,3 +418,51 @@ conflict = "auto_bypass is on while {keys} is set. The bypass already turns off 
 rejected = "the codex found from the plugin process ({path}) rejected it: {line}. A terminal whose PATH finds another codex may differ."
 accepted = "accepted by the codex found from the plugin process ({path}). A terminal whose PATH finds another codex may differ."
 unchecked = "could not check with the installed codex: {reason}"
+
+[codex.cli.sub.account-list]
+description = "List Codex accounts: the default account, each account's status, whether its home shares the Tasty hook configuration, and whether the hooks were reviewed for that account"
+
+[codex.cli.sub.account-add]
+description = "Add a Codex account: runs the official codex login in a new account home and returns a job id. The account appears in account-list only after the login succeeds"
+
+[codex.cli.sub.account-reauth]
+description = "Sign in to a Codex account again. Its credentials change only when the new login succeeds; returns a job id"
+
+[codex.cli.sub.account-login-status]
+description = "Show the state of an account login job: signing_in, cancelled, failed or done"
+
+[codex.cli.sub.account-login-cancel]
+description = "Cancel an account login job. The login process ends and nothing is added or changed"
+
+[codex.cli.sub.account-default]
+description = "Set the default Codex account for new sessions (an account id, or system for the Codex home of the shell)"
+
+[codex.cli.sub.account-delete]
+description = "Delete a Codex account and its credentials. The default account cannot be deleted; shared skills, settings and conversations stay"
+
+[codex.cli.arg.account_add_args.name]
+help = "Display name of the new account"
+
+[codex.cli.arg.account_reauth_args.account]
+help = "Account id to sign in again"
+
+[codex.cli.arg.account_job_args.job]
+help = "Login job id returned by account-add or account-reauth"
+
+[codex.cli.arg.account_select_args.account]
+help = "Account id, or system for the Codex home of the shell"
+
+[codex.accounts]
+missing = "No Codex account has that id. List them with tasty codex account-list."
+bad_account = "Give an account id from tasty codex account-list, or system."
+store_failed = "The Codex account store could not be read or written: {detail}"
+system_not_deletable = "system is the Codex home of the shell, not an account, and cannot be deleted."
+default_blocked = "The default account cannot be deleted. Choose another default first with tasty codex account-default."
+delete_unknown = "It is not known whether the account was removed from the list. Its home was kept: {path}. Run tasty codex account-list to check."
+no_job = "No login job has that id in this plugin process."
+no_share_root = "The Codex home to share with accounts could not be found ({detail}). Set CODEX_HOME or HOME for Tasty."
+store_unsupported = "Accounts support only credentials stored in files. The Codex settings or an administrator setting choose another store (cli_auth_credentials_store), so nothing was started."
+login_failed = "The account login could not start ({reason}). Nothing was added or changed."
+name_empty = "Give the account a name."
+name_duplicate = "An account with that name already exists or is being added."
+login_params = "Give --name to add an account or --account to sign in to one again."

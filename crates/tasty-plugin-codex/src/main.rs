@@ -7,6 +7,7 @@
 // 이유: 시험의 let _는 제품 코드에서 반환값을 버리는 목록에 포함하지 않는다.
 #![cfg_attr(test, allow(clippy::let_underscore_must_use))]
 
+mod accounts;
 mod caller;
 mod child_return;
 mod delivery;
@@ -58,12 +59,20 @@ struct CodexPlugin {
     pump: delivery::Pump,
     /// 턴 후보 재확인 깨우기 스케줄러.
     turn_scheduler: Arc<delivery::turn_scheduler::TurnScheduler>,
+    /// 계정 저장소. 데이터 폴더가 없으면 계정 기능을 쓰지 않는다.
+    accounts: Option<Arc<accounts::Accounts>>,
 }
 
 impl CodexPlugin {
     fn root(&self) -> Result<&std::path::Path, IpcMethodError> {
         self.state_root
             .as_deref()
+            .ok_or_else(|| IpcMethodError::new(self.translator.t("codex.state.no_data_dir")))
+    }
+
+    fn accounts(&self) -> Result<&Arc<accounts::Accounts>, IpcMethodError> {
+        self.accounts
+            .as_ref()
             .ok_or_else(|| IpcMethodError::new(self.translator.t("codex.state.no_data_dir")))
     }
 
@@ -103,6 +112,9 @@ impl Plugin for CodexPlugin {
     fn on_start(&mut self, host: HostHandle, _bus: BusHandle) {
         // 프롬프트 파일은 데이터 폴더와 무관하다. helper가 읽지 못한 채 TTL을 넘긴 파일을 지운다.
         prompt_files::sweep_at_start();
+        if let Some(accounts) = &self.accounts {
+            accounts.recover();
+        }
         if self.state_root.is_none() {
             return;
         }
@@ -196,6 +208,12 @@ impl Plugin for CodexPlugin {
             "codex.hook" => {
                 self.with_delivery(&host, |d| handlers::handle_hook(&host, &params, tr, d))
             }
+            "codex.accounts_list" => self.accounts()?.handle_list(tr),
+            "codex.accounts_login" => self.accounts()?.handle_login(&params, tr),
+            "codex.accounts_login_status" => self.accounts()?.handle_login_status(&params, tr),
+            "codex.accounts_login_cancel" => self.accounts()?.handle_login_cancel(&params, tr),
+            "codex.accounts_set_default" => self.accounts()?.handle_set_default(&params, tr),
+            "codex.accounts_delete" => self.accounts()?.handle_delete(&params, tr),
             "codex.reboot" => reboot::handle_reboot(
                 &self.rebooting,
                 &host,
@@ -295,10 +313,11 @@ fn main() -> anyhow::Result<()> {
         .as_ref()
         .map(Translator::from_plugin_env)
         .unwrap_or_default();
-    let state_root = env
-        .as_ref()
-        .and_then(|e| e.data_dir.clone())
-        .map(|d| d.join("return"));
+    let data_dir = env.as_ref().and_then(|e| e.data_dir.clone());
+    let state_root = data_dir.as_ref().map(|d| d.join("return"));
+    let accounts = data_dir
+        .as_deref()
+        .map(|d| Arc::new(accounts::Accounts::new(d)));
     if let Some(root) = &state_root {
         store::private_dir(root)?;
     }
@@ -306,6 +325,7 @@ fn main() -> anyhow::Result<()> {
         translator,
         state_root,
         outcome_token: ids::new_id()?,
+        accounts,
         ..Default::default()
     })
 }
