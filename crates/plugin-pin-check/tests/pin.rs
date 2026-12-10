@@ -7,8 +7,9 @@
 //! manifest and cargo config, which a clean clone cannot build. It also ties the
 //! Lucide and Feather license texts and the Lucide version to tasty at the pin, and the
 //! Lucide row of THIRD_PARTY_LICENSES.md to the plugins that link tasty-icons. epaint comes
-//! from the fork commit that tasty locks at the pin. The tie to the epaint row of tasty is a
-//! release test that the release-meta job of release.yml runs by name.
+//! from the fork commit that tasty locks at the pin. The tie to the epaint row of tasty, and
+//! the reading of each manifest's min_tasty_version as promotion check 8 reads it, are
+//! release tests that the release-meta job of release.yml runs by name.
 //!
 //! The source checks read Cargo.lock, which is what the build uses.
 
@@ -679,17 +680,13 @@ fn min_tasty_of(text: &str) -> String {
         .to_string()
 }
 
-/// Every plugin manifest requires the same minimum Tasty. Each manifest is read with the
-/// function promotion check 8 reads it with, and that value is the top-level value of the
-/// TOML and the one tasty's parser reads; its validate() judges the format as the host
-/// does.
-#[test]
-fn plugin_manifests_require_the_same_minimum_tasty() {
+/// The text of each plugin manifest with its top-level min_tasty_version, the value tasty's
+/// TOML reading takes, by plugin.
+fn manifest_minimums() -> BTreeMap<String, (String, String)> {
     let crates = workspace_root().join("crates");
-    let mut values = BTreeMap::new();
+    let mut out = BTreeMap::new();
     for plugin in script_plugins() {
-        let dir = crates.join(&plugin);
-        let path = dir.join("tasty-plugin.toml");
+        let path = crates.join(&plugin).join("tasty-plugin.toml");
         if !path.exists() {
             continue;
         }
@@ -701,24 +698,34 @@ fn plugin_manifests_require_the_same_minimum_tasty() {
         let top = raw
             .get("min_tasty_version")
             .and_then(toml::Value::as_str)
-            .unwrap_or_else(|| panic!("{plugin}: no top-level min_tasty_version string"));
-        assert_eq!(
-            min_tasty_of(&text),
-            format!("value\t{top}"),
-            "{plugin}: promotion check 8 does not read the top-level min_tasty_version"
-        );
-        let manifest = Manifest::read(&dir).unwrap_or_else(|e| panic!("{plugin}: {e:#}"));
+            .unwrap_or_else(|| panic!("{plugin}: no top-level min_tasty_version string"))
+            .to_owned();
+        out.insert(plugin, (text, top));
+    }
+    assert_eq!(out.len(), 9, "expected nine plugin manifests");
+    out
+}
+
+/// Every plugin manifest requires the same minimum Tasty. The value is the top-level value
+/// of the TOML and the one tasty's parser reads; its validate() judges the format as the
+/// host does.
+#[test]
+fn plugin_manifests_require_the_same_minimum_tasty() {
+    let crates = workspace_root().join("crates");
+    let mut values = BTreeMap::new();
+    for (plugin, (_, top)) in manifest_minimums() {
+        let manifest =
+            Manifest::read(&crates.join(&plugin)).unwrap_or_else(|e| panic!("{plugin}: {e:#}"));
         manifest
             .validate()
             .unwrap_or_else(|e| panic!("{plugin}: invalid manifest: {e:#}"));
         assert_eq!(
             manifest.min_tasty_version.as_deref(),
-            Some(top),
+            Some(top.as_str()),
             "{plugin}: tasty's parser reads another min_tasty_version"
         );
-        values.insert(plugin, top.to_string());
+        values.insert(plugin, top);
     }
-    assert_eq!(values.len(), 9, "expected nine plugin manifests");
     let distinct: BTreeSet<&String> = values.values().collect();
     assert_eq!(
         distinct.len(),
@@ -727,21 +734,39 @@ fn plugin_manifests_require_the_same_minimum_tasty() {
     );
 }
 
+/// Promotion check 8 reads each manifest of the tag commit with min_tasty_of, which takes
+/// only a line `min_tasty_version = "X.Y.Z"` before the first table. That shape matters
+/// only when a Release is promoted, so this is a release test: the release-meta job of
+/// release.yml runs it by name before publish, on the candidate run and on the tag run;
+/// nothing else runs it.
+#[test]
+#[ignore = "release: run by name in the release-meta job of release.yml"]
+fn promotion_reads_the_minimum_tasty_of_each_manifest_at_release() {
+    for (plugin, (text, top)) in manifest_minimums() {
+        assert_eq!(
+            min_tasty_of(&text),
+            format!("value\t{top}"),
+            "{plugin}: promotion check 8 does not read the top-level min_tasty_version"
+        );
+    }
+}
+
+/// A manifest of the shape check 8 reads, for the shape test below.
+const SHAPE_BASE: &str = "id = \"com.example.shape\"\nversion = \"1.0.0\"\n\
+                          min_tasty_version = \"1.2.3\"\nlang_dir = \"lang\"\n\n\
+                          [entry]\ncommand = \"shape\"\n";
+
 /// Manifests that are valid TOML with a top-level min_tasty_version, but in a shape check 8
-/// cannot read, fail the manifest test above: it reads them with the same function.
+/// cannot read, fail the release test above: it reads them with the same function. The
+/// manifest is a fixed one, so this runs with every test run whatever the real manifests
+/// hold.
 #[test]
 fn manifest_shapes_that_promotion_refuses_are_refused_here() {
-    let base = std::fs::read_to_string(
-        workspace_root().join("crates/tasty-plugin-claude/tasty-plugin.toml"),
-    )
-    .expect("read the claude manifest");
-    let line = base
-        .lines()
-        .find(|l| l.starts_with("min_tasty_version = "))
-        .expect("the claude manifest has a min_tasty_version line")
-        .to_string();
-    let raw: toml::Table = toml::from_str(&base).expect("parse the claude manifest");
-    let value = raw["min_tasty_version"].as_str().expect("a string value");
+    let base = SHAPE_BASE.to_owned();
+    let line = "min_tasty_version = \"1.2.3\"".to_owned();
+    let value = "1.2.3";
+    let raw: toml::Table = toml::from_str(&base).expect("parse the fixed manifest");
+    assert_eq!(raw["min_tasty_version"].as_str(), Some(value));
     assert_eq!(min_tasty_of(&base), format!("value\t{value}"));
     let shapes: Vec<(&str, String)> = vec![
         (
@@ -775,7 +800,7 @@ fn manifest_shapes_that_promotion_refuses_are_refused_here() {
     }
     // A quoted key before the first table.
     let quoted = base.replacen("\nlang_dir = ", "\n\"lang_dir\" = ", 1);
-    assert_ne!(quoted, base, "the claude manifest has a lang_dir line");
+    assert_ne!(quoted, base, "the fixed manifest has a lang_dir line");
     let read = min_tasty_of(&quoted);
     assert!(read.starts_with("bad\t"), "a quoted key: read as {read:?}");
 }

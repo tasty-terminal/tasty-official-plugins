@@ -141,6 +141,18 @@ jobs:
             exit 1
           fi
 
+      # Promotion check 8 reads min_tasty_version only in one line shape. That reading of
+      # each manifest runs here, before publish, and not with the other tests; see
+      # docs/ci.md#jobs.
+      - name: Read the minimum Tasty of each manifest as promotion does
+        run: |
+          out=$(cargo test --locked -p plugin-pin-check --test pin -- \
+            --ignored --exact promotion_reads_the_minimum_tasty_of_each_manifest_at_release 2>&1) \
+            || { printf '%s\n' "$out"; exit 1; }
+          printf '%s\n' "$out"
+          grep -q 'test result: ok. 1 passed' <<<"$out" \
+            || { echo "::error::the min_tasty release test did not run"; exit 1; }
+
       # A manual run is not a release, so its tag is "unreleased".
       - name: Write release-meta.toml
         env:

@@ -89,7 +89,9 @@ Feather notice to tasty at the pin and to the plugins that link `tasty-icons`; s
 [CI guide](docs/ci.md#plugin-version-check) for what they compare and the `cargo fetch --locked` they need.
 Whether `epaint` matches the `epaint` row of tasty at the pin matters only for the
 `epaint_patch_tree` of a release, so an ignored `pin` test checks it, and the `release-meta`
-job of `release.yml` runs it by name (see the [CI guide](docs/ci.md#jobs)).
+job of `release.yml` runs it by name (see the [CI guide](docs/ci.md#jobs)). The same job runs
+the ignored `pin` test that reads each manifest's `min_tasty_version` as promotion reads it,
+since that line shape matters only when a Release is promoted.
 
 ### Cargo.lock
 

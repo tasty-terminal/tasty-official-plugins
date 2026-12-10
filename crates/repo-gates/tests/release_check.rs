@@ -1653,6 +1653,11 @@ mod release_files {
 const TIE_STEP: &str = "Tie the locked epaint to the tasty fork row";
 const TIE_TEST: &str = "the_locked_epaint_is_the_tasty_fork_row_at_release";
 
+/// The step of the release-meta job that reads each manifest's min_tasty_version as
+/// promotion check 8 does, and the release test it runs.
+const MIN_TASTY_STEP: &str = "Read the minimum Tasty of each manifest as promotion does";
+const MIN_TASTY_TEST: &str = "promotion_reads_the_minimum_tasty_of_each_manifest_at_release";
+
 /// The condition of the release-meta job: a manual candidate run, and a tag run once
 /// create-release made the draft.
 const RELEASE_META_IF: &str = "if: ${{ !cancelled() && (needs.create-release.result == 'success' || github.event_name == 'workflow_dispatch') }}";
@@ -1705,11 +1710,10 @@ fn path_after(text: &str, key: &str) -> Option<String> {
     Some(value.trim_matches('"').to_owned())
 }
 
-/// Why the release-meta job of `wf` might not run the epaint release test of `pin` on the
-/// file it uploads before publish, with `meta_sh` as scripts/release-meta.sh.
-fn epaint_release_tie_problems(wf: &str, pin: &str, meta_sh: &str) -> Vec<String> {
+/// Why the head of the release-meta job `meta_job` might let a candidate or tag run go on
+/// without its steps.
+fn release_meta_head_problems(meta_job: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let meta_job = job(wf, "release-meta");
     let head = &meta_job[..meta_job.find("\n    steps:\n").unwrap_or(meta_job.len())];
     if head.contains("continue-on-error") {
         out.push("the release-meta job may fail and go on".to_owned());
@@ -1724,6 +1728,76 @@ fn epaint_release_tie_problems(wf: &str, pin: &str, meta_sh: &str) -> Vec<String
             "the release-meta job may skip a candidate or tag run: {job_ifs:?}"
         ));
     }
+    out
+}
+
+/// Why the step `item` might not run the `pin` test `test` by name and fail unless it
+/// passed, and why `pin` might run that test with the other tests.
+fn release_test_step_problems(item: &str, test: &str, pin: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for key in ["if:", "continue-on-error:"] {
+        if item.lines().any(|l| l.trim_start().starts_with(key)) {
+            out.push(format!("the step of {test} has {key}"));
+        }
+    }
+    let run = step_run(item);
+    for needle in [
+        "cargo test --locked -p plugin-pin-check --test pin",
+        "--ignored --exact ",
+        "grep -q 'test result: ok. 1 passed'",
+    ] {
+        if !run.contains(needle) {
+            out.push(format!("the step of {test} lacks {needle}"));
+        }
+    }
+    if !run
+        .split_whitespace()
+        .any(|w| w.trim_end_matches(')') == test)
+    {
+        out.push(format!("the step does not run {test}"));
+    }
+    match pin_test_body(pin, test) {
+        Ok((ignored, _)) if !ignored => out.push(format!("{test} is not ignored")),
+        Ok(_) => {}
+        Err(e) => out.push(e),
+    }
+    out
+}
+
+/// Whether the test `test` of `pin` is ignored, and its body; an error unless `pin`
+/// defines it once.
+fn pin_test_body<'a>(pin: &'a str, test: &str) -> Result<(bool, &'a str), String> {
+    let defs: Vec<usize> = pin
+        .match_indices(&format!("fn {test}()"))
+        .map(|(i, _)| i)
+        .collect();
+    let [i] = defs.as_slice() else {
+        return Err(format!("pin.rs defines {test} {} times", defs.len()));
+    };
+    let before: Vec<&str> = pin[..*i].lines().rev().take(3).collect();
+    let ignored = before.iter().any(|l| l.starts_with("#[ignore"));
+    let body = &pin[*i..];
+    Ok((ignored, &body[..body.find("\n}\n").unwrap_or(body.len())]))
+}
+
+/// Why `publish` of `wf` might start without the release-meta job.
+fn publish_needs_release_meta(wf: &str) -> Option<String> {
+    let publish = job(wf, "publish");
+    let needs = publish
+        .lines()
+        .find(|l| l.trim_start().starts_with("needs:"))
+        .unwrap_or("");
+    (!needs
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .any(|n| n == "release-meta"))
+    .then(|| format!("publish does not need release-meta: {needs}"))
+}
+
+/// Why the release-meta job of `wf` might not run the epaint release test of `pin` on the
+/// file it uploads before publish, with `meta_sh` as scripts/release-meta.sh.
+fn epaint_release_tie_problems(wf: &str, pin: &str, meta_sh: &str) -> Vec<String> {
+    let meta_job = job(wf, "release-meta");
+    let mut out = release_meta_head_problems(&meta_job);
     let items = steps(&meta_job);
     let at = |pred: &dyn Fn(&str) -> bool| -> Vec<usize> {
         (0..items.len())
@@ -1746,27 +1820,8 @@ fn epaint_release_tie_problems(wf: &str, pin: &str, meta_sh: &str) -> Vec<String
         out.push("the tie step is not between the write and the upload".to_owned());
     }
     let tie_item = &items[*t];
-    for key in ["if:", "continue-on-error:"] {
-        if tie_item.lines().any(|l| l.trim_start().starts_with(key)) {
-            out.push(format!("the tie step has {key}"));
-        }
-    }
+    out.extend(release_test_step_problems(tie_item, TIE_TEST, pin));
     let run = step_run(tie_item);
-    for needle in [
-        "cargo test --locked -p plugin-pin-check --test pin",
-        "--ignored --exact ",
-        "grep -q 'test result: ok. 1 passed'",
-    ] {
-        if !run.contains(needle) {
-            out.push(format!("the tie step lacks {needle}"));
-        }
-    }
-    if !run
-        .split_whitespace()
-        .any(|w| w.trim_end_matches(')') == TIE_TEST)
-    {
-        out.push(format!("the tie step does not run {TIE_TEST}"));
-    }
 
     // The tie step reads the file the write step wrote, and the upload step uploads it.
     let written = path_after(&step_run(&items[*w]), "--out ");
@@ -1783,16 +1838,7 @@ fn epaint_release_tie_problems(wf: &str, pin: &str, meta_sh: &str) -> Vec<String
 
     // publish waits for release-meta and reads that artifact.
     let publish = job(wf, "publish");
-    let needs = publish
-        .lines()
-        .find(|l| l.trim_start().starts_with("needs:"))
-        .unwrap_or("");
-    if !needs
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-        .any(|n| n == "release-meta")
-    {
-        out.push(format!("publish does not need release-meta: {needs}"));
-    }
+    out.extend(publish_needs_release_meta(wf));
     let file = uploaded
         .as_deref()
         .and_then(|p| p.rsplit('/').next())
@@ -1803,24 +1849,11 @@ fn epaint_release_tie_problems(wf: &str, pin: &str, meta_sh: &str) -> Vec<String
         out.push(format!("publish does not stop without release-meta/{file}"));
     }
 
-    // The test is ignored, so only a run by name runs it, and it reads the file.
-    let defs: Vec<usize> = pin
-        .match_indices(&format!("fn {TIE_TEST}()"))
-        .map(|(i, _)| i)
-        .collect();
-    match defs.as_slice() {
-        [i] => {
-            let before: Vec<&str> = pin[..*i].lines().rev().take(3).collect();
-            if !before.iter().any(|l| l.starts_with("#[ignore")) {
-                out.push(format!("{TIE_TEST} is not ignored"));
-            }
-            let body = &pin[*i..];
-            let body = &body[..body.find("\n}\n").unwrap_or(body.len())];
-            if !body.contains("\"TASTY_RELEASE_META\"") {
-                out.push(format!("{TIE_TEST} does not read TASTY_RELEASE_META"));
-            }
-        }
-        other => out.push(format!("pin.rs defines {TIE_TEST} {} times", other.len())),
+    // The test reads the file.
+    if let Ok((_, body)) = pin_test_body(pin, TIE_TEST)
+        && !body.contains("\"TASTY_RELEASE_META\"")
+    {
+        out.push(format!("{TIE_TEST} does not read TASTY_RELEASE_META"));
     }
 
     // scripts/release-meta.sh stops on a row it cannot tie, wherever it runs.
@@ -1968,6 +2001,104 @@ fn the_epaint_release_tie_check_catches_each_way_to_drop_it() {
     );
     for (why, wf, meta_sh) in cases {
         let p = epaint_release_tie_problems(&wf, &pin, &meta_sh);
+        assert!(!p.is_empty(), "{why}: not caught");
+    }
+}
+
+/// Why the release-meta job of `wf` might not read each manifest's min_tasty_version as
+/// promotion check 8 does, with the release test of `pin`, before publish.
+fn min_tasty_release_problems(wf: &str, pin: &str) -> Vec<String> {
+    let meta_job = job(wf, "release-meta");
+    let mut out = release_meta_head_problems(&meta_job);
+    let items = steps(&meta_job);
+    let named: Vec<&String> = items
+        .iter()
+        .filter(|i| i.lines().next().unwrap_or("").trim() == format!("- name: {MIN_TASTY_STEP}"))
+        .collect();
+    match named.as_slice() {
+        [item] => out.extend(release_test_step_problems(item, MIN_TASTY_TEST, pin)),
+        other => out.push(format!(
+            "release-meta needs one {MIN_TASTY_STEP:?} step: {}",
+            other.len()
+        )),
+    }
+    out.extend(publish_needs_release_meta(wf));
+    out
+}
+
+/// The reading of each manifest's min_tasty_version as promotion reads it runs only at
+/// release, so the release-meta job must run it on every release run, before publish.
+#[test]
+fn release_meta_job_reads_the_minimum_tasty_as_promotion_does() {
+    let (wf, pin, _) = release_files();
+    let p = min_tasty_release_problems(&wf, &pin);
+    assert!(p.is_empty(), "{p:#?}");
+}
+
+/// Each way of dropping the min_tasty reading from a release run is caught.
+#[test]
+fn the_min_tasty_release_check_catches_each_way_to_drop_it() {
+    let (wf, pin, _) = release_files();
+    let named = format!("      - name: {MIN_TASTY_STEP}\n");
+    let at = wf.find(&named).expect("the min_tasty step");
+    let end = at
+        + wf[at + named.len()..]
+            .find("\n      - ")
+            .map(|i| i + named.len() + 1)
+            .expect("the step after it");
+    let swap = |text: &str, from: &str, to: &str| {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text.replace(from, to)
+    };
+    let ignore = format!(
+        "#[ignore = \"release: run by name in the release-meta job of release.yml\"]\nfn {MIN_TASTY_TEST}()"
+    );
+    let cases = [
+        (
+            "no step",
+            format!("{}{}", &wf[..at], &wf[end..]),
+            pin.clone(),
+        ),
+        (
+            "another test name",
+            swap(
+                &wf,
+                &format!("--exact {MIN_TASTY_TEST} "),
+                &format!("--exact {MIN_TASTY_TEST}x "),
+            ),
+            pin.clone(),
+        ),
+        (
+            "if: false",
+            swap(&wf, &named, &format!("{named}        if: false\n")),
+            pin.clone(),
+        ),
+        (
+            "continue-on-error",
+            swap(
+                &wf,
+                &named,
+                &format!("{named}        continue-on-error: true\n"),
+            ),
+            pin.clone(),
+        ),
+        (
+            "publish does not need release-meta",
+            swap(
+                &wf,
+                "needs: [create-release, release-meta, package]",
+                "needs: [create-release, package]",
+            ),
+            pin.clone(),
+        ),
+        (
+            "the test runs with the other tests",
+            wf.clone(),
+            swap(&pin, &ignore, &format!("fn {MIN_TASTY_TEST}()")),
+        ),
+    ];
+    for (why, wf, pin) in cases {
+        let p = min_tasty_release_problems(&wf, &pin);
         assert!(!p.is_empty(), "{why}: not caught");
     }
 }

@@ -104,8 +104,9 @@ The push and pull request workflows do not build Windows ARM64 or Linux ARM64
 on the candidate builds them before the tag. It runs `release-meta` and the five
 `package` jobs and skips `create-release` and `publish`, so it checks the packaging and
 the metadata and creates no Release. The metadata check includes the tie of `epaint` to
-the `epaint` row of tasty, which runs only in release runs ([Jobs](ci.md#jobs)), so this
-run is the first to check it. Every step below uses one run, found by its ID; a
+the `epaint` row of tasty and the reading of each manifest's `min_tasty_version` as
+promotion reads it, which run only in release runs ([Jobs](ci.md#jobs)), so this run is
+the first to check them. Every step below uses one run, found by its ID; a
 wait or a check on every run of the commit can count another run.
 
 1. Push the candidate to the remote branch, note the commit (`S`) and the time, and
