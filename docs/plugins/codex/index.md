@@ -116,8 +116,12 @@ launch·spawn·respawn·reboot은 플러그인 실행 파일의 `session` 모드
 `codex` alias·function은 이 명령에 영향을 주지 않는다. 프롬프트는 그 실행만의 임시 파일로 넘기고
 helper가 읽은 뒤 지운다. 명령을 보내지 못한 실행의 파일은 플러그인이 바로 지우고(`send_command`),
 helper가 읽지 못한 채 남은 파일은 10분 뒤 다음 프롬프트 파일을 만들 때나 플러그인을 시작할 때 지운다.
-`-x`처럼 옵션으로 해석될 수 있는 프롬프트는 `--prompt=-x`(spawn·respawn·reboot)·`--task=-x`(launch)처럼
-등호로 붙여 준다.
+`-x`처럼 `-`로 시작하는 프롬프트는 `--prompt=-x`(spawn·respawn·reboot)·`--task=-x`(launch)처럼
+등호로 붙이면 모든 Tasty에서 통한다. `--prompt -x`처럼 띄어 쓰는 형태는 `-`로 시작하는 값을 받는
+CLI 인자 선언(`allow_hyphen_values`)을 지원하는 Tasty 빌드에 이 플러그인 0.3.61 이상을 설치했을 때만
+통한다. 공식 릴리스 0.15.1(태그 `v0.15.1`)까지의 Tasty는 이 선언을 몰라 등호 형태만 받는다. 띄어 쓰는
+형태에서 값을 빠뜨리면 다음 토큰이 값이 된다. `--prompt --help`는 도움말을 보이지 않고 `--help`를
+프롬프트로 보낸다.
 
 helper 문구는 터미널 셸이 물려받은 `TASTY_LOCALE`(설정 `general.language`) 언어로 나온다. `LANG`은
 보지 않고, 값이 없거나 비면 영어다. 번역 층과 사용자 파일은 [i18n 가이드](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/i18n.md#plugin-네임스페이스)와 같다.
@@ -797,6 +801,7 @@ tasty codex result <event_id>
 
 - **AI Agent / 사용자**: `tasty codex launch|spawn|tell|broadcast|kill|respawn|children|parent|result|hook|install …`.
 - 일반 흐름: `spawn --prompt "…"` → (선택) `tell` → 완료 알림 대기(caller의 completion-log 조회) → 출력 확인.
+- `-`로 시작하는 메시지는 `tell -- -x`·`broadcast -- -x`처럼 `--` 뒤에 쓰면 모든 Tasty에서 통한다. 위 [세션 실행](#세션-실행-전용-app-server)의 띄어 쓰는 형태와 같은 조건에서는 `tell -x`도 되지만, `tell --help`는 그때도 도움말을 보이므로 문자 그대로 보내려면 `tell -- --help`로 쓴다. `broadcast`는 `-`로 시작하는 문장을 늘 `--` 뒤에 받는다.
 
 ## 비-목표
 

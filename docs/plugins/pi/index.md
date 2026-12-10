@@ -54,7 +54,7 @@
 요청마다 세대와 pi 세션 id를 새로 만든다(`src/ids.rs`). 세대는 같은 surface의 이전 pi 실행과 지금 실행을 구분하는 값으로, surface meta와 실행 줄의 환경 변수(`src/start.rs`의 `GENERATION_META_KEY`·`GENERATION_ENV`)에 같은 값이 들어간다. 세션 id는 `pi --session-id`와 응답 `session_id`에 들어간다. 정본은 `src/start.rs`의 `handle_launch`·`handle_spawn`이다.
 
 - **실행 줄**: 새 터미널의 대화형 셸에 한 줄을 보내 pi를 띄운다. 줄은 서브셸 안에서 `exec env …`로 pi를 실행한다. `exec`해야 pi가 전경 프로세스 그룹의 대표가 되어 호스트가 pi를 셸로 읽지 않고, `env`로 값을 정해야 바깥 셸의 `readonly`·export 상태와 무관하게 pi 환경이 정해진다(`src/line.rs`의 모듈 주석과 `render`, 시험 `src/line_tests.rs`).
-- **프롬프트**: 첫 메시지는 줄에 넣지 않고 그 실행만의 임시 파일로 넘긴다. 실행 줄은 파일을 읽은 직후 지우고, 읽지 못하면 pi를 띄우지 않는다(`line.rs`의 `render`, 시험 `the_prompt_file_is_gone_once_the_line_has_read_it`). 실행 줄을 보내지 못한 실행의 파일은 플러그인이 바로 지우고(`start.rs`의 `settle_prompt`), 그래도 남은 파일은 10분 뒤 다음 프롬프트 파일을 만들 때나 플러그인을 시작할 때 지운다. 그래서 셸 기록으로 같은 실행 줄을 다시 실행하면 프롬프트 파일이 없어 pi가 뜨지 않는다. pi가 그대로 받을 수 없는 프롬프트는 호스트를 부르기 전에 거절한다(`start.rs`의 `prompt_text`, 문구 `[pi.prompt]`, 시험 `a_prompt_pi_cannot_take_as_is_is_refused_before_any_host_call`). `-x`처럼 옵션으로 해석될 수 있는 첫 메시지는 `--task=-x`(launch)·`--prompt=-x`(spawn)처럼 등호로 붙여 준다. 등호로 붙인 값에도 이 거절은 그대로 적용된다. 프롬프트가 OS의 한 인자 상한을 넘으면 셸의 `exec`가 실패해 pi가 뜨지 않고 셸만 남는다.
+- **프롬프트**: 첫 메시지는 줄에 넣지 않고 그 실행만의 임시 파일로 넘긴다. 실행 줄은 파일을 읽은 직후 지우고, 읽지 못하면 pi를 띄우지 않는다(`line.rs`의 `render`, 시험 `the_prompt_file_is_gone_once_the_line_has_read_it`). 실행 줄을 보내지 못한 실행의 파일은 플러그인이 바로 지우고(`start.rs`의 `settle_prompt`), 그래도 남은 파일은 10분 뒤 다음 프롬프트 파일을 만들 때나 플러그인을 시작할 때 지운다. 그래서 셸 기록으로 같은 실행 줄을 다시 실행하면 프롬프트 파일이 없어 pi가 뜨지 않는다. pi가 그대로 받을 수 없는 프롬프트는 호스트를 부르기 전에 거절한다(`start.rs`의 `prompt_text`, 문구 `[pi.prompt]`, 시험 `a_prompt_pi_cannot_take_as_is_is_refused_before_any_host_call`). `-x`처럼 `-`로 시작하는 첫 메시지는 `--task=-x`(launch)·`--prompt=-x`(spawn)처럼 등호로 붙이면 어느 Tasty에서든 통한다. `--prompt -x`처럼 띄어 쓰는 형태는 `-`로 시작하는 값을 받는 CLI 인자 선언(`allow_hyphen_values`)을 지원하는 Tasty 빌드에 이 플러그인 0.1.43 이상을 설치했을 때만 통하고, 이 선언을 모르는 Tasty 빌드는 등호 형태만 받는다. 띄어 쓰는 형태에서 값을 빠뜨리면 다음 토큰이 값이 된다(`--prompt --help`는 `--help`를 첫 메시지로 보낸다). 어느 형태로 준 값에도 위 거절은 그대로 적용된다. 프롬프트가 OS의 한 인자 상한을 넘으면 셸의 `exec`가 실패해 pi가 뜨지 않고 셸만 남는다.
 - **자식 세션 권한**: spawn은 자식에 세션 토큰을 발급한다. 권한 목록은 `start.rs`의 `CHILD_PERMISSIONS`다. pi 자식은 `tasty pi`·`tasty claude`·`tasty codex`를 부를 수 있다. Claude 플러그인이 띄운 자식 Claude 세션도 `tasty pi`를 부를 수 있다(`crates/tasty-plugin-claude/src/handlers.rs`의 `issue_session_token`). 토큰 발급에 실패하면 자식은 상속 토큰 없이 뜬다(시험 `spawn_without_a_token_clears_the_inherited_one_and_still_succeeds`). launch는 사람이 쓰는 최상위 실행이라 토큰을 붙이지 않는다.
 - **호출 순서**: spawn이 호스트에 거는 호출의 순서는 시험 `spawn_creates_marks_issues_sends_and_counts_in_this_order`가 고정한다.
 - **자식 수 경고**: 부모의 자식 수가 기준을 넘으면 spawn 응답에 `warning`이 붙는다. spawn 자체는 성공한다(`start.rs`의 `spawn_warning`, 공용 `spawn_census`).
@@ -73,6 +73,7 @@
 
 - 실행 중이거나 입력 대기 중인 대상에 tell하면 턴 종료 줄이 두 번 나올 수 있다(지금 턴과 이 메시지가 연 턴). 시험 `a_tell_to_a_running_or_waiting_target_notices_this_turn_and_the_next`, 쉬고 있는 대상은 `one_finished_turn_line_per_tell`.
 - 본문의 탭 문자는 pi 편집기가 공백으로 바꾼다. 탭이 바이트 그대로 가야 하는 본문은 tell로 보내지 않는다.
+- `-`로 시작하는 메시지는 `tell -- -x`처럼 `--` 뒤에 쓰면 어느 Tasty에서든 통한다. 위 [프롬프트](#실행-launch--spawn)의 띄어 쓰는 형태와 같은 조건에서는 `tell -x`도 되지만, `tell --help`는 그때도 도움말을 보이므로 문자 그대로 보내려면 `tell -- --help`로 쓴다.
 
 ## 자식 조회와 닫기
 
