@@ -153,6 +153,19 @@ jobs:
           scripts/release-meta.sh --tag "$tag" --out "$RUNNER_TEMP/release-meta/release-meta.toml"
           cat "$RUNNER_TEMP/release-meta/release-meta.toml"
 
+      # The tie of the locked epaint to the epaint row of tasty at the pin runs here,
+      # on the file that is uploaded next, and not with the other tests; see
+      # docs/ci.md#jobs.
+      - name: Tie the locked epaint to the tasty fork row
+        run: |
+          out=$(TASTY_RELEASE_META="$RUNNER_TEMP/release-meta/release-meta.toml" \
+            cargo test --locked -p plugin-pin-check --test pin -- \
+            --ignored --exact the_locked_epaint_is_the_tasty_fork_row_at_release 2>&1) \
+            || { printf '%s\n' "$out"; exit 1; }
+          printf '%s\n' "$out"
+          grep -q 'test result: ok. 1 passed' <<<"$out" \
+            || { echo "::error::the epaint release test did not run"; exit 1; }
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-meta

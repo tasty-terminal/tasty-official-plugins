@@ -7,7 +7,8 @@
 //! manifest and cargo config, which a clean clone cannot build. It also ties the
 //! Lucide and Feather license texts and the Lucide version to tasty at the pin, and the
 //! Lucide row of THIRD_PARTY_LICENSES.md to the plugins that link tasty-icons. epaint comes
-//! from the fork commit that tasty locks at the pin, tied to the epaint row of tasty.
+//! from the fork commit that tasty locks at the pin. The tie to the epaint row of tasty is a
+//! release test that the release-meta job of release.yml runs by name.
 //!
 //! The source checks read Cargo.lock, which is what the build uses.
 
@@ -245,41 +246,36 @@ fn source_sha(source: &str) -> Option<&str> {
     (is_sha && rev == frag).then_some(rev)
 }
 
-/// What ties the epaint of this Cargo.lock (`ours`) to the epaint row of tasty and to the
-/// tasty Cargo.lock: one locked epaint at the row version, in the form
-/// git+<url>?rev=<sha>#<the same sha>, at the commit of the row and of the tasty lock. The
-/// url of this source is not compared; the row and the tasty lock are read with fork_sha,
-/// which checks the url of tasty too.
-fn epaint_lock_problems(ours: &str, tasty: &str, row: &epaint_fork::ForkRow) -> Vec<String> {
-    let mut out = Vec::new();
+/// The one locked epaint of a Cargo.lock in the form git+<url>?rev=<sha>#<the same sha>:
+/// its version and commit, or the problem.
+fn locked_epaint(ours: &str) -> Result<(String, String), String> {
     let mine = parse_lock_packages(ours, "Cargo.lock");
     let entries = mine.get("epaint").map(Vec::as_slice).unwrap_or_default();
     let [(version, source)] = entries else {
-        out.push(format!(
+        return Err(format!(
             "Cargo.lock locks epaint {} times (once expected)",
             entries.len()
         ));
-        return out;
     };
-    if version != row.version {
-        out.push(format!(
-            "Cargo.lock locks epaint {version}, the epaint row of tasty {}",
-            row.version
-        ));
-    }
     let Some(sha) = source_sha(source) else {
-        out.push(format!(
+        return Err(format!(
             "the locked epaint source is not git+<url>?rev=<sha>#<the same sha>: {source}"
         ));
-        return out;
     };
-    match epaint_fork::fork_sha(row.source) {
-        Ok(r) if r != sha => out.push(format!(
-            "epaint is locked at {sha}, the epaint row of tasty at {r}"
-        )),
-        Ok(_) => {}
-        Err(e) => out.push(format!("the epaint row of tasty: {e}")),
-    }
+    Ok((version.clone(), sha.to_owned()))
+}
+
+/// What ties the epaint of this Cargo.lock (`ours`) to the tasty Cargo.lock: one locked
+/// epaint, in the form git+<url>?rev=<sha>#<the same sha>, at the commit of the tasty lock.
+/// The url of this source is not compared; the tasty lock is read with fork_sha, which
+/// checks the url of tasty too. The tie to the epaint row of tasty is
+/// epaint_row_problems, which runs at release.
+fn epaint_lock_problems(ours: &str, tasty: &str) -> Vec<String> {
+    let sha = match locked_epaint(ours) {
+        Ok((_, sha)) => sha,
+        Err(e) => return vec![e],
+    };
+    let mut out = Vec::new();
     let theirs = parse_lock_packages(tasty, "the tasty Cargo.lock");
     match theirs.get("epaint").map(Vec::as_slice) {
         Some([(_, s)]) => match epaint_fork::fork_sha(s) {
@@ -297,13 +293,40 @@ fn epaint_lock_problems(ours: &str, tasty: &str, row: &epaint_fork::ForkRow) -> 
     out
 }
 
+/// What ties the epaint of this Cargo.lock (`ours`) to the epaint row of tasty: one locked
+/// epaint at the row version, in the form git+<url>?rev=<sha>#<the same sha>, at the
+/// commit of the row. The url of this source is not compared; the row is read with
+/// fork_sha, which checks the url of the row too. The row only feeds epaint_patch_tree of
+/// release-meta.toml, so this runs at release (the_locked_epaint_is_the_tasty_fork_row_at_release).
+fn epaint_row_problems(ours: &str, row: &epaint_fork::ForkRow) -> Vec<String> {
+    let (version, sha) = match locked_epaint(ours) {
+        Ok(v) => v,
+        Err(e) => return vec![e],
+    };
+    let mut out = Vec::new();
+    if version != row.version {
+        out.push(format!(
+            "Cargo.lock locks epaint {version}, the epaint row of tasty {}",
+            row.version
+        ));
+    }
+    match epaint_fork::fork_sha(row.source) {
+        Ok(r) if r != sha => out.push(format!(
+            "epaint is locked at {sha}, the epaint row of tasty at {r}"
+        )),
+        Ok(_) => {}
+        Err(e) => out.push(format!("the epaint row of tasty: {e}")),
+    }
+    out
+}
+
 #[test]
 fn epaint_comes_from_the_fork_commit_tasty_locks_at_the_pin() {
     let ours = read_root_file("Cargo.lock");
     let tasty_lock = tasty_checkout().join("Cargo.lock");
     let tasty = std::fs::read_to_string(&tasty_lock)
         .unwrap_or_else(|e| panic!("read {}: {e}", tasty_lock.display()));
-    let problems = epaint_lock_problems(&ours, &tasty, &epaint_fork::ACTIVE);
+    let problems = epaint_lock_problems(&ours, &tasty);
     assert!(problems.is_empty(), "{problems:#?}");
 
     // Cargo only warns about a [patch] that matches nothing, and records it here.
@@ -355,52 +378,84 @@ fn fork_source(url: &str, sha: &str) -> String {
     format!("git+{url}?rev={sha}#{sha}")
 }
 
-/// Each tie of epaint_lock_problems catches its own mismatch.
+const FORK_A: &str = "68b3f02d85de99ac7a87e605566370c7653c3f78";
+const FORK_B: &str = "0123456789abcdef0123456789abcdef01234567";
+/// The url of the plugin lock in the synthetic cases. It differs from FORK_URL, which the
+/// tasty lock and the row use, and that is allowed.
+const OURS_URL: &str = "https://github.com/tasty-terminal/egui-fix";
+
+/// Each tie of epaint_lock_problems catches its own mismatch. The values are fixed, not
+/// those of the epaint row of tasty, so this runs with every test.
 #[test]
 fn the_epaint_lock_check_refuses_each_mismatch() {
-    let ours_url = "https://github.com/tasty-terminal/egui-fix";
-    let row_sha = epaint_fork::fork_sha(epaint_fork::ACTIVE.source).expect("the row sha");
-    let other = "0123456789abcdef0123456789abcdef01234567";
-    let row = epaint_fork::ACTIVE;
-    let other_row = epaint_fork::ForkRow {
-        source: Box::leak(fork_source(epaint_fork::FORK_URL, other).into_boxed_str()),
-        ..row
-    };
+    let tasty = epaint_lock_text(&fork_source(epaint_fork::FORK_URL, FORK_A));
 
-    // The real values: no problem.
-    let ours = epaint_lock_text(&fork_source(ours_url, &row_sha));
-    let tasty = epaint_lock_text(&fork_source(epaint_fork::FORK_URL, &row_sha));
-    assert_eq!(
-        epaint_lock_problems(&ours, &tasty, &row),
-        Vec::<String>::new()
-    );
+    // The same commit, the plugin url differs from the tasty url: no problem.
+    let ours = epaint_lock_text(&fork_source(OURS_URL, FORK_A));
+    assert_eq!(epaint_lock_problems(&ours, &tasty), Vec::<String>::new());
 
-    // This lock and the tasty lock agree, the row does not.
-    let ours = epaint_lock_text(&fork_source(ours_url, other));
-    let tasty = epaint_lock_text(&fork_source(epaint_fork::FORK_URL, other));
-    let p = epaint_lock_problems(&ours, &tasty, &row);
-    assert_eq!(p.len(), 1, "{p:#?}");
-    assert!(p[0].contains("the epaint row of tasty at"), "{p:#?}");
-
-    // This lock and the row agree, the tasty lock does not.
-    let ours = epaint_lock_text(&fork_source(ours_url, other));
+    // The tasty lock is at another commit.
     let p = epaint_lock_problems(
         &ours,
-        &epaint_lock_text(&fork_source(epaint_fork::FORK_URL, &row_sha)),
-        &other_row,
+        &epaint_lock_text(&fork_source(epaint_fork::FORK_URL, FORK_B)),
     );
     assert_eq!(p.len(), 1, "{p:#?}");
     assert!(p[0].contains("the tasty Cargo.lock at"), "{p:#?}");
 
-    // A branch source whose fragment is the row commit is not a pinned rev.
-    let ours = epaint_lock_text(&format!("git+{ours_url}?branch=x#{row_sha}"));
-    let tasty = epaint_lock_text(&fork_source(epaint_fork::FORK_URL, &row_sha));
-    let p = epaint_lock_problems(&ours, &tasty, &row);
+    // A branch source whose fragment is the tasty commit is not a pinned rev.
+    let branch = epaint_lock_text(&format!("git+{OURS_URL}?branch=x#{FORK_A}"));
+    let p = epaint_lock_problems(&branch, &tasty);
     assert_eq!(p.len(), 1, "{p:#?}");
     assert!(
         p[0].contains("is not git+<url>?rev=<sha>#<the same sha>"),
         "{p:#?}"
     );
+
+    // Two locked epaint packages.
+    let p = epaint_lock_problems(&format!("{ours}\n{ours}"), &tasty);
+    assert_eq!(p.len(), 1, "{p:#?}");
+    assert!(p[0].contains("locks epaint 2 times"), "{p:#?}");
+}
+
+/// Each tie of epaint_row_problems catches its own mismatch, on fixed rows.
+#[test]
+fn the_epaint_row_check_refuses_each_mismatch() {
+    let row = epaint_fork::ForkRow {
+        version: "0.31.1",
+        source: Box::leak(fork_source(epaint_fork::FORK_URL, FORK_A).into_boxed_str()),
+        ..epaint_fork::ACTIVE
+    };
+    let ours = epaint_lock_text(&fork_source(OURS_URL, FORK_A));
+
+    // The same commit and version, the plugin url differs from the row url: no problem.
+    assert_eq!(epaint_row_problems(&ours, &row), Vec::<String>::new());
+
+    // The row is at another commit.
+    let other_sha = epaint_fork::ForkRow {
+        source: Box::leak(fork_source(epaint_fork::FORK_URL, FORK_B).into_boxed_str()),
+        ..row
+    };
+    let p = epaint_row_problems(&ours, &other_sha);
+    assert_eq!(p.len(), 1, "{p:#?}");
+    assert!(p[0].contains("the epaint row of tasty at"), "{p:#?}");
+
+    // The row is at another version.
+    let other_version = epaint_fork::ForkRow {
+        version: "0.31.2",
+        ..row
+    };
+    let p = epaint_row_problems(&ours, &other_version);
+    assert_eq!(p.len(), 1, "{p:#?}");
+    assert!(p[0].contains("the epaint row of tasty 0.31.2"), "{p:#?}");
+
+    // The row names the same commit and version in a repository that is not the fork.
+    let other_url = epaint_fork::ForkRow {
+        source: Box::leak(fork_source(OURS_URL, FORK_A).into_boxed_str()),
+        ..row
+    };
+    let p = epaint_row_problems(&ours, &other_url);
+    assert_eq!(p.len(), 1, "{p:#?}");
+    assert!(p[0].starts_with("the epaint row of tasty: "), "{p:#?}");
 }
 
 /// What a function of scripts/lib/epaint-row.sh prints for the arguments, with `stdin` on
@@ -436,15 +491,33 @@ fn epaint_row_lib(script: &str, args: &[&str], stdin: &str) -> String {
         .to_string()
 }
 
+/// The release check of epaint: the locked epaint is the one of the epaint row of tasty at
+/// the pin (version, fork url, commit), the shell reader reads the tree of that row from the
+/// pinned tasty, and the release-meta.toml at TASTY_RELEASE_META, read as tasty reads it,
+/// records that tree. The release-meta job of release.yml runs it by name after it writes
+/// that file and before it uploads it; nothing else runs it.
 #[test]
-fn the_release_epaint_tree_is_the_tree_of_the_tasty_fork_row() {
+#[ignore = "release: run by name in the release-meta job of release.yml"]
+fn the_locked_epaint_is_the_tasty_fork_row_at_release() {
+    let row = epaint_fork::ACTIVE;
+    let problems = epaint_row_problems(&read_root_file("Cargo.lock"), &row);
+    assert!(problems.is_empty(), "{problems:#?}");
+
     let checkout = tasty_checkout();
     let got = epaint_row_lib(
         "release_epaint_patch_tree \"$1\" \"$2\" Cargo.lock",
         &[&checkout.display().to_string(), &pinned_rev()],
         "",
     );
-    assert_eq!(got, format!("tree\t{}", epaint_fork::ACTIVE.vendor_tree));
+    assert_eq!(got, format!("tree\t{}", row.vendor_tree));
+
+    let path = std::env::var_os("TASTY_RELEASE_META")
+        .expect("TASTY_RELEASE_META names the release-meta.toml to check");
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", Path::new(&path).display()));
+    let meta = tasty_doc_guards::official_plugins::parse_release_meta(&text)
+        .unwrap_or_else(|e| panic!("tasty cannot read {}: {e:#?}", Path::new(&path).display()));
+    assert_eq!(meta.release.epaint_patch_tree, row.vendor_tree);
 }
 
 /// epaint_patch_tree_of on a row text and a lock text.

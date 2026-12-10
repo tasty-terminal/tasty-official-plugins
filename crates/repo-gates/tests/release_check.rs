@@ -3,7 +3,8 @@
 //! end of the Release notes, and the lines of a SHA256SUMS list. These tests run the
 //! script on notes, release-meta.toml files, and lists in a temporary folder, and check
 //! that release.yml calls it where a tag release settles and checks its notes. They also
-//! run the step of the publish job that checks the release files.
+//! run the step of the publish job that checks the release files, and check that the
+//! release-meta job runs the epaint release test of crates/plugin-pin-check/tests/pin.rs.
 
 #![cfg(unix)]
 
@@ -1645,5 +1646,328 @@ mod release_files {
             "{:?}",
             r.stderr
         );
+    }
+}
+
+/// The step of the release-meta job that runs the epaint release test, and that test.
+const TIE_STEP: &str = "Tie the locked epaint to the tasty fork row";
+const TIE_TEST: &str = "the_locked_epaint_is_the_tasty_fork_row_at_release";
+
+/// The condition of the release-meta job: a manual candidate run, and a tag run once
+/// create-release made the draft.
+const RELEASE_META_IF: &str = "if: ${{ !cancelled() && (needs.create-release.result == 'success' || github.event_name == 'workflow_dispatch') }}";
+
+/// The steps of a job, each the text of one `- ` item under its `steps:` key, with the
+/// comment lines that follow it.
+fn steps(job: &str) -> Vec<String> {
+    let Some(at) = job.find("\n    steps:\n") else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    for line in job[at + "\n    steps:\n".len()..].lines() {
+        if line.starts_with("      - ") {
+            out.push(String::new());
+        }
+        if let Some(last) = out.last_mut() {
+            last.push_str(line);
+            last.push('\n');
+        }
+    }
+    out
+}
+
+/// The `run: |` block of a step item, without its indentation.
+fn step_run(step: &str) -> String {
+    let mut lines = step.lines();
+    let Some(run) = lines.by_ref().find(|l| l.trim() == "run: |") else {
+        return String::new();
+    };
+    let indent = run.len() - run.trim_start().len() + 2;
+    let mut script = String::new();
+    for line in lines {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if line.len() - line.trim_start().len() < indent {
+            break;
+        }
+        script.push_str(&line[indent..]);
+        script.push('\n');
+    }
+    script
+}
+
+/// The value after `key` in `text` up to the next blank, without quotes, and with the
+/// workflow expression of the runner temp folder written as the shell variable.
+fn path_after(text: &str, key: &str) -> Option<String> {
+    let rest = text[text.find(key)? + key.len()..].replace("${{ runner.temp }}", "$RUNNER_TEMP");
+    let value = rest.split_whitespace().next()?;
+    Some(value.trim_matches('"').to_owned())
+}
+
+/// Why the release-meta job of `wf` might not run the epaint release test of `pin` on the
+/// file it uploads before publish, with `meta_sh` as scripts/release-meta.sh.
+fn epaint_release_tie_problems(wf: &str, pin: &str, meta_sh: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let meta_job = job(wf, "release-meta");
+    let head = &meta_job[..meta_job.find("\n    steps:\n").unwrap_or(meta_job.len())];
+    if head.contains("continue-on-error") {
+        out.push("the release-meta job may fail and go on".to_owned());
+    }
+    let job_ifs: Vec<&str> = head
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("if:"))
+        .collect();
+    if job_ifs != [RELEASE_META_IF] {
+        out.push(format!(
+            "the release-meta job may skip a candidate or tag run: {job_ifs:?}"
+        ));
+    }
+    let items = steps(&meta_job);
+    let at = |pred: &dyn Fn(&str) -> bool| -> Vec<usize> {
+        (0..items.len())
+            .filter(|&i| pred(items[i].lines().next().unwrap_or("").trim()))
+            .collect()
+    };
+    let write = at(&|first| first == "- name: Write release-meta.toml");
+    let tie = at(&|first| first == format!("- name: {TIE_STEP}"));
+    let upload = at(&|first| first.starts_with("- uses: actions/upload-artifact@"));
+    let ([w], [t], [u]) = (write.as_slice(), tie.as_slice(), upload.as_slice()) else {
+        out.push(format!(
+            "release-meta needs one write, one {TIE_STEP:?} and one upload step: {} {} {}",
+            write.len(),
+            tie.len(),
+            upload.len()
+        ));
+        return out;
+    };
+    if !(w < t && t < u) {
+        out.push("the tie step is not between the write and the upload".to_owned());
+    }
+    let tie_item = &items[*t];
+    for key in ["if:", "continue-on-error:"] {
+        if tie_item.lines().any(|l| l.trim_start().starts_with(key)) {
+            out.push(format!("the tie step has {key}"));
+        }
+    }
+    let run = step_run(tie_item);
+    for needle in [
+        "cargo test --locked -p plugin-pin-check --test pin",
+        "--ignored --exact ",
+        "grep -q 'test result: ok. 1 passed'",
+    ] {
+        if !run.contains(needle) {
+            out.push(format!("the tie step lacks {needle}"));
+        }
+    }
+    if !run
+        .split_whitespace()
+        .any(|w| w.trim_end_matches(')') == TIE_TEST)
+    {
+        out.push(format!("the tie step does not run {TIE_TEST}"));
+    }
+
+    // The tie step reads the file the write step wrote, and the upload step uploads it.
+    let written = path_after(&step_run(&items[*w]), "--out ");
+    let checked = path_after(&run, "TASTY_RELEASE_META=");
+    let uploaded = path_after(&items[*u], "path: ");
+    if written.is_none() || written != checked || written != uploaded {
+        out.push(format!(
+            "written {written:?}, checked {checked:?}, uploaded {uploaded:?}"
+        ));
+    }
+    if !items[*u].lines().any(|l| l.trim() == "name: release-meta") {
+        out.push("the upload is not the artifact release-meta".to_owned());
+    }
+
+    // publish waits for release-meta and reads that artifact.
+    let publish = job(wf, "publish");
+    let needs = publish
+        .lines()
+        .find(|l| l.trim_start().starts_with("needs:"))
+        .unwrap_or("");
+    if !needs
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .any(|n| n == "release-meta")
+    {
+        out.push(format!("publish does not need release-meta: {needs}"));
+    }
+    let file = uploaded
+        .as_deref()
+        .and_then(|p| p.rsplit('/').next())
+        .unwrap_or("");
+    if !publish.contains(&format!("meta=\"$ARTIFACTS/release-meta/{file}\""))
+        || !publish.contains("missing artifact release-meta")
+    {
+        out.push(format!("publish does not stop without release-meta/{file}"));
+    }
+
+    // The test is ignored, so only a run by name runs it, and it reads the file.
+    let defs: Vec<usize> = pin
+        .match_indices(&format!("fn {TIE_TEST}()"))
+        .map(|(i, _)| i)
+        .collect();
+    match defs.as_slice() {
+        [i] => {
+            let before: Vec<&str> = pin[..*i].lines().rev().take(3).collect();
+            if !before.iter().any(|l| l.starts_with("#[ignore")) {
+                out.push(format!("{TIE_TEST} is not ignored"));
+            }
+            let body = &pin[*i..];
+            let body = &body[..body.find("\n}\n").unwrap_or(body.len())];
+            if !body.contains("\"TASTY_RELEASE_META\"") {
+                out.push(format!("{TIE_TEST} does not read TASTY_RELEASE_META"));
+            }
+        }
+        other => out.push(format!("pin.rs defines {TIE_TEST} {} times", other.len())),
+    }
+
+    // scripts/release-meta.sh stops on a row it cannot tie, wherever it runs.
+    if !meta_sh.lines().any(|l| l == ". scripts/lib/epaint-row.sh")
+        || !meta_sh.lines().any(|l| {
+            l.starts_with("epaint_patch_tree=$(release_meta_epaint_value ")
+                && l.ends_with(") || exit 1")
+        })
+    {
+        out.push("release-meta.sh does not stop on a row it cannot tie".to_owned());
+    }
+    out
+}
+
+fn release_files() -> (String, String, String) {
+    let read = |rel: &str| {
+        std::fs::read_to_string(support::repo_file(rel))
+            .unwrap_or_else(|e| panic!("read {rel}: {e}"))
+    };
+    (
+        read(".github/workflows/release.yml"),
+        read("crates/plugin-pin-check/tests/pin.rs"),
+        read("scripts/release-meta.sh"),
+    )
+}
+
+/// The tie of the locked epaint to the epaint row of tasty runs only at release, so the
+/// release-meta job must run it on every release run, before publish can take the file.
+#[test]
+fn release_meta_job_ties_epaint_to_the_tasty_row_before_publish() {
+    let (wf, pin, meta_sh) = release_files();
+    let p = epaint_release_tie_problems(&wf, &pin, &meta_sh);
+    assert!(p.is_empty(), "{p:#?}");
+}
+
+/// Each way of dropping the tie from a release run is caught.
+#[test]
+fn the_epaint_release_tie_check_catches_each_way_to_drop_it() {
+    let (wf, pin, meta_sh) = release_files();
+    let tie_at = wf
+        .find(&format!("      - name: {TIE_STEP}\n"))
+        .expect("the tie step");
+    let upload_at = wf[tie_at..]
+        .find("      - uses: actions/upload-artifact@")
+        .map(|i| tie_at + i)
+        .expect("the upload step");
+    let tie_item = &wf[tie_at..upload_at];
+    let package_at = wf.find("\n  package:\n").expect("the package job") + 1;
+    let moved = format!(
+        "{}{}{}{}",
+        &wf[..tie_at],
+        &wf[upload_at..package_at - 1],
+        tie_item.trim_end_matches('\n'),
+        &wf[package_at - 1..]
+    );
+    let swap = |from: &str, to: &str| {
+        assert_eq!(wf.matches(from).count(), 1, "{from}");
+        wf.replace(from, to)
+    };
+    let named = format!("      - name: {TIE_STEP}\n");
+    // The package job has the same condition, so only the one of release-meta changes.
+    let job_if = format!("    {RELEASE_META_IF}\n");
+    let meta_at = wf
+        .find("\n  release-meta:\n")
+        .expect("the release-meta job");
+    let meta_if = |to: &str| {
+        let at = meta_at
+            + wf[meta_at..]
+                .find(&job_if)
+                .expect("the release-meta condition");
+        format!("{}{to}{}", &wf[..at], &wf[at + job_if.len()..])
+    };
+    let cases = [
+        (
+            "no tie step",
+            format!("{}{}", &wf[..tie_at], &wf[upload_at..]),
+            meta_sh.clone(),
+        ),
+        (
+            "another test name",
+            swap(
+                &format!("--exact {TIE_TEST} "),
+                &format!("--exact {TIE_TEST}x "),
+            ),
+            meta_sh.clone(),
+        ),
+        (
+            "if: false",
+            swap(&named, &format!("{named}        if: false\n")),
+            meta_sh.clone(),
+        ),
+        (
+            "continue-on-error",
+            swap(&named, &format!("{named}        continue-on-error: true\n")),
+            meta_sh.clone(),
+        ),
+        ("after the upload", moved, meta_sh.clone()),
+        ("job if: false", meta_if("    if: false\n"), meta_sh.clone()),
+        (
+            "job skips the candidate run",
+            meta_if("    if: ${{ !cancelled() && needs.create-release.result == 'success' }}\n"),
+            meta_sh.clone(),
+        ),
+        (
+            "publish does not need release-meta",
+            swap(
+                "needs: [create-release, release-meta, package]",
+                "needs: [create-release, package]",
+            ),
+            meta_sh.clone(),
+        ),
+        (
+            "release-meta.sh goes on",
+            wf.clone(),
+            meta_sh.replacen(" Cargo.lock) || exit 1", " Cargo.lock)", 1),
+        ),
+        (
+            "another uploaded file",
+            swap(
+                "path: ${{ runner.temp }}/release-meta/release-meta.toml",
+                "path: ${{ runner.temp }}/release-meta/other.toml",
+            ),
+            meta_sh.clone(),
+        ),
+        (
+            "another checked file",
+            swap(
+                "TASTY_RELEASE_META=\"$RUNNER_TEMP/release-meta/release-meta.toml\"",
+                "TASTY_RELEASE_META=\"$RUNNER_TEMP/other.toml\"",
+            ),
+            meta_sh.clone(),
+        ),
+        (
+            "another artifact name",
+            swap(
+                "          name: release-meta\n          path:",
+                "          name: release-meta-x\n          path:",
+            ),
+            meta_sh.clone(),
+        ),
+    ];
+    assert_ne!(
+        meta_sh, cases[8].2,
+        "the release-meta.sh case changes the script"
+    );
+    for (why, wf, meta_sh) in cases {
+        let p = epaint_release_tie_problems(&wf, &pin, &meta_sh);
+        assert!(!p.is_empty(), "{why}: not caught");
     }
 }

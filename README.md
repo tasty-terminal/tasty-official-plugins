@@ -78,8 +78,8 @@ different revs, if a package in `Cargo.lock` comes from the tasty repository at 
 rev, if a plugin crate is not a local workspace crate, or if the plugin list in
 `scripts/check.sh` differs from the `tasty-plugin-*` workspace members. They also fail if
 a plugin manifest version differs from its crate version, if `epaint` does not come from
-the fork commit that the tasty `Cargo.lock` locks at the pin, does not match the `epaint`
-row of tasty at the pin, or `Cargo.lock` records an unused patch, if a crate of the
+the fork commit that the tasty `Cargo.lock` locks at the pin, or `Cargo.lock` records an
+unused patch, if a crate of the
 egui family locks other versions than the tasty `Cargo.lock` at the pin, if `egui` or
 `epaint` is not locked, if a plugin's `PLUGIN_ID` constant differs from the id in its
 manifest or is missing, if a package without a source comes from a folder that is not a
@@ -87,6 +87,9 @@ tracked part of this repository, and if the root `Cargo.toml` or the committed c
 config declares a path `[patch]` or a `paths` override. Two of them tie the Lucide and
 Feather notice to tasty at the pin and to the plugins that link `tasty-icons`; see the
 [CI guide](docs/ci.md#plugin-version-check) for what they compare and the `cargo fetch --locked` they need.
+Whether `epaint` matches the `epaint` row of tasty at the pin matters only for the
+`epaint_patch_tree` of a release, so an ignored `pin` test checks it, and the `release-meta`
+job of `release.yml` runs it by name (see the [CI guide](docs/ci.md#jobs)).
 
 ### Cargo.lock
 
