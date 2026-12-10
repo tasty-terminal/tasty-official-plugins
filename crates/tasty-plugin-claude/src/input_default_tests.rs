@@ -105,7 +105,7 @@ fn successful_replies_are_classified_by_changed() {
 fn host_errors_keep_their_code_and_message() {
     let saved_failure = "settings applied for this run but not saved: disk full";
     let cases = [
-        (Some(-32023), "not allowed outside on_start"),
+        (Some(-32024), "not allowed outside on_start"),
         (Some(-32603), saved_failure),
         (Some(-32601), "method not found"),
         (None, "no code"),
