@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.claude"
 name = "Claude Code"
-version = "0.3.60"
+version = "0.3.61"
 description = "Claude Code CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -139,6 +139,8 @@ subcommands = [
     { name = "gate-unregister", ipc_method = "claude.gate_unregister", args = "gate_name_args",     description = "Remove a registered Stop-hook gate (deletes both its definition and its body copy)", description_i18n_key = "claude.cli.sub.gate-unregister.description" },
     { name = "gate-list",       ipc_method = "claude.gate_list",       args = "no_args",            description = "List registered Stop-hook gates plus the built-in ones, with each gate's effective sentinel, round limit and on/off state", description_i18n_key = "claude.cli.sub.gate-list.description" },
     { name = "gate-show",       ipc_method = "claude.gate_show",       args = "gate_name_args",     description = "Show a Stop-hook gate's definition and body text", description_i18n_key = "claude.cli.sub.gate-show.description" },
+    # 계정 실행 helper(`tasty-plugin-claude run`)가 자식 claude를 띄우기 직전에 부른다.
+    { name = "account-run", internal = true, ipc_method = "claude.account_run", args = "account_run_args", description = "Internal: resolve the account of a Claude run started by the account helper. For a registered account, checks that the helper sees the same shared Claude folder, the account state, the shared links and the settings that would override the login, then prints JSON with the account home; for the System default it prints a null home. On success records the run on the surface. On failure it shows one notification and the helper does not start claude.", description_i18n_key = "claude.cli.sub.account-run.description" },
 ]
 
 [contributes.cli.arg_groups.launch_args]
@@ -368,6 +370,18 @@ positional = [
 flags = [
     { name = "proposed",       type = "string", flag = "--proposed",       required = false, help = "JSON object of setting keys and values to check as if saved, e.g. '{\"default_permission_mode\":\"plan\"}'", help_i18n_key = "claude.cli.arg.settings_check_args.proposed.help" },
     { name = "skip_installed", type = "bool",   flag = "--skip-installed", required = false, help = "Skip running the installed claude; check only the values this plugin accepts", help_i18n_key = "claude.cli.arg.settings_check_args.skip_installed.help" },
+]
+
+[contributes.cli.arg_groups.account_run_args]
+flags = [
+    { name = "account", type = "string", flag = "--account", required = true, help = "Account ID, or 'system' for the System default", help_i18n_key = "claude.cli.arg.account_run_args.account.help" },
+    { name = "run_id", type = "string", flag = "--run-id", required = true, help = "Run ID the helper generated for this start (32 lowercase hex characters)", help_i18n_key = "claude.cli.arg.account_run_args.run_id.help" },
+    { name = "pid", type = "u32", flag = "--pid", required = true, help = "Process ID of the helper, which becomes claude", help_i18n_key = "claude.cli.arg.account_run_args.pid.help" },
+    { name = "cwd", type = "string", flag = "--cwd", required = true, help = "Working directory of the run", help_i18n_key = "claude.cli.arg.account_run_args.cwd.help" },
+    { name = "surface", type = "u32", flag = "--surface", required = false, help = "Surface ID the run belongs to (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "claude.cli.arg.account_run_args.surface.help" },
+    { name = "root", type = "string", flag = "--root", required = false, help = "Absolute Claude folder the helper sees (CLAUDE_CONFIG_DIR, else ~/.claude)", help_i18n_key = "claude.cli.arg.account_run_args.root.help" },
+    { name = "root_unsupported", type = "string", flag = "--root-unsupported", required = false, help = "Why the helper's Claude folder is not usable: empty, relative or no-home", help_i18n_key = "claude.cli.arg.account_run_args.root_unsupported.help" },
+    { name = "settings_json", type = "string", flag = "--settings-json", required = false, help = "The --settings values given to claude, as a JSON array of strings", help_i18n_key = "claude.cli.arg.account_run_args.settings_json.help" },
 ]
 
 [contributes.cli.arg_groups.no_args]

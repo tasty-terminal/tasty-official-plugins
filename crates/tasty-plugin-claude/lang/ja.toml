@@ -661,3 +661,50 @@ help = "保存したものとして検査する設定キーと値の JSON オブ
 
 [claude.cli.arg.settings_check_args.skip_installed]
 help = "インストール済みの claude を実行せず、このプラグインが受け付ける値だけを検査します"
+
+[claude.accounts]
+run_title = "Claude アカウント"
+missing = "Claude アカウント {} は登録されていません。Claude は起動していません。"
+unreadable = "{} のログインを読み取れません。'claude account-reauth' で再ログインしてください。Claude は起動していません。"
+unavailable = "アカウントにはプラグインのデータフォルダーが必要ですが、Tasty から渡されていません。Claude は起動していません。"
+store_failed = "アカウント一覧を読み取れませんでした: {}。Claude は起動していません。"
+root_unsupported_terminal = "{}: このターミナルの CLAUDE_CONFIG_DIR が空か相対パスか、ホームフォルダーが見つかりません。登録アカウントには絶対パスの Claude フォルダーが必要です。Claude は起動していません。"
+root_unsupported_tasty = "{}: Tasty の CLAUDE_CONFIG_DIR が空か相対パスか、ホームフォルダーが見つかりません。登録アカウントには絶対パスの Claude フォルダーが必要です。Claude は起動していません。"
+root_mismatch = "{}: このターミナルは Claude フォルダー {} を使いますが、Tasty は {} を使います。アカウントは Tasty のフォルダーだけを共有します。Claude は起動していません。"
+share_blocked = "{}: 共有 Claude フォルダーをリンクする場所に、アカウントホーム独自の {} があります。アカウントホームでその項目を移動か削除してください。Claude は起動していません。"
+share_failed = "{}: アカウントホームを共有 Claude フォルダーにリンクできませんでした: {}。Claude は起動していません。"
+share_required = "{}: {} は Claude フォルダーと共有する必要がありますが、状態は {} です。Claude は起動していません。"
+share_partial = "{}: 次の項目は Claude フォルダーと共有されていません: {}。Claude は起動しました。"
+settings_auth = "{}: {} が {} を設定しており、アカウントのログインを置き換えます。アカウントを使うには削除してください。Claude は起動していません。"
+settings_unreadable = "{}: 設定 {} を読み取れず ({})、ログインを変えるか確認できませんでした。Claude は起動していません。"
+invalid_account = "アカウントの値が不正です: {}。アカウント ID か 'system' を指定してください。"
+helper_unavailable = "Claude プラグインのアカウント helper が見つかりません: {}。Claude は起動していません。"
+bad_param = "account-run の値がないか不正です: {}"
+line_invalid = "{} の値に制御文字が含まれ、コマンド行に入れられません。Claude は起動していません。"
+
+[claude.cli.sub.account-run]
+description = "内部用: アカウント helper が開始した Claude 実行のアカウントを確定します。登録アカウントなら、helper が同じ共有 Claude フォルダーを見ているか、アカウントの状態、共有リンク、ログインを置き換える設定を確認し、アカウントホームを含む JSON を出力します。System default なら home は null です。成功すると実行をサーフェスに記録します。失敗すると通知を 1 件出し、helper は claude を起動しません。"
+
+[claude.cli.arg.account_run_args.account]
+help = "アカウント ID。System default は 'system'"
+
+[claude.cli.arg.account_run_args.run_id]
+help = "helper が今回の開始用に生成した実行 ID (小文字 16 進 32 文字)"
+
+[claude.cli.arg.account_run_args.pid]
+help = "claude になる helper のプロセス ID"
+
+[claude.cli.arg.account_run_args.cwd]
+help = "実行の作業ディレクトリ"
+
+[claude.cli.arg.account_run_args.surface]
+help = "実行が属するサーフェス ID (既定: 呼び出し元の TASTY_SURFACE_ID)"
+
+[claude.cli.arg.account_run_args.root]
+help = "helper が見る絶対パスの Claude フォルダー (CLAUDE_CONFIG_DIR、なければ ~/.claude)"
+
+[claude.cli.arg.account_run_args.root_unsupported]
+help = "helper の Claude フォルダーを使えない理由: empty、relative、no-home"
+
+[claude.cli.arg.account_run_args.settings_json]
+help = "claude に渡した --settings の値の JSON 文字列配列"

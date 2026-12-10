@@ -662,3 +662,50 @@ help = "JSON object of setting keys and values to check as if saved, e.g. '{\"de
 
 [claude.cli.arg.settings_check_args.skip_installed]
 help = "Skip running the installed claude; check only the values this plugin accepts"
+
+[claude.accounts]
+run_title = "Claude account"
+missing = "The Claude account {} is not registered. Claude was not started."
+unreadable = "The login of {} cannot be read. Log in again with 'claude account-reauth'. Claude was not started."
+unavailable = "Accounts need the plugin data folder, which Tasty did not provide. Claude was not started."
+store_failed = "The account list could not be read: {}. Claude was not started."
+root_unsupported_terminal = "{}: CLAUDE_CONFIG_DIR in this terminal is empty or relative, or no home folder was found. Registered accounts need an absolute Claude folder. Claude was not started."
+root_unsupported_tasty = "{}: CLAUDE_CONFIG_DIR of Tasty is empty or relative, or no home folder was found. Registered accounts need an absolute Claude folder. Claude was not started."
+root_mismatch = "{}: this terminal uses the Claude folder {}, but Tasty uses {}. Accounts share Tasty's folder only. Claude was not started."
+share_blocked = "{}: the account home holds its own {} where the shared Claude folder is linked. Move or delete those items in the account home. Claude was not started."
+share_failed = "{}: the account home could not be linked to the shared Claude folder: {}. Claude was not started."
+share_required = "{}: {} must be shared with the Claude folder, but its state is {}. Claude was not started."
+share_partial = "{}: these items are not shared with the Claude folder: {}. Claude was started."
+settings_auth = "{}: {} sets {}, which would replace the account login. Remove it to use the account. Claude was not started."
+settings_unreadable = "{}: the settings {} could not be read ({}), so the login it may set could not be checked. Claude was not started."
+invalid_account = "Invalid account value: {}. Use an account ID or 'system'."
+helper_unavailable = "The account helper of the Claude plugin cannot be found: {}. Claude was not started."
+bad_param = "Invalid or missing account-run value: {}"
+line_invalid = "The value of {} contains a control character and cannot be put on the command line. Claude was not started."
+
+[claude.cli.sub.account-run]
+description = "Internal: resolve the account of a Claude run started by the account helper. For a registered account, checks that the helper sees the same shared Claude folder, the account state, the shared links and the settings that would override the login, then prints JSON with the account home; for the System default it prints a null home. On success records the run on the surface. On failure it shows one notification and the helper does not start claude."
+
+[claude.cli.arg.account_run_args.account]
+help = "Account ID, or 'system' for the System default"
+
+[claude.cli.arg.account_run_args.run_id]
+help = "Run ID the helper generated for this start (32 lowercase hex characters)"
+
+[claude.cli.arg.account_run_args.pid]
+help = "Process ID of the helper, which becomes claude"
+
+[claude.cli.arg.account_run_args.cwd]
+help = "Working directory of the run"
+
+[claude.cli.arg.account_run_args.surface]
+help = "Surface ID the run belongs to (defaults to caller's TASTY_SURFACE_ID)"
+
+[claude.cli.arg.account_run_args.root]
+help = "Absolute Claude folder the helper sees (CLAUDE_CONFIG_DIR, else ~/.claude)"
+
+[claude.cli.arg.account_run_args.root_unsupported]
+help = "Why the helper's Claude folder is not usable: empty, relative or no-home"
+
+[claude.cli.arg.account_run_args.settings_json]
+help = "The --settings values given to claude, as a JSON array of strings"

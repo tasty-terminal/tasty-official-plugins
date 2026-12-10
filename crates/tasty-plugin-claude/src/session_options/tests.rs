@@ -627,6 +627,7 @@ fn respawn_start_uses_the_same_first_prompt_decision() {
             Some(prompt),
             None,
             None,
+            crate::account_run::resolve::Launcher::Direct,
             &tr(),
         );
         assert_eq!(warning, None, "{prompt:?}");
@@ -653,8 +654,15 @@ fn respawn_start_uses_the_same_first_prompt_decision() {
     drop(hook);
     // 훅이 없으면 짧은 한 단어도 위치 인자로 보내고 경고가 있다.
     let host = Host::default();
-    let warning =
-        crate::handlers::start_claude_in_surface(&host, 1910, Some("mcp"), None, None, &tr());
+    let warning = crate::handlers::start_claude_in_surface(
+        &host,
+        1910,
+        Some("mcp"),
+        None,
+        None,
+        crate::account_run::resolve::Launcher::Direct,
+        &tr(),
+    );
     assert_eq!(
         warning.as_deref(),
         Some(tr().t("claude.first_prompt.hooks_missing"))
@@ -682,8 +690,15 @@ fn respawn_start_uses_the_same_first_prompt_decision() {
         fail_meta_set: Some(crate::first_prompt::FIRST_PROMPT_META_KEY),
         ..Host::default()
     };
-    let warning =
-        crate::handlers::start_claude_in_surface(&host, 1911, Some("mcp"), None, None, &tr());
+    let warning = crate::handlers::start_claude_in_surface(
+        &host,
+        1911,
+        Some("mcp"),
+        None,
+        None,
+        crate::account_run::resolve::Launcher::Direct,
+        &tr(),
+    );
     assert!(warning.is_some_and(|w| w.contains("meta write refused")));
     assert!(
         child_calls(&host, 1911)
@@ -1157,6 +1172,7 @@ fn respawn_start_turns_a_prompt_file_failure_into_a_warning_without_sending() {
         Some("fix the bug"),
         None,
         None,
+        crate::account_run::resolve::Launcher::Direct,
         &tr(),
     );
     let lead = tr()
@@ -1170,4 +1186,86 @@ fn respawn_start_turns_a_prompt_file_failure_into_a_warning_without_sending() {
         "{warning:?}"
     );
     assert_eq!(sends(&host), 0);
+}
+
+/// 계정 helper 줄: 토큰과 프롬프트는 줄에 넣지 않고 파일로 넘기며, 옵션은 `--` 뒤 claude 인자다.
+#[test]
+fn a_helper_start_sends_the_helper_line_and_hands_the_token_and_prompt_over_as_files() {
+    use crate::account_run::resolve::Launcher;
+    use tasty_plugin_agent_common::accounts::AccountArg;
+
+    let host = Host::default();
+    let surface = 1950;
+    let options = SessionOptions {
+        model: Some("opus".into()),
+        effort: None,
+    };
+    crate::handlers::start_claude_with_options(
+        &host,
+        surface,
+        Some("fix the 'bug'\n"),
+        None,
+        Some("plan"),
+        &options,
+        Launcher::Helper {
+            program: "/opt/t/tasty-plugin-claude".into(),
+            account: AccountArg::SystemDefault,
+        },
+        &tr(),
+    )
+    .unwrap();
+    let calls = child_calls(&host, surface);
+    let session = session_of(&calls);
+    let text = sent_text(&calls);
+    assert!(!text.contains("mock-token"), "{text}");
+    let files = host.prompts.files();
+    assert_eq!(files.len(), 2, "{files:?}");
+    let pick = |prefix: &str| {
+        files
+            .iter()
+            .find(|f| f.file_name().unwrap().to_string_lossy().starts_with(prefix))
+            .unwrap()
+            .clone()
+    };
+    let prompt = pick(crate::prompt_files::PREFIX);
+    let token = pick(crate::prompt_files::TOKEN_PREFIX);
+    assert_eq!(std::fs::read_to_string(&prompt).unwrap(), "fix the 'bug'\n");
+    assert_eq!(std::fs::read_to_string(&token).unwrap(), "mock-token");
+    assert_eq!(
+        text,
+        format!(
+            "'/opt/t/tasty-plugin-claude' 'run' '--account' 'system' '--surface' '{surface}' \
+             '--agent-id' 'claude_s{surface}' '--token-file' '{}' '--prompt-file' '{}' \
+             '--prompt-trim-trailing-newlines' '--' '--session-id' '{session}' \
+             '--permission-mode' 'plan' '--model' 'opus'\r",
+            token.display(),
+            prompt.display()
+        )
+    );
+}
+
+/// 줄에 넣을 수 없는 값이 있으면 기록과 파일을 남기지 않고 오류다.
+#[test]
+fn a_helper_start_with_a_value_it_cannot_quote_records_nothing() {
+    use crate::account_run::resolve::Launcher;
+    use tasty_plugin_agent_common::accounts::AccountArg;
+
+    let host = Host::default();
+    let err = crate::handlers::start_claude_with_options(
+        &host,
+        1951,
+        Some("a long prompt with words"),
+        Some("/p/a\nb.json"),
+        None,
+        &SessionOptions::default(),
+        Launcher::Helper {
+            program: "/opt/t/tasty-plugin-claude".into(),
+            account: AccountArg::SystemDefault,
+        },
+        &tr(),
+    )
+    .unwrap_err();
+    assert!(err.message.contains("--settings"), "{}", err.message);
+    assert!(host.calls.lock().unwrap().is_empty());
+    assert!(host.prompts.files().is_empty());
 }

@@ -852,6 +852,8 @@ pub(crate) fn handle_launch<H: HostCall>(
         .map(String::from);
     let profile_file = resolve_profile_file_param(data_dir, params, tr)?;
     let permission_mode = resolve_permission_mode(host, params, profile_file.as_deref(), tr)?;
+    // 계정을 정하지 못하면 워크스페이스를 만들지 않는다.
+    let launcher = account_launcher(host, data_dir, tr)?;
 
     // CLI에서 정규화한 작업 디렉터리를 PTY 생성에 전달한다.
     let mut ws_params = json!({
@@ -900,11 +902,35 @@ pub(crate) fn handle_launch<H: HostCall>(
         };
         if recorded {
             record_launch_prompt(host, sid, task.is_some());
-            if let Err(e) = host.call(
-                "surface.send",
-                json!({ "surface_id": sid, "text": format!("{}\r", launch.text) }),
+            match launch_text(
+                &launcher,
+                &launch,
+                task.as_deref(),
+                sid,
+                &session_id,
+                profile_file.as_deref(),
+                permission_mode.as_deref(),
+                tr,
             ) {
-                tracing::warn!("surface.send (launch) failed: {e}");
+                Ok((text, prompt_file)) => {
+                    let sent = host.call(
+                        "surface.send",
+                        json!({ "surface_id": sid, "text": format!("{text}\r") }),
+                    );
+                    if let Some((file, _)) = prompt_file {
+                        match &sent {
+                            Err(e) if line_not_sent(e) => drop(file),
+                            _ => file.hand_over(),
+                        }
+                    }
+                    if let Err(e) = sent {
+                        tracing::warn!("surface.send (launch) failed: {e}");
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("claude launch s{sid}: {}", e.message);
+                    warning = Some(e.message);
+                }
             }
         }
 
@@ -920,6 +946,57 @@ pub(crate) fn handle_launch<H: HostCall>(
         crate::first_prompt::append_warning(&mut out, &warning);
     }
     Ok(Value::Object(out))
+}
+
+/// 줄이 읽을 파일과 줄에 넣은 경로.
+type PromptHandOff = (tasty_plugin_agent_common::prompt_file::PromptFile, String);
+
+/// launch 가 셸에 보낼 줄(끝 CR 없음)과 그 줄이 읽을 프롬프트 파일. helper 줄이면 작업을 줄에 넣지 않고
+/// 파일로 넘긴다(바이트 그대로, 끝 줄바꿈도 지우지 않는다). 지금 줄이면 [`build_launch_command`]의 줄이다.
+#[allow(clippy::too_many_arguments)]
+fn launch_text(
+    launcher: &crate::account_run::resolve::Launcher,
+    launch: &LaunchCommand,
+    task: Option<&str>,
+    surface_id: u32,
+    session_id: &str,
+    profile_file: Option<&str>,
+    permission_mode: Option<&str>,
+    tr: &Translator,
+) -> Result<(String, Option<PromptHandOff>), IpcMethodError> {
+    use crate::account_run::line::{ClaudeArgs, PromptArg, RunLine, Session};
+    use crate::account_run::resolve::Launcher;
+
+    let Launcher::Helper { program, account } = launcher else {
+        return Ok((launch.text.clone(), None));
+    };
+    let deferred = launch
+        .plan
+        .as_ref()
+        .and_then(FirstPromptPlan::text)
+        .is_some();
+    let prompt_file = task
+        .filter(|_| !deferred)
+        .map(|t| crate::prompt_files::create(surface_id, session_id, t, tr))
+        .transpose()?;
+    let line = RunLine {
+        helper: program.clone(),
+        account: account.clone(),
+        spawn: None,
+        prompt: prompt_file.as_ref().map(|(_, path)| PromptArg {
+            path: path.clone(),
+            trim_trailing_newlines: false,
+        }),
+        claude_args: ClaudeArgs {
+            session: deferred.then(|| Session::New(session_id.to_owned())),
+            settings: profile_file.map(String::from),
+            permission_mode: permission_mode.map(String::from),
+            model: None,
+            effort: None,
+        }
+        .to_vec(),
+    };
+    Ok((render_run_line(&line, tr)?, prompt_file))
 }
 
 /// launch 가 셸에 보낼 실행 명령과 그 첫 프롬프트 결정.
@@ -983,6 +1060,7 @@ pub(crate) fn handle_respawn<H: HostCall>(
         .map(String::from);
     let profile_file = resolve_profile_file_param(data_dir, params, tr)?;
     let permission_mode = resolve_permission_mode(host, params, profile_file.as_deref(), tr)?;
+    let launcher = account_launcher(host, data_dir, tr)?;
     let registered_at = crate::error_scan::idle::At::now();
 
     // 호스트가 cwd에 따른 PTY 교체와 자식 메타데이터·idle 상태를 처리한다.
@@ -1005,6 +1083,7 @@ pub(crate) fn handle_respawn<H: HostCall>(
         prompt.as_deref(),
         profile_file.as_deref(),
         permission_mode.as_deref(),
+        launcher,
         tr,
     );
 
@@ -1073,6 +1152,7 @@ pub(crate) fn start_claude_in_surface<H: HostCall>(
     prompt: Option<&str>,
     profile_file: Option<&str>,
     permission_mode: Option<&str>,
+    launcher: crate::account_run::resolve::Launcher,
     tr: &Translator,
 ) -> Option<String> {
     match start_claude_with_options(
@@ -1082,6 +1162,7 @@ pub(crate) fn start_claude_in_surface<H: HostCall>(
         profile_file,
         permission_mode,
         &crate::session_options::SessionOptions::default(),
+        launcher,
         tr,
     ) {
         Ok(started) => started.warning,
@@ -1101,6 +1182,10 @@ pub(crate) struct StartOutcome {
 
 /// 짧은 한 단어 첫 프롬프트는 실행 줄에 넣지 않고 세션 시작 뒤 보낸다([`FirstPromptPlan::decide`]).
 /// 그 기록을 쓰지 못하면 실행 명령을 보내지 않고 오류로 돌려준다.
+///
+/// `launcher`가 helper면 그 계정의 helper 줄을 보낸다([`crate::account_run`]). 계정은 호출자가 surface를
+/// 만들기 전에 정한다([`account_launcher`]).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn start_claude_with_options<H: HostCall>(
     host: &H,
     surface_id: u32,
@@ -1108,8 +1193,12 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
     profile_file: Option<&str>,
     permission_mode: Option<&str>,
     options: &crate::session_options::SessionOptions,
+    launcher: crate::account_run::resolve::Launcher,
     tr: &Translator,
 ) -> Result<StartOutcome, IpcMethodError> {
+    use crate::account_run::line::{ClaudeArgs, PromptArg, RunLine, Session, SpawnEnv};
+    use crate::account_run::resolve::Launcher;
+
     let session_id = uuid::Uuid::new_v4().to_string();
     let plan = prompt.map(|p| {
         FirstPromptPlan::decide(crate::first_prompt::spawn_text(p), || {
@@ -1123,6 +1212,36 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
     let prompt_file = positional
         .map(|p| crate::prompt_files::create(surface_id, &session_id, p, tr))
         .transpose()?;
+    let agent_id = format!("claude_s{surface_id}");
+    // helper 줄은 기록 전에 한 번 만들어 본다. 넣을 수 없는 값(제어 문자)이 있으면 기록 없이 끝난다.
+    let mut run_line = match launcher {
+        Launcher::Direct => None,
+        Launcher::Helper { program, account } => {
+            let line = RunLine {
+                helper: program,
+                account,
+                spawn: Some(SpawnEnv {
+                    surface_id,
+                    agent_id: agent_id.clone(),
+                    token_file: None,
+                }),
+                prompt: prompt_file.as_ref().map(|(_, path)| PromptArg {
+                    path: path.clone(),
+                    trim_trailing_newlines: true,
+                }),
+                claude_args: ClaudeArgs {
+                    session: Some(Session::New(session_id.clone())),
+                    settings: profile_file.map(String::from),
+                    permission_mode: permission_mode.map(String::from),
+                    model: options.model.clone(),
+                    effort: options.effort.clone(),
+                }
+                .to_vec(),
+            };
+            render_run_line(&line, tr)?;
+            Some(line)
+        }
+    };
     options.record(host, surface_id, &session_id)?;
     // Stop 이 부착 게이트 수를 셀 수 있도록 붙인 settings 경로를 남긴다.
     crate::stop_pairing::record_settings_file(host, surface_id, profile_file);
@@ -1133,33 +1252,54 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
         })?;
     }
     record_launch_prompt(host, surface_id, prompt.is_some());
-    let agent_id = format!("claude_s{surface_id}");
     let session_token = issue_session_token(host, &agent_id);
-    let agent_prefix = match session_token {
-        Some(tok) => format!(
-            "TASTY_SURFACE_ID={surface_id} TASTY_AGENT_ID={agent_id} TASTY_SESSION_TOKEN={tok} "
-        ),
-        None => format!("TASTY_SURFACE_ID={surface_id} TASTY_AGENT_ID={agent_id} "),
-    };
-    // Invocation flags go before the positional prompt (which may itself start with '-').
-    let flags = format!(" --session-id {session_id}{}", options.flags());
-    let text = match &prompt_file {
-        Some((_, path)) => claude_launch_command_with_prompt(
-            &agent_prefix,
-            &flags,
-            path,
-            profile_file,
-            permission_mode,
-        ),
+    let mut token_file = None;
+    let text = match run_line.as_mut() {
+        Some(line) => {
+            // 토큰은 줄에 넣지 않고 한 번 쓰는 파일로 helper에 넘긴다. 파일을 만들지 못하면 토큰 발급에
+            // 실패했을 때처럼 토큰 없이 실행한다.
+            token_file = session_token.as_deref().and_then(|token| {
+                crate::prompt_files::create_token(surface_id, &session_id, token, tr)
+                    .inspect_err(|e| {
+                        tracing::warn!("claude s{surface_id}: session token file: {}", e.message)
+                    })
+                    .ok()
+            });
+            if let Some(spawn) = line.spawn.as_mut() {
+                spawn.token_file = token_file.as_ref().map(|(_, path)| path.clone());
+            }
+            format!("{}\r", render_run_line(line, tr)?)
+        }
         None => {
-            let settings_flag = match profile_file {
-                Some(path) => format!(" --settings {}", crate::session_options::quote_path(path)),
-                None => String::new(),
+            let agent_prefix = match session_token {
+                Some(tok) => format!(
+                    "TASTY_SURFACE_ID={surface_id} TASTY_AGENT_ID={agent_id} TASTY_SESSION_TOKEN={tok} "
+                ),
+                None => format!("TASTY_SURFACE_ID={surface_id} TASTY_AGENT_ID={agent_id} "),
             };
-            format!(
-                "{agent_prefix}claude{flags}{settings_flag}{}\r",
-                permission_mode_flag(permission_mode)
-            )
+            // Invocation flags go before the positional prompt (which may itself start with '-').
+            let flags = format!(" --session-id {session_id}{}", options.flags());
+            match &prompt_file {
+                Some((_, path)) => claude_launch_command_with_prompt(
+                    &agent_prefix,
+                    &flags,
+                    path,
+                    profile_file,
+                    permission_mode,
+                ),
+                None => {
+                    let settings_flag = match profile_file {
+                        Some(path) => {
+                            format!(" --settings {}", crate::session_options::quote_path(path))
+                        }
+                        None => String::new(),
+                    };
+                    format!(
+                        "{agent_prefix}claude{flags}{settings_flag}{}\r",
+                        permission_mode_flag(permission_mode)
+                    )
+                }
+            }
         }
     };
 
@@ -1167,11 +1307,11 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
         "surface.send",
         json!({ "surface_id": surface_id, "text": text }),
     );
-    if let Some((file, _)) = prompt_file {
+    for (file, _) in prompt_file.into_iter().chain(token_file) {
         match &sent {
             // 줄이 가지 않았으니 읽을 셸이 없다. 값이 놓이면서 파일이 지워진다.
             Err(e) if line_not_sent(e) => drop(file),
-            // 줄이 갔거나 갔는지 모른다. 셸이 읽고 지운다.
+            // 줄이 갔거나 갔는지 모른다. 셸(helper)이 읽고 지운다.
             _ => file.hand_over(),
         }
     }
@@ -1179,6 +1319,32 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
     Ok(StartOutcome {
         warning: plan.and_then(|p| p.warning(tr)),
     })
+}
+
+/// 새로 띄우는 Claude의 계정. 계정 기능이 꺼져 있으면(플러그인 데이터 폴더 없음) 지금 줄을 쓴다.
+/// 정하지 못하면 알림 1건과 오류다. 호출자는 surface를 만들기 전에 불러 빈 surface를 남기지 않는다.
+pub(crate) fn account_launcher<H: HostCall>(
+    host: &H,
+    data_dir: Option<&Path>,
+    tr: &Translator,
+) -> Result<crate::account_run::resolve::Launcher, IpcMethodError> {
+    crate::account_run::resolve::launcher(
+        host,
+        None,
+        data_dir,
+        None,
+        crate::account_run::resolve::Fallback::Default,
+        tr,
+    )
+}
+
+/// helper 줄을 만든다. 넣을 수 없는 값이 있으면 그 옵션 이름을 담은 오류다.
+fn render_run_line(
+    line: &crate::account_run::line::RunLine,
+    tr: &Translator,
+) -> Result<String, IpcMethodError> {
+    line.render()
+        .map_err(|e| IpcMethodError::new(tr.t_fmt("claude.accounts.line_invalid", &e.what)))
 }
 
 /// 프롬프트를 실어 실행하는지 기록한다. SessionStart 가 이 표시로 시작 상태를 정한다.
@@ -1314,6 +1480,7 @@ pub(crate) fn handle_spawn<H: HostCall>(
         .map(String::from);
     let profile_file = resolve_profile_file_param(data_dir, params, tr)?;
     let permission_mode = resolve_permission_mode(host, params, profile_file.as_deref(), tr)?;
+    let launcher = account_launcher(host, data_dir, tr)?;
 
     let mut sp = forward(params, &["workspace", "pane", "cwd", "role", "nickname"]);
     target.insert(&mut sp, "parent");
@@ -1334,6 +1501,7 @@ pub(crate) fn handle_spawn<H: HostCall>(
         profile_file.as_deref(),
         permission_mode.as_deref(),
         &options,
+        launcher,
         tr,
     )?;
 

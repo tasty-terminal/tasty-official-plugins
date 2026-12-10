@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-claude"
-version = "0.3.60"
+version = "0.3.61"
 edition = "2024"
 license = "MIT"
 description = "External Tasty plugin: Claude Code CLI integration"
@@ -31,6 +31,10 @@ getrandom = "0.3"
 # 설정 검사의 직접 자식이 끝났는지 회수하지 않고 본다(waitid WNOWAIT). 회수는 그룹 정리가 한다.
 # unsafe 없이 부르려고 rustix의 안전한 waitid를 쓴다.
 rustix = { version = "1.1", default-features = false, features = ["std", "process"] }
+
+[target.'cfg(windows)'.dependencies]
+# 계정 실행 helper가 자식 claude를 기다리는 동안 콘솔 Ctrl+C를 무시한다(SetConsoleCtrlHandler).
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [dev-dependencies]
 # 언어별 시험의 대상 목록을 내장 언어 정본에서 얻는다.

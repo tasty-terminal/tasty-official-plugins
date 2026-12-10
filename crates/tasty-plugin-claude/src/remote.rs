@@ -578,6 +578,8 @@ pub(crate) fn serve_spawn<H: HostCall>(
     let profile_file = crate::handlers::resolve_profile_file_param(data_dir, params, tr)?;
     let permission_mode =
         crate::handlers::resolve_permission_mode(host, params, profile_file.as_deref(), tr)?;
+    // 서버의 기본 계정으로 띄운다. 정하지 못하면 자식을 만들지 않는다.
+    let launcher = crate::handlers::account_launcher(host, data_dir, tr)?;
     if origin.return_route.is_some() && !returns.is_available() {
         return Err(IpcMethodError::new(tr.t("claude.codex.no_data_dir")));
     }
@@ -616,6 +618,7 @@ pub(crate) fn serve_spawn<H: HostCall>(
         profile_file.as_deref(),
         permission_mode.as_deref(),
         &options,
+        launcher,
         tr,
     )?;
     crate::retrack::enable_and_record(host, scanner, child, ScanTarget::Child);

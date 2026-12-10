@@ -662,3 +662,50 @@ help = "按已保存来检查的设置键和值的 JSON 对象（例如 '{\"defa
 
 [claude.cli.arg.settings_check_args.skip_installed]
 help = "不运行已安装的 claude，只检查本插件接受的值"
+
+[claude.accounts]
+run_title = "Claude 账户"
+missing = "Claude 账户 {} 未注册。未启动 Claude。"
+unreadable = "无法读取 {} 的登录信息。请用 'claude account-reauth' 重新登录。未启动 Claude。"
+unavailable = "账户需要插件数据文件夹，但 Tasty 未提供。未启动 Claude。"
+store_failed = "无法读取账户列表：{}。未启动 Claude。"
+root_unsupported_terminal = "{}：此终端的 CLAUDE_CONFIG_DIR 为空或是相对路径，或找不到主文件夹。已注册账户需要绝对路径的 Claude 文件夹。未启动 Claude。"
+root_unsupported_tasty = "{}：Tasty 的 CLAUDE_CONFIG_DIR 为空或是相对路径，或找不到主文件夹。已注册账户需要绝对路径的 Claude 文件夹。未启动 Claude。"
+root_mismatch = "{}：此终端使用 Claude 文件夹 {}，而 Tasty 使用 {}。账户只共享 Tasty 的文件夹。未启动 Claude。"
+share_blocked = "{}：在应链接共享 Claude 文件夹的位置，账户主目录有自己的 {}。请在账户主目录中移走或删除这些项。未启动 Claude。"
+share_failed = "{}：无法将账户主目录链接到共享 Claude 文件夹：{}。未启动 Claude。"
+share_required = "{}：{} 必须与 Claude 文件夹共享，但其状态为 {}。未启动 Claude。"
+share_partial = "{}：以下项未与 Claude 文件夹共享：{}。已启动 Claude。"
+settings_auth = "{}：{} 设置了 {}，会取代账户登录。要使用该账户，请删除它。未启动 Claude。"
+settings_unreadable = "{}：无法读取设置 {}（{}），因此无法确认它是否更改登录。未启动 Claude。"
+invalid_account = "账户值无效：{}。请使用账户 ID 或 'system'。"
+helper_unavailable = "找不到 Claude 插件的账户 helper：{}。未启动 Claude。"
+bad_param = "account-run 的值缺失或无效：{}"
+line_invalid = "{} 的值含有控制字符，无法放入命令行。未启动 Claude。"
+
+[claude.cli.sub.account-run]
+description = "内部：确定账户 helper 启动的 Claude 运行所用的账户。对于已注册账户，检查 helper 是否看到同一个共享 Claude 文件夹、账户状态、共享链接以及会取代登录的设置，然后输出含账户主目录的 JSON；System default 时 home 为 null。成功时在界面上记录此次运行。失败时显示一条通知，helper 不启动 claude。"
+
+[claude.cli.arg.account_run_args.account]
+help = "账户 ID；System default 用 'system'"
+
+[claude.cli.arg.account_run_args.run_id]
+help = "helper 为此次启动生成的运行 ID（32 个小写十六进制字符）"
+
+[claude.cli.arg.account_run_args.pid]
+help = "将成为 claude 的 helper 进程 ID"
+
+[claude.cli.arg.account_run_args.cwd]
+help = "运行的工作目录"
+
+[claude.cli.arg.account_run_args.surface]
+help = "运行所属的界面 ID（默认为调用方的 TASTY_SURFACE_ID）"
+
+[claude.cli.arg.account_run_args.root]
+help = "helper 看到的绝对路径 Claude 文件夹（CLAUDE_CONFIG_DIR，否则 ~/.claude）"
+
+[claude.cli.arg.account_run_args.root_unsupported]
+help = "helper 的 Claude 文件夹不可用的原因：empty、relative 或 no-home"
+
+[claude.cli.arg.account_run_args.settings_json]
+help = "传给 claude 的 --settings 值，JSON 字符串数组"

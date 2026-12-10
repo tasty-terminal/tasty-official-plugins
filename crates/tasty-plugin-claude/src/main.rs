@@ -1,9 +1,12 @@
-#![forbid(unsafe_code)]
+// Windows helper의 콘솔 Ctrl+C 무시만 Win32 FFI를 허용하고 나머지 unsafe 코드는 금지한다.
+#![cfg_attr(not(windows), forbid(unsafe_code))]
+#![cfg_attr(windows, deny(unsafe_code))]
 
 //! Claude Code의 기동, 훅, 오류 감시와 텔레메트리를 제공한다.
 //! 자식 터미널 관리는 호스트의 `terminal.*` IPC에 맡긴다.
 //! 호스트 코드에 직접 의존하지 않고 `tasty-plugin-sdk`로 통신한다.
 
+mod account_run;
 mod auto_resume;
 mod background_tasks;
 mod checklist;
@@ -85,6 +88,8 @@ struct ClaudePlugin {
     translator: Translator,
     /// 설정 검사기. 검사 스레드에 넘길 번역기를 따로 갖는다.
     settings_check: Arc<settings_check::Checker>,
+    /// 계정 실행에서 프로세스당 한 번만 내는 알림의 표지.
+    account_notices: account_run::resolve::Notices,
 }
 
 impl ClaudePlugin {
@@ -120,6 +125,7 @@ impl ClaudePlugin {
             checklist_body,
             translator,
             settings_check: Arc::new(settings_check),
+            account_notices: account_run::resolve::Notices::default(),
         }
     }
 }
@@ -176,6 +182,13 @@ impl Plugin for ClaudePlugin {
             remote::refuse_public(&ctx.host, name, &ctx.params, &self.translator)?;
         }
         match ctx.method.as_str() {
+            "claude.account_run" => account_run::resolve::handle_account_run(
+                &ctx.host,
+                &ctx.params,
+                self.plugin_data_dir.as_deref(),
+                &self.account_notices,
+                &self.translator,
+            ),
             "claude.hook" => hook::handle_claude_hook(
                 &self.state,
                 &self.scanner,
@@ -495,6 +508,20 @@ fn error_scan_loop(scanner: Arc<Mutex<ErrorScanner>>, host: HostHandle, idle_tem
 }
 
 fn main() -> anyhow::Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("run")) {
+        // 계정 실행 helper는 사용자의 터미널에서 실행된다. 경고 이상만 시각·모듈 없이 stderr로 내
+        // 사용자가 원인 문장을 그대로 읽게 한다.
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new("warn"))
+            .with_writer(std::io::stderr)
+            .without_time()
+            .with_target(false)
+            .with_ansi(false)
+            .init();
+        let rest: Vec<std::ffi::OsString> = args.collect();
+        std::process::exit(account_run::helper::main(&rest));
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),

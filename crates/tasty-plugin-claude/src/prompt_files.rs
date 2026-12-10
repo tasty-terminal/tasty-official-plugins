@@ -11,6 +11,9 @@ use tasty_plugin_sdk::{IpcMethodError, i18n::Translator};
 /// 다른 플러그인의 프롬프트 파일과 구분할 접두어. 저장·정리 규칙은 공용 헬퍼를 사용한다.
 pub(crate) const PREFIX: &str = "tasty-prompt-";
 
+/// 계정 helper에 넘기는 세션 토큰 파일의 접두어. 프롬프트 파일과 같은 폴더·수명 규칙을 쓴다.
+pub(crate) const TOKEN_PREFIX: &str = "tasty-claude-token-";
+
 /// 프롬프트 파일을 둘 폴더. 이 프로세스 기준의 절대 경로로 정한 시스템 임시 폴더다.
 #[cfg(not(test))]
 pub(crate) fn dir() -> Result<PathBuf, PathRefusal> {
@@ -34,8 +37,29 @@ pub(crate) fn create(
     prompt: &str,
     tr: &Translator,
 ) -> Result<(PromptFile, String), IpcMethodError> {
+    create_with_prefix(PREFIX, surface_id, session_id, prompt, tr)
+}
+
+/// 그 실행의 세션 토큰 파일을 만든다. 계정 helper가 읽고 바로 지운 뒤 자식 환경에만 넣는다. 토큰을 실행
+/// 줄·argv에 두지 않으려는 파일이다. 규칙은 [`create`]와 같다(Unix 0600, 읽히지 않으면 TTL 정리).
+pub(crate) fn create_token(
+    surface_id: u32,
+    session_id: &str,
+    token: &str,
+    tr: &Translator,
+) -> Result<(PromptFile, String), IpcMethodError> {
+    create_with_prefix(TOKEN_PREFIX, surface_id, session_id, token, tr)
+}
+
+fn create_with_prefix(
+    prefix: &str,
+    surface_id: u32,
+    session_id: &str,
+    prompt: &str,
+    tr: &Translator,
+) -> Result<(PromptFile, String), IpcMethodError> {
     let dir = dir().map_err(|refusal| refused(&refusal, tr))?;
-    let path = prompt_file::path_for_run(&dir, PREFIX, surface_id, session_id);
+    let path = prompt_file::path_for_run(&dir, prefix, surface_id, session_id);
     let shown = prompt_file::shell_text(&path)
         .map_err(|refusal| refused(&refusal, tr))?
         .to_owned();
@@ -62,9 +86,10 @@ fn refused(refusal: &PathRefusal, tr: &Translator) -> IpcMethodError {
     })
 }
 
-/// 폴더에서 TTL을 넘긴 이 플러그인의 프롬프트 파일을 지운다.
+/// 폴더에서 TTL을 넘긴 이 플러그인의 프롬프트·토큰 파일을 지운다.
 pub(crate) fn sweep_in(dir: &Path) {
     prompt_file::sweep_stale(dir, PREFIX);
+    prompt_file::sweep_stale(dir, TOKEN_PREFIX);
 }
 
 /// 플러그인 시작 때 한 번 부른다. 마지막으로 쓴 파일들이 다음 실행을 기다리지 않고 정리된다.

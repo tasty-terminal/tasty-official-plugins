@@ -1,0 +1,18 @@
+//! 계정별 Claude 실행.
+//!
+//! 터미널 셸은 `claude`를 직접 실행하지 않고 이 플러그인 실행 파일의 `run` 모드(helper)를 실행한다.
+//! helper는 플러그인의 `account-run`으로 계정을 해석한 뒤 그 계정 홈을 `CLAUDE_CONFIG_DIR`로 준 자식
+//! `claude`를 띄운다. 계정 홈은 공유 루트의 설정·기록을 링크로 나눠 쓰고 인증 파일만 따로 둔다.
+
+mod auth;
+#[cfg(windows)]
+mod console;
+pub(crate) mod helper;
+pub(crate) mod line;
+pub(crate) mod meta;
+pub(crate) mod resolve;
+pub(crate) mod spec;
+mod word;
+
+#[cfg(test)]
+mod tests;

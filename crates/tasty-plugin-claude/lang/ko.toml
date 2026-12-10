@@ -661,3 +661,50 @@ help = "저장한 것처럼 검사할 설정 키와 값의 JSON 객체(예: '{\"
 
 [claude.cli.arg.settings_check_args.skip_installed]
 help = "설치된 claude를 실행하지 않고 이 플러그인이 받는 값만 검사합니다"
+
+[claude.accounts]
+run_title = "Claude 계정"
+missing = "Claude 계정 {}이 등록돼 있지 않습니다. Claude를 실행하지 않았습니다."
+unreadable = "{}의 로그인을 읽을 수 없습니다. 'claude account-reauth'로 다시 로그인하세요. Claude를 실행하지 않았습니다."
+unavailable = "계정을 쓰려면 플러그인 데이터 폴더가 필요한데 Tasty가 주지 않았습니다. Claude를 실행하지 않았습니다."
+store_failed = "계정 목록을 읽지 못했습니다: {}. Claude를 실행하지 않았습니다."
+root_unsupported_terminal = "{}: 이 터미널의 CLAUDE_CONFIG_DIR이 비었거나 상대 경로이거나 홈 폴더를 찾지 못했습니다. 등록 계정은 절대 경로의 Claude 폴더가 필요합니다. Claude를 실행하지 않았습니다."
+root_unsupported_tasty = "{}: Tasty의 CLAUDE_CONFIG_DIR이 비었거나 상대 경로이거나 홈 폴더를 찾지 못했습니다. 등록 계정은 절대 경로의 Claude 폴더가 필요합니다. Claude를 실행하지 않았습니다."
+root_mismatch = "{}: 이 터미널은 Claude 폴더 {}을 쓰지만 Tasty는 {}을 씁니다. 계정은 Tasty의 폴더만 공유합니다. Claude를 실행하지 않았습니다."
+share_blocked = "{}: 공유 Claude 폴더를 링크할 자리에 계정 홈의 자체 항목 {}이 있습니다. 계정 홈에서 그 항목을 옮기거나 지우세요. Claude를 실행하지 않았습니다."
+share_failed = "{}: 계정 홈을 공유 Claude 폴더에 링크하지 못했습니다: {}. Claude를 실행하지 않았습니다."
+share_required = "{}: {}은 Claude 폴더와 공유해야 하는데 상태가 {}입니다. Claude를 실행하지 않았습니다."
+share_partial = "{}: 다음 항목은 Claude 폴더와 공유되지 않습니다: {}. Claude는 실행했습니다."
+settings_auth = "{}: {}이 {}을 설정해 계정 로그인을 대신합니다. 계정을 쓰려면 지우세요. Claude를 실행하지 않았습니다."
+settings_unreadable = "{}: 설정 {}을 읽지 못해({}) 그 설정이 로그인을 바꾸는지 확인하지 못했습니다. Claude를 실행하지 않았습니다."
+invalid_account = "계정 값이 잘못됐습니다: {}. 계정 ID나 'system'을 쓰세요."
+helper_unavailable = "Claude 플러그인의 계정 helper를 찾을 수 없습니다: {}. Claude를 실행하지 않았습니다."
+bad_param = "account-run 값이 없거나 잘못됐습니다: {}"
+line_invalid = "{}의 값에 제어 문자가 있어 명령 줄에 넣을 수 없습니다. Claude를 실행하지 않았습니다."
+
+[claude.cli.sub.account-run]
+description = "내부용: 계정 helper가 시작한 Claude 실행의 계정을 확정합니다. 등록 계정이면 helper가 같은 공유 Claude 폴더를 보는지, 계정 상태, 공유 링크, 로그인을 대신할 설정을 확인한 뒤 계정 홈을 담은 JSON을 출력합니다. System default면 home이 null입니다. 성공하면 실행을 서피스에 기록합니다. 실패하면 알림 1건을 내고 helper는 claude를 실행하지 않습니다."
+
+[claude.cli.arg.account_run_args.account]
+help = "계정 ID, System default는 'system'"
+
+[claude.cli.arg.account_run_args.run_id]
+help = "helper가 이번 시작에 만든 실행 ID(소문자 16진 32자)"
+
+[claude.cli.arg.account_run_args.pid]
+help = "claude가 될 helper의 프로세스 ID"
+
+[claude.cli.arg.account_run_args.cwd]
+help = "실행의 작업 디렉터리"
+
+[claude.cli.arg.account_run_args.surface]
+help = "실행이 속한 서피스 ID(기본값: 호출자의 TASTY_SURFACE_ID)"
+
+[claude.cli.arg.account_run_args.root]
+help = "helper가 보는 절대 경로의 Claude 폴더(CLAUDE_CONFIG_DIR, 없으면 ~/.claude)"
+
+[claude.cli.arg.account_run_args.root_unsupported]
+help = "helper의 Claude 폴더를 쓸 수 없는 까닭: empty, relative, no-home"
+
+[claude.cli.arg.account_run_args.settings_json]
+help = "claude에 준 --settings 값들의 JSON 문자열 배열"

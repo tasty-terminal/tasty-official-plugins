@@ -53,6 +53,12 @@ const SELF_KEY: &str = "crates/plugin-guards/tests/no_local_doc_citation.rs";
 /// inputs of the patterns not listed for this file are assembled with fx!.
 const ALLOWLIST: &[(&str, &[&str])] = &[
     (".gitignore", &["local-folder"]),
+    // The Claude plugin reads the project settings folder of Claude Code, which has the
+    // same name as a local agent folder, and the account file next to it.
+    (
+        "crates/tasty-plugin-claude/src/account_run/spec.rs",
+        &["local-folder"],
+    ),
     (
         SELF_KEY,
         &[

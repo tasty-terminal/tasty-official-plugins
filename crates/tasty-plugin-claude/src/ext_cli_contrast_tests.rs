@@ -517,6 +517,7 @@ fn spawn_branch(name: &'static str, prompt: Option<&str>, profile: &str) -> Bran
         Some(profile),
         Some(VALID_PERMISSION_MODES[0]),
         &session_options(),
+        crate::account_run::resolve::Launcher::Direct,
         &tr(),
     );
     branch_check(started.is_ok(), || format!("{name}: {started:?}"));
