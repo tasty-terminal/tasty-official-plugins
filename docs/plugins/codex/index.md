@@ -102,7 +102,7 @@ plugin 환경에서 Codex를 찾으며, 다음 정상 CLI 호출로 실행 정�
 세션 helper는 자기 터미널의 환경에서 실행 정보를 한 번 확보하고 서버와 TUI에 같은 정보를 쓴다.
 실제 Linux proxy 회귀 검사는 `TASTY_CODEX_EXECUTION_PROBE=1`로 실행하는 opt-in 시험이다.
 Codex가 없는 PATH의 별도 검사 프로세스에서 전달된 실행 정보로 기존 대화의 로드 여부만 조회한다.
-모델·child·새 대화를 실행하지 않는다.
+모델·child·새 대화를 실행하지 않는다. 격리 환경에서 돌리는 방법과 시점은 [실제 Codex 시험](#실제-codex-시험)에 있다.
 
 ### 세션 실행 (전용 app-server)
 
@@ -189,7 +189,8 @@ reboot와 `session` 모드 세대의 탭 복원은 이 helper로 기존 thread�
 `terminal` 모드 세대의 탭 복원은 relay가 정책을 다룬다([터미널 세션 복원](#터미널-세션-복원)의 native TUI 정책).
 launch·spawn·respawn은 새 세션을 띄운다.
 
-이 경로의 실서버 검증은 opt-in 시험(`TASTY_CODEX_NORMAL_HOME_E2E=1`, Linux)으로 한다.
+이 경로의 실서버 검증은 opt-in 시험(`TASTY_CODEX_NORMAL_HOME_E2E=1`, Linux)으로 한다. 격리 환경에서
+돌릴 수 있는지와 시점은 [실제 Codex 시험](#실제-codex-시험)에 있다.
 
 - 사용자의 기존 Codex 로그인을 쓰고 모델은 호출하지 않는다.
 - thread는 read-only로 시작하고 재개 때 다른 승인·sandbox를 요청한다. app-server는 cwd를 명시한
@@ -796,6 +797,73 @@ tasty codex result <event_id>
 기존 설정을 읽거나 파싱할 수 없으면 덮어쓰지 않고 실패한다. 둘 다 생략하면 호스트 환경의
 `CODEX_HOME` 을, 그것도 없으면 `HOME`/`USERPROFILE` 아래 `.codex` 를 쓴다. 원격 서버의
 설정은 로컬 설치가 성공했다는 것만으로 갱신되지 않는다.
+
+## 실제 Codex 시험
+
+세션 helper·전달·RPC 코드와 실제 `codex app-server`·proxy 사이의 전송·정리 회귀는 실제
+`codex`로 도는 `#[ignore]` 시험이 잡는다. 러너에 `codex`가 없어 CI는 돌리지 않는다. 커밋이
+만드는 회귀라 커밋을 검사할 때 돌린다.
+
+- 언제: Codex 플러그인의 세션(`src/session/`)·전달(`src/delivery/`)·RPC(`src/rpc.rs`) 코드와,
+  그 코드가 같은 크레이트 안에서 쓰는 모듈(`crate::`·`super::`·`use` 어느 경로로 쓰든. 실행 정보
+  `src/execution.rs`, WebSocket 전송 `src/ws.rs`, 소켓 폴더와 원장을 만드는 `src/store.rs`,
+  `src/ids.rs` 등. 그 모듈이 다시 쓰는 모듈도 든다)을 바꾸거나 새로 더한 변경, 이 코드로 들어오는
+  `src/main.rs`의 진입점(`session`·`terminal` 인자를 세션 helper로 보내는 분기, `codex.deliver` 등
+  `codex.*` 요청을 세션·전달 처리기에 잇는 분기)을 바꾼 변경, 그리고 `tasty-plugin-codex`의 의존
+  폐포에서 세션·전달이 쓰는 크레이트(서버 시작·정리를 맡는 `tasty-reaper` 등)의 버전·rev가 바뀐
+  변경은 끝 커밋 검사에서 아래 격리 검사를 돌린다. 외부 `codex`를 업데이트한 뒤에도 돌린다.
+- 어디서: `codex`가 `PATH`에 있는 Linux. 신호 시험 둘은 Linux에서만 컴파일되고, macOS에서는
+  전송 시험 둘만 컴파일된다.
+- 격리: `CODEX_HOME`·`HOME`·`XDG_CONFIG_HOME`·`XDG_CACHE_HOME`·`XDG_DATA_HOME`·`XDG_STATE_HOME`을
+  모두 한 임시 폴더 아래 빈 폴더로 두고, `OPENAI_API_KEY`·`ANTHROPIC_API_KEY`와 사용자 세션에서
+  상속한 `CODEX_THREAD_ID`를 지운다. `TASTY_CODEX_REAL_HOME`에는 격리 `CODEX_HOME`을 준다. 사용자의
+  Codex 로그인은 쓰지 않으며 모델도 호출하지 않는다. 상속한 XDG 경로·인증 변수·`CODEX_THREAD_ID`가
+  남은 실행은 격리 실행이 아니다.
+- `umask 077`로 돌린다. 시험이 만드는 임시 폴더는 umask를 따르는데, codex 0.167.1은 다른
+  사용자가 쓸 수 있는 폴더에 소켓을 만들지 않는다(umask 002면 서버가 뜨지 않아 시험이 실패한다).
+- `HOME`을 바꾸기 전에 `CARGO_HOME`·`RUSTUP_HOME`을 실제 경로로 고정해 툴체인을 찾게 한다.
+
+```sh
+(
+  umask 077
+  export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+  T=$(mktemp -d)
+  mkdir -p "$T/home" "$T/codex" "$T/config" "$T/cache" "$T/data" "$T/state"
+  env -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u CODEX_THREAD_ID \
+    HOME="$T/home" CODEX_HOME="$T/codex" TASTY_CODEX_REAL_HOME="$T/codex" \
+    XDG_CONFIG_HOME="$T/config" XDG_CACHE_HOME="$T/cache" \
+    XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state" \
+    cargo test -p tasty-plugin-codex --locked -- --ignored --exact \
+      delivery::tests::the_real_app_server_receives_sends_and_verifies_from_the_ledger \
+      session::helper::tests::the_real_app_server_accepts_a_reference_over_owned_transports \
+      session::helper::signal_tests::the_real_server_tree_is_gone_after_ctrl_c_and_hangup_during_cleanup \
+      session::helper::signal_tests::the_real_proxy_tree_ends_at_the_deadline
+  rc=$?
+  rm -rf "$T"
+  exit "$rc"
+)
+```
+
+네 시험이 무엇을 확인하는지는 각 시험의 주석이 정본이다.
+
+codex 0.167.1은 이 실행에서 `/tmp/codex-daemon-<uid>/` 아래에 같은 해시 이름의 소켓과 lock을
+남긴다. 실행 중에 생겼고 여는 프로세스가 없는 그 두 항목은 끝난 뒤 지운다. 같은 폴더의 다른
+항목은 사용자의 Codex가 쓰는 것일 수 있어 건드리지 않는다.
+
+opt-in 실서버 시험 셋은 시험 밖 준비가 있어야 격리 환경에서 돈다. 둘은 아래 준비로 위와 같은
+격리 조건에서 돌며, 같은 변경의 끝 커밋 검사에 넣는다. 준비 코드는 레포에 없다.
+
+| 시험 | 잡는 회귀 | 격리 실행 |
+|---|---|---|
+| `execution_probe_tests::a_real_proxy_works_when_only_the_caller_can_find_codex` (`TASTY_CODEX_EXECUTION_PROBE=1`) | Codex가 `PATH`에 없는 프로세스가 전달받은 실행 정보로 proxy를 띄워 공유 서버의 대화를 조회한다 | 격리 `CODEX_HOME` 아래 `app-server-control/app-server-control.sock`에 `codex app-server --listen unix://<그 경로>`로 공유 서버를 띄운다(`codex app-server daemon start`는 관리 패키지가 없는 빈 `CODEX_HOME`에서 실패한다). 그 서버에 `codex app-server proxy`로 붙은 연결에서 `thread/start`로 대화를 하나 로드하고, 연결을 쥔 채 그 ID를 `CODEX_THREAD_ID`로 준다. 이 ID는 격리 서버에서 만든 것이라 격리 실행이다. 끝나면 대화를 보관·삭제하고 서버를 끝낸다 |
+| `delivery::tests::the_owned_server_reports_a_running_turn_as_active` (`TASTY_CODEX_NORMAL_HOME_E2E=1`) | 실제 턴 중 소유 서버의 active 판정, 끝난 턴의 원장 확정 읽기(완료 상태와 마지막 응답), thread 보관·삭제와 서버 정리 | 시험이 `CODEX_HOME`을 지우므로 서버는 격리 `HOME`의 `.codex/config.toml`을 읽는다. 그 파일의 `model_provider`를 loopback 주소의 로컬 모델 스텁(`wire_api = "responses"`)으로 둔다. 스텁은 요청마다 몇 초 뒤 `ACK-LIVE` 한 건을 Responses 이벤트 스트림으로 답한다. 스텁이 받은 요청 수로 외부 모델에 요청이 가지 않았음을 본다 |
+| `session::helper::resume_tests::a_resumed_remote_tui_keeps_the_policy_the_helper_applied` (`TASTY_CODEX_NORMAL_HOME_E2E=1`) | 재개한 원격 TUI가 helper가 적용한 승인·sandbox 정책을 유지한다 | 격리 실행으로 통과하지 못해 이 검사에 넣지 않는다. 로그인 없는 격리 홈에서는 정책 인자를 준 원격 재개 TUI가 거부하지 않고 시험 기한까지 남는다. 빈 `CODEX_HOME`에서는 TUI가 첫 실행 때 `config.toml`에 `[tui]` 기록을 써서 "config가 바뀌지 않았다" 단언에도 걸린다 |
+
+세 시험의 선택 실행 전제(위 [Codex 실행 파일과 PATH](#codex-실행-파일과-path)와
+[세션 실행](#세션-실행-전용-app-server)의 설명)는 그대로다. 재개 정책 시험이 쓰는 홈은 실행 환경의
+`CODEX_HOME`(있으면)이나 `$HOME/.codex`이고, active 턴 시험은 모델을 호출한다. 이 둘을 격리하지
+않고 돌리면 사용자 로그인을 쓰므로 이 검사에서는 그렇게 돌리지 않는다. 재개 정책 시험이 잡는 코드를
+바꾼 변경은 그 시험을 돌리지 않은 범위를 검사 보고에 미완료로 적는다.
 
 ## 인터페이스
 

@@ -216,7 +216,9 @@ contrast tests compare them with an installed CLI instead.
 They are `#[ignore]` tests behind an environment variable, and no CI job runs them: no
 job assumes a runner has `claude` or `codex`, and a job installs nothing on a runner (see
 [What the runners need](#what-the-runners-need)). Run them on a machine with the CLI on
-`PATH` before a release and after the external CLI is updated.
+`PATH` before a release, as a step of the
+[release run of the candidate](branching.md#release-run-of-the-candidate), and after the
+external CLI is updated.
 
 | Plugin | Gate | Command |
 |---|---|---|

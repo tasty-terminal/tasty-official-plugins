@@ -112,8 +112,8 @@ candidate branch is not a push branch of `ci.yml`, so for a hotfix this run is t
 advisory check of the candidate ([Advisory check](ci.md#advisory-check)). The metadata check includes the tie of `epaint` to
 the `epaint` row of tasty and the reading of each manifest's `min_tasty_version` as
 promotion reads it, which run only in release runs ([Jobs](ci.md#jobs)), so this run is
-the first to check them. Every step below uses one run, found by its ID; a
-wait or a check on every run of the commit can count another run.
+the first to check them. Every step below that checks the run uses that one run, found
+by its ID; a wait or a check on every run of the commit can count another run.
 
 1. Push the candidate to the remote branch, note the commit (`S`) and the time, and
    request the run once: `gh workflow run release.yml --ref <branch>`. Do not send the
@@ -142,8 +142,11 @@ wait or a check on every run of the commit can count another run.
    `TAG=unreleased`, and `COMMIT` to `S`. A manual run writes that tag and the checked
    out commit into `release-meta.toml`. The block only reads, and the check passes when
    it ends with `verified <n> release files`. Remove the folders afterwards.
-5. Record the run ID and `S`.
-6. Before tagging, check the version commit: its parent is `S`, it changes only
+5. On a machine with `claude` and `codex` on `PATH`, run the two tests of
+   [External CLI contrast tests](ci.md#external-cli-contrast-tests) on a checkout of
+   `S`; both must pass. No CI job runs them, because no runner has these CLIs.
+6. Record the run ID, `S`, and the `claude` and `codex` versions of step 5.
+7. Before tagging, check the version commit: its parent is `S`, it changes only
    `VERSION`, and `scripts/release-check.sh tag vX.Y.Z "$(tr -d '\r\n' < VERSION)"`
    passes on it, the check that `create-release` runs. Any other change after `S` needs
    a new run on the new candidate.
