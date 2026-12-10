@@ -22,15 +22,17 @@ pub(crate) const INPUT_DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 /// 입력 기본값 요청의 결과 종류.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum InputDefaultOutcome {
-    /// `changed: true`. 호스트가 이 플러그인·앱의 초기화 기록을 이번에 남겼다. 규칙은 `claude` 규칙이 없을 때만
-    /// 들어가고 사용자가 둔 규칙은 그대로다.
+    /// `changed: true`. 호스트가 이 플러그인·앱의 초기화 기록이 없다고 보고 요청을 받았다. 초기화 끝 이벤트를 받는
+    /// 호스트는 적용하기 전에 접수만 회신하고 적용·저장 결과를 보내지 않는다. 그 전 호스트는 적용·저장한 뒤 회신한다.
+    /// 규칙은 `claude` 규칙이 없을 때만 들어가고 사용자가 둔 규칙은 그대로다.
     Initialized,
-    /// `changed: false`. 같은 플러그인·앱의 초기화 기록이 호스트 설정에 이미 있어 아무것도 바꾸지 않았다.
+    /// `changed: false`. 같은 플러그인·앱의 초기화 기록이 호스트 설정에 이미 있어(접수 시점 또는 처리 시점) 아무것도
+    /// 바꾸지 않는다.
     AlreadyInitialized,
     /// 성공 응답이지만 `changed`가 bool 이 아니다.
     UnrecognizedReply,
-    /// 호스트가 오류를 돌려줬다. 적용 거절과 적용 뒤 저장 실패가 같은 코드를 쓸 수 있으므로 거절로 단정하지 않고
-    /// 코드와 원문 메시지를 그대로 둔다.
+    /// 호스트가 오류를 돌려줬다. 초기화 단계 밖 호출 거절(`-32024`), 적용 거절, 그 전 호스트의 적용 뒤 저장 실패가
+    /// 모두 오류로 올 수 있고 같은 코드를 쓸 수도 있으므로 종류를 단정하지 않고 코드와 원문 메시지를 그대로 둔다.
     HostError { code: Option<i32>, message: String },
     /// 상한 안에 응답이 없었다. 적용 여부를 확인하지 못했다.
     Unconfirmed,
@@ -60,8 +62,8 @@ pub(crate) fn register_input_default<H: HostCall>(host: &H) -> InputDefaultOutco
 ///
 /// 예산 안에 응답(성공 또는 호스트 오류)을 받았으면 요청 줄은 `on_start` 가 돌아오기 전에 나갔다. 송신 전에 끝나는
 /// 실패(연결 닫힘·잠금·직렬화)는 줄 없이 돌아온다. 송신이나 응답이 예산을 넘기면 결과를 기다리지 않고 `None` 을
-/// 돌려주고, 보조 스레드는 취소하지 않으므로 요청 줄이 `on_start` 반환 뒤에 나갈 수 있다. 그 요청의 결과는 보조
-/// 스레드가 끝날 때 로그에 남긴다.
+/// 돌려주고, 보조 스레드는 취소하지 않으므로 요청 줄이 `on_start` 반환 뒤에 나갈 수 있다. 초기화 끝 이벤트를 받는
+/// 호스트는 그렇게 늦은 요청을 `-32024`로 거절한다. 그 요청의 결과는 보조 스레드가 끝날 때 로그에 남긴다.
 pub(crate) fn register_input_default_within_limit<H>(host: H) -> Option<InputDefaultOutcome>
 where
     H: HostCall + Send + 'static,
@@ -127,11 +129,11 @@ fn log_outcome(
 ) {
     match outcome {
         InputDefaultOutcome::Initialized => tracing::info!(
-            "Claude input default initialized; Shift+Enter newline added unless a claude rule \
-             already existed (elapsed {elapsed:?})"
+            "host accepted the Claude input default (changed: true); the Shift+Enter newline rule is \
+             added only when no claude rule exists (elapsed {elapsed:?})"
         ),
         InputDefaultOutcome::AlreadyInitialized => tracing::info!(
-            "Claude input default was already initialized earlier; left unchanged (elapsed {elapsed:?})"
+            "host found the Claude input default already initialized; nothing changes (elapsed {elapsed:?})"
         ),
         InputDefaultOutcome::UnrecognizedReply => {
             let reply = result.as_ref().map(Value::to_string).unwrap_or_default();
