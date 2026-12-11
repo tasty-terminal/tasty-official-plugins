@@ -1283,12 +1283,12 @@ schema = 1
 repository = "tasty-terminal/tasty-official-plugins"
 tag = "v0.1.0"
 commit = "<40-hex commit of this repository>"
-tasty_rev = "5fa539024aec409e955dd4657b927f3ceb285926"
+tasty_rev = "a7972f360c46a019afafcc1945e7a58cd527835a"
 host_api_version = "1"
 protocol_version = "0.2.16"
 manifest_version = 1
 epaint_version = "0.31.1"
-epaint_patch_tree = "37251c43b1d13d12fb6d4c81f3589ace67a0ac12"
+epaint_patch_tree = "06bada4c7459a837904e9a5d99edb816c18d1739"
 
 [[plugin]]
 id = "com.tasty.agent-stream"

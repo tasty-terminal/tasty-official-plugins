@@ -38,7 +38,7 @@ archive and needs a patch bump of every plugin, once per release. A change of
 
 ## Pinned tasty commit
 
-`5fa539024aec409e955dd4657b927f3ceb285926`
+`a7972f360c46a019afafcc1945e7a58cd527835a`
 
 The plugin crates are workspace members (`members = ["crates/*"]`) and are not pinned.
 The tasty crates that stay in tasty come from this one commit: the plugin SDK, protocol,
@@ -48,8 +48,8 @@ shared libraries the plugins link, such as `tasty-i18n`, `tasty-egui-theme`, and
 `tasty-doc-guards`, and the `tiny_http` copy. The pin is set in the root `Cargo.toml`:
 every entry under `[workspace.dependencies]` and `[patch.crates-io]` that points at
 `https://github.com/tasty-terminal/tasty` uses the same `rev`, a commit and not a tag.
-`epaint` comes from the commit of the egui fork that the tasty `Cargo.lock` locks at the
-pin.
+`egui` and `epaint` come from the commit of the egui fork that the tasty `Cargo.lock`
+locks at the pin.
 
 To move the pin:
 
@@ -66,8 +66,8 @@ To move the pin:
    when tasty locks another fork commit. The version check reports them
    (`bash scripts/check-plugin-version-bump.sh --staged`).
 
-If tasty takes `epaint` from another source at the new commit, such as another commit of
-the egui fork, change the `epaint` rev in `[patch.crates-io]` and the
+If tasty takes `egui` and `epaint` from another source at the new commit, such as another
+commit of the egui fork, change the `egui` and `epaint` revs in `[patch.crates-io]` and the
 `[patch."https://github.com/tasty-terminal/egui-fix"]` table to match the tasty
 `Cargo.lock`, and check that the pin tests pass. The atlas statement under "Advisory
 decisions" depends on the patched `epaint`, so if tasty stops patching it, decide again
@@ -158,10 +158,12 @@ The build matches tasty's own plugin build:
 - `tiny_http` is patched to the copy tasty vendors, which `tasty-plugin-agent-stream` uses
   for its SSE server. Cargo applies `[patch]` only from the root workspace, so tasty's
   patch does not reach this repository, which sets the same one.
-- `epaint` is patched to the commit of the egui fork
+- `egui` and `epaint` are patched to the commit of the egui fork
   (`https://github.com/tasty-terminal/egui-fix`) that the tasty `Cargo.lock` locks at the
   pin. A glyph too big for the font atlas is left blank instead of panicking, and the
-  atlas image stops growing at its width. The fork's `emath`, `ecolor`, and
+  atlas image stops growing at its width. `egui` comes from the same commit because the
+  fork's `epaint` adds a `FontTweak` field that the crates.io `egui` does not compile
+  against. The fork's `emath`, `ecolor`, and
   `epaint_default_fonts` are patched back to crates.io, as tasty does. A pin test fails if
   `Cargo.lock` takes `epaint` from anywhere else or records an unused patch.
 - The crates.io packages in `Cargo.lock` started at the versions of the tasty lock file

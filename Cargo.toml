@@ -5,39 +5,42 @@ resolver = "2"
 # The plugin crates are workspace members under crates/. The tasty crates they
 # use (SDK, protocol, manifest, and shared libraries) come from one tasty commit.
 # To move the pin, change the rev of every tasty entry below (and of the tasty
-# entries in [patch.crates-io]); epaint takes the fork commit that the tasty
-# Cargo.lock names at the pin instead. The pin-check tests fail if the entries
-# disagree.
+# entries in [patch.crates-io]); egui and epaint take the fork commit that the
+# tasty Cargo.lock names at the pin instead. The pin-check tests fail if the
+# entries disagree.
 [workspace.dependencies]
 tasty-plugin-agent-common = { path = "crates/tasty-plugin-agent-common" }
-tasty-doc-guards = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926" }
-tasty-egui-theme = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926" }
-tasty-git-core = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926" }
-tasty-i18n = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926" }
-tasty-icons = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926", default-features = false }
-tasty-plugin-manifest = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926" }
-tasty-plugin-protocol = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926" }
-tasty-plugin-sdk = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926" }
-tasty-reaper = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926" }
-tasty-test-support = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926" }
-tasty-themes = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926" }
-tasty-type-appearance = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926" }
-tasty-ui-widgets = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926" }
-tasty-utils = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926" }
+tasty-doc-guards = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a" }
+tasty-egui-theme = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a" }
+tasty-git-core = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a" }
+tasty-i18n = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a" }
+tasty-icons = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a", default-features = false }
+tasty-plugin-manifest = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a" }
+tasty-plugin-protocol = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a" }
+tasty-plugin-sdk = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a" }
+tasty-reaper = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a" }
+tasty-test-support = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a" }
+tasty-themes = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a" }
+tasty-type-appearance = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a" }
+tasty-ui-widgets = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a" }
+tasty-utils = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a" }
 serde_json = "1"
 toml = "0.8"
 
 # tasty patches tiny_http (vendor/tiny_http, see its PATCHES.md) and builds the
 # agent-stream SSE server against that copy. Use the same copy here.
 [patch.crates-io]
-tiny_http = { git = "https://github.com/tasty-terminal/tasty", rev = "5fa539024aec409e955dd4657b927f3ceb285926" }
-# tasty takes epaint from its egui fork (the epaint patches of tasty's
+tiny_http = { git = "https://github.com/tasty-terminal/tasty", rev = "a7972f360c46a019afafcc1945e7a58cd527835a" }
+# tasty takes egui and epaint from its egui fork (the epaint patches of tasty's
 # docs/dev-guide/dep-issues.md): glyphs too big for the font atlas are left blank
 # instead of panicking, and the atlas image stops growing at its width. Use the
-# same commit here; pin.rs ties it to the tasty Cargo.lock at the pin.
-epaint = { git = "https://github.com/tasty-terminal/egui-fix", rev = "4d78a4857128b960236b1c777b8effd5b0bd4d66" }
+# same commit here; pin.rs ties it to the tasty Cargo.lock at the pin. egui comes
+# from the same commit because the fork's epaint adds a FontTweak field that the
+# crates.io egui does not compile against, and one rev keeps one fork source.
+egui = { git = "https://github.com/tasty-terminal/egui-fix", rev = "10b7a48bd137497e5c8d9c275b276136f6b8228c" }
+epaint = { git = "https://github.com/tasty-terminal/egui-fix", rev = "10b7a48bd137497e5c8d9c275b276136f6b8228c" }
 
-# The fork's epaint takes emath, ecolor, and epaint_default_fonts by workspace path.
+# The fork's egui and epaint take emath, ecolor, and epaint_default_fonts by workspace path.
 # Point them back at crates.io, as tasty does, so that one copy of each is locked.
 [patch."https://github.com/tasty-terminal/egui-fix"]
 emath = "0.31.1"
