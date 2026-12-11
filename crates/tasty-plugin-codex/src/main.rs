@@ -219,6 +219,18 @@ impl Plugin for CodexPlugin {
             "codex.accounts_login_cancel" => self.accounts()?.handle_login_cancel(&params, tr),
             "codex.accounts_set_default" => self.accounts()?.handle_set_default(&params, tr),
             "codex.accounts_delete" => self.accounts()?.handle_delete(&params, tr),
+            "codex.accounts_resume_targets" => {
+                self.accounts()?
+                    .handle_resume_targets(self.state_root.as_deref(), &params, tr)
+            }
+            "codex.accounts_resume_with" => reboot::handle_resume_with(
+                &self.rebooting,
+                &host,
+                &params,
+                tr,
+                self.state_root.as_deref(),
+                self.accounts.as_deref(),
+            ),
             "codex.reboot" => reboot::handle_reboot(
                 &self.rebooting,
                 &host,

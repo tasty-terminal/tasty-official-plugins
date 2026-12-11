@@ -370,6 +370,12 @@ help = "シェル統合の関数が包んだ実行。既定のアカウントで
 [codex.cli.arg.session_open_args.system_home]
 help = "helper が自分の環境から決めた Codex ホームの絶対パス。system セッションの記録に使用"
 
+[codex.cli.arg.session_open_args.helper_pid]
+help = "セッションを開く helper のプロセス ID。別のセッションがその会話を求めたときに確認します"
+
+[codex.cli.arg.session_open_args.helper_start]
+help = "helper プロセスの開始時刻。再利用されたプロセス ID をその helper と見なさないために使用します"
+
 [codex.cli.arg.hook_args.gen]
 help = "Tasty セッション helper が設定したセッション世代。現在の世代でないフックは無視します。"
 
@@ -386,6 +392,7 @@ help = "ターン ID。stdin JSON の 'turn_id' から自動で設定します�
 no_data_dir = "プラグインのデータフォルダを使えないため、Codex セッションと返された結果を保存できません"
 
 [codex.session]
+thread_busy = "会話 {thread} は別の Codex セッション (surface {surface}) で実行中です。先にそのセッションを閉じてください。"
 bad_args = "tasty codex session: 引数が正しくありません: {detail}"
 not_in_tasty = "tasty codex session は Tasty のターミナルで実行する必要があります（{detail} が設定されていません）"
 open_failed = "tasty codex session: Tasty にセッションを登録できませんでした: {detail}"
@@ -456,6 +463,24 @@ description = "新しいセッションの既定の Codex アカウントを設�
 
 [codex.cli.sub.account-delete]
 description = "Codex アカウントとその認証を削除します。既定のアカウントは削除できません。共有したスキル・設定・会話は残ります"
+
+[codex.cli.sub.account-resume-targets]
+description = "surface で実行中の Codex セッションのアカウントと、再開時に選べるアカウント (system と追加したすべてのアカウント) を表示します"
+
+[codex.cli.sub.account-resume]
+description = "Codex surface の会話を別のアカウントで再開します。reboot と同じように Codex を再起動し、選んだアカウントで同じ会話を開きます"
+
+[codex.cli.arg.account_resume_targets_args.surface]
+help = "Codex surface ID (既定: 呼び出し元の TASTY_SURFACE_ID)"
+
+[codex.cli.arg.account_resume_args.surface]
+help = "Codex surface ID (既定: 呼び出し元の TASTY_SURFACE_ID)"
+
+[codex.cli.arg.account_resume_args.account]
+help = "再開に使うアカウント ID。シェルの Codex ホームを使う場合は system"
+
+[codex.cli.arg.account_resume_args.delay]
+help = "Codex を停止するまでの待ち秒数 (既定: 5)"
 
 [codex.cli.arg.account_add_args.name]
 help = "新しいアカウントの表示名"

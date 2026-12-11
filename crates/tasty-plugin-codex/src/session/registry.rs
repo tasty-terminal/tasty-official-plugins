@@ -38,6 +38,9 @@ pub(crate) struct Session {
     /// 홈 키). 계정 필드 이전 기록에는 없다.
     #[serde(default)]
     pub codex_home: Option<PathBuf>,
+    /// 등록 때 helper 식별값. 세대가 끝났는지 판정할 때 쓴다([`super::claims`]). 옛 기록에는 없다.
+    #[serde(default)]
+    pub helper: Option<super::claims::HelperId>,
     /// 기록한 모델. SessionStart 훅 처리가 훅 입력의 `model`을, `session-bind`가 native relay가
     /// 전한 서버 응답의 모델을 기록한다. 없을 수 있다. 복원 명령에 보충하는지는
     /// [`super::restore_line`]이 정한다.
@@ -90,6 +93,14 @@ pub(crate) struct HelperState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Pointer {
     generation: String,
+}
+
+/// thread 색인 항목. `home`은 그 세대의 홈 키이며 옛 항목에는 없다.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ThreadEntry {
+    generation: String,
+    #[serde(default)]
+    home: Option<PathBuf>,
 }
 
 pub(crate) fn session_dir(root: &Path, generation: &str) -> PathBuf {
@@ -146,9 +157,25 @@ pub(crate) fn current_session(
 
 /// thread를 실행 중인 현재 세대 등록. 다른 세대로 바뀌었거나 없으면 None이다.
 pub(crate) fn thread_session(root: &Path, thread: &str) -> std::io::Result<Option<Session>> {
-    let Some(pointer) = store::read_json::<Pointer>(&thread_file(root, thread))? else {
+    thread_session_at(root, None, thread)
+}
+
+/// 홈 키 `home`에서 thread를 실행 중인 현재 세대. 색인 항목의 홈과 조회 홈이 모두 있으면 같을
+/// 때만 돌려준다(다른 계정 홈의 같은 UUID는 다른 대화다). 어느 한쪽이 없으면(옛 항목, 홈을
+/// 모르는 호출자) UUID만으로 찾는다.
+pub(crate) fn thread_session_at(
+    root: &Path,
+    home: Option<&Path>,
+    thread: &str,
+) -> std::io::Result<Option<Session>> {
+    let Some(pointer) = store::read_json::<ThreadEntry>(&thread_file(root, thread))? else {
         return Ok(None);
     };
+    if let (Some(indexed), Some(home)) = (&pointer.home, home)
+        && indexed != home
+    {
+        return Ok(None);
+    }
     let Some(session) = read_session(root, &pointer.generation)? else {
         return Ok(None);
     };
@@ -158,11 +185,14 @@ pub(crate) fn thread_session(root: &Path, thread: &str) -> std::io::Result<Optio
     Ok(Some(session))
 }
 
+/// thread 색인을 세대로 쓴다. 홈은 그 세대 기록의 `codex_home`이다.
 pub(crate) fn bind_thread(root: &Path, thread: &str, generation: &str) -> std::io::Result<()> {
+    let home = read_session(root, generation)?.and_then(|s| s.codex_home);
     store::write_json(
         &thread_file(root, thread),
-        &Pointer {
+        &ThreadEntry {
             generation: generation.into(),
+            home,
         },
     )
 }
@@ -170,7 +200,7 @@ pub(crate) fn bind_thread(root: &Path, thread: &str, generation: &str) -> std::i
 /// thread 색인이 gen을 가리킬 때만 지운다. 이미 다른 세대가 이어받았으면 그대로 둔다.
 pub(crate) fn unbind_thread(root: &Path, thread: &str, generation: &str) -> std::io::Result<()> {
     let path = thread_file(root, thread);
-    if store::read_json::<Pointer>(&path)?.is_some_and(|p| p.generation == generation) {
+    if store::read_json::<ThreadEntry>(&path)?.is_some_and(|p| p.generation == generation) {
         store::remove_file(&path)?;
     }
     Ok(())
@@ -186,9 +216,28 @@ pub(crate) struct Opening {
     pub native_args: Option<Vec<String>>,
     pub account: Option<String>,
     pub codex_home: Option<PathBuf>,
+    pub helper: Option<super::claims::HelperId>,
 }
 
-/// 새 세대를 등록한다. 세대 디렉터리와 listen 주소는 Tasty가 만든 것만 쓴다.
+/// 세대 등록 실패.
+#[derive(Debug)]
+pub(crate) enum OpenError {
+    Io(std::io::Error),
+    /// 재개할 thread를 다른 세대가 실행 중이다(끝났다고 증명되지 않음).
+    Busy {
+        surface: Option<u32>,
+    },
+}
+
+impl From<std::io::Error> for OpenError {
+    fn from(e: std::io::Error) -> Self {
+        OpenError::Io(e)
+    }
+}
+
+/// 새 세대를 등록한다. 세대 디렉터리와 listen 주소는 Tasty가 만든 것만 쓴다. 시험용이라 재개할
+/// thread를 다른 세대가 쥐고 있으면 그 세대는 끝났다고 본다(reboot처럼 앞 helper가 끝난 경우).
+/// 거절 경로는 [`open_session_with`]로 시험한다.
 #[cfg(test)]
 pub(crate) fn open_session(
     root: &Path,
@@ -196,17 +245,26 @@ pub(crate) fn open_session(
     resume: Option<&str>,
     tui_args: Vec<String>,
 ) -> std::io::Result<Session> {
-    open_session_with(root, surface, resume, tui_args, Opening::default())
+    open_session_with(root, surface, resume, tui_args, Opening::default(), &|_| {
+        true
+    })
+    .map_err(|e| match e {
+        OpenError::Io(e) => e,
+        OpenError::Busy { .. } => std::io::Error::other("thread busy"),
+    })
 }
 
-/// [`Opening`]의 값까지 채운 세대 기록을 쓴 뒤 surface 포인터와 thread 색인을 바꾼다.
+/// [`Opening`]의 값까지 채운 세대 기록을 쓴 뒤, 재개할 thread가 있으면 그 UUID를 접수하고
+/// (`ended`: 다른 소유 세대가 끝났는지), 접수한 뒤에만 surface 포인터와 thread 색인을 바꾼다.
+/// 거절되면 새 세대 폴더를 지우고 기존 포인터·색인은 그대로다.
 pub(crate) fn open_session_with(
     root: &Path,
     surface: u32,
     resume: Option<&str>,
     tui_args: Vec<String>,
     opening: Opening,
-) -> std::io::Result<Session> {
+    ended: &dyn Fn(&str) -> bool,
+) -> Result<Session, OpenError> {
     let generation = crate::ids::new_generation()?;
     let dir = session_dir(root, &generation);
     store::private_dir(&root.join("sessions"))?;
@@ -221,6 +279,7 @@ pub(crate) fn open_session_with(
         native_args: opening.native_args,
         account: opening.account,
         codex_home: opening.codex_home,
+        helper: opening.helper,
         model: None,
         turn_attempts: Vec::new(),
         listen,
@@ -230,6 +289,20 @@ pub(crate) fn open_session_with(
         created_at_ms: store::now_ms(),
     };
     write_session(root, &session)?;
+    let lock = super::claims::lock(root)?;
+    if let Some(thread) = &session.thread {
+        let refused = match super::claims::admit_locked(&lock, root, thread, &generation, ended) {
+            Ok(super::claims::Admit::Admitted) => None,
+            Ok(super::claims::Admit::Busy { surface }) => Some(OpenError::Busy { surface }),
+            Err(e) => Some(OpenError::Io(e)),
+        };
+        if let Some(refused) = refused {
+            if let Err(e) = std::fs::remove_dir_all(&dir) {
+                tracing::warn!("codex session {generation}: refused registration cleanup: {e}");
+            }
+            return Err(refused);
+        }
+    }
     store::write_json(
         &surface_file(root, surface),
         &Pointer {
@@ -253,6 +326,10 @@ fn retire(root: &Path, generation: &str) {
     if !helper_stopped(root, generation) {
         return;
     }
+    // thread를 소유한 세대와 helper가 아직 있을 수 있는 세대는 남긴다(끝남 판정에 기록이 필요하다).
+    if super::claims::owns_any(root, generation) || helper_may_live(root, generation) {
+        return;
+    }
     if helper_socket_dir_left(root, generation) {
         tracing::debug!("codex session {generation}: helper socket dir left, kept");
         return;
@@ -262,6 +339,17 @@ fn retire(root: &Path, generation: &str) {
         && e.kind() != std::io::ErrorKind::NotFound
     {
         tracing::warn!("codex session {generation}: cleanup: {e}");
+    }
+}
+
+/// 기록에 helper 식별값이 있고 그 helper가 없다고 확인되지 않았는가.
+fn helper_may_live(root: &Path, generation: &str) -> bool {
+    match read_session(root, generation) {
+        Ok(Some(session)) => session
+            .helper
+            .is_some_and(|id| super::claims::liveness(&id) != super::claims::Liveness::Dead),
+        Ok(None) => false,
+        Err(_) => true,
     }
 }
 

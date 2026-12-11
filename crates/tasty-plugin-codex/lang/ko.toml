@@ -370,6 +370,12 @@ help = "셸 통합 함수가 감싼 실행 표지. 기본 계정으로 실행"
 [codex.cli.arg.session_open_args.system_home]
 help = "helper가 자기 환경에서 정한 Codex 홈의 절대 경로. system 세션 기록에 사용"
 
+[codex.cli.arg.session_open_args.helper_pid]
+help = "세션을 여는 helper의 프로세스 ID. 다른 세션이 그 대화를 요청할 때 확인합니다"
+
+[codex.cli.arg.session_open_args.helper_start]
+help = "helper 프로세스의 시작 시각. 재사용된 프로세스 ID를 그 helper로 보지 않게 합니다"
+
 [codex.cli.arg.hook_args.gen]
 help = "Tasty 세션 helper가 설정한 세션 세대. 현재 세대가 아닌 훅은 무시합니다."
 
@@ -386,6 +392,7 @@ help = "턴 ID. stdin JSON의 'turn_id'에서 자동으로 채웁니다. 한 턴
 no_data_dir = "플러그인 데이터 폴더를 쓸 수 없어 Codex 세션과 돌아온 결과를 저장할 수 없습니다"
 
 [codex.session]
+thread_busy = "대화 {thread}는 다른 Codex 세션(surface {surface})에서 실행 중입니다. 그 세션을 먼저 닫으세요."
 bad_args = "tasty codex session: 인자가 올바르지 않습니다: {detail}"
 not_in_tasty = "tasty codex session은 Tasty 터미널에서 실행해야 합니다({detail}이 설정돼 있지 않습니다)"
 open_failed = "tasty codex session: Tasty에 세션을 등록하지 못했습니다: {detail}"
@@ -456,6 +463,24 @@ description = "새 세션의 기본 Codex 계정을 정합니다(계정 ID, 또�
 
 [codex.cli.sub.account-delete]
 description = "Codex 계정과 그 인증을 지웁니다. 기본 계정은 지울 수 없습니다. 공유한 스킬·설정·대화는 남습니다"
+
+[codex.cli.sub.account-resume-targets]
+description = "surface에서 실행 중인 Codex 세션의 계정과, 재개할 때 고를 수 있는 계정(system과 추가한 계정 전부)을 보여줍니다"
+
+[codex.cli.sub.account-resume]
+description = "Codex surface의 대화를 다른 계정으로 재개합니다. reboot처럼 Codex를 다시 시작하고 고른 계정으로 같은 대화를 엽니다"
+
+[codex.cli.arg.account_resume_targets_args.surface]
+help = "Codex surface ID(기본값: 호출한 곳의 TASTY_SURFACE_ID)"
+
+[codex.cli.arg.account_resume_args.surface]
+help = "Codex surface ID(기본값: 호출한 곳의 TASTY_SURFACE_ID)"
+
+[codex.cli.arg.account_resume_args.account]
+help = "재개할 계정 ID. 셸의 Codex 홈을 쓰려면 system"
+
+[codex.cli.arg.account_resume_args.delay]
+help = "Codex를 멈추기 전에 기다릴 초(기본값: 5)"
 
 [codex.cli.arg.account_add_args.name]
 help = "새 계정의 표시 이름"

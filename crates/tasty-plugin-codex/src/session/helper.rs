@@ -179,6 +179,12 @@ fn open_via_cli(surface: u32, args: &Args) -> Result<Opened, String> {
     if let Some(thread) = &args.resume {
         cmd.args(["--resume", thread]);
     }
+    // 세대가 끝났는지 판정할 helper 식별값.
+    let me = super::claims::self_id();
+    cmd.args(["--helper-pid", &me.pid.to_string()]);
+    if let Some(start) = me.start {
+        cmd.args(["--helper-start", &start.to_string()]);
+    }
     let tui = serde_json::to_string(&args.tui_args).map_err(|e| e.to_string())?;
     cmd.args(["--tui-args", &tui]);
     if let Some(native) = &args.native {
@@ -463,6 +469,7 @@ pub(crate) fn run_lifecycle_owning(
         }
     };
     // 서버를 띄우지 못하면 그룹이 없다. 띄운 뒤에는 서버 값이 놓일 때 확인한 결과로 바뀐다.
+    // Unix는 늘 확인한다: 그룹이 빈 것을 확인한 세대만 끝났다고 표시한다(thread claim 이전 근거).
     let mut group_gone = true;
     let result = serve(
         state_dir,
@@ -471,12 +478,23 @@ pub(crate) fn run_lifecycle_owning(
         ready_timeout,
         prepare,
         make_tui,
-        socket.is_some().then_some(&mut group_gone),
+        (cfg!(unix) || socket.is_some()).then_some(&mut group_gone),
     );
     if let Some(socket) = socket {
         socket.settle(group_gone);
     }
+    if cfg!(unix) && group_gone {
+        mark_server_gone(state_dir);
+    }
     result
+}
+
+/// 서버 프로세스 그룹이 빈 것을 확인했다는 표지. 쓰지 못하면 그 세대는 끝났다고 증명되지 않는다.
+fn mark_server_gone(state_dir: &Path) {
+    let path = state_dir.join(super::claims::SERVER_GONE_FILE);
+    if let Err(e) = std::fs::write(&path, b"") {
+        tracing::warn!("codex session helper: {}: {e}", path.display());
+    }
 }
 
 /// [`run_lifecycle_owning`]의 서버·TUI 수명. `group_gone`이 있으면 띄운 서버의 프로세스 그룹이

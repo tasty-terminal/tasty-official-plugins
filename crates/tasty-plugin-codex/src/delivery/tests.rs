@@ -73,6 +73,7 @@ impl HostCall for OkHost {
 /// thread가 surface의 현재 세대에서 시작했다고 기록한다. 끝난 뒤 helper는 시작하지 않은
 /// 상태로 남는다.
 fn start_thread(fx: &Fixture, surface: u32, thread: &str) -> String {
+    fx.end_owner_of(thread);
     let generation = fx.open(surface, &[]);
     let out = fx.first_session_start(&generation, thread, || {
         fx.with(|d| {

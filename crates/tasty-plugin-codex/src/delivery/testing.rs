@@ -142,6 +142,15 @@ impl Fixture {
         .generation
     }
 
+    /// `thread`를 쥔 세대가 있으면 그 helper가 서버 그룹이 끝난 것을 확인했다고 표시한다(reboot에서
+    /// 새 세대가 같은 thread를 여는 순서).
+    pub(crate) fn end_owner_of(&self, thread: &str) {
+        if let Some(owner) = crate::session::claims::owner(self.root(), thread).unwrap() {
+            let dir = crate::session::registry::session_dir(self.root(), &owner);
+            std::fs::write(dir.join(crate::session::claims::SERVER_GONE_FILE), b"").unwrap();
+        }
+    }
+
     /// 세대의 helper가 준비됐다고 기록한다.
     /// helper가 서버를 끝냈다고 기록한다.
     pub(crate) fn exited(&self, generation: &str) {

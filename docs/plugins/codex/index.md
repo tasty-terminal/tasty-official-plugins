@@ -826,6 +826,8 @@ tasty codex result <event_id>
 | `account-login-cancel --job <id>` | `codex.accounts_login_cancel` | 로그인 자식의 프로세스 그룹을 끝내고 아무것도 추가·변경하지 않는다 |
 | `account-default --account <id\|system>` | `codex.accounts_set_default` | 새 실행의 기본 계정 |
 | `account-delete --account <id>` | `codex.accounts_delete` | 계정과 그 홈(인증 포함)을 지운다. 기본 계정은 거절한다. 공유 루트는 건드리지 않는다 |
+| `account-resume-targets [--surface <s>]` | `codex.accounts_resume_targets {surface}` | `{surface_id, thread, current, default, choices[{account, name?, status?}], revision}`. `current`는 그 surface 현재 세대의 계정(계정 필드 이전 기록은 `system`, 세대가 없으면 null), `choices`는 `system`과 등록 계정 전부 |
+| `account-resume [--surface <s>] --account <id\|system> [--delay <초>]` | `codex.accounts_resume_with {surface, account}` | 그 surface의 대화를 고른 계정으로 다시 연다. reboot와 같은 경로로 Codex를 멈춘 뒤 `--account <고른 계정> --resume <thread>` 줄을 보낸다. 계정을 빼면 기본 계정으로 대신하지 않고 거절하고, 없는 ID도 거절한다. 서버 로컬의 공개 호출이 attach 원격 자식을 가리키면 reboot와 같이 거절한다 |
 
 - `revision`은 목록·기본 계정·로그인 상태가 바뀔 때마다 오르는 번호다(이 플러그인 프로세스 안).
   호스트 이벤트 버스로는 알리지 않는다.
@@ -855,6 +857,7 @@ tasty codex result <event_id>
 | launch·spawn | `--account <id\|system>`, 없으면 기본 계정. 첫 호스트 상태 변경(`workspace.create`·`terminal.spawn`) 전에 정하고, 없는 ID나 읽을 수 없는 저장소면 아무것도 만들지 않고 오류다 |
 | respawn | index로 찾은 자식(`terminal.children`)의 현재 세대 기록의 계정. 기본 계정은 보지 않는다. 기록의 계정이 지워졌거나 자식이 없으면 `terminal.respawn` 전에 오류, 조회한 자식과 재시작한 자식이 다르면 명령을 보내지 않는다 |
 | reboot | 그 surface의 현재 세대 기록의 계정 |
+| `account-resume` | 고른 계정(`system` 포함). 이후 그 surface의 세대 기록은 고른 계정이다 |
 | 저장 복원 | 복원 줄의 `--account`. 두 갈래(`session`·`terminal resume`) 모두 세대 기록의 계정을 적는다 |
 | 셸 통합이 감싼 `codex` | 기본 계정(`--tasty-shell` 표지, [셸 통합](#터미널-세션-복원)). 기본을 읽지 못하면 알림 1건과 실패 |
 | 셸 통합 passthrough(유틸리티 명령 등)·`command codex` | 관리 밖. 셸 환경 그대로 |
@@ -866,6 +869,29 @@ tasty codex result <event_id>
 아래 필수 공유 항목이 `ok`일 때만 등록한다. 해석이나 점검이 실패하면 그 터미널에 알림 1건을 내고 helper는
 서버·TUI를 띄우지 않고 끝난다. helper가 보내는 System default 홈(`--system-home`)은 기록에만 쓰고 공유
 루트를 바꾸지 않는다.
+
+### 한 대화는 한 세션에서만
+
+모든 계정이 공유 루트의 대화 기록을 함께 쓰므로, 같은 대화(thread UUID)를 두 세션이 동시에 열면 두
+Codex 서버가 같은 기록에 쓴다. 그래서 thread마다 지금 그 대화를 실행 중인 세대 하나를 상태 폴더의
+`threads/<thread>.claim`에 적고(`threads/.lock` 파일 잠금 아래에서 바꾼다), 다른 세대의 접수는 앞 세대가
+끝났을 때만 받는다.
+
+| 접수하는 곳 | 다른 세대가 실행 중일 때 |
+|---|---|
+| `session-open`의 재개(reboot·저장 복원·`account-resume`) | 세대를 등록하지 않고(새 세대 폴더를 지우고 surface 포인터·색인은 그대로) 알림 1건과 오류. helper는 서버·TUI를 띄우지 않는다. 앞 세대가 끝나기를 10초까지 기다린 뒤 거절한다(reboot에서 이전 helper가 끝을 적기 전에 새 helper가 오는 경우) |
+| native bind(`terminal resume` 선택 결과) | 등록하지 않고 오류 |
+| 훅이 본 새 thread(시작·전환) | 색인하지 않고(`thread_busy`로 무시) 알림 1건 |
+
+앞 세대가 끝났다는 판정은 다음 중 하나다: helper가 서버 그룹이 끝난 것을 확인하고 남긴
+`server-gone` 표지, helper 프로세스(`--helper-pid`·`--helper-start`로 등록한 pid와 시작 시각)가 없고
+helper 상태도 없음, 식별값이 없는 옛 기록이면 helper socket 폴더가 없음, 그 세대 서버에 물어 그 thread가
+로드돼 있지 않음. 어느 것도 확인하지 못하면 실행 중으로 본다(거절하는 쪽). 세대가 다른 thread로 옮기면
+앞 thread의 claim은 그 서버에서 내려간 것이 확인될 때만 지운다. claim이 남은 세대 기록은 대체돼도 지우지
+않는다(끝남 판정에 필요하다).
+
+아직 막지 않는 경로: TUI 안의 `/resume`으로 다른 세션이 실행 중인 대화를 고르면 서버가 먼저 연 뒤 훅
+단계에서야 색인을 거절한다(서버는 이미 그 대화를 열었다). relay 단계에서 막는 것은 다음 작업이다.
 
 ### 필수 공유 항목과 훅 검토
 

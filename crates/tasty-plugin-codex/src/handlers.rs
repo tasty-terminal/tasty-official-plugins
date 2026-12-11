@@ -1333,6 +1333,9 @@ pub(crate) fn handle_hook<H: HostCall>(
         if let Err(reason) = verify_adopt(delivery, &session, other, event == "session-start") {
             return Ok(ignored(reason));
         }
+        if !admit_hook_thread(host, delivery, &session, other)? {
+            return Ok(ignored("thread_busy"));
+        }
         crate::session::registry::bind_thread(delivery.root, other, &session.generation)
             .map_err(registry_err)?;
         session.thread = Some(other.clone());
@@ -1350,10 +1353,14 @@ pub(crate) fn handle_hook<H: HostCall>(
         if let Err(reason) = verify_switch(delivery, &session, &bound, other) {
             return Ok(ignored(reason));
         }
+        if !admit_hook_thread(host, delivery, &session, other)? {
+            return Ok(ignored("thread_busy"));
+        }
         crate::session::registry::bind_thread(delivery.root, other, &session.generation)
             .map_err(registry_err)?;
         crate::session::registry::unbind_thread(delivery.root, &bound, &session.generation)
             .map_err(registry_err)?;
+        release_ended(delivery, &session, &bound);
         session.thread = Some(other.clone());
         crate::session::registry::write_session(delivery.root, &session).map_err(registry_err)?;
         moved = true;
@@ -1462,6 +1469,62 @@ fn handle_session_end<H: HostCall>(
     Ok(json!({"host_call_failures":failures}))
 }
 
+/// 훅이 본 thread를 이 세대로 접수한다. 다른 세대가 실행 중이면(relay 접수를 거치지 않은 서버 직접
+/// 연결) 색인하지 않고 알림 1건을 낸 뒤 거짓을 돌려준다.
+fn admit_hook_thread<H: HostCall>(
+    host: &H,
+    delivery: &DeliveryCtx<'_>,
+    session: &crate::session::registry::Session,
+    thread: &str,
+) -> Result<bool, IpcMethodError> {
+    use crate::session::claims;
+    let ended = claims::ended_with_server(delivery.root, thread);
+    match claims::admit(delivery.root, thread, &session.generation, &ended)
+        .map_err(|e| IpcMethodError::new(format!("codex thread claim: {e}")))?
+    {
+        claims::Admit::Admitted => Ok(true),
+        claims::Admit::Busy { surface } => {
+            let body = t_args(
+                delivery.tr,
+                "codex.session.thread_busy",
+                &[
+                    ("{thread}", thread),
+                    ("{surface}", &surface.map_or("-".into(), |s| s.to_string())),
+                ],
+            );
+            tracing::warn!("codex session s{}: {body}", session.surface);
+            if let Err(e) = host.call(
+                "notification.create",
+                json!({
+                    "title": delivery.tr.t("codex.accounts.run_title"),
+                    "body": body,
+                    "surface_id": session.surface,
+                }),
+            ) {
+                tracing::warn!("codex thread busy notification: {e}");
+            }
+            Ok(false)
+        }
+    }
+}
+
+/// 세대가 내려놓은 thread의 claim을 해제한다(그 서버에서 내려갔을 때만).
+fn release_ended(
+    delivery: &DeliveryCtx<'_>,
+    session: &crate::session::registry::Session,
+    thread: &str,
+) {
+    if let Ok(endpoint) = crate::session::registry::ready_endpoint(delivery.root, session) {
+        crate::session::release_unloaded(
+            delivery.root,
+            &endpoint,
+            thread,
+            &session.generation,
+            delivery.owned_loaded,
+        );
+    }
+}
+
 /// 내려간 `thread`의 경로·세션 메타데이터를 지우고 세대의 thread를 비운다. 실패한 수를 돌려준다.
 fn clear_ended_thread<H: HostCall>(
     host: &H,
@@ -1476,6 +1539,7 @@ fn clear_ended_thread<H: HostCall>(
         tracing::warn!("codex session-end route cleanup: {e}");
         failures += 1;
     }
+    release_ended(delivery, session, thread);
     if let Err(error) = host.call(
         "surface.meta.unset",
         json!({"surface_id":session.surface,"key":"codex-session-id"}),

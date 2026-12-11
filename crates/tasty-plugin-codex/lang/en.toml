@@ -370,6 +370,12 @@ help = "The run was wrapped by the shell integration function; it opens with the
 [codex.cli.arg.session_open_args.system_home]
 help = "Absolute Codex home the helper resolved from its environment, recorded for system sessions"
 
+[codex.cli.arg.session_open_args.helper_pid]
+help = "Process ID of the helper that opens the session, checked when another session asks for its conversation"
+
+[codex.cli.arg.session_open_args.helper_start]
+help = "Start time of the helper process, so a reused process ID is not taken for it"
+
 [codex.cli.arg.hook_args.gen]
 help = "Session generation set by the Tasty session helper. Hooks without the current generation are ignored."
 
@@ -386,6 +392,7 @@ help = "Turn ID. Auto-populated from stdin JSON 'turn_id'. Used so that one turn
 no_data_dir = "The plugin data directory is not available, so Codex sessions and returned results cannot be stored"
 
 [codex.session]
+thread_busy = "Conversation {thread} is running in another Codex session (surface {surface}). Close it there first."
 bad_args = "tasty codex session: invalid arguments: {detail}"
 not_in_tasty = "tasty codex session must run in a Tasty terminal ({detail} is not set)"
 open_failed = "tasty codex session: could not register the session with Tasty: {detail}"
@@ -456,6 +463,24 @@ description = "Set the default Codex account for new sessions (an account id, or
 
 [codex.cli.sub.account-delete]
 description = "Delete a Codex account and its credentials. The default account cannot be deleted; shared skills, settings and conversations stay"
+
+[codex.cli.sub.account-resume-targets]
+description = "Show the account of the Codex session in a surface and the accounts it can be resumed with (system and every added account)"
+
+[codex.cli.sub.account-resume]
+description = "Resume the conversation of a Codex surface with another account: restarts Codex like reboot and opens the same conversation with the chosen account"
+
+[codex.cli.arg.account_resume_targets_args.surface]
+help = "Codex surface ID (defaults to caller's TASTY_SURFACE_ID)"
+
+[codex.cli.arg.account_resume_args.surface]
+help = "Codex surface ID (defaults to caller's TASTY_SURFACE_ID)"
+
+[codex.cli.arg.account_resume_args.account]
+help = "Account id to resume with, or system for the Codex home of the shell"
+
+[codex.cli.arg.account_resume_args.delay]
+help = "Seconds to wait before stopping Codex (default: 5)"
 
 [codex.cli.arg.account_add_args.name]
 help = "Display name of the new account"

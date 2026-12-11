@@ -68,6 +68,52 @@ pub(crate) fn handle_reboot(
     root: Option<&std::path::Path>,
     accounts: Option<&crate::accounts::Accounts>,
 ) -> Result<Value, IpcMethodError> {
+    reboot_as(inflight, host, params, tr, root, accounts, None)
+}
+
+/// `codex.accounts_resume_with`: 그 surface의 thread를 고른 계정(`account`: ID 또는 `system`)으로
+/// 다시 연다. 경로는 reboot와 같고 세대 기록의 계정 대신 고른 계정을 줄에 적는다. 서버 로컬의
+/// 공개 호출이 attach 원격 자식을 가리키면 reboot와 같이 거절한다(이 메서드는 공통 보호 목록에
+/// 없어 여기서 막는다).
+pub(crate) fn handle_resume_with(
+    inflight: &Arc<Mutex<HashSet<u32>>>,
+    host: &HostHandle,
+    params: &Value,
+    tr: &Translator,
+    root: Option<&std::path::Path>,
+    accounts: Option<&crate::accounts::Accounts>,
+) -> Result<Value, IpcMethodError> {
+    crate::handlers::require_target_surface(params, tr)?;
+    crate::handlers::remote::refuse_public(host, "reboot", params, tr)?;
+    let chosen = resume_choice(accounts, params, tr)?;
+    reboot_as(inflight, host, params, tr, root, accounts, Some(chosen))
+}
+
+/// `resume_with`의 계정: 반드시 명시하고(기본 계정으로 대신하지 않는다), 등록 계정이면 행이 있어야
+/// 한다.
+pub(crate) fn resume_choice(
+    accounts: Option<&crate::accounts::Accounts>,
+    params: &Value,
+    tr: &Translator,
+) -> Result<tasty_plugin_agent_common::accounts::AccountArg, IpcMethodError> {
+    if params.get("account").is_none_or(Value::is_null) {
+        return Err(IpcMethodError::invalid_params(
+            tr.t("codex.accounts.bad_account"),
+        ));
+    }
+    crate::accounts::resolve_new(accounts, params, tr)
+}
+
+/// reboot 본체. `chosen`이 있으면 세대 기록의 계정 대신 그 계정으로 다시 연다.
+fn reboot_as(
+    inflight: &Arc<Mutex<HashSet<u32>>>,
+    host: &HostHandle,
+    params: &Value,
+    tr: &Translator,
+    root: Option<&std::path::Path>,
+    accounts: Option<&crate::accounts::Accounts>,
+    chosen: Option<tasty_plugin_agent_common::accounts::AccountArg>,
+) -> Result<Value, IpcMethodError> {
     let surface_id = crate::handlers::require_target_surface(params, tr)?;
     let (delay_secs, extra_prompt) = parse_options(params);
     // 기동과 같은 우선순위로 정책을 정한다. 설정이 없으면 -a를 넘기지 않는다.
@@ -128,9 +174,14 @@ pub(crate) fn handle_reboot(
     }
     // 기존 세션이라 기본 계정이 아니라 세대 기록의 계정으로 다시 연다. 그 계정이 지워졌으면
     // 재시작을 시작하지 않는다.
-    let thread_account =
-        crate::accounts::check_recorded(accounts, recorded_account.as_deref(), tr)?;
-    let thread_account = recorded_account.map(|_| thread_account.as_arg().to_string());
+    let thread_account = match chosen {
+        Some(chosen) => Some(chosen.as_arg().to_string()),
+        None => {
+            let checked =
+                crate::accounts::check_recorded(accounts, recorded_account.as_deref(), tr)?;
+            recorded_account.map(|_| checked.as_arg().to_string())
+        }
+    };
 
     {
         let mut set = inflight.lock().map_err(|e| {

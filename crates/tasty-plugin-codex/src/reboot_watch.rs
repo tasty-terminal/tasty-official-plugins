@@ -505,6 +505,7 @@ mod tests {
             native_args: None,
             account: None,
             codex_home: None,
+            helper: None,
             model: None,
             turn_attempts: Vec::new(),
             listen: "unix:///x/s.sock".into(),

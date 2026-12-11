@@ -370,6 +370,12 @@ help = "由 shell 集成函数包装的运行；使用默认账户打开"
 [codex.cli.arg.session_open_args.system_home]
 help = "helper 根据自身环境确定的 Codex 主目录绝对路径，记录在 system 会话中"
 
+[codex.cli.arg.session_open_args.helper_pid]
+help = "打开会话的 helper 的进程 ID，在其他会话请求该对话时检查"
+
+[codex.cli.arg.session_open_args.helper_start]
+help = "helper 进程的启动时间，避免将重用的进程 ID 视为该 helper"
+
 [codex.cli.arg.hook_args.gen]
 help = "Tasty 会话辅助程序设置的会话代次。忽略不属于当前代次的钩子。"
 
@@ -386,6 +392,7 @@ help = "轮次 ID。从 stdin JSON 的 'turn_id' 自动填充。用于确保每�
 no_data_dir = "插件数据目录不可用，无法存储 Codex 会话和返回的结果"
 
 [codex.session]
+thread_busy = "对话 {thread} 正在另一个 Codex 会话（surface {surface}）中运行。请先关闭该会话。"
 bad_args = "tasty codex session：参数无效：{detail}"
 not_in_tasty = "tasty codex session 必须在 Tasty 终端中运行（未设置 {detail}）"
 open_failed = "tasty codex session：无法向 Tasty 注册会话：{detail}"
@@ -456,6 +463,24 @@ description = "设置新会话的默认 Codex 账户（账户 ID，或使用 she
 
 [codex.cli.sub.account-delete]
 description = "删除 Codex 账户及其凭据。默认账户不能删除。共享的技能、设置和对话会保留"
+
+[codex.cli.sub.account-resume-targets]
+description = "显示 surface 中 Codex 会话的账户，以及恢复时可选择的账户（system 和所有已添加的账户）"
+
+[codex.cli.sub.account-resume]
+description = "使用其他账户恢复 Codex surface 的对话：像 reboot 一样重启 Codex，并用所选账户打开同一对话"
+
+[codex.cli.arg.account_resume_targets_args.surface]
+help = "Codex surface ID（默认：调用方的 TASTY_SURFACE_ID）"
+
+[codex.cli.arg.account_resume_args.surface]
+help = "Codex surface ID（默认：调用方的 TASTY_SURFACE_ID）"
+
+[codex.cli.arg.account_resume_args.account]
+help = "用于恢复的账户 ID；使用 shell 的 Codex 主目录时为 system"
+
+[codex.cli.arg.account_resume_args.delay]
+help = "停止 Codex 前等待的秒数（默认：5）"
 
 [codex.cli.arg.account_add_args.name]
 help = "新账户的显示名称"

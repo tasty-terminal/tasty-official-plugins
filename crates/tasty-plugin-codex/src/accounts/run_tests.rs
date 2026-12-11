@@ -102,8 +102,9 @@ fn record(t: &TwoAccounts, surface: u32, account: Option<&str>) -> registry::Ses
             account: account.map(str::to_string),
             ..registry::Opening::default()
         },
+        &|_| false,
     )
-    .unwrap()
+    .unwrap_or_else(|_| panic!("open session"))
 }
 
 /// 새 실행은 인자가 없으면 기본 계정(B), 명시하면 그 계정으로 줄을 만든다.
@@ -471,4 +472,115 @@ fn a_shell_run_opens_with_the_default_account() {
     );
     assert_eq!(host.count("notification.create"), 1);
     assert_eq!(registry::current_gen(state.path(), 9).unwrap(), before);
+}
+
+/// 재개 대상: 현재 = 그 surface 현재 세대의 계정(계정 필드 이전 기록은 system), 선택지 = system +
+/// 등록 계정 전부. 세대가 없으면 current는 null이다.
+#[test]
+fn resume_targets_name_the_current_account_and_every_choice() {
+    let t = two_accounts();
+    let accounts = t.fx.accounts.as_deref().unwrap();
+    let targets = |surface: u32| {
+        accounts
+            .handle_resume_targets(Some(t.fx.root()), &json!({"surface": surface}), &t.fx.tr)
+            .unwrap()
+    };
+    assert_eq!(targets(9)["current"], Value::Null);
+    record(&t, 9, Some(&t.a));
+    let got = targets(9);
+    assert_eq!(got["current"], json!(t.a));
+    assert_eq!(got["default"], json!(t.b));
+    let choices: Vec<&str> = got["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["account"].as_str().unwrap())
+        .collect();
+    assert_eq!(choices.len(), 3, "{choices:?}");
+    assert_eq!(choices[0], "system");
+    assert!(choices.contains(&t.a.as_str()) && choices.contains(&t.b.as_str()));
+    record(&t, 10, None);
+    assert_eq!(targets(10)["current"], json!("system"));
+}
+
+/// 다른 계정으로 재개: 계정을 빼면 기본 계정으로 대신하지 않고 거절, 없는 ID도 거절, system과 있는
+/// ID는 그대로.
+#[test]
+fn resume_with_needs_an_existing_account_named() {
+    let t = two_accounts();
+    let accounts = t.fx.accounts.as_deref();
+    let choice = |params: Value| crate::reboot::resume_choice(accounts, &params, &t.fx.tr);
+    assert!(choice(json!({"surface": 9})).is_err());
+    assert!(choice(json!({"surface": 9, "account": null})).is_err());
+    assert!(choice(json!({"surface": 9, "account": "acc-0000000000000000"})).is_err());
+    assert_eq!(
+        choice(json!({"surface": 9, "account": "system"}))
+            .unwrap()
+            .as_arg(),
+        "system"
+    );
+    assert_eq!(
+        choice(json!({"surface": 9, "account": t.a}))
+            .unwrap()
+            .as_arg(),
+        t.a
+    );
+}
+
+/// 같은 thread를 실행 중인 다른 세대가 있으면 새 세대 등록을 거절하고, 새 폴더를 지우며 기존
+/// surface 포인터와 thread 색인을 바꾸지 않는다. 소유 세대가 끝났으면 넘겨받는다.
+#[test]
+fn a_running_thread_is_not_opened_by_a_second_session() {
+    let t = two_accounts();
+    let root = t.fx.root();
+    let thread = "019f55e7-3dfa-7a00-8000-0123456789ab";
+    let first = registry::open_session_with(
+        root,
+        11,
+        Some(thread),
+        Vec::new(),
+        registry::Opening::default(),
+        &|_| false,
+    )
+    .unwrap_or_else(|_| panic!("first"));
+    let before_twelve = registry::current_gen(root, 12).unwrap();
+    let sessions = std::fs::read_dir(root.join("sessions")).unwrap().count();
+    match registry::open_session_with(
+        root,
+        12,
+        Some(thread),
+        Vec::new(),
+        registry::Opening::default(),
+        &|_| false,
+    ) {
+        Err(registry::OpenError::Busy { surface }) => assert_eq!(surface, Some(11)),
+        Err(registry::OpenError::Io(e)) => panic!("io: {e}"),
+        Ok(_) => panic!("second session admitted"),
+    }
+    assert_eq!(registry::current_gen(root, 12).unwrap(), before_twelve);
+    assert_eq!(
+        std::fs::read_dir(root.join("sessions")).unwrap().count(),
+        sessions
+    );
+    assert_eq!(
+        crate::session::claims::owner(root, thread)
+            .unwrap()
+            .as_deref(),
+        Some(first.generation.as_str())
+    );
+    let second = registry::open_session_with(
+        root,
+        12,
+        Some(thread),
+        Vec::new(),
+        registry::Opening::default(),
+        &|owner| owner == first.generation,
+    )
+    .unwrap_or_else(|_| panic!("takeover"));
+    assert_eq!(
+        crate::session::claims::owner(root, thread)
+            .unwrap()
+            .as_deref(),
+        Some(second.generation.as_str())
+    );
 }

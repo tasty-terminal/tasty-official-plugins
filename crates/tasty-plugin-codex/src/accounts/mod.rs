@@ -324,6 +324,43 @@ impl Accounts {
         }))
     }
 
+    /// `codex.accounts_resume_targets`: 그 surface 현재 세대의 계정과 고를 수 있는 계정(System
+    /// default와 등록 계정 전부). 세대 기록이 없으면 `current`는 null이다. 계정 필드 이전 기록은
+    /// System default다.
+    pub(crate) fn handle_resume_targets(
+        &self,
+        root: Option<&Path>,
+        params: &Value,
+        tr: &Translator,
+    ) -> Result<Value, IpcMethodError> {
+        let surface = crate::handlers::require_target_surface(params, tr)?;
+        let session = root.and_then(|root| {
+            let generation = crate::session::registry::current_gen(root, surface).ok()??;
+            crate::session::registry::read_session(root, &generation).ok()?
+        });
+        let current = session
+            .as_ref()
+            .map(|s| match recorded_arg(s.account.as_deref()) {
+                Some(arg) => json!(arg.as_arg()),
+                None => Value::Null,
+            });
+        let list = self.handle_list(tr)?;
+        let mut choices = vec![json!({"account": AccountArg::SystemDefault.as_arg()})];
+        if let Some(rows) = list["rows"].as_array() {
+            choices.extend(rows.iter().map(
+                |row| json!({"account": row["id"], "name": row["name"], "status": row["status"]}),
+            ));
+        }
+        Ok(json!({
+            "surface_id": surface,
+            "thread": session.as_ref().and_then(|s| s.thread.clone()),
+            "current": current.unwrap_or(Value::Null),
+            "default": list["default"],
+            "choices": choices,
+            "revision": self.revision(),
+        }))
+    }
+
     /// `codex.accounts_set_default`.
     pub(crate) fn handle_set_default(
         &self,

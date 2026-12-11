@@ -457,6 +457,74 @@ pub(crate) fn thread_loaded(client: &mut Client, thread: &str) -> Result<bool, R
     Ok(false)
 }
 
+/// thread가 서버에 로드돼 있는지의 확정 판정. 없음은 끝까지 정상 형식으로 확인했을 때만이다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Presence {
+    Present,
+    Absent,
+    Unknown,
+}
+
+/// 쪽 상한. [`thread_loaded`]와 같다. 상한에 닿으면 [`Presence::Unknown`]이다.
+const PRESENCE_PAGES: usize = 50;
+
+/// `thread/loaded/list`로 thread의 로드 여부를 확정한다. 모든 쪽이 `data` 배열을 갖고, 모든 원소가
+/// ID로 읽히고(문자열 또는 문자열 `id`를 가진 객체), 커서가 정상 형식(`nextCursor` 키 없음·`null` =
+/// 마지막 쪽, 비지 않은 문자열 = 다음 쪽)일 때만 `Absent`를 돌려준다. 오류·형식 다름·쪽 상한은
+/// `Unknown`이다. claim 이전·해제에 쓴다.
+pub(crate) fn thread_presence(client: &mut Client, thread: &str) -> Presence {
+    let mut cursor: Option<String> = None;
+    for _ in 0..PRESENCE_PAGES {
+        let mut params = json!({});
+        if let Some(c) = &cursor {
+            params["cursor"] = json!(c);
+        }
+        let Ok(result) = client.call("thread/loaded/list", params) else {
+            return Presence::Unknown;
+        };
+        match page_presence(&result, thread) {
+            PagePresence::Found => return Presence::Present,
+            PagePresence::Malformed => return Presence::Unknown,
+            PagePresence::Last => return Presence::Absent,
+            PagePresence::Next(next) => cursor = Some(next),
+        }
+    }
+    Presence::Unknown
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PagePresence {
+    Found,
+    Malformed,
+    Last,
+    Next(String),
+}
+
+/// `thread/loaded/list` 한 쪽의 판정.
+pub(crate) fn page_presence(result: &Value, thread: &str) -> PagePresence {
+    let Some(data) = result.get("data").and_then(Value::as_array) else {
+        return PagePresence::Malformed;
+    };
+    let mut found = false;
+    for item in data {
+        match item
+            .as_str()
+            .or_else(|| item.get("id").and_then(Value::as_str))
+        {
+            Some(id) => found |= id.eq_ignore_ascii_case(thread),
+            None => return PagePresence::Malformed,
+        }
+    }
+    if found {
+        return PagePresence::Found;
+    }
+    match result.get("nextCursor") {
+        None | Some(Value::Null) => PagePresence::Last,
+        Some(Value::String(next)) if !next.is_empty() => PagePresence::Next(next.clone()),
+        Some(_) => PagePresence::Malformed,
+    }
+}
+
 /// 대기열에 같은 clientUserMessageId 항목이 있는지 확인한다. 이미 턴으로 시작된 항목은
 /// 대기열에서 빠지므로 없다는 결과가 미수락을 뜻하지는 않는다.
 pub(crate) fn queue_contains(

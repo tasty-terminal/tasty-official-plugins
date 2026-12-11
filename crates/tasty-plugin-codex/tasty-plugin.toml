@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.codex"
 name = "Codex"
-version = "0.3.71"
+version = "0.3.72"
 description = "Codex CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -83,6 +83,8 @@ subcommands = [
     { name = "account-login-cancel", ipc_method = "codex.accounts_login_cancel", args = "account_job_args",     description = "Cancel an account login job. The login process ends and nothing is added or changed", description_i18n_key = "codex.cli.sub.account-login-cancel.description" },
     { name = "account-default",      ipc_method = "codex.accounts_set_default",  args = "account_select_args",  description = "Set the default Codex account for new sessions (an account id, or system for the Codex home of the shell)", description_i18n_key = "codex.cli.sub.account-default.description" },
     { name = "account-delete",       ipc_method = "codex.accounts_delete",       args = "account_select_args",  description = "Delete a Codex account and its credentials. The default account cannot be deleted; shared skills, settings and conversations stay", description_i18n_key = "codex.cli.sub.account-delete.description" },
+    { name = "account-resume-targets", ipc_method = "codex.accounts_resume_targets", args = "account_resume_targets_args", description = "Show the account of the Codex session in a surface and the accounts it can be resumed with (system and every added account)", description_i18n_key = "codex.cli.sub.account-resume-targets.description" },
+    { name = "account-resume",       ipc_method = "codex.accounts_resume_with",  args = "account_resume_args",  description = "Resume the conversation of a Codex surface with another account: restarts Codex like reboot and opens the same conversation with the chosen account", description_i18n_key = "codex.cli.sub.account-resume.description" },
     { name = "hook", internal = true, ipc_method = "codex.hook",          args = "hook_args",          stdin_json = true, description = "Codex hook integration (called by Codex CLI's hook system). Reads JSON payload from stdin (session_id, prompt, last_assistant_message, model, turn_id, tool_response) when invoked by Codex's hook system.", description_i18n_key = "codex.cli.sub.hook.description" },
 ]
 
@@ -120,6 +122,18 @@ flags = [
     { name = "account", type = "string", flag = "--account", required = true, help = "Account id, or system for the Codex home of the shell", help_i18n_key = "codex.cli.arg.account_select_args.account.help" },
 ]
 
+[contributes.cli.arg_groups.account_resume_targets_args]
+flags = [
+    { name = "surface", type = "u32", flag = "--surface", required = false, help = "Codex surface ID (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "codex.cli.arg.account_resume_targets_args.surface.help" },
+]
+
+[contributes.cli.arg_groups.account_resume_args]
+flags = [
+    { name = "surface", type = "u32", flag = "--surface", required = false, help = "Codex surface ID (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "codex.cli.arg.account_resume_args.surface.help" },
+    { name = "account", type = "string", flag = "--account", required = true, help = "Account id to resume with, or system for the Codex home of the shell", help_i18n_key = "codex.cli.arg.account_resume_args.account.help" },
+    { name = "delay", type = "u32", flag = "--delay", required = false, help = "Seconds to wait before stopping Codex (default: 5)", help_i18n_key = "codex.cli.arg.account_resume_args.delay.help" },
+]
+
 [contributes.cli.arg_groups.parent_args]
 flags = [
     { name = "surface", type = "u32", flag = "--surface", required = false, help = "Child Codex surface ID to look up the parent of (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "codex.cli.arg.parent_args.surface.help" },
@@ -144,6 +158,8 @@ flags = [
     { name = "account", type = "string", flag = "--account", required = false, help = "Account id or system from the helper line; without it the session runs with the Codex home of the shell", help_i18n_key = "codex.cli.arg.session_open_args.account.help" },
     { name = "account_default", type = "bool", flag = "--account-default", required = false, help = "The run was wrapped by the shell integration function; it opens with the default account", help_i18n_key = "codex.cli.arg.session_open_args.account_default.help" },
     { name = "system_home", type = "string", flag = "--system-home", required = false, help = "Absolute Codex home the helper resolved from its environment, recorded for system sessions", help_i18n_key = "codex.cli.arg.session_open_args.system_home.help" },
+    { name = "helper_pid", type = "u32", flag = "--helper-pid", required = false, help = "Process ID of the helper that opens the session, checked when another session asks for its conversation", help_i18n_key = "codex.cli.arg.session_open_args.helper_pid.help" },
+    { name = "helper_start", type = "string", flag = "--helper-start", required = false, help = "Start time of the helper process, so a reused process ID is not taken for it", help_i18n_key = "codex.cli.arg.session_open_args.helper_start.help" },
 ]
 
 [contributes.cli.arg_groups.state_args]

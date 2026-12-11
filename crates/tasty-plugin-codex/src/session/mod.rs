@@ -6,6 +6,7 @@
 //! `TASTY_CODEX_GEN`을 넣는다. 설치된 훅은 이 값과 터미널의 surface를 함께 보내며, 플러그인은
 //! surface의 현재 세대와 같을 때만 훅을 적용한다.
 
+pub(crate) mod claims;
 pub(crate) mod command;
 pub(crate) mod helper;
 pub(crate) mod native_args;
@@ -101,16 +102,49 @@ pub(crate) fn handle_open<H: tasty_plugin_agent_common::host_call::HostCall>(
             }
         }
     };
-    let opening = registry::Opening {
-        native_args,
-        account: Some(account.as_arg().to_string()),
-        codex_home: match &run_home {
-            Some(home) => Some(home.codex_home.clone()),
-            None => system_home,
-        },
+    let helper = match params.get("helper_pid").and_then(Value::as_u64) {
+        Some(pid) => Some(claims::HelperId {
+            pid: u32::try_from(pid)
+                .map_err(|_| IpcMethodError::invalid_params("helper_pid out of range"))?,
+            start: match params.get("helper_start").and_then(Value::as_str) {
+                Some(raw) => Some(
+                    raw.parse()
+                        .map_err(|_| IpcMethodError::invalid_params("invalid helper_start"))?,
+                ),
+                None => None,
+            },
+        }),
+        None => None,
     };
-    let session = registry::open_session_with(root, surface, resume.as_deref(), tui_args, opening)
-        .map_err(|e| IpcMethodError::new(format!("codex session registry: {e}")))?;
+    let codex_home = match &run_home {
+        Some(home) => Some(home.codex_home.clone()),
+        None => system_home,
+    };
+    let session = open_admitted(root, surface, resume.as_deref(), tui_args, || {
+        registry::Opening {
+            native_args: native_args.clone(),
+            account: Some(account.as_arg().to_string()),
+            codex_home: codex_home.clone(),
+            helper: helper.clone(),
+        }
+    });
+    let session = match session {
+        Ok(session) => session,
+        Err(registry::OpenError::Busy { surface: owner }) => {
+            let detail = crate::handlers::t_args(
+                tr,
+                "codex.session.thread_busy",
+                &[
+                    ("{thread}", resume.as_deref().unwrap_or("-")),
+                    ("{surface}", &owner.map_or("-".into(), |s| s.to_string())),
+                ],
+            );
+            return Err(run_refused(host, surface, account.as_arg(), &detail, tr));
+        }
+        Err(registry::OpenError::Io(e)) => {
+            return Err(IpcMethodError::new(format!("codex session registry: {e}")));
+        }
+    };
     let mut opened = json!({
         "gen": session.generation,
         "state_dir": registry::session_dir(root, &session.generation),
@@ -127,6 +161,41 @@ pub(crate) fn handle_open<H: tasty_plugin_agent_common::host_call::HostCall>(
         opened["sqlite_home"] = json!(home.sqlite_home);
     }
     Ok(opened)
+}
+
+/// 재개 접수가 다른 세대에 막히면 잠시 다시 시도한다. reboot·다른 계정으로 다시 열기는 이전
+/// helper가 서버를 정리하고 표지를 남기기 전에 새 helper가 등록을 요청할 수 있다.
+const ADMIT_WAIT: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(300)
+} else {
+    std::time::Duration::from_secs(10)
+};
+const ADMIT_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+fn open_admitted(
+    root: &Path,
+    surface: u32,
+    resume: Option<&str>,
+    tui_args: Vec<String>,
+    opening: impl Fn() -> registry::Opening,
+) -> Result<registry::Session, registry::OpenError> {
+    let deadline = std::time::Instant::now() + ADMIT_WAIT;
+    let ended = claims::ended_with_server(root, resume.unwrap_or_default());
+    loop {
+        match registry::open_session_with(
+            root,
+            surface,
+            resume,
+            tui_args.clone(),
+            opening(),
+            &ended,
+        ) {
+            Err(registry::OpenError::Busy { .. }) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(ADMIT_POLL);
+            }
+            other => return other,
+        }
+    }
 }
 
 /// 계정 세션을 열 수 없을 때: 그 터미널에 알림 1건을 내고 helper에 돌려줄 오류를 만든다.
@@ -249,10 +318,25 @@ fn handle_bind_with<H: tasty_plugin_agent_common::host_call::HostCall>(
             "selected thread is not loaded in the owned server",
         ));
     }
+    // 다른 세대가 실행 중인 UUID면 등록하지 않는다(relay가 TUI 응답을 오류로 바꾼다).
+    let ended = claims::ended_with_server(root, &thread);
+    if let claims::Admit::Busy { surface: owner } =
+        claims::admit(root, &thread, generation, &ended).map_err(io_error)?
+    {
+        return Err(IpcMethodError::new(crate::handlers::t_args(
+            tr,
+            "codex.session.thread_busy",
+            &[
+                ("{thread}", &thread),
+                ("{surface}", &owner.map_or("-".into(), |s| s.to_string())),
+            ],
+        )));
+    }
     if let Some(old) = &session.thread
         && old != &thread
     {
         registry::unbind_thread(root, old, generation).map_err(io_error)?;
+        release_unloaded(root, &endpoint, old, generation, loaded);
     }
     registry::bind_thread(root, &thread, generation).map_err(io_error)?;
     session.thread = Some(thread.clone());
@@ -267,6 +351,22 @@ fn handle_bind_with<H: tasty_plugin_agent_common::host_call::HostCall>(
         .map_err(IpcMethodError::from)?;
     }
     Ok(json!({"host_call_failures":0}))
+}
+
+/// 세대가 내려놓은 thread의 claim을 그 서버에서 내려간 것이 확인될 때만 해제한다. 아직 로드돼
+/// 있거나(백그라운드 thread) 확인하지 못하면 남긴다(세대가 끝나면 넘겨받을 수 있다).
+pub(crate) fn release_unloaded(
+    root: &Path,
+    endpoint: &crate::rpc::Endpoint,
+    thread: &str,
+    generation: &str,
+    loaded: &dyn Fn(&crate::rpc::Endpoint, &str) -> Result<bool, String>,
+) {
+    if matches!(loaded(endpoint, thread), Ok(false))
+        && let Err(e) = claims::release(root, thread, generation)
+    {
+        tracing::warn!("codex thread {thread}: claim release: {e}");
+    }
 }
 
 #[cfg(test)]
