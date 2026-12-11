@@ -98,6 +98,12 @@ in the upload step of `publish`); check the Release by hand as
 6. Promote the hotfix Release to Latest with `promote.yml` after a published Tasty
    release bundles it, as in step 4 of [Releasing to main](#releasing-to-main).
 
+A change of the promotion checks alone (`scripts/release-promote.sh`, its tests, and its
+docs) goes to `main` without a version commit, tag, or Release, because `promote.yml` runs
+the script of `main` ([Promotion](ci.md#promotion)): fast-forward `develop`, `release`,
+and `main` to it, or, if `develop` or `release` holds other work, land it on `main` alone
+and back-merge `main` as in step 5.
+
 Do not back-merge with cherry-pick. A cherry-picked commit has a different hash, so the
 next `release` to `main` promotion cannot fast-forward.
 
