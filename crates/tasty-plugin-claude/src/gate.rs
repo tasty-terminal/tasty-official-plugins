@@ -242,9 +242,11 @@ fn stop_hook_profile(short_name: &str) -> Value {
 
 /// 게이트 호출 명령. Claude Code 의 연속 block 상한은 환경 변수로만 정해지므로
 /// 그 값을 `--block-cap` 으로 넘겨 플러그인이 상한에 닿은 block 을 알아보게 한다.
+/// 실행 표지([`crate::account_run::entry::RUN_HOOK_ARG`])로 앞 실행의 늦은 게이트 호출을 거른다.
 pub(crate) fn gate_hook_argv(short_name: &str) -> String {
     format!(
-        "tasty claude checklist-hook --gate {short_name} --block-cap \"${{CLAUDE_CODE_STOP_HOOK_BLOCK_CAP:-}}\""
+        "tasty claude checklist-hook --gate {short_name} --block-cap \"${{CLAUDE_CODE_STOP_HOOK_BLOCK_CAP:-}}\" {}",
+        crate::account_run::entry::RUN_HOOK_ARG
     )
 }
 

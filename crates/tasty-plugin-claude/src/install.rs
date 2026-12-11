@@ -43,12 +43,16 @@ pub(crate) fn tasty_guarded_command(argv: &str) -> String {
     format!("if [ -n \"$TASTY_SURFACE_ID\" ]; then {argv} || true; fi")
 }
 
-/// 이벤트 이름만 넣은 명령을 만든다. 세션 id·메시지 등은 CLI가 stdin JSON에서 읽는다.
+/// 이벤트 이름과 실행 표지만 넣은 명령을 만든다. 세션 id·메시지 등은 CLI가 stdin JSON에서 읽는다.
+/// 실행 표지([`crate::account_run::entry::RUN_HOOK_ARG`])는 훅을 낸 실행을 알려, 앞 실행의 늦은 훅을 거른다.
 fn tasty_hook_command(event_token: &str) -> String {
     if event_token == crate::hook::BACKGROUND_START_EVENT {
         return background_start_command();
     }
-    tasty_guarded_command(&format!("tasty claude hook {event_token}"))
+    tasty_guarded_command(&format!(
+        "tasty claude hook {event_token} {}",
+        crate::account_run::entry::RUN_HOOK_ARG
+    ))
 }
 
 /// `background-start` 훅 명령. 이 훅은 Bash·Agent·Monitor 호출마다 실행되고, 끝날 때까지 Claude Code 가 다음
@@ -58,9 +62,10 @@ fn tasty_hook_command(event_token: &str) -> String {
 /// 세션은 막지 않는다. 플러그인은 CLI 로 받은 payload 를 다시 해석해 판정한다.
 fn background_start_command() -> String {
     format!(
-        "if [ -n \"$TASTY_SURFACE_ID\" ]; then p=$(cat); case \"$p\" in {}) printf '%s' \"$p\" | tasty claude hook {} || true ;; esac; fi",
+        "if [ -n \"$TASTY_SURFACE_ID\" ]; then p=$(cat); case \"$p\" in {}) printf '%s' \"$p\" | tasty claude hook {} {} || true ;; esac; fi",
         BACKGROUND_PAYLOAD_PATTERNS,
-        crate::hook::BACKGROUND_START_EVENT
+        crate::hook::BACKGROUND_START_EVENT,
+        crate::account_run::entry::RUN_HOOK_ARG
     )
 }
 
@@ -79,6 +84,25 @@ pub(crate) fn claude_settings_path(tr: &Translator) -> Result<PathBuf> {
 #[cfg(test)]
 pub(crate) fn claude_settings_path(_tr: &Translator) -> Result<PathBuf> {
     Ok(test_settings::current())
+}
+
+/// 설정에 실행 표지 없는 Tasty 훅·게이트 명령이 있는가. 그런 훅은 앞 실행의 늦은 훅을 가리지 못한다.
+pub(crate) fn has_hooks_without_run_marker(root: &Value) -> bool {
+    let Some(events) = root.get("hooks").and_then(Value::as_object) else {
+        return false;
+    };
+    events
+        .values()
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|entry| entry.get("hooks").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|hook| hook.get("command").and_then(Value::as_str))
+        .any(|command| {
+            (command.contains("tasty claude hook ")
+                || command.contains(crate::stop_pairing::GATE_COMMAND))
+                && !command.contains(crate::account_run::entry::RUN_HOOK_ARG)
+        })
 }
 
 fn entry_matches_marker(entry: &Value, marker: &str) -> bool {
@@ -801,20 +825,20 @@ mod tests {
         assert!(is_marker_installed_in_value(&root, "Stop", &marker));
     }
 
-    /// 가변 데이터는 stdin으로 받으므로 명령에는 이벤트 이름만 달라야 한다.
+    /// 가변 데이터는 stdin으로 받으므로 명령에는 이벤트 이름과 실행 표지만 달아야 한다.
     #[test]
     fn hook_command_matches_host_format() {
         assert_eq!(
             tasty_hook_command("stop"),
-            "if [ -n \"$TASTY_SURFACE_ID\" ]; then tasty claude hook stop || true; fi"
+            "if [ -n \"$TASTY_SURFACE_ID\" ]; then tasty claude hook stop --run \"r:${TASTY_CLAUDE_RUN_ID-}\" || true; fi"
         );
         assert_eq!(
             tasty_hook_command("session-start"),
-            "if [ -n \"$TASTY_SURFACE_ID\" ]; then tasty claude hook session-start || true; fi"
+            "if [ -n \"$TASTY_SURFACE_ID\" ]; then tasty claude hook session-start --run \"r:${TASTY_CLAUDE_RUN_ID-}\" || true; fi"
         );
         assert_eq!(
             tasty_hook_command("notification"),
-            "if [ -n \"$TASTY_SURFACE_ID\" ]; then tasty claude hook notification || true; fi"
+            "if [ -n \"$TASTY_SURFACE_ID\" ]; then tasty claude hook notification --run \"r:${TASTY_CLAUDE_RUN_ID-}\" || true; fi"
         );
     }
 
@@ -887,7 +911,8 @@ mod tests {
         cmd.arg("-c")
             .arg(command)
             .env_remove("ENV")
-            .env_remove("BASH_ENV");
+            .env_remove("BASH_ENV")
+            .env_remove("TASTY_CLAUDE_RUN_ID");
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().starts_with("BASH_FUNC_") {
                 cmd.env_remove(key);
@@ -1014,16 +1039,58 @@ mod tests {
         let after_bash = run(bg_bash, Some("7"));
         assert_eq!(
             after_bash,
-            format!("claude hook background-start\n{bg_bash}\n")
+            format!("claude hook background-start --run r:\n{bg_bash}\n")
         );
         let after_agent = run(bg_agent, Some("7"));
         assert_eq!(
             after_agent,
-            format!("{after_bash}claude hook background-start\n{bg_agent}\n")
+            format!("{after_bash}claude hook background-start --run r:\n{bg_agent}\n")
         );
         assert_eq!(
             run(monitor, Some("7")),
-            format!("{after_agent}claude hook background-start\n{monitor}\n")
+            format!("{after_agent}claude hook background-start --run r:\n{monitor}\n")
+        );
+    }
+
+    /// 설치하는 훅 명령은 모두 실행 표지를 담고, sh에서 변수 있음·없음이 각각 `r:<실행 ID>`·`r:`로 펼쳐진다.
+    #[cfg(unix)]
+    #[test]
+    fn every_hook_command_passes_the_run_marker() {
+        for (_, token, _) in MANAGED_HOOKS {
+            assert!(
+                tasty_hook_command(token).contains(crate::account_run::entry::RUN_HOOK_ARG),
+                "{token}"
+            );
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("argv.log");
+        let fake = dir.path().join("tasty");
+        tasty_test_support::write_executable(
+            &fake,
+            format!(
+                "#!/bin/sh\nprintf '%s|' \"$@\" >> '{}'\necho >> '{}'\n",
+                log.display(),
+                log.display()
+            ),
+        )
+        .unwrap();
+        let path = format!(
+            "{}:{}",
+            dir.path().display(),
+            std::env::var("PATH").unwrap()
+        );
+        for run_id in [Some("0123abcd"), None] {
+            let mut cmd = isolated_hook_shell("sh", tasty_hook_command("stop"));
+            cmd.env("PATH", &path).env("TASTY_SURFACE_ID", "7");
+            match run_id {
+                Some(id) => cmd.env("TASTY_CLAUDE_RUN_ID", id),
+                None => cmd.env_remove("TASTY_CLAUDE_RUN_ID"),
+            };
+            assert!(cmd.status().unwrap().success());
+        }
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "claude|hook|stop|--run|r:0123abcd|\nclaude|hook|stop|--run|r:|\n"
         );
     }
 

@@ -355,7 +355,7 @@ fn fetch_goal(host: &HostHandle, surface_id: u32) -> Option<String> {
 }
 
 /// CLI가 채워 주는 surface·surface_id 두 키를 모두 받는다.
-fn surface_id_param(params: &Value) -> Option<u32> {
+pub(crate) fn surface_id_param(params: &Value) -> Option<u32> {
     ["surface_id", "surface"]
         .iter()
         .find_map(|k| params.get(*k).and_then(|v| v.as_u64()))

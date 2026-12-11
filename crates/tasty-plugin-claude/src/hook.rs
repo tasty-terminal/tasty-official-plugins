@@ -290,6 +290,24 @@ pub(crate) fn handle_claude_hook<H: HostCallSink>(
         .ok_or_else(|| IpcMethodError::invalid_params(tr.t("claude.hook.missing_event")))?;
 
     let surface_id = resolve_surface_id(params, tr)?;
+    // 이 surface를 가진 실행의 훅만 받는다. 버린 훅은 상태·결과 경로·idle 체크·기록 어느 것도 건드리지 않는다.
+    let owner = match crate::account_run::entry::judge(
+        host,
+        surface_id,
+        &crate::account_run::entry::Caller::of(params),
+    ) {
+        crate::account_run::entry::Entry::Accept { owner } => owner,
+        crate::account_run::entry::Entry::Drop { reason } => {
+            tracing::info!("claude hook {event} s{surface_id}: {reason} — ignored");
+            return Ok(json!({
+                "ok": true,
+                "surface_id": surface_id,
+                "event": event,
+                "ignored": "other_run",
+                "host_call_failures": 0,
+            }));
+        }
+    };
     // 이 훅을 받은 시각. 턴 종료로 확정되면 그 이전에 등록했고 이 턴의 끝을 기다리던 idle 체크를 끝낸다.
     let received_at = std::time::Instant::now();
     crate::error_scan::lock_scanner(scanner).note_hook(surface_id);
@@ -361,7 +379,15 @@ pub(crate) fn handle_claude_hook<H: HostCallSink>(
         return Ok(response);
     }
     if crate::session_start::is_compaction(event, params) {
-        return compaction_start(host, params, surface_id, session.as_deref(), data_dir, tr);
+        return compaction_start(
+            host,
+            params,
+            surface_id,
+            session.as_deref(),
+            owner.as_ref(),
+            data_dir,
+            tr,
+        );
     }
     lock_state(state)
         .background
@@ -422,6 +448,7 @@ pub(crate) fn handle_claude_hook<H: HostCallSink>(
         surface_id,
         session.as_deref(),
         params,
+        owner.as_ref(),
         data_dir,
         tr,
     );
@@ -588,6 +615,7 @@ fn compaction_start<H: HostCallSink>(
     params: &Value,
     surface_id: u32,
     session: Option<&str>,
+    owner: Option<&crate::account_run::meta::RunRecord>,
     data_dir: Option<&Path>,
     tr: &Translator,
 ) -> Result<Value, IpcMethodError> {
@@ -600,6 +628,7 @@ fn compaction_start<H: HostCallSink>(
         surface_id,
         session,
         params,
+        owner,
         data_dir,
         tr,
     );
@@ -1393,6 +1422,10 @@ pub(crate) fn apply_hook(
             });
             calls.push(HostCall::MetaUnset {
                 surface_id,
+                key: crate::account_run::meta::SESSION_ACCOUNT_META_KEY,
+            });
+            calls.push(HostCall::MetaUnset {
+                surface_id,
                 key: RESTORE_COMMAND_META_KEY,
             });
             calls.push(HostCall::FireHook {
@@ -1701,6 +1734,13 @@ mod tests {
             method: &str,
             params: Value,
         ) -> Result<Value, tasty_plugin_sdk::PluginError> {
+            // 입구 판정의 소유 기록 읽기는 모든 훅이 맨 앞에서 한 번 한다. 이 시험들은 그 뒤의 호출을 보므로
+            // 기록하지 않는다. 입구 판정은 `account_run::tests_runs`가 따로 본다.
+            if method == "surface.meta.get"
+                && params["key"] == crate::account_run::meta::RUN_META_KEY
+            {
+                return Ok(json!({ "value": null }));
+            }
             if params["key"] == crate::first_prompt::FIRST_PROMPT_META_KEY {
                 self.seen
                     .borrow_mut()
@@ -3768,9 +3808,9 @@ mod tests {
         assert!(rig.wall_time_open());
     }
 
-    /// 시작·종료의 호스트 호출이 모두 실패해도 열네 개를 모두 시도하고 실패 횟수를 반환해야 한다.
+    /// 시작·종료의 호스트 호출이 모두 실패해도 열다섯 개를 모두 시도하고 실패 횟수를 반환해야 한다.
     #[test]
-    fn a_dead_surface_makes_every_host_call_fail_and_the_count_is_fourteen() {
+    fn a_dead_surface_makes_every_host_call_fail_and_the_count_is_fifteen() {
         let tr = test_translator();
         let host = FlakyHost::failing_everything();
 
@@ -3778,10 +3818,10 @@ mod tests {
         let end = apply_hook("session-end", 100, None, None, None, &tr).unwrap();
         let failures = deliver_all(&host, &start) + deliver_all(&host, &end);
 
-        assert_eq!(failures, 14, "시도한 호출: {:?}", host.seen.borrow());
+        assert_eq!(failures, 15, "시도한 호출: {:?}", host.seen.borrow());
         assert_eq!(
             host.seen.borrow().len(),
-            14,
+            15,
             "실패 횟수와 시도한 호출 수가 같아야 한다"
         );
     }
@@ -3799,7 +3839,7 @@ mod tests {
         assert_eq!(failures, 0);
         assert_eq!(
             host.seen.borrow().len(),
-            14,
+            15,
             "실패가 없어도 같은 호출을 모두 시도해야 한다"
         );
     }
@@ -3816,12 +3856,12 @@ mod tests {
         let end = apply_hook("session-end", 100, None, None, None, &tr).unwrap();
         assert_eq!(
             deliver_all(&host, &end),
-            5,
-            "meta.unset 은 이 계획에 다섯이다"
+            6,
+            "meta.unset 은 이 계획에 여섯이다"
         );
         assert_eq!(
             host.seen.borrow().len(),
-            8,
+            9,
             "실패 뒤에도 나머지 호출을 시도해야 한다"
         );
     }
@@ -4235,6 +4275,10 @@ mod tests {
                 },
                 HostCall::MetaUnset {
                     surface_id: 100,
+                    key: crate::account_run::meta::SESSION_ACCOUNT_META_KEY,
+                },
+                HostCall::MetaUnset {
+                    surface_id: 100,
                     key: "restore.command",
                 },
                 HostCall::FireHook {
@@ -4545,6 +4589,7 @@ mod tests {
             42,
             Some("sess-model"),
             &json!({"source": "startup"}),
+            None,
             Some(dir.path()),
             &tr,
         );
@@ -4566,6 +4611,7 @@ mod tests {
                 42,
                 Some(ended_session),
                 &json!({"reason": reason}),
+                None,
                 Some(dir.path()),
                 &tr,
             );
@@ -5143,7 +5189,17 @@ mod tests {
         } else {
             json!({"source": detail})
         };
-        session_lifecycle_calls(&mut calls, h, event, 42, Some(sess), &p, Some(dir), &tr);
+        session_lifecycle_calls(
+            &mut calls,
+            h,
+            event,
+            42,
+            Some(sess),
+            &p,
+            None,
+            Some(dir),
+            &tr,
+        );
         assert_eq!(deliver_all(h, &calls), 0);
     }
     fn r1_options(model: &str) -> crate::session_options::SessionOptions {

@@ -37,7 +37,7 @@ pub(crate) const SETTINGS_FILE_META_KEY: &str = "claude-settings-file";
 pub(crate) const SETTINGS_SESSION_META_KEY: &str = "claude-settings-session";
 
 /// 게이트 명령을 알아보는 문자열. 게이트 부착은 이 명령을 Stop 훅으로 넣는다.
-const GATE_COMMAND: &str = "tasty claude checklist-hook";
+pub(crate) const GATE_COMMAND: &str = "tasty claude checklist-hook";
 
 /// 훅·게이트 처리기와 확정 스레드가 함께 잠근다. poison 은 한 번 알리고 기존 표를 계속 쓴다.
 pub(crate) fn lock_pairing(

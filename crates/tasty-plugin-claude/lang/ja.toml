@@ -663,6 +663,7 @@ help = "保存したものとして検査する設定キーと値の JSON オブ
 help = "インストール済みの claude を実行せず、このプラグインが受け付ける値だけを検査します"
 
 [claude.accounts]
+old_hooks = "Claude 設定の Tasty フックが以前のバージョンのため、前の実行の遅れたフックがこの surface を変更する可能性があります。'tasty claude install' でフックを更新してください。"
 begin_failed = "ログインジョブを開始できませんでした: {}"
 cancel_left = "ログインをキャンセルしましたが、次の項目はまだ削除できていません: {}。次のアカウントコマンドで再度削除します。"
 default_blocked = "アカウント {} は既定のアカウントのため削除できません。先に 'claude account-default' で別の既定を設定してください。"
@@ -782,3 +783,36 @@ help = "'claude auth login' の終了コード (符号なし 32 ビット値、e
 
 [claude.cli.arg.account_login_report_args.spawn_failed]
 help = "'claude auth login' を開始できなかった (end)"
+
+[claude.cli.sub.account-resume-targets]
+description = "surface の Claude セッションが使うアカウントと、そのセッションを再開できるアカウントを表示します ('claude account-resume-with')。"
+
+[claude.cli.sub.account-resume-with]
+description = "surface の Claude セッションを別のアカウントで再開します ('claude reboot --account' と同じ)。会話履歴はそのままで、以後セッションはこのアカウントを使います。"
+
+[claude.cli.arg.launch_args.account]
+help = "Claude を実行するアカウント: アカウント ID ('claude account-list' を参照) または System default を表す 'system'。省略すると既定のアカウント"
+
+[claude.cli.arg.spawn_args.account]
+help = "子を実行するアカウント: アカウント ID ('claude account-list' を参照) または System default を表す 'system'。省略すると既定のアカウント"
+
+[claude.cli.arg.respawn_args.account]
+help = "子を実行するアカウント: アカウント ID または 'system'。省略するとその子の最後の実行のアカウント"
+
+[claude.cli.arg.reboot_args.account]
+help = "セッションを再開するアカウント: アカウント ID または 'system'。省略するとそのセッションを実行したアカウント。会話履歴はそのままです"
+
+[claude.cli.arg.hook_args.run]
+help = "インストールされたフックコマンドが付ける実行マーカー: アカウント実行なら 'r:' と実行 ID、直接起動した claude なら 'r:' のみ。surface をもう持たない実行のフックは無視します。"
+
+[claude.cli.arg.checklist_hook_args.run]
+help = "ゲートコマンドが付ける実行マーカー ('claude hook --run' と同じ)。surface をもう持たない実行のゲート呼び出しはブロックせず、何も変更しません。"
+
+[claude.cli.arg.account_resume_targets_args.surface]
+help = "Claude の surface ID (省略すると呼び出し元の TASTY_SURFACE_ID)"
+
+[claude.cli.arg.account_resume_with_args.surface]
+help = "Claude の surface ID (省略すると呼び出し元の TASTY_SURFACE_ID)"
+
+[claude.cli.arg.account_resume_with_args.account]
+help = "アカウント ID、または System default を表す 'system'"

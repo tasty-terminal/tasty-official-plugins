@@ -160,7 +160,7 @@ impl RunLine {
 /// spawn 갈래의 끝 줄바꿈 지우기 플래그.
 pub(crate) const TRIM_FLAG: &str = "--prompt-trim-trailing-newlines";
 
-/// 자식 `claude`의 실행 인자. 세션은 새 세션(`--session-id`)이다.
+/// 자식 `claude`의 실행 인자. 세션은 새 세션(`--session-id`)이거나 재개(`-r`)다.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ClaudeArgs {
     pub session: Option<Session>,
@@ -173,13 +173,16 @@ pub(crate) struct ClaudeArgs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Session {
     New(String),
+    Resume(String),
 }
 
 impl ClaudeArgs {
     pub(crate) fn to_vec(&self) -> Vec<String> {
         let mut out = Vec::new();
-        if let Some(Session::New(id)) = &self.session {
-            out.extend(["--session-id".to_owned(), id.clone()]);
+        match &self.session {
+            Some(Session::New(id)) => out.extend(["--session-id".to_owned(), id.clone()]),
+            Some(Session::Resume(id)) => out.extend(["-r".to_owned(), id.clone()]),
+            None => {}
         }
         if let Some(path) = &self.settings {
             out.extend(["--settings".to_owned(), path.clone()]);

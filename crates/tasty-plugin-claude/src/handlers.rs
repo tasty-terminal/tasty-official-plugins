@@ -853,7 +853,7 @@ pub(crate) fn handle_launch<H: HostCall>(
     let profile_file = resolve_profile_file_param(data_dir, params, tr)?;
     let permission_mode = resolve_permission_mode(host, params, profile_file.as_deref(), tr)?;
     // 계정을 정하지 못하면 워크스페이스를 만들지 않는다.
-    let launcher = account_launcher(host, data_dir, tr)?;
+    let launcher = account_launcher(host, data_dir, params, tr)?;
 
     // CLI에서 정규화한 작업 디렉터리를 PTY 생성에 전달한다.
     let mut ws_params = json!({
@@ -1060,7 +1060,7 @@ pub(crate) fn handle_respawn<H: HostCall>(
         .map(String::from);
     let profile_file = resolve_profile_file_param(data_dir, params, tr)?;
     let permission_mode = resolve_permission_mode(host, params, profile_file.as_deref(), tr)?;
-    let launcher = account_launcher(host, data_dir, tr)?;
+    let launcher = respawn_launcher(host, &target, child_index, data_dir, params, tr)?;
     let registered_at = crate::error_scan::idle::At::now();
 
     // 호스트가 cwd에 따른 PTY 교체와 자식 메타데이터·idle 상태를 처리한다.
@@ -1326,14 +1326,61 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
 pub(crate) fn account_launcher<H: HostCall>(
     host: &H,
     data_dir: Option<&Path>,
+    params: &Value,
     tr: &Translator,
 ) -> Result<crate::account_run::resolve::Launcher, IpcMethodError> {
     crate::account_run::resolve::launcher(
         host,
         None,
         data_dir,
-        None,
+        account_param(params),
         crate::account_run::resolve::Fallback::Default,
+        tr,
+    )
+}
+
+/// 요청의 `--account` 값.
+pub(crate) fn account_param(params: &Value) -> Option<&str> {
+    params.get("account").and_then(Value::as_str)
+}
+
+/// respawn이 다시 쓰는 자식 surface. 인자 없는 respawn은 그 surface의 마지막 관리 실행 계정을 잇는다.
+/// 호스트가 PTY를 바꿔도 같은 값을 쓰도록 respawn 전에 읽는다. 자식을 찾지 못하면 기록이 없는 것이다
+/// (respawn 자체가 그 자식이 없다고 거절한다).
+fn respawn_launcher<H: HostCall>(
+    host: &H,
+    target: &ParentTarget,
+    child_index: u32,
+    data_dir: Option<&Path>,
+    params: &Value,
+    tr: &Translator,
+) -> Result<crate::account_run::resolve::Launcher, IpcMethodError> {
+    use crate::account_run::resolve::{Fallback, launcher};
+    let explicit = account_param(params).filter(|v| !v.is_empty());
+    let recorded = if explicit.is_none() && data_dir.is_some() {
+        let mut request = serde_json::Map::new();
+        target.insert(&mut request, "surface");
+        let children = host
+            .call("terminal.children", Value::Object(request))
+            .map_err(IpcMethodError::from)?;
+        children
+            .get("children")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|c| c.get("index").and_then(Value::as_u64) == Some(u64::from(child_index)))
+            .and_then(|c| c.get("surface_id").and_then(Value::as_u64))
+            .and_then(|v| u32::try_from(v).ok())
+            .and_then(|sid| crate::account_run::meta::read_last_account(host, sid))
+    } else {
+        None
+    };
+    launcher(
+        host,
+        None,
+        data_dir,
+        explicit,
+        Fallback::Recorded(recorded),
         tr,
     )
 }
@@ -1480,7 +1527,7 @@ pub(crate) fn handle_spawn<H: HostCall>(
         .map(String::from);
     let profile_file = resolve_profile_file_param(data_dir, params, tr)?;
     let permission_mode = resolve_permission_mode(host, params, profile_file.as_deref(), tr)?;
-    let launcher = account_launcher(host, data_dir, tr)?;
+    let launcher = account_launcher(host, data_dir, params, tr)?;
 
     let mut sp = forward(params, &["workspace", "pane", "cwd", "role", "nickname"]);
     target.insert(&mut sp, "parent");

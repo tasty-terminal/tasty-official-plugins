@@ -232,6 +232,23 @@ impl Plugin for ClaudePlugin {
                 self.plugin_data_dir.as_deref(),
                 &self.translator,
             ),
+            "claude.accounts_resume_targets" => account_run::resume::targets(
+                &ctx.host,
+                &ctx.params,
+                self.plugin_data_dir.as_deref(),
+                &self.translator,
+            ),
+            // 명시 재개는 계정 인자를 반드시 받는 reboot다. 같은 진행 중 집합을 쓴다.
+            "claude.accounts_resume_with" => {
+                account_run::resume::require_account(&ctx.params, &self.translator)?;
+                reboot::handle_reboot(
+                    &self.rebooting,
+                    &ctx.host,
+                    &ctx.params,
+                    self.plugin_data_dir.as_deref(),
+                    &self.translator,
+                )
+            }
             "claude.hook" => hook::handle_claude_hook(
                 &self.state,
                 &self.scanner,
@@ -244,6 +261,11 @@ impl Plugin for ClaudePlugin {
                 &self.translator,
             ),
             "claude.checklist_hook" => {
+                // 이 surface를 가진 실행의 게이트 호출만 받는다. 버린 호출은 회차 상태·보류 idle을 건드리지 않고
+                // block 없음으로 끝난다.
+                if account_run::entry::drops_gate_call(&ctx.host, &ctx.params) {
+                    return Ok(json!({}));
+                }
                 let response = checklist::handle_checklist_hook(
                     &ctx.host,
                     self.plugin_data_dir.as_deref(),

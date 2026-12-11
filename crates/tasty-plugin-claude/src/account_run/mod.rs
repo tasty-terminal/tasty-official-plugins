@@ -8,11 +8,13 @@ mod auth;
 pub(crate) mod commands;
 #[cfg(windows)]
 mod console;
+pub(crate) mod entry;
 pub(crate) mod helper;
 pub(crate) mod line;
 pub(crate) mod login;
 pub(crate) mod meta;
 pub(crate) mod resolve;
+pub(crate) mod resume;
 pub(crate) mod spec;
 mod word;
 
@@ -20,3 +22,5 @@ mod word;
 mod tests;
 #[cfg(test)]
 mod tests_commands;
+#[cfg(test)]
+mod tests_runs;

@@ -663,6 +663,7 @@ help = "저장한 것처럼 검사할 설정 키와 값의 JSON 객체(예: '{\"
 help = "설치된 claude를 실행하지 않고 이 플러그인이 받는 값만 검사합니다"
 
 [claude.accounts]
+old_hooks = "Claude 설정의 Tasty 훅이 이전 버전이라 앞 실행의 늦은 훅이 이 surface를 바꿀 수 있습니다. 'tasty claude install'로 훅을 갱신하세요."
 begin_failed = "로그인 작업을 시작하지 못했습니다: {}"
 cancel_left = "로그인을 취소했지만 다음 항목은 아직 지우지 못했습니다: {}. 다음 계정 명령 때 다시 지웁니다."
 default_blocked = "계정 {}은 기본 계정이라 지울 수 없습니다. 먼저 'claude account-default'로 다른 기본을 정하세요."
@@ -782,3 +783,36 @@ help = "'claude auth login'의 종료 코드를 32비트 부호 없는 값으로
 
 [claude.cli.arg.account_login_report_args.spawn_failed]
 help = "'claude auth login'을 시작하지 못함(end)"
+
+[claude.cli.sub.account-resume-targets]
+description = "surface의 Claude 세션이 쓰는 계정과, 그 세션을 재개할 수 있는 계정을 보입니다('claude account-resume-with')."
+
+[claude.cli.sub.account-resume-with]
+description = "surface의 Claude 세션을 다른 계정으로 재개합니다('claude reboot --account'와 같음). 대화 기록은 그대로이고, 그 뒤로 세션은 이 계정을 씁니다."
+
+[claude.cli.arg.launch_args.account]
+help = "Claude를 실행할 계정: 계정 ID('claude account-list' 참고) 또는 System default를 뜻하는 'system'. 생략하면 기본 계정"
+
+[claude.cli.arg.spawn_args.account]
+help = "자식을 실행할 계정: 계정 ID('claude account-list' 참고) 또는 System default를 뜻하는 'system'. 생략하면 기본 계정"
+
+[claude.cli.arg.respawn_args.account]
+help = "자식을 실행할 계정: 계정 ID 또는 'system'. 생략하면 그 자식의 마지막 실행 계정"
+
+[claude.cli.arg.reboot_args.account]
+help = "세션을 재개할 계정: 계정 ID 또는 'system'. 생략하면 그 세션이 실행된 계정. 대화 기록은 그대로입니다"
+
+[claude.cli.arg.hook_args.run]
+help = "설치된 훅 명령이 붙이는 실행 표지: 계정 실행이면 'r:'와 실행 ID, 직접 실행한 claude면 'r:'만. surface를 더 이상 가지지 않은 실행의 훅은 무시합니다."
+
+[claude.cli.arg.checklist_hook_args.run]
+help = "게이트 명령이 붙이는 실행 표지('claude hook --run'과 같음). surface를 더 이상 가지지 않은 실행의 게이트 호출은 막지 않고 아무것도 바꾸지 않습니다."
+
+[claude.cli.arg.account_resume_targets_args.surface]
+help = "Claude surface ID(생략하면 호출한 쪽의 TASTY_SURFACE_ID)"
+
+[claude.cli.arg.account_resume_with_args.surface]
+help = "Claude surface ID(생략하면 호출한 쪽의 TASTY_SURFACE_ID)"
+
+[claude.cli.arg.account_resume_with_args.account]
+help = "계정 ID, 또는 System default를 뜻하는 'system'"

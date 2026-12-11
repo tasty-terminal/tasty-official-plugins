@@ -95,6 +95,8 @@ pub(crate) enum Launcher {
 pub(crate) enum Fallback {
     /// 새 실행: 기본 계정, 기본이 System default거나 없으면 System default.
     Default,
+    /// 기존 실행의 승계: 기록이 없으면 System default.
+    Recorded(Option<meta::Recorded>),
 }
 
 /// 실행 줄에 쓸 계정을 정한다. 등록 계정은 목록에 있어야 한다(해석의 나머지는 helper 기동 때 한다).
@@ -111,20 +113,29 @@ pub(crate) fn launcher<H: HostCall>(
         .map(|v| parse_account(v, tr))
         .transpose()?;
     let Some(data_dir) = data_dir else {
-        return match explicit {
-            Some(AccountArg::Id(_)) => Err(refuse(
+        // 등록 계정을 쓰던 실행을 잇는 경우도 System default로 대체하지 않는다.
+        let needs_account = match (&explicit, &fallback) {
+            (Some(AccountArg::Id(_)), _) => true,
+            (None, Fallback::Recorded(Some(recorded))) => {
+                !matches!(recorded, Ok(AccountArg::SystemDefault))
+            }
+            _ => false,
+        };
+        if needs_account {
+            return Err(refuse(
                 host,
                 surface_id,
                 tr,
                 tr.t("claude.accounts.unavailable").to_owned(),
-            )),
-            _ => Ok(Launcher::Direct),
-        };
+            ));
+        }
+        return Ok(Launcher::Direct);
     };
     let needs_list = match (&explicit, &fallback) {
         (Some(AccountArg::Id(_)), _) => true,
         (Some(AccountArg::SystemDefault), _) => false,
         (None, Fallback::Default) => true,
+        (None, Fallback::Recorded(recorded)) => matches!(recorded, Some(Ok(AccountArg::Id(_)))),
     };
     let list = if needs_list {
         Some(store(data_dir).list(None).map_err(|e| {
@@ -144,6 +155,16 @@ pub(crate) fn launcher<H: HostCall>(
             Some(DefaultAccount::Account(id)) => AccountArg::Id(id.clone()),
             _ => AccountArg::SystemDefault,
         },
+        (None, Fallback::Recorded(None)) => AccountArg::SystemDefault,
+        (None, Fallback::Recorded(Some(Ok(account)))) => account,
+        (None, Fallback::Recorded(Some(Err(raw)))) => {
+            return Err(refuse(
+                host,
+                surface_id,
+                tr,
+                tr.t_fmt("claude.accounts.invalid_account", &raw),
+            ));
+        }
     };
     if let AccountArg::Id(id) = &account
         && !list
@@ -269,6 +290,7 @@ pub(crate) fn handle_account_run_in<H: HostCall>(
             tr,
         )?),
     };
+    warn_old_hooks(host, &run, plugin_root, notices, tr);
     if let Some(sid) = sid {
         meta::write_last_account(host, sid, &run.account);
         meta::write_run(
@@ -284,6 +306,30 @@ pub(crate) fn handle_account_run_in<H: HostCall>(
         );
     }
     Ok(json!({ "home": home.map(|h| h.to_string_lossy().into_owned()) }))
+}
+
+/// 이 실행이 읽을 사용자 설정·`--settings`에 실행 표지 없는 Tasty 훅이 있으면 플러그인 프로세스당 한 번
+/// 알린다. 실행은 막지 않는다. 그 훅은 앞 실행의 늦은 훅을 가리지 못하므로 훅을 다시 설치하라고 안내한다.
+fn warn_old_hooks<H: HostCall>(
+    host: &H,
+    run: &RunParams,
+    plugin_root: &RootView,
+    notices: &Notices,
+    tr: &Translator,
+) {
+    let root = match (&run.root, plugin_root) {
+        (RootView::Path(path), _) | (_, RootView::Path(path)) => Some(path.join("settings.json")),
+        _ => None,
+    };
+    let old = root
+        .map(auth::Source::File)
+        .into_iter()
+        .chain(auth::given(&run.settings, &run.cwd))
+        .filter_map(|source| auth::read(&source))
+        .any(|value| crate::install::has_hooks_without_run_marker(&value));
+    if old && notices.first("old_hooks") {
+        notify(host, run.surface_id, tr, tr.t("claude.accounts.old_hooks"));
+    }
 }
 
 /// 등록 계정 실행을 준비한다. 공유 루트 일치, 계정 상태, 공유 링크, 설정 인증을 차례로 본다.

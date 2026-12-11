@@ -57,18 +57,7 @@ pub(crate) enum Finding {
 /// 프로젝트 설정·로컬 설정, 관리 설정.
 pub(crate) fn sources(root: &Path, settings: &[String], cwd: &Path) -> Vec<Source> {
     let mut out = vec![Source::File(root.join("settings.json"))];
-    for value in settings {
-        if value.trim_start().starts_with('{') {
-            out.push(Source::Inline(value.clone()));
-        } else {
-            let path = Path::new(value);
-            out.push(Source::File(if path.is_absolute() {
-                path.to_path_buf()
-            } else {
-                cwd.join(path)
-            }));
-        }
-    }
+    out.extend(given(settings, cwd));
     let mut project_dirs = vec![cwd.to_path_buf()];
     if let Some(repo) = git_root(cwd)
         && repo != cwd
@@ -97,6 +86,34 @@ pub(crate) fn sources(root: &Path, settings: &[String], cwd: &Path) -> Vec<Sourc
 }
 
 /// 관리 설정 폴더(공식 문서 "managed settings").
+/// `--settings` 값들. JSON 문자열이거나 작업 디렉터리 기준 경로다.
+pub(crate) fn given(settings: &[String], cwd: &Path) -> Vec<Source> {
+    settings
+        .iter()
+        .map(|value| {
+            if value.trim_start().starts_with('{') {
+                Source::Inline(value.clone())
+            } else {
+                let path = Path::new(value);
+                Source::File(if path.is_absolute() {
+                    path.to_path_buf()
+                } else {
+                    cwd.join(path)
+                })
+            }
+        })
+        .collect()
+}
+
+/// 설정을 JSON으로 읽는다. 없거나 읽지 못하면 `None`.
+pub(crate) fn read(source: &Source) -> Option<Value> {
+    let text = match source {
+        Source::Inline(json) => json.clone(),
+        Source::File(path) => std::fs::read_to_string(path).ok()?,
+    };
+    serde_json::from_str(&text).ok()
+}
+
 fn managed_dir() -> PathBuf {
     if cfg!(target_os = "macos") {
         PathBuf::from("/Library/Application Support/ClaudeCode")

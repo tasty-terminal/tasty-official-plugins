@@ -312,6 +312,8 @@ pub(crate) struct DueFacts {
     pub foreground_name: Option<String>,
     pub foreground_pid: Option<u64>,
     pub expected_pid: Option<u64>,
+    /// 전경이 이 surface를 가진 계정 helper인가(Windows, [`crate::account_run::entry::owned_helper_foreground`]).
+    pub owned_helper: bool,
     /// `surface.is_typing` 의 `typing`.
     pub typing: bool,
     /// 마지막 사용자 입력(키보드 · IME · 붙여넣기) 뒤 경과 — `surface.is_typing` 의
@@ -341,10 +343,11 @@ pub(crate) fn judge(f: &DueFacts) -> Verdict {
     if f.state.as_deref() != Some("idle") {
         return Verdict::Cancel("not idle");
     }
-    if !f
-        .foreground_name
-        .as_deref()
-        .is_some_and(is_claude_process_name)
+    if !f.owned_helper
+        && !f
+            .foreground_name
+            .as_deref()
+            .is_some_and(is_claude_process_name)
     {
         return Verdict::Cancel("claude is not in the foreground");
     }
@@ -454,6 +457,9 @@ fn gather_facts<H: HostCall>(
         Some((name, pid)) => (Some(name), pid),
         None => (None, None),
     };
+    let owned_helper = foreground_name.as_deref().is_some_and(|name| {
+        crate::account_run::entry::owned_helper_foreground(host, surface_id, name, foreground_pid)
+    });
     let typing = host
         .call("surface.is_typing", json!({ "surface_id": surface_id }))
         .ok();
@@ -476,6 +482,7 @@ fn gather_facts<H: HostCall>(
         foreground_name,
         foreground_pid,
         expected_pid: pending.foreground_pid,
+        owned_helper,
         typing: typing_now,
         key_idle,
         since_input_window: now.saturating_duration_since(pending.input_since),
@@ -577,6 +584,7 @@ mod tests {
             foreground_name: Some("claude".into()),
             foreground_pid: Some(42),
             expected_pid: Some(42),
+            owned_helper: false,
             typing: false,
             key_idle: None,
             since_input_window: Duration::from_secs(12),

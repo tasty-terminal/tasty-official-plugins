@@ -7,8 +7,12 @@ use serde_json::Value;
 use tasty_plugin_agent_common::host_call::HostCall as HostCallSink;
 use tasty_plugin_sdk::i18n::Translator;
 
+use crate::account_run::entry;
+use crate::account_run::line::{ClaudeArgs, RunLine, Session};
+use crate::account_run::meta::{self, RunRecord};
 use crate::hook::{HostCall, RESTORE_COMMAND_META_KEY};
 use crate::profile_attach::{self, AttachRecord};
+use tasty_plugin_agent_common::accounts::AccountArg;
 
 /// 입력을 기다리는 화면으로 시작한 세션인가. `compact` 는 [`is_compaction`] 이 따로 다루고,
 /// 값이 없거나 모르는 값이면 판단하지 않는다.
@@ -216,6 +220,7 @@ pub(crate) fn session_lifecycle_calls<H: HostCallSink>(
     surface_id: u32,
     session: Option<&str>,
     params: &Value,
+    owner: Option<&RunRecord>,
     data_dir: Option<&Path>,
     tr: &Translator,
 ) {
@@ -237,7 +242,17 @@ pub(crate) fn session_lifecycle_calls<H: HostCallSink>(
         let meta = crate::reboot::attached_profile_summary(host, surface_id);
         let plan = plan_session_start_profile(session_id, &meta, data_dir, tr);
         apply_session_start_profile(calls, surface_id, session_id, &plan);
-        crate::session_options::session_start(calls, host, surface_id, data_dir, session_id, tr);
+        let options = crate::session_options::session_start(
+            calls, host, surface_id, data_dir, session_id, tr,
+        );
+        restore_as_run(
+            calls,
+            surface_id,
+            session_id,
+            owner,
+            plan.profile_file.as_deref(),
+            options.as_ref(),
+        );
 
         calls.extend(crate::stop_pairing::settings_file_for_resumed_session(
             surface_id,
@@ -258,7 +273,20 @@ pub(crate) fn session_lifecycle_calls<H: HostCallSink>(
     }
     if event == "session-end" {
         let reason = params.get("reason").and_then(Value::as_str);
-        if !matches!(reason, Some("clear" | "resume"))
+        // 소유 실행이 끝나면 기록을 지우지 않고 끝남으로 적는다. 같은 실행의 늦은 훅만 그 기록으로 받는다.
+        if let Some(owner) = owner
+            && !owner.ended
+            && entry::session_end_ends_run(reason)
+        {
+            let mut ended = owner.clone();
+            ended.ended = true;
+            calls.push(HostCall::MetaSet {
+                surface_id,
+                key: meta::RUN_META_KEY,
+                value: ended.to_json().to_string(),
+            });
+        }
+        if entry::session_end_ends_run(reason)
             && session.is_some()
             && crate::stop_pairing::settings_owner_session(host, surface_id).as_deref() == session
         {
@@ -275,5 +303,69 @@ pub(crate) fn session_lifecycle_calls<H: HostCallSink>(
             session,
             crate::stop_pairing::settings_owner_session(host, surface_id).as_deref(),
         ));
+    }
+}
+
+/// 세션의 계정을 적고, 소유 실행이면 복원 명령을 그 계정의 helper 줄로 바꾼다.
+///
+/// 복원 명령은 앞 단계가 기본 명령 → 프로필 → 옵션 순으로 덧붙인 `claude -r …`이다. helper 줄은 `--` 뒤
+/// 인자 위치가 정해져 있어 덧붙일 수 없으므로 세션·프로필·옵션·계정으로 처음부터 다시 만든다. 직접 실행이면
+/// 지금 줄을 두고 계정은 System default다. helper 줄을 만들 수 없으면 다른 계정으로 복원되지 않도록 이번
+/// 복원 명령을 쓰지 않는다(앞 값이 남는다).
+pub(crate) fn restore_as_run(
+    calls: &mut Vec<HostCall>,
+    surface_id: u32,
+    session_id: &str,
+    owner: Option<&RunRecord>,
+    profile_file: Option<&str>,
+    options: Option<&crate::session_options::SessionOptions>,
+) {
+    let account = owner.map_or(AccountArg::SystemDefault, |o| o.account.clone());
+    calls.push(HostCall::MetaSet {
+        surface_id,
+        key: meta::SESSION_ACCOUNT_META_KEY,
+        value: meta::session_account_value(session_id, &account),
+    });
+    if owner.is_none() {
+        return;
+    }
+    let line = crate::account_run::line::helper_program()
+        .map_err(|e| e.to_string())
+        .and_then(|helper| {
+            RunLine {
+                helper,
+                account,
+                spawn: None,
+                prompt: None,
+                claude_args: ClaudeArgs {
+                    session: Some(Session::Resume(session_id.to_owned())),
+                    settings: profile_file.map(String::from),
+                    permission_mode: None,
+                    model: options.and_then(|o| o.model.clone()),
+                    effort: options.and_then(|o| o.effort.clone()),
+                }
+                .to_vec(),
+            }
+            .render()
+            .map_err(|e| e.what)
+        });
+    match line {
+        Ok(line) => {
+            for call in calls.iter_mut() {
+                if let HostCall::MetaSet { key, value, .. } = call
+                    && *key == RESTORE_COMMAND_META_KEY
+                {
+                    *value = line.clone();
+                }
+            }
+        }
+        Err(e) => {
+            calls.retain(|call| {
+                !matches!(call, HostCall::MetaSet { key, .. } if *key == RESTORE_COMMAND_META_KEY)
+            });
+            tracing::warn!(
+                "claude session-start s{surface_id}: cannot build the account restore line ({e}) — keeping the previous one"
+            );
+        }
     }
 }

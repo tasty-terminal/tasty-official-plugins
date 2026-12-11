@@ -664,6 +664,7 @@ help = "按已保存来检查的设置键和值的 JSON 对象（例如 '{\"defa
 help = "不运行已安装的 claude，只检查本插件接受的值"
 
 [claude.accounts]
+old_hooks = "Claude 设置中的 Tasty 钩子来自旧版本，之前运行的迟到钩子仍可能更改此 surface。请运行 'tasty claude install' 更新钩子。"
 begin_failed = "无法开始登录任务：{}"
 cancel_left = "已取消登录，但以下项尚未删除：{}。下次执行账户命令时会再次删除。"
 default_blocked = "账户 {} 是默认账户，不能删除。请先用 'claude account-default' 设置其他默认账户。"
@@ -783,3 +784,36 @@ help = "'claude auth login' 的退出码，按 32 位无符号值传递（end）
 
 [claude.cli.arg.account_login_report_args.spawn_failed]
 help = "无法启动 'claude auth login'（end）"
+
+[claude.cli.sub.account-resume-targets]
+description = "显示 surface 中 Claude 会话使用的账户，以及可用于恢复该会话的账户（'claude account-resume-with'）。"
+
+[claude.cli.sub.account-resume-with]
+description = "用另一个账户恢复 surface 中的 Claude 会话（与 'claude reboot --account' 相同）。对话历史保持不变，之后会话使用此账户。"
+
+[claude.cli.arg.launch_args.account]
+help = "运行 Claude 的账户：账户 ID（见 'claude account-list'）或表示 System default 的 'system'。省略时使用默认账户"
+
+[claude.cli.arg.spawn_args.account]
+help = "运行子实例的账户：账户 ID（见 'claude account-list'）或表示 System default 的 'system'。省略时使用默认账户"
+
+[claude.cli.arg.respawn_args.account]
+help = "运行子实例的账户：账户 ID 或 'system'。省略时使用该子实例上次运行的账户"
+
+[claude.cli.arg.reboot_args.account]
+help = "恢复会话所用的账户：账户 ID 或 'system'。省略时使用该会话运行时的账户。对话历史保持不变"
+
+[claude.cli.arg.hook_args.run]
+help = "已安装的钩子命令附加的运行标记：账户运行为 'r:' 加运行 ID，直接启动的 claude 仅为 'r:'。不再拥有该 surface 的运行的钩子会被忽略。"
+
+[claude.cli.arg.checklist_hook_args.run]
+help = "门控命令附加的运行标记（与 'claude hook --run' 相同）。不再拥有该 surface 的运行的门控调用不会阻止，也不更改任何内容。"
+
+[claude.cli.arg.account_resume_targets_args.surface]
+help = "Claude surface ID（默认为调用方的 TASTY_SURFACE_ID）"
+
+[claude.cli.arg.account_resume_with_args.surface]
+help = "Claude surface ID（默认为调用方的 TASTY_SURFACE_ID）"
+
+[claude.cli.arg.account_resume_with_args.account]
+help = "账户 ID，或表示 System default 的 'system'"

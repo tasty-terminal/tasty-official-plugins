@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.claude"
 name = "Claude Code"
-version = "0.3.62"
+version = "0.3.63"
 description = "Claude Code CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -147,6 +147,8 @@ subcommands = [
     { name = "account-login-cancel", ipc_method = "claude.accounts_login_cancel", args = "login_job_args", description = "Cancel a login job: closes its terminal and discards what the login wrote. An added account is not listed; a reauthentication keeps the old credentials.", description_i18n_key = "claude.cli.sub.account-login-cancel.description" },
     { name = "account-default", ipc_method = "claude.accounts_set_default", args = "account_args_or_system", description = "Set the default account for new Claude runs (launch, spawn). 'system' makes the System default the default.", description_i18n_key = "claude.cli.sub.account-default.description" },
     { name = "account-delete", ipc_method = "claude.accounts_delete", args = "account_args", description = "Delete a registered account and its home. The default account cannot be deleted; set another default first.", description_i18n_key = "claude.cli.sub.account-delete.description" },
+    { name = "account-resume-targets", ipc_method = "claude.accounts_resume_targets", args = "account_resume_targets_args", description = "Show the account the Claude session in a surface runs with and the accounts it can be resumed with ('claude account-resume-with').", description_i18n_key = "claude.cli.sub.account-resume-targets.description" },
+    { name = "account-resume-with", ipc_method = "claude.accounts_resume_with", args = "account_resume_with_args", description = "Resume the Claude session in a surface with another account (same as 'claude reboot --account'). The conversation history stays; the session keeps this account afterwards.", description_i18n_key = "claude.cli.sub.account-resume-with.description" },
     { name = "account-login-report", internal = true, ipc_method = "claude.accounts_login_report", args = "account_login_report_args", description = "Internal: the login helper reports its start (and gets the home to log in to), the pid of 'claude auth login', and its exit code.", description_i18n_key = "claude.cli.sub.account-login-report.description" },
 
     { name = "account-run", internal = true, ipc_method = "claude.account_run", args = "account_run_args", description = "Internal: resolve the account of a Claude run started by the account helper. For a registered account, checks that the helper sees the same shared Claude folder, the account state, the shared links and the settings that would override the login, then prints JSON with the account home; for the System default it prints a null home. On success records the run on the surface. On failure it shows one notification and the helper does not start claude.", description_i18n_key = "claude.cli.sub.account-run.description" },
@@ -160,6 +162,7 @@ flags = [
     { name = "profile_file", type = "string", flag = "--profile-file", required = false, path_kind = "file", reject_repeat = true, help = "Claude session profile (settings JSON) injected via --settings when launching claude. Mutually exclusive with --profile", help_i18n_key = "claude.cli.arg.launch_args.profile_file.help" },
     { name = "profile", type = "string", flag = "--profile", required = false, help = "Registered Claude session profile or Stop-hook gate name(s) to attach, comma-separated for multiple (merged into one file — see 'claude profile-register' and 'claude gate-register'). Mutually exclusive with --profile-file", help_i18n_key = "claude.cli.arg.launch_args.profile.help" },
     { name = "permission_mode", type = "string", flag = "--permission-mode", required = false, help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An unknown saved value stops the call with an error instead of being ignored. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode.", help_i18n_key = "claude.cli.arg.launch_args.permission_mode.help" },
+    { name = "account", type = "string", flag = "--account", required = false, help = "Account to run Claude with: an account ID (see 'claude account-list') or 'system' for the System default. Defaults to the default account", help_i18n_key = "claude.cli.arg.launch_args.account.help" },
 ]
 
 [contributes.cli.arg_groups.spawn_args]
@@ -176,6 +179,7 @@ flags = [
     { name = "permission_mode", type = "string", flag = "--permission-mode", required = false, help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An unknown saved value stops the call with an error instead of being ignored. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode.", help_i18n_key = "claude.cli.arg.spawn_args.permission_mode.help" },
     { name = "model", type = "string", flag = "--model", required = false, help = "Model for this child session only (alias, full ID or provider identifier). Overrides profile model without editing it; retained on same-session restore. Omit to use Claude defaults.", help_i18n_key = "claude.cli.arg.spawn_args.model.help" },
     { name = "effort", type = "string", flag = "--effort", required = false, help = "Effort for this child session only: low|medium|high|xhigh|max|ultracode. Overrides profile effort without editing it; retained on same-session restore. Availability depends on Claude CLI and model.", help_i18n_key = "claude.cli.arg.spawn_args.effort.help" },
+    { name = "account", type = "string", flag = "--account", required = false, help = "Account to run the child with: an account ID (see 'claude account-list') or 'system' for the System default. Defaults to the default account", help_i18n_key = "claude.cli.arg.spawn_args.account.help" },
 ]
 
 [contributes.cli.arg_groups.children_args]
@@ -263,6 +267,7 @@ flags = [
     { name = "profile_file", type = "string", flag = "--profile-file", required = false, path_kind = "file", reject_repeat = true, help = "Claude session profile (settings JSON) injected via --settings when relaunching the child. Mutually exclusive with --profile", help_i18n_key = "claude.cli.arg.respawn_args.profile_file.help" },
     { name = "profile", type = "string", flag = "--profile", required = false, help = "Registered Claude session profile or Stop-hook gate name(s) to attach, comma-separated for multiple (merged into one file — see 'claude profile-register' and 'claude gate-register'). Mutually exclusive with --profile-file", help_i18n_key = "claude.cli.arg.respawn_args.profile.help" },
     { name = "permission_mode", type = "string", flag = "--permission-mode", required = false, help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An unknown saved value stops the call with an error instead of being ignored. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode.", help_i18n_key = "claude.cli.arg.respawn_args.permission_mode.help" },
+    { name = "account", type = "string", flag = "--account", required = false, help = "Account to run the child with: an account ID or 'system'. Defaults to the account of the child's last run", help_i18n_key = "claude.cli.arg.respawn_args.account.help" },
 ]
 
 [contributes.cli.arg_groups.codex_returns_args]
@@ -284,6 +289,7 @@ flags = [
     { name = "profile", type = "string", flag = "--profile", required = false, help = "Registered Claude session profile or Stop-hook gate name(s) to attach, comma-separated for multiple (merged into one file — see 'claude profile-register' and 'claude gate-register'). Persists on the surface (re-resolved from the registry on each future reboot, so edits to the profile or gate are picked up) and is inherited until cleared with --clear-profile. Mutually exclusive with --profile-file", help_i18n_key = "claude.cli.arg.reboot_args.profile.help" },
     { name = "clear_profile", type = "bool", flag = "--clear-profile", required = false, help = "Detach a previously attached session profile (path- or name-based) before resuming", help_i18n_key = "claude.cli.arg.reboot_args.clear_profile.help" },
     { name = "permission_mode", type = "string", flag = "--permission-mode", required = false, help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An unknown saved value stops the call with an error instead of being ignored. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode.", help_i18n_key = "claude.cli.arg.reboot_args.permission_mode.help" },
+    { name = "account", type = "string", flag = "--account", required = false, help = "Account to resume the session with: an account ID or 'system'. Defaults to the account the session ran with. The conversation history stays where it is", help_i18n_key = "claude.cli.arg.reboot_args.account.help" },
 ]
 
 [contributes.cli.arg_groups.child_profile_args]
@@ -304,6 +310,7 @@ positional = [
 ]
 flags = [
     { name = "surface", type = "u32",    flag = "--surface", required = false, help = "Surface ID the hook is firing for (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "claude.cli.arg.hook_args.surface.help" },
+    { name = "run", type = "string", flag = "--run", required = false, help = "Run marker added by the installed hook command: 'r:' and the run ID of an account run, or 'r:' alone for a directly started claude. A hook of a run that no longer owns the surface is ignored.", help_i18n_key = "claude.cli.arg.hook_args.run.help" },
     { name = "session", type = "string", flag = "--session", required = false, stdin_field = "session_id", help = "Claude Code session ID. Auto-populated from stdin JSON 'session_id' when Claude Code invokes the hook.", help_i18n_key = "claude.cli.arg.hook_args.session.help" },
     { name = "message", type = "string", flag = "--message", required = false, stdin_field = "message",    help = "Hook message text (used for notification token extraction). Auto-populated from stdin JSON 'message'.", help_i18n_key = "claude.cli.arg.hook_args.message.help" },
     { name = "notification_type", type = "string", flag = "--notification-type", required = false, stdin_field = "notification_type", help = "Claude Code notification subtype (e.g. permission_prompt, auth_success). Auto-populated from stdin JSON 'notification_type'. Decides whether the notification sets needs_input, sets active, or leaves the state unchanged. A missing value sets needs_input; an unlisted value leaves the state unchanged.", help_i18n_key = "claude.cli.arg.hook_args.notification_type.help" },
@@ -332,6 +339,7 @@ flags = [
     { name = "last_assistant_message", type = "string", flag = "--last-assistant-message", required = false, help = "The assistant's last message text, searched for the completion sentinel. Auto-populated from stdin JSON 'last_assistant_message'.", help_i18n_key = "claude.cli.arg.checklist_hook_args.last_assistant_message.help" },
     # Claude Code 는 이 상한을 환경 변수로만 받는다. 게이트 명령이 그 값을 인자로 옮긴다.
     { name = "block_cap", type = "string", flag = "--block-cap", required = false, help = "Claude Code's cap on consecutive Stop-hook blocks (CLAUDE_CODE_STOP_HOOK_BLOCK_CAP). The gate command passes the environment value; empty means the default 8. A block that reaches the cap does not continue the turn, so the child is reported idle.", help_i18n_key = "claude.cli.arg.checklist_hook_args.block_cap.help" },
+    { name = "run", type = "string", flag = "--run", required = false, help = "Run marker added by the gate command, as in 'claude hook --run'. A gate call of a run that no longer owns the surface does not block and changes nothing.", help_i18n_key = "claude.cli.arg.checklist_hook_args.run.help" },
     # Stop payload에는 게이트 이름이 없어 등록한 명령의 인자로 전달한다. 생략하면 기본 게이트다.
     { name = "gate", type = "string", flag = "--gate", required = false, default = "continue-checklist", help = "Name of the Stop-hook gate whose body, sentinel and round limit this hook decides with (see 'claude gate-register'). Defaults to the built-in continue-checklist gate.", help_i18n_key = "claude.cli.arg.checklist_hook_args.gate.help" },
 ]
@@ -394,6 +402,17 @@ flags = [
 [contributes.cli.arg_groups.account_args_or_system]
 flags = [
     { name = "account", type = "string", flag = "--account", required = true, help = "Account ID, or 'system' for the System default", help_i18n_key = "claude.cli.arg.account_args_or_system.account.help" },
+]
+
+[contributes.cli.arg_groups.account_resume_targets_args]
+flags = [
+    { name = "surface", type = "u32", flag = "--surface", required = false, help = "Claude surface ID (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "claude.cli.arg.account_resume_targets_args.surface.help" },
+]
+
+[contributes.cli.arg_groups.account_resume_with_args]
+flags = [
+    { name = "surface", type = "u32", flag = "--surface", required = false, help = "Claude surface ID (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "claude.cli.arg.account_resume_with_args.surface.help" },
+    { name = "account", type = "string", flag = "--account", required = true, help = "Account ID, or 'system' for the System default", help_i18n_key = "claude.cli.arg.account_resume_with_args.account.help" },
 ]
 
 [contributes.cli.arg_groups.login_job_args]

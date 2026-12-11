@@ -88,6 +88,22 @@ pub(crate) struct Sequence {
     notice_base: String,
 }
 
+#[cfg(test)]
+impl Prepared {
+    /// 셸에 보낼 재개 줄.
+    pub(crate) fn command(&self) -> &str {
+        &self.command
+    }
+}
+
+#[cfg(test)]
+impl Sequence {
+    /// 셸에 보낼 재개 줄.
+    pub(crate) fn command(&self) -> &str {
+        &self.command
+    }
+}
+
 /// 재시작 절차를 맡길 수 있는 호스트. 실제 호스트 핸들은 Ctrl+C·resume·안내 절차를 돌린다.
 /// 시험 호스트는 절차를 돌리지 않고 공통 처리기의 검사와 쓰기만 기록한다.
 pub(crate) trait RebootHost: HostCall + Clone + Send + 'static {
@@ -230,12 +246,34 @@ pub(crate) fn prepare_reboot<H: HostCall>(
         crate::handlers::resolve_permission_mode(host, params, profile_file.as_deref(), tr)?;
 
     let options = crate::session_options::load(host, surface_id, data_dir, &session_id, tr)?;
-    let command = resume_with_options(
-        &session_id,
-        profile_file.as_deref(),
-        permission_mode.as_deref(),
-        &options,
-    );
+    // 계정: 명시 값, 없으면 재개할 세션과 함께 기록된 계정(기록 없음 = System default).
+    let launcher = crate::account_run::resolve::launcher(
+        host,
+        Some(surface_id),
+        data_dir,
+        crate::handlers::account_param(params),
+        crate::account_run::resolve::Fallback::Recorded(
+            crate::account_run::meta::read_session_account(host, surface_id, &session_id),
+        ),
+        tr,
+    )?;
+    let command = match launcher {
+        crate::account_run::resolve::Launcher::Direct => resume_with_options(
+            &session_id,
+            profile_file.as_deref(),
+            permission_mode.as_deref(),
+            &options,
+        ),
+        crate::account_run::resolve::Launcher::Helper { program, account } => resume_run_line(
+            program,
+            account,
+            &session_id,
+            profile_file.as_deref(),
+            permission_mode.as_deref(),
+            &options,
+            tr,
+        )?,
+    };
 
     let Some(baseline) = query_foreground(host, surface_id) else {
         return Err(IpcMethodError::new(tr.t_fmt(
@@ -558,6 +596,37 @@ pub(crate) fn resume_with_options(
     )
 }
 
+/// 계정 helper로 같은 세션을 재개하는 줄과 제출 문자(\r). 넣을 수 없는 값이 있으면 오류다.
+pub(crate) fn resume_run_line(
+    helper: String,
+    account: tasty_plugin_agent_common::accounts::AccountArg,
+    session_id: &str,
+    profile_file: Option<&str>,
+    permission_mode: Option<&str>,
+    options: &crate::session_options::SessionOptions,
+    tr: &Translator,
+) -> Result<String, IpcMethodError> {
+    use crate::account_run::line::{ClaudeArgs, RunLine, Session};
+    let line = RunLine {
+        helper,
+        account,
+        spawn: None,
+        prompt: None,
+        claude_args: ClaudeArgs {
+            session: Some(Session::Resume(session_id.to_owned())),
+            settings: profile_file.map(String::from),
+            permission_mode: permission_mode.map(String::from),
+            model: options.model.clone(),
+            effort: options.effort.clone(),
+        }
+        .to_vec(),
+    };
+    let text = line
+        .render()
+        .map_err(|e| IpcMethodError::new(tr.t_fmt("claude.accounts.line_invalid", &e.what)))?;
+    Ok(format!("{text}\r"))
+}
+
 /// 복원에도 사용하는 resume 명령 본문. 제출 문자는 포함하지 않는다.
 /// 승인 정책은 이번 호출에만 적용하므로 이 문자열에는 저장하지 않는다.
 pub(crate) fn resume_command_line(session_id: &str, profile_file: Option<&str>) -> String {
@@ -677,7 +746,11 @@ fn resume_and_wait(
         return false;
     }
 
-    if !poll_foreground(host, surface_id, RETURN_WAIT, |name| name == baseline) {
+    if !poll_foreground_pid(host, surface_id, RETURN_WAIT, |name, pid| {
+        returned(baseline, name, || {
+            crate::account_run::entry::owned_helper_foreground(host, surface_id, name, pid)
+        })
+    }) {
         tracing::warn!(
             "claude reboot s{surface_id}: claude did not return to foreground within {}s — resume sent but notice skipped",
             RETURN_WAIT.as_secs()
@@ -727,8 +800,11 @@ fn try_deliver_notice_once(
     baseline: &str,
     notice: &str,
 ) -> NoticeAttempt {
-    match query_foreground(host, surface_id) {
-        Some(name) if name == baseline => {}
+    match query_foreground_pid(host, surface_id) {
+        Some((name, pid))
+            if returned(baseline, &name, || {
+                crate::account_run::entry::owned_helper_foreground(host, surface_id, &name, pid)
+            }) => {}
         other => {
             tracing::warn!(
                 "claude reboot s{surface_id}: foreground changed to {other:?} before notice — aborting"
@@ -749,6 +825,49 @@ fn try_deliver_notice_once(
         NoticeAttempt::Confirmed
     } else {
         NoticeAttempt::NotYetVisible
+    }
+}
+
+/// 재개한 Claude가 전경으로 돌아왔는가. 이름이 요청 때와 같거나, 이 surface를 가진 계정 helper(Windows에서 자식
+/// `claude`를 기다리는 helper)다. `owned`는 이름이 같지 않을 때만 부른다(소유 기록 조회).
+pub(crate) fn returned(baseline: &str, name: &str, owned: impl FnOnce() -> bool) -> bool {
+    name == baseline || owned()
+}
+
+/// `surface.foreground_process` 1회 조회(이름·pid). 실패/이름 없음 → None.
+fn query_foreground_pid<H: HostCall>(host: &H, surface_id: u32) -> Option<(String, Option<u64>)> {
+    let resp = host
+        .call(
+            "surface.foreground_process",
+            json!({ "surface_id": surface_id }),
+        )
+        .ok()?;
+    let name = resp
+        .get("name")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())?
+        .to_owned();
+    Some((name, resp.get("pid").and_then(Value::as_u64)))
+}
+
+/// [`poll_foreground`]의 이름·pid 판.
+fn poll_foreground_pid(
+    host: &HostHandle,
+    surface_id: u32,
+    timeout: Duration,
+    pred: impl Fn(&str, Option<u64>) -> bool,
+) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match query_foreground_pid(host, surface_id) {
+            Some((name, pid)) if pred(&name, pid) => return true,
+            Some(_) => {}
+            None => return false,
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(FG_POLL_INTERVAL);
     }
 }
 
@@ -1131,8 +1250,9 @@ mod tests {
         let prepared = prepare_reboot(&host, 4, &json!({}), data, &tr).unwrap();
         assert_no_state_change(&host, "inherited path");
         assert_eq!(prepared.action, ProfileOption::Keep);
+        // 데이터 폴더가 있으면 계정 기능이 켜져 System default helper 줄로 재개한다.
         assert!(
-            prepared.command.contains("--permission-mode plan"),
+            prepared.command.contains("'--permission-mode' 'plan'"),
             "{}",
             prepared.command
         );

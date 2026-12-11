@@ -664,6 +664,7 @@ help = "JSON object of setting keys and values to check as if saved, e.g. '{\"de
 help = "Skip running the installed claude; check only the values this plugin accepts"
 
 [claude.accounts]
+old_hooks = "The Tasty hooks in the Claude settings are from an older version, so a late hook of a previous run can still change this surface. Run 'tasty claude install' to update them."
 begin_failed = "The login job could not be started: {}"
 cancel_left = "The login was cancelled, but these were not removed yet: {}. They are removed again at the next account command."
 default_blocked = "Account {} is the default account and cannot be deleted. Set another default with 'claude account-default' first."
@@ -783,3 +784,36 @@ help = "Exit code of 'claude auth login' as an unsigned 32-bit value (end)"
 
 [claude.cli.arg.account_login_report_args.spawn_failed]
 help = "'claude auth login' could not be started (end)"
+
+[claude.cli.sub.account-resume-targets]
+description = "Show the account the Claude session in a surface runs with and the accounts it can be resumed with ('claude account-resume-with')."
+
+[claude.cli.sub.account-resume-with]
+description = "Resume the Claude session in a surface with another account (same as 'claude reboot --account'). The conversation history stays; the session keeps this account afterwards."
+
+[claude.cli.arg.launch_args.account]
+help = "Account to run Claude with: an account ID (see 'claude account-list') or 'system' for the System default. Defaults to the default account"
+
+[claude.cli.arg.spawn_args.account]
+help = "Account to run the child with: an account ID (see 'claude account-list') or 'system' for the System default. Defaults to the default account"
+
+[claude.cli.arg.respawn_args.account]
+help = "Account to run the child with: an account ID or 'system'. Defaults to the account of the child's last run"
+
+[claude.cli.arg.reboot_args.account]
+help = "Account to resume the session with: an account ID or 'system'. Defaults to the account the session ran with. The conversation history stays where it is"
+
+[claude.cli.arg.hook_args.run]
+help = "Run marker added by the installed hook command: 'r:' and the run ID of an account run, or 'r:' alone for a directly started claude. A hook of a run that no longer owns the surface is ignored."
+
+[claude.cli.arg.checklist_hook_args.run]
+help = "Run marker added by the gate command, as in 'claude hook --run'. A gate call of a run that no longer owns the surface does not block and changes nothing."
+
+[claude.cli.arg.account_resume_targets_args.surface]
+help = "Claude surface ID (defaults to caller's TASTY_SURFACE_ID)"
+
+[claude.cli.arg.account_resume_with_args.surface]
+help = "Claude surface ID (defaults to caller's TASTY_SURFACE_ID)"
+
+[claude.cli.arg.account_resume_with_args.account]
+help = "Account ID, or 'system' for the System default"

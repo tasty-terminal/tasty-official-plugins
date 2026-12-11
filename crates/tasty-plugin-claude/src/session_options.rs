@@ -335,7 +335,7 @@ pub(crate) fn session_start<H: HostCall>(
     data_dir: Option<&Path>,
     session_id: &str,
     tr: &Translator,
-) {
+) -> Option<SessionOptions> {
     match load(host, surface_id, data_dir, session_id, tr) {
         Ok(options) => {
             for call in calls.iter_mut() {
@@ -351,6 +351,7 @@ pub(crate) fn session_start<H: HostCall>(
                 value: bound_json(session_id, false, &options).to_string(),
             });
             store(data_dir, session_id, &options);
+            Some(options)
         }
         Err(e) => {
             // Do not replace a previously explicit restoration with an unqualified command.
@@ -362,6 +363,7 @@ pub(crate) fn session_start<H: HostCall>(
                 "claude session-start: cannot restore session options: {}",
                 e.message
             );
+            None
         }
     }
 }
