@@ -1,14 +1,14 @@
 manifest_version = 1
 id = "com.tasty.agent-stream"
 name = "Agent Stream"
-version = "0.2.19"
+version = "0.2.20"
 description = "Tails AI agent session transcripts and normalizes them into structured stream events"
 api_version = "1"
 # 배포 번들에는 포함하지 않는다(docs/plugins/agent-stream/index.md). 대화 기록을 네트워크로 내보낼 수 있어 재검토가 필요하다.
 # 개발 번들 동기화는 이 플래그와 별개다. 웹훅의 순차 요청 등록은 사용자가 따로 구성한다.
 bundle = false
 lang_dir = "lang"
-min_tasty_version = "0.15.0"
+min_tasty_version = "0.15.2"
 
 [entry]
 type = "process"
