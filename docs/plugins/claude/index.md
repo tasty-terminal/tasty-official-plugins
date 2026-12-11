@@ -32,6 +32,99 @@
 - 지우지 않는 것: `CLAUDE_CODE_*` 접두사 전체는 지우지 않는다. 그 이름 대부분이 사용자가 넣는 설정(`CLAUDE_CODE_GIT_BASH_PATH`·`CLAUDE_CODE_OAUTH_TOKEN`·`CLAUDE_CODE_USE_BEDROCK` 등)이다. `ANTHROPIC_API_KEY`와 W3C 표준 이름 `TRACEPARENT`도 남는다.
 - 플러그인을 비활성화하거나 제거하면 이 목록은 적용되지 않는다.
 
+## 계정 전환
+
+Claude 계정을 여럿 등록해 두고 실행마다 고른다. 계정마다 인증만 따로 두고, 대화 기록·설정·스킬·플러그인 같은 나머지는 System default와 함께 쓴다.
+
+- **System default**: Tasty를 띄운 환경의 Claude 폴더(`CLAUDE_CONFIG_DIR`, 없으면 `~/.claude`)와 그 로그인. 이 폴더를 **공유 루트**라 부른다. 계정 인자 값은 `system`이다.
+- **등록 계정**: 플러그인 데이터 폴더 아래의 계정 홈. 실행할 때 `CLAUDE_CONFIG_DIR`을 그 홈으로 둔다. 홈의 인증 저장분 밖의 항목은 공유 루트를 가리키는 링크다.
+- 플러그인 데이터 폴더가 없으면 계정 기능 전체가 꺼지고 실행 줄은 이전처럼 `claude …`다. 이때 `--account <id>`를 주면 오류다.
+
+### 명령
+
+| 명령 | 하는 일 |
+|---|---|
+| `tasty claude account-list [--remote-surface N]` | 등록 계정, 상태, 기본 계정. `--remote-surface`가 attach mirror surface면 그 서버의 목록 |
+| `tasty claude account-add --name <이름>` | 새 터미널에서 `claude auth login`을 계정 홈으로 실행한다. 로그인이 성공하고 인증 파일이 생긴 뒤에만 목록에 오른다 |
+| `tasty claude account-reauth --account <id>` | 다시 로그인한다. 새 로그인이 성공할 때까지 이전 인증을 둔다 |
+| `tasty claude account-login-status --job <id>`·`account-login-cancel --job <id>` | 로그인 작업의 상태와 취소. 취소하면 터미널을 닫고 로그인이 쓴 것을 버린다 |
+| `tasty claude account-default --account <id\|system>` | launch·spawn의 기본 계정 |
+| `tasty claude account-delete --account <id>` | 계정과 그 홈을 지운다. 기본 계정은 지우지 못한다 |
+| `tasty claude account-resume-targets --surface N` | 그 surface 세션의 지금 계정과 고를 수 있는 계정 |
+| `tasty claude account-resume-with --surface N --account <id\|system>` | 그 세션을 고른 계정으로 다시 띄운다(`reboot --account`와 같다). 대화 기록은 공유 루트에 있어 옮기지 않는다 |
+
+`launch`·`spawn`·`respawn`·`reboot`는 `--account <id|system>`을 받는다. 목록의 상태는 `ready`(로그인 정보 있음, 만료는 확인하지 않음)·`unreadable`·`unknown`이다. 로그인·네트워크 없이 되살릴 수 없는 만료를 가리는 문서화된 수단이 없어 만료로 거절하지 않는다. 만료된 계정은 그 계정 홈 안에서 Claude가 로그인을 요구하고, 다른 계정의 인증으로 돌지 않는다. macOS는 인증이 Keychain에 있어 추가·재인증을 지원하지 않는다.
+
+### 실행 종류별 계정
+
+| 실행 | 쓰는 계정 |
+|---|---|
+| launch·spawn, 인자 없음 | 기본 계정. 기본이 없으면 System default |
+| launch·spawn·respawn·reboot, `--account` | 그 계정 |
+| respawn, 인자 없음 | 그 자식 surface의 마지막 관리 실행 계정(`claude-account`). 기록이 없으면 System default |
+| reboot, 인자 없음 | 재개할 세션과 함께 기록된 계정(`claude-session-account`). 사용자가 직접 친 `claude`의 세션과 기록이 없는 세션은 System default |
+| SessionStart가 남기는 복원 줄 | 그 surface를 가진 관리 실행이면 그 계정의 helper 줄. 직접 친 `claude`면 이전 줄(`claude -r <sid>`) |
+| 앱 복원·닫힌 항목 다시 열기 | 저장된 복원 줄 그대로. helper 줄이면 그 `--account`, `claude -r` 줄(계정 ID 없음)이면 System default |
+
+계정을 정하지 못하면(없는 ID, 상태를 읽지 못함, 공유 항목 이상, 로그인보다 앞서는 설정 인증) 다른 계정으로 바꾸지 않는다. 알림 1건을 내고 자식을 띄우지 않는다.
+
+### 실행 줄과 셸
+
+관리 실행은 계정이 System default여도 플러그인 실행 파일(helper) 한 줄이다.
+
+```
+'<helper>' 'run' '--account' '<id|system>' [--surface N --agent-id A --token-file F] [--prompt-file F] '--' <claude 인자>
+```
+
+- 모든 단어는 작은따옴표로 감싸고 `'`·`\`는 따옴표 밖으로 뺀다. 제어 문자가 든 값은 줄을 만들기 전에 거절한다. sh·bash·zsh·fish가 같은 인자로 읽는 것을 시험으로 확인했다(`tests/run_line_shells.rs`). Windows Git Bash는 확인하지 않았다.
+- 세션 토큰과 첫 프롬프트는 줄에 넣지 않고 한 번 쓰는 파일(0600)로 넘긴다. helper가 읽고 지운다.
+- helper는 `tasty claude account-run`으로 계정을 확인한 뒤 PATH의 `claude`를 실행한다. Linux·macOS는 helper 프로세스가 그대로 `claude`가 되고(exec), Windows는 자식을 띄워 기다린다. 그래서 사용자 셸의 `claude` alias·함수는 관리 실행에 쓰이지 않는다. 직접 친 `claude`에는 지금처럼 쓰인다.
+- 등록 계정 실행은 자식 환경에서 인증 변수 `CLAUDE_CODE_USE_BEDROCK`·`CLAUDE_CODE_USE_VERTEX`·`CLAUDE_CODE_USE_FOUNDRY`·`ANTHROPIC_AUTH_TOKEN`·`ANTHROPIC_API_KEY`·`CLAUDE_CODE_OAUTH_TOKEN`·`ANTHROPIC_PROFILE`을 뺀다. 이 값들은 저장된 로그인보다 앞서기 때문이다([인증 우선순위](https://code.claude.com/docs/en/authentication)). 공유 `settings.json`, `--settings` 프로필, 작업 폴더의 `.claude/settings.json`·`.claude/settings.local.json`, 관리 설정에 `apiKeyHelper`나 `env`의 같은 변수가 있으면 등록 계정 실행을 거절한다(파일은 바꾸지 않는다). System default 실행은 아무것도 빼거나 검사하지 않는다.
+- helper가 Tasty CLI에 닿지 못하면(플러그인을 끈 뒤 저장된 줄을 실행한 경우 등) 알림을 낼 수 없다. helper는 원인을 stderr에 쓰고 0이 아닌 코드로 끝나며 `claude`를 띄우지 않는다.
+
+### 실행 표지와 늦은 훅
+
+계정은 세션이 아니라 실행에 묶인다. 같은 `claude` 안의 `/clear`·`/resume`은 새 세션을 열어도 인증은 그대로이기 때문이다.
+
+- helper는 띄울 때마다 새 실행 ID를 만들어 surface 메타 `claude-run`(`run_id`·계정·pid·시작 시각·`ended`)에 쓰고 자식 환경 `TASTY_CLAUDE_RUN_ID`로 넘긴다. 실행이 끝나도 지우지 않고 `ended`로 남긴다.
+- 훅 명령과 게이트 명령은 `--run "r:${TASTY_CLAUDE_RUN_ID-}"`를 넘긴다. `r:<id>`는 실행 ID가 그 surface의 `claude-run`과 같을 때만 처리하고, `r:`(직접 친 `claude`)는 관리 실행이 살아 있으면 버린다. 그래서 같은 세션을 다른 계정으로 다시 띄운 뒤 앞 실행의 늦은 훅이 새 실행의 상태를 바꾸지 않는다.
+- 이 표지가 없는 이전 훅이 남아 있으면 살아 있는 관리 실행의 훅으로 보고, 관리 실행 때 "훅을 다시 설치하라"는 알림을 플러그인 프로세스당 한 번 낸다. `tasty claude install`을 다시 실행하면 된다.
+- SessionEnd 사유가 `clear`·`resume`이 아니면 그 실행을 `ended`로 적는다.
+- 한계: 관리 `claude`를 Ctrl+Z로 멈춘 채 같은 surface에서 직접 `claude`를 치면, 관리 실행이 살아 있어 직접 실행의 훅이 버려진다. `claude`의 Bash 도구 안에서 다시 띄운 `claude`는 환경을 물려받아 같은 실행으로 보인다.
+- Windows는 전경 프로세스가 helper로 보이므로, 이름이 helper이고 pid가 그 surface의 살아 있는 `claude-run`과 같으면 Claude 전경으로 본다(자동 재개·reboot).
+
+판정은 `src/account_run/tests_runs.rs`의 시험으로 고정한다.
+
+### 공유와 분리
+
+분리는 인증 저장분뿐이고 나머지는 공유한다. 근거는 Claude Code 공식 문서와 격리 폴더(로그인 없음, Claude Code 2.1.340)에서 본 결과다.
+
+| 항목 | 처리 | 근거 |
+|---|---|---|
+| `.credentials.json` | 계정마다 | Linux·Windows의 로그인 파일이며 `CLAUDE_CONFIG_DIR` 아래에 생긴다([Credential management](https://code.claude.com/docs/en/authentication)) |
+| `.claude.json`, `backups/` | 계정마다 | `CLAUDE_CONFIG_DIR`이 있으면 그 아래에 생기고 계정 정보가 함께 든다([settings](https://code.claude.com/docs/en/settings)). `backups/`는 그 사본이다 |
+| `settings.json`, `CLAUDE.md` | 파일 링크로 공유 | CLI가 `settings.json`을 고칠 때 링크를 그대로 두고 대상을 바꾸는 것을 보았다. `CLAUDE.md` 링크는 Edit 도구가 쓰기를 거절해 링크가 깨지지 않는다 |
+| 공유 루트의 모든 폴더 | 폴더 링크로 공유 | `projects`(대화 기록), `skills`·`commands`·`agents`·`plugins` 등 |
+| `projects`·`sessions`·`plugins`·`skills`·`commands`·`agents`·`output-styles`·`rules`·`themes`·`workflows`·`agent-memory` | 공유 루트에 없으면 빈 폴더로 만들어 링크 | 사용자 범위로 문서화된 폴더([.claude 폴더](https://code.claude.com/docs/en/claude-directory))와 실행 중 생기는 폴더. 목록 밖에서 계정 실행이 처음 만든 폴더는 그 계정 홈에 남는다 |
+
+- 공유되지 않는 것: `.claude.json`에 든 사용자 범위 MCP 설정, 프로젝트별 신뢰 상태, `/config`가 쓰는 전역 설정은 계정마다 따로다. 프로젝트 `.mcp.json`은 작업 폴더에 있어 공유된다.
+- `projects`와 `settings.json`이 정상 링크가 아니면 실행과 계정 추가를 거절한다(대화 기록이 계정 홈에 따로 쌓이거나 Tasty 훅 없이 돌게 된다). 다른 항목의 이상은 실행하고 알림 1건을 낸다.
+- 훅은 공유 루트의 `settings.json`에 한 번 설치한다. 계정 추가·삭제는 이 파일을 바꾸지 않는다.
+- Console 로그인(API 키 없음)은 구성 폴더 밖에 저장되어 계정별로 나뉘지 않는다. 지원하는 방식은 구독 로그인뿐이다.
+
+### `CLAUDE_CONFIG_DIR` 범위
+
+- 공유 루트는 Tasty를 띄운 환경의 `CLAUDE_CONFIG_DIR`(비어 있지 않은 절대 경로)이고, 없으면 `~/.claude`다. 비었거나 상대 경로면 지원하지 않는다: 등록 계정 실행·추가·재인증을 거절하고, `tasty claude install`도 오류로 멈춘다.
+- 셸 시작 설정에서만 `CLAUDE_CONFIG_DIR`을 바꾸면 helper가 본 루트와 플러그인 루트가 달라진다. 이때 등록 계정 실행은 두 경로를 담은 알림과 함께 거절한다. System default 실행은 그대로 한다.
+
+### 원격 (attach mirror)
+
+계정 저장소와 인증은 Claude가 실제로 도는 서버의 것이다. client는 자기 계정을 서버로 보내지 않는다.
+
+- `spawn --account`를 mirror에 하면 원격 메서드 `spawn_account`로 보내고 서버가 자기 저장소로 계정을 정한다. 서버 플러그인이 이 메서드를 모르는 이전 판이면 실행하지 않고 알림 1건("서버 플러그인 갱신 필요")을 낸다. `--account` 없는 원격 spawn은 서버의 기본 계정이다.
+- `account-list --remote-surface N`은 서버의 목록과 서버 이름(`host`)을 준다.
+- `account-resume-targets`·`account-resume-with`는 이 Tasty가 만든 원격 자식이면 서버의 그 surface로 처리한다. 그 밖의 mirror surface는 서버가 어느 Claude surface인지 가릴 수 없어, 목록만 주고 지금 계정은 `unknown`이며 재개는 거절한다.
+
 ## Codex 호출자 요구
 
 매니페스트 `[contributes] requires_caller_context = ["codex"]`로 Codex 플러그인이 선언한 호출자 문맥을 요구한다([선언 형식](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/plugin-development.md#cli-호출자-문맥-contributescaller_context)). Codex 대화에서 부른 `tasty claude …` 명령은 CLI가 붙인 `_tasty_context.provider = "codex"`로 Codex 부모를 찾는다. `CODEX_THREAD_ID` 형식이 틀리면 CLI가 이 플러그인 명령을 실행하지 않으므로 `TASTY_SURFACE_ID`의 다른 터미널을 부모로 삼지 않는다. Codex 플러그인을 제거하면 그 선언이 없어 Codex 호출자를 알아보지 않는다.
@@ -388,7 +481,7 @@ SessionEnd는 모든 게이트에서 해당 세션의 반복 파일을 지우고
 
 훅은 호스트 호출에 실패해도 뒤의 로컬 정리를 계속한다. 응답의 `host_call_failures`에 실패한 호출 수를 넣고, 0이 아니면 `<tasty_home>/hook-failures.log`에도 기록을 시도한다. 따라서 응답의 `ok`만으로 모든 호출이 성공했다고 판단하지 않는다. [오류 처리](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/error-handling.md)와 [훅 실행 설계](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/hooks/index.md)를 참고한다.
 
-`tasty claude install`이 `~/.claude/settings.json`의 `hooks`에 아래 10개 항목을 심는다. 이벤트는 9개이며 `PostToolUse`에는 matcher가 다른 항목이 둘이다. `background-start`를 뺀 모든 항목이 같은 형태의 명령 문자열을 쓴다(`background-start`는 아래 "백그라운드 작업이 남은 `StopFailure`"의 셸 판정 명령):
+`tasty claude install`이 공유 루트(`CLAUDE_CONFIG_DIR`, 없으면 `~/.claude`, 아래 "계정 전환")의 `settings.json` `hooks`에 아래 10개 항목을 심는다. 이벤트는 9개이며 `PostToolUse`에는 matcher가 다른 항목이 둘이다. `background-start`를 뺀 모든 항목이 같은 형태의 명령 문자열을 쓴다(`background-start`는 아래 "백그라운드 작업이 남은 `StopFailure`"의 셸 판정 명령):
 
 ```
 if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
@@ -731,7 +824,8 @@ API 오류에서 실제 이벤트를 받은 실험까지 완료한 것은 아니
   백그라운드 작업이 남은 `StopFailure`는 플러그인이 기록한 작업 id를 쓰며 이름도 id다.
 - 경로: Claude Code는 작업 출력을 `<임시 폴더>/claude-<uid>/<cwd slug>/<session_id>/tasks/<id>.output`에 쓴다. 임시 폴더는
   `CLAUDE_CODE_TMPDIR`, 없으면 OS 임시 폴더다. slug는 cwd의 영숫자가 아닌 문자를 `-`로 바꾼 값이다(200자를 넘으면 해시가 붙는다).
-  서브에이전트의 `.output`은 `~/.claude/projects/<slug>/<session_id>/subagents/agent-<id>.jsonl`을 가리키는 심볼릭 링크다.
+  서브에이전트의 `.output`은 `<Claude 폴더>/projects/<slug>/<session_id>/subagents/agent-<id>.jsonl`을 가리키는 심볼릭 링크다.
+  계정 실행의 `projects`는 공유 루트를 가리키는 링크라 기록은 공유 루트에 있다.
   공식 문서에 없는 내부 규칙이며 Claude Code 2.1.291의 코드와 Linux의 실제 폴더로 확인했다.
 - 찾기: 플러그인 프로세스의 `CLAUDE_CODE_TMPDIR`·임시 폴더 아래 `claude-*` 폴더에서 slug 경로를 먼저 보고, 없으면 프로젝트 폴더를 훑어
   `<session_id>/tasks`를 찾는다. 못 찾으면 10초마다 다시 찾는다. 서브에이전트 링크는 대상 transcript가 생기기 전에 만들어지고, transcript 저장이 꺼진 세션(예: `CLAUDE_CODE_CHILD_SESSION`을 물려받은 자식)에서는 끝까지 대상이 없다. 대상이 없는 링크는 활동 판정에서 빼고, 대상이 생기면 그 시각을 활동으로 센다.

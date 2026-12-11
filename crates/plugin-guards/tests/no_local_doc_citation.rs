@@ -59,6 +59,9 @@ const ALLOWLIST: &[(&str, &[&str])] = &[
         "crates/tasty-plugin-claude/src/account_run/spec.rs",
         &["local-folder"],
     ),
+    // Its document names the same Claude Code folder and the account file when it explains
+    // what accounts share.
+    ("docs/plugins/claude/index.md", &["local-folder"]),
     (
         SELF_KEY,
         &[
