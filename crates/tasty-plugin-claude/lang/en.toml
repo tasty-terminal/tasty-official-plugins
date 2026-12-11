@@ -155,6 +155,7 @@ warning_idle_children = " Idle children at index {} can be reused with respawn i
 warning_stale_children = " The latest foreground lookup found a shell for children at index {}, but they never reported completion. Check their current state before considering respawn."
 
 [claude.install]
+root_unsupported = "CLAUDE_CONFIG_DIR is empty or a relative path. Set it to an absolute path or unset it, then install again."
 mod_failed = "Could not install the notification mod: {}"
 no_home_dir = "cannot determine home directory"
 settings_root_not_object = "~/.claude/settings.json root is not a JSON object"

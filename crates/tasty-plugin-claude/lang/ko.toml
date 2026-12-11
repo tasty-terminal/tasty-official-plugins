@@ -154,6 +154,7 @@ warning_idle_children = " 인덱스 {}의 idle 자식은 새로 만들지 않고
 warning_stale_children = " 최근 전경 조회에서 인덱스 {}의 자식이 셸로 확인됐지만 완료 보고는 없습니다. 현재 상태를 확인한 뒤 respawn을 검토하세요."
 
 [claude.install]
+root_unsupported = "CLAUDE_CONFIG_DIR이 비었거나 상대 경로입니다. 절대 경로로 정하거나 지운 뒤 다시 설치하세요."
 mod_failed = "완료 알림 mod를 설치하지 못했습니다: {}"
 no_home_dir = "홈 디렉터리를 확인할 수 없습니다"
 settings_root_not_object = "~/.claude/settings.json의 최상위 값이 JSON 객체가 아닙니다"

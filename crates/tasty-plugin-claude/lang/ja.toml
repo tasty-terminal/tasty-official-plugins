@@ -154,6 +154,7 @@ warning_idle_children = " index {} の idle な子は、新規 spawn の代わ�
 warning_stale_children = " 直近のフォアグラウンドプロセスの照会では、インデックス {} の子はシェルとして記録されていますが、完了報告はありません。現在の状態を確認してから respawn を検討してください。"
 
 [claude.install]
+root_unsupported = "CLAUDE_CONFIG_DIR が空か相対パスです。絶対パスに設定するか削除してから、もう一度インストールしてください。"
 mod_failed = "完了通知 mod をインストールできませんでした: {}"
 no_home_dir = "ホームディレクトリを特定できません"
 settings_root_not_object = "~/.claude/settings.json のルート値が JSON object ではありません"

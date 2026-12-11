@@ -56,7 +56,7 @@ pub(crate) enum Finding {
 /// 그 실행이 읽을 설정. 공유 루트 사용자 설정, `--settings` 값들, 작업 디렉터리와 그 git 저장소 뿌리의
 /// 프로젝트 설정·로컬 설정, 관리 설정.
 pub(crate) fn sources(root: &Path, settings: &[String], cwd: &Path) -> Vec<Source> {
-    let mut out = vec![Source::File(root.join("settings.json"))];
+    let mut out = vec![Source::File(crate::install::claude_settings_path(root))];
     out.extend(given(settings, cwd));
     let mut project_dirs = vec![cwd.to_path_buf()];
     if let Some(repo) = git_root(cwd)

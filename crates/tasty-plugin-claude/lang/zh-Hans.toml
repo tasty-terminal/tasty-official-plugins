@@ -155,6 +155,7 @@ warning_idle_children = " 索引为 {} 的空闲子实例可通过 respawn 复�
 warning_stale_children = " 最近一次前台查询发现索引为 {} 的子实例正在运行 Shell，但它们从未报告完成。考虑 respawn 前，检查其当前状态。"
 
 [claude.install]
+root_unsupported = "CLAUDE_CONFIG_DIR 为空或是相对路径。请将其设为绝对路径或取消设置，然后重新安装。"
 mod_failed = "无法安装通知模组：{}"
 no_home_dir = "无法确定主目录"
 settings_root_not_object = "~/.claude/settings.json 的根值不是 JSON 对象"

@@ -318,7 +318,9 @@ fn warn_old_hooks<H: HostCall>(
     tr: &Translator,
 ) {
     let root = match (&run.root, plugin_root) {
-        (RootView::Path(path), _) | (_, RootView::Path(path)) => Some(path.join("settings.json")),
+        (RootView::Path(path), _) | (_, RootView::Path(path)) => {
+            Some(crate::install::claude_settings_path(path))
+        }
         _ => None,
     };
     let old = root

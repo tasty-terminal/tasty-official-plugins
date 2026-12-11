@@ -3,7 +3,9 @@
 //! Claude Code 는 백그라운드 작업의 출력을 `<임시 폴더>/claude-<uid>/<cwd slug>/<session_id>/tasks/<id>.output`
 //! 에 쓴다. 임시 폴더는 `CLAUDE_CODE_TMPDIR` 이 있으면 그 값, 없으면 OS 임시 폴더다. slug 는 cwd 의
 //! 영숫자가 아닌 문자를 `-` 로 바꾼 값이다. 서브에이전트의 `.output` 은
-//! `~/.claude/projects/<slug>/<session_id>/subagents/agent-<id>.jsonl` 을 가리키는 심볼릭 링크다.
+//! `<Claude 폴더>/projects/<slug>/<session_id>/subagents/agent-<id>.jsonl` 을 가리키는 심볼릭 링크다. Claude 폴더는
+//! `CLAUDE_CONFIG_DIR`(없으면 `~/.claude`)이고, 계정 실행이면 계정 홈이다. 계정 홈의 `projects` 는 공유 루트의
+//! `projects` 를 가리키는 링크라 기록은 공유 루트 한곳에 있다.
 //! 공식 문서에 없는 내부 경로이며 Claude Code 2.1.291 의 코드와 실제 폴더로 확인했다. 버전에 따라 바뀔 수 있어,
 //! 찾지 못하면 호출자가 기존 출력 정지 기준으로 돌아간다.
 //!

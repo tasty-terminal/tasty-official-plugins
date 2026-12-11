@@ -1,4 +1,4 @@
-//! ~/.claude/settings.json에 Tasty 훅을 추가·갱신·제거한다.
+//! Claude 구성 폴더(공유 루트)의 settings.json에 Tasty 훅을 추가·갱신·제거한다.
 
 use std::path::{Path, PathBuf};
 
@@ -73,17 +73,41 @@ fn background_start_command() -> String {
 const BACKGROUND_PAYLOAD_PATTERNS: &str =
     r#"*'"backgroundTaskId":"'*|*'"isAsync":true'*|*'"tool_name":"Monitor"'*"#;
 
+/// Claude 구성 폴더(공유 루트)의 사용자 설정 파일.
+///
+/// 훅과 알림 모듈은 계정 홈이 아니라 이 파일에 설치한다. 계정 홈의 `settings.json`은 이 파일을 가리키는 링크라,
+/// 계정 홈 경로로 설치하면 알림 모듈이 링크 경로를 기록할 수 있다.
+pub(crate) fn claude_settings_path(root: &Path) -> PathBuf {
+    root.join("settings.json")
+}
+
+/// Tasty 프로세스 환경의 공유 루트(`CLAUDE_CONFIG_DIR`, 없으면 `~/.claude`)의 사용자 설정 파일.
 #[cfg(not(test))]
-pub(crate) fn claude_settings_path(tr: &Translator) -> Result<PathBuf> {
-    let base = directories::BaseDirs::new()
-        .ok_or_else(|| anyhow::anyhow!(tr.t("claude.install.no_home_dir").to_string()))?;
-    Ok(base.home_dir().join(".claude").join("settings.json"))
+pub(crate) fn shared_settings_path(tr: &Translator) -> Result<PathBuf> {
+    settings_path_of(crate::account_run::spec::root_from_env(), tr)
 }
 
 /// 시험은 사용자 설정을 읽거나 쓰지 않는다. 시험이 정한 경로가 없으면 없는 파일을 가리킨다.
 #[cfg(test)]
-pub(crate) fn claude_settings_path(_tr: &Translator) -> Result<PathBuf> {
+pub(crate) fn shared_settings_path(_tr: &Translator) -> Result<PathBuf> {
     Ok(test_settings::current())
+}
+
+/// 루트 해석 결과의 사용자 설정 파일. 빈 값·상대 경로의 `CLAUDE_CONFIG_DIR`과 홈 폴더 없음은 오류다.
+pub(crate) fn settings_path_of(
+    root: crate::account_run::spec::RootView,
+    tr: &Translator,
+) -> Result<PathBuf> {
+    use crate::account_run::spec::{RootView, Unsupported};
+    match root {
+        RootView::Path(root) => Ok(claude_settings_path(&root)),
+        RootView::Unsupported(Unsupported::NoHome) => Err(anyhow::anyhow!(
+            tr.t("claude.install.no_home_dir").to_string()
+        )),
+        RootView::Unsupported(_) => Err(anyhow::anyhow!(
+            tr.t("claude.install.root_unsupported").to_string()
+        )),
+    }
 }
 
 /// 설정에 실행 표지 없는 Tasty 훅·게이트 명령이 있는가. 그런 훅은 앞 실행의 늦은 훅을 가리지 못한다.
@@ -135,7 +159,7 @@ pub(crate) fn is_marker_installed_in_value(root: &Value, event_name: &str, marke
 /// 턴 확정을 보고하는 Stop·StopFailure 훅이 이 컴퓨터의 Claude Code 설정에 모두 있는가. 파일이 없으면 false다.
 /// attach 원격 자식은 자식이 도는 서버의 설정을 쓰므로 서버 plugin 이 spawn 응답 경고에 쓴다.
 pub(crate) fn completion_hooks_installed(tr: &Translator) -> Result<bool> {
-    let path = claude_settings_path(tr)?;
+    let path = shared_settings_path(tr)?;
     if !path.exists() {
         return Ok(false);
     }
@@ -159,7 +183,7 @@ pub(crate) fn session_start_hook_state(
     tr: &Translator,
 ) -> crate::first_prompt::HookState {
     let mut problems = Vec::new();
-    match claude_settings_path(tr) {
+    match shared_settings_path(tr) {
         Ok(path) => match file_has_startup_hook(&path) {
             Ok(true) => return crate::first_prompt::HookState::Installed,
             Ok(false) => {}
@@ -407,9 +431,9 @@ pub(crate) fn uninstall_hooks_from_value(root: &mut Value) -> Vec<&'static str> 
     removed
 }
 
-/// `claude.install` IPC 핸들러. ~/.claude/settings.json을 idempotent하게 갱신.
+/// `claude.install` IPC 핸들러. 공유 루트의 settings.json을 idempotent하게 갱신.
 pub(crate) fn run_install(tr: &Translator) -> Result<InstallChanges> {
-    install_into_file(&claude_settings_path(tr)?, tr)
+    install_into_file(&shared_settings_path(tr)?, tr)
 }
 
 /// 설정 파일에 hook 을 넣거나 기존 Tasty 항목을 현재 형식으로 바꾼다. 바뀐 것이 없으면 파일을 쓰지 않는다.
@@ -439,7 +463,7 @@ fn install_into_file(path: &std::path::Path, tr: &Translator) -> Result<InstallC
 
 /// `claude.uninstall` IPC 핸들러. settings가 없어도 남은 관리 mod 파일을 제거한다.
 pub(crate) fn run_uninstall(tr: &Translator) -> Result<Vec<&'static str>> {
-    uninstall_from_file(&claude_settings_path(tr)?)
+    uninstall_from_file(&shared_settings_path(tr)?)
 }
 
 fn uninstall_from_file(path: &std::path::Path) -> Result<Vec<&'static str>> {
@@ -1050,6 +1074,90 @@ mod tests {
             run(monitor, Some("7")),
             format!("{after_agent}claude hook background-start --run r:\n{monitor}\n")
         );
+    }
+
+    /// 루트 해석: 절대 경로면 그 아래 settings.json, 빈 값·상대 경로·홈 없음은 설치하지 않는 오류다.
+    #[test]
+    fn the_settings_path_follows_the_shared_root() {
+        use crate::account_run::spec::{RootView, Unsupported};
+        let tr = test_translator();
+        let root = std::env::temp_dir().join("shared-root");
+        assert_eq!(
+            settings_path_of(RootView::Path(root.clone()), &tr).unwrap(),
+            root.join("settings.json")
+        );
+        for unsupported in [
+            Unsupported::Empty,
+            Unsupported::Relative("rel".into()),
+            Unsupported::NoHome,
+        ] {
+            assert!(settings_path_of(RootView::Unsupported(unsupported), &tr).is_err());
+        }
+    }
+
+    /// 계정 홈의 settings.json이 공유 파일 링크여도 설치는 공유 루트 파일에 한 번만 들어가고, 알림 모듈 경로는
+    /// 공유 루트 기준이며 계정 홈 경로를 기록하지 않는다. 계정 추가·삭제는 공유 settings.json을 바꾸지 않는다.
+    #[cfg(unix)]
+    #[test]
+    fn install_goes_to_the_shared_root_and_accounts_leave_it_alone() {
+        use crate::account_run::{resolve, spec};
+        use tasty_plugin_agent_common::accounts::{AddEnd, LoginOutcome};
+        let tr = test_translator();
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let settings = claude_settings_path(root.path());
+        std::fs::write(&settings, r#"{"theme":"dark"}"#).unwrap();
+        let store = resolve::store(data.path());
+        let add = |name: &str| {
+            let job = store.begin_add(name).unwrap();
+            std::fs::write(job.home().join(spec::CREDENTIALS), name).unwrap();
+            match store.finish_add(
+                job,
+                LoginOutcome::Success,
+                root.path(),
+                &spec::share_spec(),
+                &mut |_, _| Ok(()),
+                &mut |_| Ok(()),
+            ) {
+                AddEnd::Done(done) => done.id,
+                other => panic!("{other:?}"),
+            }
+        };
+        let a = add("A");
+        store
+            .ensure_shared_home(&a, root.path(), &spec::share_spec())
+            .unwrap();
+        let home = store.home_path(&a);
+        assert!(
+            std::fs::symlink_metadata(home.join("settings.json"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+
+        install_into_file(&settings, &tr).unwrap();
+        install_into_file(&settings, &tr).unwrap();
+        let text = std::fs::read_to_string(&settings).unwrap();
+        assert_eq!(
+            text.matches(&tasty_hook_marker("stop ")).count(),
+            1,
+            "{text}"
+        );
+        assert!(!text.contains(home.to_str().unwrap()), "{text}");
+        assert_eq!(
+            std::fs::read_to_string(home.join("settings.json")).unwrap(),
+            text
+        );
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["theme"], "dark", "사용자 설정을 남긴다");
+
+        let before = std::fs::read(&settings).unwrap();
+        let b = add("B");
+        store
+            .ensure_shared_home(&b, root.path(), &spec::share_spec())
+            .unwrap();
+        store.delete(&b, &mut |_| Ok(())).unwrap();
+        assert_eq!(std::fs::read(&settings).unwrap(), before);
     }
 
     /// 설치하는 훅 명령은 모두 실행 표지를 담고, sh에서 변수 있음·없음이 각각 `r:<실행 ID>`·`r:`로 펼쳐진다.
