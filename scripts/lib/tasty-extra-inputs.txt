@@ -7,7 +7,7 @@
 #
 # <package> use|ignore <path relative to the tasty source root>  # reason
 tasty-i18n            use    lang/
-tasty-i18n            use    crates/tasty-font/assets/D2Coding-ligature-Regular.ttf
-tasty-egui-theme      use    crates/tasty-font/assets/D2Coding-ligature-Regular.ttf
+tasty-i18n            use    crates/tasty-font-assets/assets/D2Coding-ligature-Regular.ttf
+tasty-egui-theme      use    crates/tasty-font-assets/assets/D2Coding-ligature-Regular.ttf
 tasty-ui-widgets      use    assets/icons/icon_256.png
 tasty-plugin-manifest ignore crates/tasty-plugin-markdown/tasty-plugin.toml  # src/tests.rs only
