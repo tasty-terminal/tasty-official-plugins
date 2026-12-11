@@ -663,6 +663,29 @@ help = "保存したものとして検査する設定キーと値の JSON オブ
 help = "インストール済みの claude を実行せず、このプラグインが受け付ける値だけを検査します"
 
 [claude.accounts]
+begin_failed = "ログインジョブを開始できませんでした: {}"
+cancel_left = "ログインをキャンセルしましたが、次の項目はまだ削除できていません: {}。次のアカウントコマンドで再度削除します。"
+default_blocked = "アカウント {} は既定のアカウントのため削除できません。先に 'claude account-default' で別の既定を設定してください。"
+delete_left = "アカウントを削除しましたが、アカウントホームを削除しきれませんでした: {}。次のアカウントコマンドで再度削除します。"
+delete_unknown = "アカウントが削除されたか分からないため、アカウントホーム {} を残しました。'claude account-list' で確認してください。"
+job_finished = "ログインジョブ {} はすでに終了しています。"
+list_failed = "アカウント一覧を読み取れませんでした: {}"
+login_cancelled = "ログインをキャンセルしました。追加・変更したものはありません。"
+login_done = "ログインしました。アカウントを使用できます。"
+login_failed = "ログインが完了しませんでした: {}。追加・変更したものはありません。"
+login_restarted = "このログイン中に Tasty が再起動したため、結果を使えません。アカウントの追加か再認証をやり直してください。"
+login_restarted_start = "Tasty はログインジョブ {} を認識していません (Tasty が再起動した可能性があります)。ログインをやり直してください。"
+login_root_unsupported = "Tasty の CLAUDE_CONFIG_DIR が空か相対パスか、ホームフォルダーが見つかりません。アカウントには絶対パスの Claude フォルダーが必要です。"
+login_unsupported = "macOS ではアカウントの追加と再認証はまだサポートしていません。"
+login_workspace = "Claude ログイン"
+name_duplicate = "名前が {} のアカウントはすでにあります。"
+name_empty = "アカウント名が空です。"
+no_data = "アカウントにはプラグインのデータフォルダーが必要ですが、Tasty から渡されていません。"
+not_registered = "アカウント {} は登録されていません。"
+store_write_failed = "アカウント一覧を保存できませんでした: {}"
+system_not_registered = "'system' は System default で、登録アカウントではありません。"
+terminal_failed = "ログイン用ターミナルを開けませんでした: {}。何も追加していません。"
+unknown_job = "不明なログインジョブです: {}"
 run_title = "Claude アカウント"
 missing = "Claude アカウント {} は登録されていません。Claude は起動していません。"
 unreadable = "{} のログインを読み取れません。'claude account-reauth' で再ログインしてください。Claude は起動していません。"
@@ -708,3 +731,54 @@ help = "helper の Claude フォルダーを使えない理由: empty、relative
 
 [claude.cli.arg.account_run_args.settings_json]
 help = "claude に渡した --settings の値の JSON 文字列配列"
+
+[claude.cli.sub.account-list]
+description = "登録済みの Claude アカウントと状態 (ready、unreadable、unknown)、既定のアカウントを表示します。'system' は System default、つまり Tasty 自身が使う Claude フォルダーです。"
+
+[claude.cli.sub.account-add]
+description = "Claude アカウントの追加: 新しいアカウントホームで 'claude auth login' を実行するターミナルを開きます。ログインジョブを返し、ログインが成功して認証ファイルができた後にだけ一覧に載ります。macOS ではサポートしていません。"
+
+[claude.cli.sub.account-reauth]
+description = "登録済みアカウントに新しいターミナルで再ログインします。新しいログインが成功するまで既存の認証はそのままです。macOS ではサポートしていません。"
+
+[claude.cli.sub.account-login-status]
+description = "ログインジョブの状態を表示します: signing_in、done、cancelled、failed、deferred (Tasty 再起動前のジョブで、ログインがまだ動いている可能性があるもの)。"
+
+[claude.cli.sub.account-login-cancel]
+description = "ログインジョブのキャンセル: ターミナルを閉じ、ログインが書いたものを破棄します。追加中のアカウントは一覧に載らず、再認証なら既存の認証が残ります。"
+
+[claude.cli.sub.account-default]
+description = "新しい Claude 実行 (launch、spawn) の既定アカウントを設定します。'system' なら System default が既定になります。"
+
+[claude.cli.sub.account-delete]
+description = "登録済みアカウントとそのホームを削除します。既定のアカウントは削除できないので、先に別の既定を設定してください。"
+
+[claude.cli.sub.account-login-report]
+description = "内部用: ログイン helper が開始 (ログイン先のホームを受け取る)、'claude auth login' の pid、終了コードを報告します。"
+
+[claude.cli.arg.account_add_args.name]
+help = "新しいアカウントの表示名 (大文字小文字を区別せず他の名前と異なること)"
+
+[claude.cli.arg.account_args.account]
+help = "アカウント ID ('claude account-list' を参照)"
+
+[claude.cli.arg.account_args_or_system.account]
+help = "アカウント ID。System default は 'system'"
+
+[claude.cli.arg.login_job_args.job]
+help = "'claude account-add' または 'claude account-reauth' が返したログインジョブ ID"
+
+[claude.cli.arg.account_login_report_args.job]
+help = "ログインジョブ ID"
+
+[claude.cli.arg.account_login_report_args.event]
+help = "start、child、end のいずれか"
+
+[claude.cli.arg.account_login_report_args.pid]
+help = "helper (start) または 'claude auth login' (child) のプロセス ID"
+
+[claude.cli.arg.account_login_report_args.code]
+help = "'claude auth login' の終了コード (符号なし 32 ビット値、end)"
+
+[claude.cli.arg.account_login_report_args.spawn_failed]
+help = "'claude auth login' を開始できなかった (end)"

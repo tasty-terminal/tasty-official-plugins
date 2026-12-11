@@ -441,3 +441,127 @@ while :; do sleep 0.05; done
     assert_eq!(status.code(), Some(130));
     assert_eq!(std::fs::read_to_string(fake.path("signal")).unwrap(), "int");
 }
+
+/// 로그인 helper: 시작 보고로 홈을 받고, 그 홈으로 `claude auth login`을 자식으로 돌린 뒤 자식 pid와 종료
+/// 코드를 보고한다. 결과 문구는 플러그인이 준 것을 쓴다.
+#[test]
+fn the_login_helper_reports_start_child_and_exit_code() {
+    for (exit, done) in [(0, true), (3, false)] {
+        let fake = Fake::new();
+        script(
+            &fake.path("bin").join("tasty"),
+            r#"#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_DIR/reports"
+case "$*" in
+  *"--event start"*) printf '{"home": "%s"}\n' "$FAKE_DIR/login-home" ;;
+  *"--event end"*) printf '{"state": "%s", "message": "plugin says %s"}\n' "$FAKE_STATE" "$FAKE_STATE" ;;
+  *) echo '{}' ;;
+esac
+"#,
+        );
+        script(
+            &fake.path("bin").join("claude"),
+            &format!(
+                r#"#!/bin/sh
+printf '%s' "$$" > "$FAKE_DIR/claude.pid"
+for a in "$@"; do printf '%s\0' "$a"; done > "$FAKE_DIR/claude.args"
+env > "$FAKE_DIR/claude.env"
+exit {exit}
+"#
+            ),
+        );
+        let out = Command::new(env!("CARGO_BIN_EXE_tasty-plugin-claude"))
+            .env_clear()
+            .current_dir(fake.path("work"))
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", fake.path("bin").display()),
+            )
+            .env("HOME", fake.path("home"))
+            .env("FAKE_DIR", fake.dir.path())
+            .env("FAKE_STATE", if done { "done" } else { "failed" })
+            .env("ANTHROPIC_API_KEY", "from-the-shell")
+            .env("CLAUDE_CODE_OAUTH_TOKEN", "t")
+            .args(["login", "--job", ID])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(if done { 0 } else { 1 }), "{out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.contains("plugin says"), "{stdout}");
+        assert_eq!(fake.claude_args().unwrap(), ["auth", "login"]);
+        let env = fake.claude_env();
+        assert_eq!(
+            env.get("CLAUDE_CONFIG_DIR").map(String::as_str),
+            fake.path("login-home").to_str()
+        );
+        assert_eq!(env.get("ANTHROPIC_API_KEY"), None);
+        assert_eq!(env.get("CLAUDE_CODE_OAUTH_TOKEN"), None);
+        let reports: Vec<String> = std::fs::read_to_string(fake.path("reports"))
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        let claude_pid = std::fs::read_to_string(fake.path("claude.pid")).unwrap();
+        assert_eq!(reports.len(), 3, "{reports:?}");
+        assert!(reports[0].starts_with(&format!(
+            "claude account-login-report --job {ID} --event start --pid "
+        )));
+        assert_eq!(
+            reports[1],
+            format!("claude account-login-report --job {ID} --event child --pid {claude_pid}")
+        );
+        assert_eq!(
+            reports[2],
+            format!("claude account-login-report --job {ID} --event end --code {exit}")
+        );
+    }
+}
+
+#[test]
+fn the_login_helper_reports_a_missing_claude_and_a_refused_start() {
+    let fake = Fake::new();
+    script(
+        &fake.path("bin").join("tasty"),
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_DIR/reports"
+case "$*" in
+  *"--event start"*) printf '{"home": "%s"}\n' "$FAKE_DIR/login-home" ;;
+  *) echo '{"state": "failed", "message": "m"}' ;;
+esac
+"#,
+    );
+    std::fs::remove_file(fake.path("bin").join("claude")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tasty-plugin-claude"))
+        .env_clear()
+        .env("PATH", fake.path("bin"))
+        .env("FAKE_DIR", fake.dir.path())
+        .args(["login", "--job", ID])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let reports = std::fs::read_to_string(fake.path("reports")).unwrap();
+    assert!(
+        reports
+            .lines()
+            .last()
+            .unwrap()
+            .ends_with("--event end --spawn-failed"),
+        "{reports}"
+    );
+
+    // 플러그인이 시작을 거절하면 claude를 띄우지 않는다.
+    let fake = Fake::new();
+    script(&fake.path("bin").join("tasty"), "#!/bin/sh\nexit 1\n");
+    let out = Command::new(env!("CARGO_BIN_EXE_tasty-plugin-claude"))
+        .env_clear()
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", fake.path("bin").display()),
+        )
+        .env("FAKE_DIR", fake.dir.path())
+        .args(["login", "--job", ID])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(fake.claude_args().is_none());
+}

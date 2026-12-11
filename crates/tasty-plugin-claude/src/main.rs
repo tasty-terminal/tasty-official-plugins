@@ -90,6 +90,8 @@ struct ClaudePlugin {
     settings_check: Arc<settings_check::Checker>,
     /// 계정 실행에서 프로세스당 한 번만 내는 알림의 표지.
     account_notices: account_run::resolve::Notices,
+    /// 계정 명령의 로그인 작업 표와 변경 세대.
+    accounts: Arc<account_run::commands::Accounts>,
 }
 
 impl ClaudePlugin {
@@ -126,6 +128,7 @@ impl ClaudePlugin {
             translator,
             settings_check: Arc::new(settings_check),
             account_notices: account_run::resolve::Notices::default(),
+            accounts: Arc::default(),
         }
     }
 }
@@ -187,6 +190,46 @@ impl Plugin for ClaudePlugin {
                 &ctx.params,
                 self.plugin_data_dir.as_deref(),
                 &self.account_notices,
+                &self.translator,
+            ),
+            "claude.accounts_list" => {
+                self.accounts
+                    .list(&ctx.host, self.plugin_data_dir.as_deref(), &self.translator)
+            }
+            "claude.accounts_add" | "claude.accounts_reauth" => self.accounts.begin_login(
+                &ctx.host,
+                &ctx.params,
+                ctx.method == "claude.accounts_reauth",
+                self.plugin_data_dir.as_deref(),
+                &self.translator,
+            ),
+            "claude.accounts_login_status" => self.accounts.status(
+                &ctx.host,
+                &ctx.params,
+                self.plugin_data_dir.as_deref(),
+                &self.translator,
+            ),
+            "claude.accounts_login_cancel" => self.accounts.cancel(
+                &ctx.host,
+                &ctx.params,
+                self.plugin_data_dir.as_deref(),
+                &self.translator,
+            ),
+            "claude.accounts_login_report" => self.accounts.report(
+                &ctx.host,
+                &ctx.params,
+                self.plugin_data_dir.as_deref(),
+                &self.translator,
+            ),
+            "claude.accounts_set_default" => self.accounts.set_default(
+                &ctx.params,
+                self.plugin_data_dir.as_deref(),
+                &self.translator,
+            ),
+            "claude.accounts_delete" => self.accounts.delete(
+                &ctx.host,
+                &ctx.params,
+                self.plugin_data_dir.as_deref(),
                 &self.translator,
             ),
             "claude.hook" => hook::handle_claude_hook(
@@ -408,6 +451,18 @@ impl Plugin for ClaudePlugin {
         // on_start 반환 전에 나갔다. 기다리는 범위와 예외(예산을 넘긴 뒤의 송신)는 함수 문서에 있고, 결과는 함수
         // 안에서 로그로 남긴다.
         input_default::register_input_default_within_limit(host.clone());
+        // 재시작 전 로그인 작업을 복구한다. 로그인 터미널 조회가 호스트 응답을 기다리므로 따로 돈다.
+        if let Some(data_dir) = self.plugin_data_dir.clone() {
+            let (accounts, recover_host) = (self.accounts.clone(), host.clone());
+            if let Err(e) = std::thread::Builder::new()
+                .name("claude-accounts-recover".into())
+                .spawn(move || {
+                    accounts.recover(&recover_host, &data_dir);
+                })
+            {
+                tracing::warn!("claude accounts: recovery thread not started: {e}");
+            }
+        }
         let (state, scanner, resume, pairing, returns) = (
             self.state.clone(),
             self.scanner.clone(),
@@ -509,7 +564,8 @@ fn error_scan_loop(scanner: Arc<Mutex<ErrorScanner>>, host: HostHandle, idle_tem
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(std::ffi::OsStr::new("run")) {
+    let mode = args.next();
+    if let Some(mode) = mode.as_deref().filter(|m| *m == "run" || *m == "login") {
         // 계정 실행 helper는 사용자의 터미널에서 실행된다. 경고 이상만 시각·모듈 없이 stderr로 내
         // 사용자가 원인 문장을 그대로 읽게 한다.
         tracing_subscriber::fmt()
@@ -520,7 +576,11 @@ fn main() -> anyhow::Result<()> {
             .with_ansi(false)
             .init();
         let rest: Vec<std::ffi::OsString> = args.collect();
-        std::process::exit(account_run::helper::main(&rest));
+        std::process::exit(if mode == "run" {
+            account_run::helper::main(&rest)
+        } else {
+            account_run::login::main(&rest)
+        });
     }
     tracing_subscriber::fmt()
         .with_env_filter(

@@ -63,6 +63,53 @@ pub(crate) fn write_last_account<H: HostCall>(host: &H, surface_id: u32, account
     );
 }
 
+/// 프로세스 생존 판정.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Liveness {
+    Alive,
+    Dead,
+    /// 판정할 수 없다. 소유권을 함부로 넘기지 않도록 살아 있는 것으로 다룬다.
+    Unknown,
+}
+
+/// pid와 기록한 시작 시각으로 그 프로세스가 아직 있는가를 본다.
+pub(crate) fn alive(pid: u32, start: Option<u64>) -> Liveness {
+    #[cfg(target_os = "linux")]
+    {
+        match (process_start(pid), start) {
+            (None, _) => {
+                if std::path::Path::new(&format!("/proc/{pid}")).exists() {
+                    Liveness::Unknown
+                } else {
+                    Liveness::Dead
+                }
+            }
+            (Some(now), Some(then)) if now != then => Liveness::Dead,
+            (Some(_), _) => Liveness::Alive,
+        }
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        let _ = start;
+        let Some(pid) = i32::try_from(pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+        else {
+            return Liveness::Unknown;
+        };
+        match rustix::process::test_kill_process(pid) {
+            Ok(()) => Liveness::Alive,
+            Err(rustix::io::Errno::SRCH) => Liveness::Dead,
+            Err(_) => Liveness::Unknown,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (pid, start);
+        Liveness::Unknown
+    }
+}
+
 /// 프로세스 시작 시각(Linux `/proc/<pid>/stat` 22번째 필드, 부팅 뒤 클록 틱). 다른 OS는 없다.
 pub(crate) fn process_start(pid: u32) -> Option<u64> {
     #[cfg(target_os = "linux")]

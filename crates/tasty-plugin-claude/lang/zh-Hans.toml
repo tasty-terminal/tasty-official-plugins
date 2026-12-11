@@ -664,6 +664,29 @@ help = "按已保存来检查的设置键和值的 JSON 对象（例如 '{\"defa
 help = "不运行已安装的 claude，只检查本插件接受的值"
 
 [claude.accounts]
+begin_failed = "无法开始登录任务：{}"
+cancel_left = "已取消登录，但以下项尚未删除：{}。下次执行账户命令时会再次删除。"
+default_blocked = "账户 {} 是默认账户，不能删除。请先用 'claude account-default' 设置其他默认账户。"
+delete_left = "已删除账户，但未能完全删除其主目录：{}。下次执行账户命令时会再次删除。"
+delete_unknown = "无法确定账户是否已删除，因此保留了其主目录 {}。请用 'claude account-list' 确认。"
+job_finished = "登录任务 {} 已经结束。"
+list_failed = "无法读取账户列表：{}"
+login_cancelled = "已取消登录。没有添加或更改任何内容。"
+login_done = "已登录。账户可以使用了。"
+login_failed = "登录未完成：{}。没有添加或更改任何内容。"
+login_restarted = "此次登录期间 Tasty 已重启，无法使用其结果。请重新添加账户或重新认证。"
+login_restarted_start = "Tasty 不知道登录任务 {}（Tasty 可能已重启）。请重新开始登录。"
+login_root_unsupported = "Tasty 的 CLAUDE_CONFIG_DIR 为空或是相对路径，或找不到主文件夹。账户需要绝对路径的 Claude 文件夹。"
+login_unsupported = "macOS 上暂不支持添加账户和重新认证。"
+login_workspace = "Claude 登录"
+name_duplicate = "已存在名为 {} 的账户。"
+name_empty = "账户名称为空。"
+no_data = "账户需要插件数据文件夹，但 Tasty 未提供。"
+not_registered = "账户 {} 未注册。"
+store_write_failed = "无法保存账户列表：{}"
+system_not_registered = "'system' 是 System default，不是已注册账户。"
+terminal_failed = "无法打开登录终端：{}。未添加任何内容。"
+unknown_job = "未知的登录任务：{}"
 run_title = "Claude 账户"
 missing = "Claude 账户 {} 未注册。未启动 Claude。"
 unreadable = "无法读取 {} 的登录信息。请用 'claude account-reauth' 重新登录。未启动 Claude。"
@@ -709,3 +732,54 @@ help = "helper 的 Claude 文件夹不可用的原因：empty、relative 或 no-
 
 [claude.cli.arg.account_run_args.settings_json]
 help = "传给 claude 的 --settings 值，JSON 字符串数组"
+
+[claude.cli.sub.account-list]
+description = "列出已注册的 Claude 账户及其状态（ready、unreadable、unknown）和默认账户。'system' 是 System default，即 Tasty 自身使用的 Claude 文件夹。"
+
+[claude.cli.sub.account-add]
+description = "添加 Claude 账户：打开一个终端，用新的账户主目录运行 'claude auth login'。返回登录任务；只有登录成功且生成凭据文件后账户才会出现在列表中。macOS 上不支持。"
+
+[claude.cli.sub.account-reauth]
+description = "在新终端中重新登录已注册账户。新登录成功前保留原有凭据。macOS 上不支持。"
+
+[claude.cli.sub.account-login-status]
+description = "显示登录任务的状态：signing_in、done、cancelled、failed 或 deferred（Tasty 重启前的任务，其登录可能仍在运行）。"
+
+[claude.cli.sub.account-login-cancel]
+description = "取消登录任务：关闭其终端并丢弃登录写入的内容。正在添加的账户不会列出；重新认证则保留原有凭据。"
+
+[claude.cli.sub.account-default]
+description = "设置新 Claude 运行（launch、spawn）的默认账户。'system' 表示以 System default 为默认。"
+
+[claude.cli.sub.account-delete]
+description = "删除已注册账户及其主目录。默认账户不能删除，请先设置其他默认账户。"
+
+[claude.cli.sub.account-login-report]
+description = "内部：登录 helper 报告其启动（并获取要登录的主目录）、'claude auth login' 的进程 ID 及其退出码。"
+
+[claude.cli.arg.account_add_args.name]
+help = "新账户的显示名称（忽略大小写，须与其他名称不同）"
+
+[claude.cli.arg.account_args.account]
+help = "账户 ID（见 'claude account-list'）"
+
+[claude.cli.arg.account_args_or_system.account]
+help = "账户 ID；System default 用 'system'"
+
+[claude.cli.arg.login_job_args.job]
+help = "'claude account-add' 或 'claude account-reauth' 返回的登录任务 ID"
+
+[claude.cli.arg.account_login_report_args.job]
+help = "登录任务 ID"
+
+[claude.cli.arg.account_login_report_args.event]
+help = "start、child 或 end"
+
+[claude.cli.arg.account_login_report_args.pid]
+help = "helper（start）或 'claude auth login'（child）的进程 ID"
+
+[claude.cli.arg.account_login_report_args.code]
+help = "'claude auth login' 的退出码，按 32 位无符号值传递（end）"
+
+[claude.cli.arg.account_login_report_args.spawn_failed]
+help = "无法启动 'claude auth login'（end）"

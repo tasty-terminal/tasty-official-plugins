@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.claude"
 name = "Claude Code"
-version = "0.3.61"
+version = "0.3.62"
 description = "Claude Code CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -139,7 +139,16 @@ subcommands = [
     { name = "gate-unregister", ipc_method = "claude.gate_unregister", args = "gate_name_args",     description = "Remove a registered Stop-hook gate (deletes both its definition and its body copy)", description_i18n_key = "claude.cli.sub.gate-unregister.description" },
     { name = "gate-list",       ipc_method = "claude.gate_list",       args = "no_args",            description = "List registered Stop-hook gates plus the built-in ones, with each gate's effective sentinel, round limit and on/off state", description_i18n_key = "claude.cli.sub.gate-list.description" },
     { name = "gate-show",       ipc_method = "claude.gate_show",       args = "gate_name_args",     description = "Show a Stop-hook gate's definition and body text", description_i18n_key = "claude.cli.sub.gate-show.description" },
-    # 계정 실행 helper(`tasty-plugin-claude run`)가 자식 claude를 띄우기 직전에 부른다.
+    # 계정: 목록·추가·재인증·로그인 상태·취소·기본·삭제. 로그인은 새 터미널에서 helper `login`이 한다.
+    { name = "account-list", ipc_method = "claude.accounts_list", args = "no_args", description = "List the registered Claude accounts with their state (ready, unreadable, unknown) and the default account. 'system' is the System default: the Claude folder Tasty itself uses.", description_i18n_key = "claude.cli.sub.account-list.description" },
+    { name = "account-add", ipc_method = "claude.accounts_add", args = "account_add_args", description = "Add a Claude account: opens a terminal that runs 'claude auth login' with a new account home. Returns the login job; the account is listed only after the login succeeds and its credentials file exists. Not supported on macOS.", description_i18n_key = "claude.cli.sub.account-add.description" },
+    { name = "account-reauth", ipc_method = "claude.accounts_reauth", args = "account_args", description = "Log in to a registered account again in a new terminal. The old credentials stay until the new login succeeds. Not supported on macOS.", description_i18n_key = "claude.cli.sub.account-reauth.description" },
+    { name = "account-login-status", ipc_method = "claude.accounts_login_status", args = "login_job_args", description = "Show the state of a login job: signing_in, done, cancelled, failed, or deferred (a job from before Tasty restarted whose login may still run).", description_i18n_key = "claude.cli.sub.account-login-status.description" },
+    { name = "account-login-cancel", ipc_method = "claude.accounts_login_cancel", args = "login_job_args", description = "Cancel a login job: closes its terminal and discards what the login wrote. An added account is not listed; a reauthentication keeps the old credentials.", description_i18n_key = "claude.cli.sub.account-login-cancel.description" },
+    { name = "account-default", ipc_method = "claude.accounts_set_default", args = "account_args_or_system", description = "Set the default account for new Claude runs (launch, spawn). 'system' makes the System default the default.", description_i18n_key = "claude.cli.sub.account-default.description" },
+    { name = "account-delete", ipc_method = "claude.accounts_delete", args = "account_args", description = "Delete a registered account and its home. The default account cannot be deleted; set another default first.", description_i18n_key = "claude.cli.sub.account-delete.description" },
+    { name = "account-login-report", internal = true, ipc_method = "claude.accounts_login_report", args = "account_login_report_args", description = "Internal: the login helper reports its start (and gets the home to log in to), the pid of 'claude auth login', and its exit code.", description_i18n_key = "claude.cli.sub.account-login-report.description" },
+
     { name = "account-run", internal = true, ipc_method = "claude.account_run", args = "account_run_args", description = "Internal: resolve the account of a Claude run started by the account helper. For a registered account, checks that the helper sees the same shared Claude folder, the account state, the shared links and the settings that would override the login, then prints JSON with the account home; for the System default it prints a null home. On success records the run on the surface. On failure it shows one notification and the helper does not start claude.", description_i18n_key = "claude.cli.sub.account-run.description" },
 ]
 
@@ -370,6 +379,35 @@ positional = [
 flags = [
     { name = "proposed",       type = "string", flag = "--proposed",       required = false, help = "JSON object of setting keys and values to check as if saved, e.g. '{\"default_permission_mode\":\"plan\"}'", help_i18n_key = "claude.cli.arg.settings_check_args.proposed.help" },
     { name = "skip_installed", type = "bool",   flag = "--skip-installed", required = false, help = "Skip running the installed claude; check only the values this plugin accepts", help_i18n_key = "claude.cli.arg.settings_check_args.skip_installed.help" },
+]
+
+[contributes.cli.arg_groups.account_add_args]
+flags = [
+    { name = "name", type = "string", flag = "--name", required = true, help = "Display name of the new account (must differ from the other names, case ignored)", help_i18n_key = "claude.cli.arg.account_add_args.name.help" },
+]
+
+[contributes.cli.arg_groups.account_args]
+flags = [
+    { name = "account", type = "string", flag = "--account", required = true, help = "Account ID (see 'claude account-list')", help_i18n_key = "claude.cli.arg.account_args.account.help" },
+]
+
+[contributes.cli.arg_groups.account_args_or_system]
+flags = [
+    { name = "account", type = "string", flag = "--account", required = true, help = "Account ID, or 'system' for the System default", help_i18n_key = "claude.cli.arg.account_args_or_system.account.help" },
+]
+
+[contributes.cli.arg_groups.login_job_args]
+flags = [
+    { name = "job", type = "string", flag = "--job", required = true, help = "Login job ID returned by 'claude account-add' or 'claude account-reauth'", help_i18n_key = "claude.cli.arg.login_job_args.job.help" },
+]
+
+[contributes.cli.arg_groups.account_login_report_args]
+flags = [
+    { name = "job", type = "string", flag = "--job", required = true, help = "Login job ID", help_i18n_key = "claude.cli.arg.account_login_report_args.job.help" },
+    { name = "event", type = "string", flag = "--event", required = true, help = "start, child or end", help_i18n_key = "claude.cli.arg.account_login_report_args.event.help" },
+    { name = "pid", type = "u32", flag = "--pid", required = false, help = "Process ID of the helper (start) or of 'claude auth login' (child)", help_i18n_key = "claude.cli.arg.account_login_report_args.pid.help" },
+    { name = "code", type = "u32", flag = "--code", required = false, help = "Exit code of 'claude auth login' as an unsigned 32-bit value (end)", help_i18n_key = "claude.cli.arg.account_login_report_args.code.help" },
+    { name = "spawn_failed", type = "bool", flag = "--spawn-failed", required = false, help = "'claude auth login' could not be started (end)", help_i18n_key = "claude.cli.arg.account_login_report_args.spawn_failed.help" },
 ]
 
 [contributes.cli.arg_groups.account_run_args]

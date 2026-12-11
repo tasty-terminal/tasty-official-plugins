@@ -5,10 +5,12 @@
 //! `claude`를 띄운다. 계정 홈은 공유 루트의 설정·기록을 링크로 나눠 쓰고 인증 파일만 따로 둔다.
 
 mod auth;
+pub(crate) mod commands;
 #[cfg(windows)]
 mod console;
 pub(crate) mod helper;
 pub(crate) mod line;
+pub(crate) mod login;
 pub(crate) mod meta;
 pub(crate) mod resolve;
 pub(crate) mod spec;
@@ -16,3 +18,5 @@ mod word;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_commands;

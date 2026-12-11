@@ -664,6 +664,29 @@ help = "JSON object of setting keys and values to check as if saved, e.g. '{\"de
 help = "Skip running the installed claude; check only the values this plugin accepts"
 
 [claude.accounts]
+begin_failed = "The login job could not be started: {}"
+cancel_left = "The login was cancelled, but these were not removed yet: {}. They are removed again at the next account command."
+default_blocked = "Account {} is the default account and cannot be deleted. Set another default with 'claude account-default' first."
+delete_left = "The account was deleted, but its home was not fully removed: {}. It is removed again at the next account command."
+delete_unknown = "It is not known whether the account was deleted; its home {} was kept. Check with 'claude account-list'."
+job_finished = "Login job {} has already finished."
+list_failed = "The account list could not be read: {}"
+login_cancelled = "The login was cancelled. Nothing was added or changed."
+login_done = "Logged in. The account is ready to use."
+login_failed = "The login did not finish: {}. Nothing was added or changed."
+login_restarted = "Tasty restarted while this login ran, so its result cannot be used. Add or reauthenticate the account again."
+login_restarted_start = "Login job {} is not known to Tasty (Tasty may have restarted). Start the login again."
+login_root_unsupported = "CLAUDE_CONFIG_DIR of Tasty is empty or relative, or no home folder was found. Accounts need an absolute Claude folder."
+login_unsupported = "Adding or reauthenticating an account is not supported on macOS yet."
+login_workspace = "Claude login"
+name_duplicate = "An account named {} already exists."
+name_empty = "The account name is empty."
+no_data = "Accounts need the plugin data folder, which Tasty did not provide."
+not_registered = "Account {} is not registered."
+store_write_failed = "The account list could not be saved: {}"
+system_not_registered = "'system' is the System default, not a registered account."
+terminal_failed = "The login terminal could not be opened: {}. Nothing was added."
+unknown_job = "Unknown login job: {}"
 run_title = "Claude account"
 missing = "The Claude account {} is not registered. Claude was not started."
 unreadable = "The login of {} cannot be read. Log in again with 'claude account-reauth'. Claude was not started."
@@ -709,3 +732,54 @@ help = "Why the helper's Claude folder is not usable: empty, relative or no-home
 
 [claude.cli.arg.account_run_args.settings_json]
 help = "The --settings values given to claude, as a JSON array of strings"
+
+[claude.cli.sub.account-list]
+description = "List the registered Claude accounts with their state (ready, unreadable, unknown) and the default account. 'system' is the System default: the Claude folder Tasty itself uses."
+
+[claude.cli.sub.account-add]
+description = "Add a Claude account: opens a terminal that runs 'claude auth login' with a new account home. Returns the login job; the account is listed only after the login succeeds and its credentials file exists. Not supported on macOS."
+
+[claude.cli.sub.account-reauth]
+description = "Log in to a registered account again in a new terminal. The old credentials stay until the new login succeeds. Not supported on macOS."
+
+[claude.cli.sub.account-login-status]
+description = "Show the state of a login job: signing_in, done, cancelled, failed, or deferred (a job from before Tasty restarted whose login may still run)."
+
+[claude.cli.sub.account-login-cancel]
+description = "Cancel a login job: closes its terminal and discards what the login wrote. An added account is not listed; a reauthentication keeps the old credentials."
+
+[claude.cli.sub.account-default]
+description = "Set the default account for new Claude runs (launch, spawn). 'system' makes the System default the default."
+
+[claude.cli.sub.account-delete]
+description = "Delete a registered account and its home. The default account cannot be deleted; set another default first."
+
+[claude.cli.sub.account-login-report]
+description = "Internal: the login helper reports its start (and gets the home to log in to), the pid of 'claude auth login', and its exit code."
+
+[claude.cli.arg.account_add_args.name]
+help = "Display name of the new account (must differ from the other names, case ignored)"
+
+[claude.cli.arg.account_args.account]
+help = "Account ID (see 'claude account-list')"
+
+[claude.cli.arg.account_args_or_system.account]
+help = "Account ID, or 'system' for the System default"
+
+[claude.cli.arg.login_job_args.job]
+help = "Login job ID returned by 'claude account-add' or 'claude account-reauth'"
+
+[claude.cli.arg.account_login_report_args.job]
+help = "Login job ID"
+
+[claude.cli.arg.account_login_report_args.event]
+help = "start, child or end"
+
+[claude.cli.arg.account_login_report_args.pid]
+help = "Process ID of the helper (start) or of 'claude auth login' (child)"
+
+[claude.cli.arg.account_login_report_args.code]
+help = "Exit code of 'claude auth login' as an unsigned 32-bit value (end)"
+
+[claude.cli.arg.account_login_report_args.spawn_failed]
+help = "'claude auth login' could not be started (end)"
