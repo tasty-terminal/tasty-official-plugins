@@ -130,8 +130,8 @@ Each runner needs:
 | Windows (both) | Git for Windows, whose bash runs `scripts/check.sh` (bash need not be on `PATH`: the jobs find `bin\bash.exe` from the location of `git` and put that folder first on `PATH`, ahead of the WSL bash in System32), PowerShell 7 (`pwsh`), and Visual Studio Build Tools with the MSVC x64 tools, `vswhere.exe`, and `dumpbin.exe` |
 | `[win-arm64]` | Used only by `package windows-arm64` of `release.yml`. In addition, the MSVC ARM64 build tools (C dependencies are compiled for ARM64) and the `aarch64-pc-windows-msvc` Rust target installed for the toolchain above |
 | `[X64-check]` | Takes the Linux checks of `ci.yml` and `plugin-version-check.yml`. For `plugin-version-check.yml`, `rustfmt` from the toolchain and access to GitHub to install `strip-cfg-test` and to fetch tasty commits that the Cargo git cache does not have, and to crates.io for crates that only the Cargo.lock at the start of the range locks. `pkg-config` and the WebKitGTK 4.1 development files (`libwebkit2gtk-4.1-dev` on Debian and Ubuntu, which brings the GTK 3, JavaScriptCore, and libsoup 3 headers) for the `check` job, `xvfb-run` (`xvfb`) with the `-f`/`--auth-file` option for the WebKitGTK tests, and a C compiler. The `audit` job installs `cargo-audit` into the runner tool cache. The runner service keeps the default Cargo home, `$HOME/.cargo` (no `CARGO_HOME` in its environment), and that Cargo home holds no `audit.toml`: `cargo audit` reads `audit.toml` from the Cargo home when the checkout has no `.cargo/audit.toml`, and Cargo runs a `cargo-audit` from a Cargo home `bin` that is not on `PATH` before the one in the tool cache. With these two, the `audit` jobs of `ci.yml` and `release.yml` decide on the repository's settings alone on either runner. The `lint` job needs no installed tools: it downloads shellcheck and actionlint into the runner tool cache, which needs access to GitHub, `curl`, and `tar` with `xz`. The `lint` and `licenses` downloads check their SHA-256 sums with `sha256sum` or `shasum`, and `awk` (`scripts/lib/tool-cache.sh`) |
-| `[self-hosted, Linux, X64]` | The x64 Linux runner of the releases. It also carries `X64-check`, so it needs everything in the row above. The `audit` job of `release.yml` installs `cargo-audit` into the runner tool cache as the `audit` job of `ci.yml` does. In addition, the `release-meta` job of `release.yml` needs `jq` or Python 3 (`scripts/release-meta.sh`), and it builds the `plugin-pin-check` tests. The `create-release` and `publish` jobs need the GitHub CLI (`gh`) and `sha256sum`. The `promote` job of `promote.yml` needs `gh`, `sha256sum`, `awk`, and `sed`. `gh` must accept `--prerelease` on `release create` and `release edit`, and `--latest` on `release edit` |
-| `[self-hosted, macOS, ARM64]` | The Xcode command line tools, and access to GitHub to install `strip-cfg-test` into the runner tool cache for the `repo-gates` tests |
+| `[self-hosted, Linux, X64]` | The x64 Linux runner of the releases. It also carries `X64-check`, so it needs everything in the row above. The `audit` job of `release.yml` installs `cargo-audit` into the runner tool cache as the `audit` job of `ci.yml` does. In addition, the `release-meta` job of `release.yml` needs `jq` or Python 3 (`scripts/release-meta.sh`), and it builds the `plugin-pin-check` tests. The `create-release` and `publish` jobs need the GitHub CLI (`gh`) and `sha256sum`. The `promote` job of `promote.yml` needs `gh`, `sha256sum`, `awk`, `sed`, and `tar` that reads gzip (the audit bundle of a Tasty release, see [Promotion](#promotion)). `gh` must accept `--prerelease` on `release create` and `release edit`, and `--latest` on `release edit` |
+| `[self-hosted, macOS, ARM64]` | The Xcode command line tools, and access to GitHub to install `strip-cfg-test` into the runner tool cache for the `repo-gates` tests. The promotion tests of `repo-gates` make their tar.gz fixtures with the system `tar` (bsdtar on macOS) |
 | `ubuntu-24.04-arm` (GitHub-hosted) | Used only by `package linux-arm64` of `release.yml`. From the image: `curl`, `sha256sum`, a C compiler (`cc`), GNU tar or bsdtar, `gzip`, `od`, and `awk`. The job checks for them and installs none. It installs Rust itself (see above) and needs no system packages, because it builds no dev-dependencies |
 
 ## Tests by platform
@@ -989,8 +989,10 @@ The files are attached to the Release of the tag in this repository and are
 downloaded from
 `https://github.com/tasty-terminal/tasty-official-plugins/releases/download/<tag>/<file>`.
 There is no merged hash list or TSV across platforms. This URL works the same for a
-pre-release and for Latest, so tasty, which pins a tag in its lock file, needs no change
-for either stage.
+pre-release and for Latest, so tasty, whose plugin lock pins a tag, needs no change for
+either stage. From Tasty 0.15.2 on, that lock is attached to the Tasty Release and pins
+the sha256 of each archive it bundles, so the published files must stay as they are (see
+[Failures and reruns](#failures-and-reruns)).
 
 ### Release notes
 
@@ -1074,6 +1076,16 @@ Instead, read the state, notes, and files of the Release and decide:
   never becomes Latest. Report the mismatch and
   release the fix under the next patch tag.
 
+**Published files stay as they are**, after a failure or not. Do not delete or replace a
+file of a published Release, whether a pre-release or Latest. From Tasty 0.15.2 on, the
+lock a Tasty release is built with is attached to its Release and pins the sha256 of each
+archive it bundles: a replaced file breaks rebuilding and checking that Tasty release, and
+a deleted one cannot be downloaded again. A fix is released under the next patch tag.
+Immutable releases are off in both repositories, so GitHub does not stop such a change.
+It is found only where the same value is kept in different places, which promotion
+compares: the marker block of the Tasty Release, its lock and audit bundle, and the
+GitHub digests of the plugin Release. A change made alike in all of them is not found.
+
 A rerun uses the workflow file of the tag commit. Runs of tags made before the
 pre-release stage (`v0.1.0` to `v0.1.2`) keep their old `release.yml`; their Releases
 are all published, so a rerun stops in `create-release`.
@@ -1081,8 +1093,8 @@ are all published, so a rerun stops in `create-release`.
 ### Promotion
 
 `promote.yml` marks a pre-release Latest. The plugins maintainer runs it when both of
-these hold: a published Tasty release pins the tag in its `official-plugins.lock.toml`
-(the tasty maintainers report the Tasty release), and the verification below passed.
+these hold: a published Tasty release bundles the tag, its plugin lock pinning it (the
+tasty maintainers report the Tasty release), and the verification below passed.
 Run it from `main`; the job fails on another ref:
 
 ```
@@ -1102,8 +1114,8 @@ and `GH_REPO` set. It changes nothing unless all of its checks pass; its head co
 lists them, and `crates/repo-gates/tests/release_promote.rs` runs each refusal with a
 fake `gh`. In short, the Release must be a published pre-release of the tag commit, the
 two Tasty versions must be published Tasty releases with `min_tasty` not above
-`new_tasty`, the lock file at the `new_tasty` tag must pin this repository, tag, and
-commit with the same archive hashes, the current Latest must be older (or there is none),
+`new_tasty`, the plugin lock of `new_tasty` must pin this repository, tag, and commit
+with the published archive hashes, the current Latest must be older (or there is none),
 and the published files must be exactly those the tag commit packages (its own plugin
 list and manifests decide the archive names), with lists, `release-meta.toml`, lock
 entries, and marker block that agree with them as `publish` checked, and the manifests of
@@ -1112,6 +1124,17 @@ from before that key ([Minimum Tasty version](#minimum-tasty-version)). Then
 one `gh release edit` writes the notes, clears the pre-release flag, and marks the
 Release Latest, and the script checks that Latest is the tag.
 
+- **The lock of the bundling Tasty.** Below Tasty 0.15.2, promotion reads
+  `official-plugins.lock.toml` at the `new_tasty` tag, which pins every published
+  archive. From 0.15.2 on, Tasty picks the published plugin Release when it releases, so
+  that file is only its development pin. Promotion reads the Tasty Release instead: the
+  marker block of its notes, the lock and the audit bundle attached to it, and
+  `crates/tasty-host-plugin/src/builtin.rs` at the Tasty commit, which names the bundled
+  plugins apart from both assets. That lock pins exactly the plugins Tasty bundles, not
+  every archive. A Tasty release from 0.15.2 on without them fails; promotion does not go
+  back to the lock file of the tag. The head comment of `scripts/release-promote.sh`
+  (`RESOLVED_FROM` and the format constants after it) and
+  `crates/repo-gates/tests/release_promote.rs` give the exact checks.
 - **Rerun.** If the edit went through but its reply was lost, run the same inputs again:
   a Release that is already Latest with exactly these lines succeeds without a change.
   Latest with other lines fails.
@@ -1134,8 +1157,8 @@ Release Latest, and the script checks that Latest is the tag.
   `v0.1.1` or `v0.1.0` fails at the next one: they are not pre-releases.
 
 The supported minimum Tasty of a Release is, by default, the first Tasty release that
-bundles it: `min_tasty` equals `new_tasty`. That version passed tasty's lock file checks
-and was shipped with the plugins. An older version is named as `min_tasty` only after the
+bundles it: `min_tasty` equals `new_tasty`. That version passed tasty's checks of its
+plugin lock and was shipped with the plugins. An older version is named as `min_tasty` only after the
 same verification on it.
 The manifests carry the same version as `min_tasty_version`, by default the first
 bundling release. To name an older version under the exception above, the manifests must
@@ -1290,7 +1313,9 @@ releases up to v0.14.0 ignore it.
 ### release-meta.toml
 
 `scripts/release-meta.sh` writes the release metadata. tasty reads it with the
-`plugins-<platform>.tsv` files to build its official plugin lock file.
+`plugins-<platform>.tsv` files to build its official plugin lock; from Tasty 0.15.2 on it
+does so when it releases, and promotion reads the `bundle` values of the same file
+([Promotion](#promotion)).
 
 ```toml
 # Release metadata of tasty-terminal/tasty-official-plugins. Written by scripts/release-meta.sh.
