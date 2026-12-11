@@ -364,6 +364,9 @@ help = "TUI に渡すポリシー・モデル引数の JSON 配列"
 [codex.cli.arg.session_open_args.account]
 help = "helper 行のアカウント ID または system。なければシェルの Codex ホームで実行"
 
+[codex.cli.arg.session_open_args.account_default]
+help = "シェル統合の関数が包んだ実行。既定のアカウントで開く"
+
 [codex.cli.arg.session_open_args.system_home]
 help = "helper が自分の環境から決めた Codex ホームの絶対パス。system セッションの記録に使用"
 

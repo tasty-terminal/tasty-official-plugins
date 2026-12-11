@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.codex"
 name = "Codex"
-version = "0.3.70"
+version = "0.3.71"
 description = "Codex CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -142,6 +142,7 @@ flags = [
     { name = "resume",   type = "string", flag = "--resume",   required = false, help = "Thread UUID the helper resumes", help_i18n_key = "codex.cli.arg.session_open_args.resume.help" },
     { name = "tui_args", type = "string", flag = "--tui-args", required = false, help = "JSON array of policy and model arguments passed to the TUI", help_i18n_key = "codex.cli.arg.session_open_args.tui_args.help" },
     { name = "account", type = "string", flag = "--account", required = false, help = "Account id or system from the helper line; without it the session runs with the Codex home of the shell", help_i18n_key = "codex.cli.arg.session_open_args.account.help" },
+    { name = "account_default", type = "bool", flag = "--account-default", required = false, help = "The run was wrapped by the shell integration function; it opens with the default account", help_i18n_key = "codex.cli.arg.session_open_args.account_default.help" },
     { name = "system_home", type = "string", flag = "--system-home", required = false, help = "Absolute Codex home the helper resolved from its environment, recorded for system sessions", help_i18n_key = "codex.cli.arg.session_open_args.system_home.help" },
 ]
 

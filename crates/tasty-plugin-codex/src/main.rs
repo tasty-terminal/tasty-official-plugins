@@ -113,6 +113,8 @@ impl Plugin for CodexPlugin {
     fn on_start(&mut self, host: HostHandle, _bus: BusHandle) {
         // 프롬프트 파일은 데이터 폴더와 무관하다. helper가 읽지 못한 채 TTL을 넘긴 파일을 지운다.
         prompt_files::sweep_at_start();
+        // 사용자가 설치한 셸 통합이 이전 판이면 지금 판(셸 표지 포함)으로 바꾼다.
+        install::refresh_shell_integration();
         if let Some(accounts) = &self.accounts {
             accounts.recover();
         }

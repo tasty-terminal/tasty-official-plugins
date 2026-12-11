@@ -36,6 +36,8 @@ const HERDR_ENV: &str = "HERDR_ENV";
 pub(crate) struct Args {
     /// helper 줄의 `--account`(`AccountArg` 문자열). 없으면 계정 기능 이전의 복원 줄이다.
     pub account: Option<String>,
+    /// 셸 통합 함수가 감싼 실행(`terminal --tasty-shell`). 기본 계정으로 연다.
+    pub shell: bool,
     pub resume: Option<String>,
     pub prompt_file: Option<PathBuf>,
     pub tui_args: Vec<String>,
@@ -166,6 +168,8 @@ fn open_via_cli(surface: u32, args: &Args) -> Result<Opened, String> {
     cmd.args(["codex", "session-open", "--surface", &surface.to_string()]);
     if let Some(account) = &args.account {
         cmd.args(["--account", account]);
+    } else if args.shell {
+        cmd.arg("--account-default");
     }
     // System default 세대의 홈 키. 이 helper 환경에서 정한 값이다(공유 루트를 바꾸는 데 쓰지 않는다).
     if let Some(home) = crate::accounts::share::env_system_home() {
@@ -1006,20 +1010,23 @@ fn set_relay_auth(cmd: &mut Command, relay_token: &std::sync::Mutex<Option<Strin
 /// 세션 복원 없이 native Codex 로 넘긴다.
 fn entry_args(raw: &[String], native: bool, report: &dyn Fn(&str, &str)) -> Result<Args, i32> {
     let parsed = if native {
-        // helper 고유 옵션은 맨 앞에서만 읽는다. 플러그인이 쓴 복원 줄만 `--account`를 둔다.
-        let (account, raw) = match raw {
+        // helper 고유 옵션은 맨 앞에서만 읽는다. 플러그인이 쓴 복원 줄만 `--account`를, 셸 통합
+        // 함수만 `--tasty-shell`을 둔다. 그 뒤는 모두 사용자 인자다(사용자가 친 `--account`도).
+        let (account, shell, raw) = match raw {
+            [flag, rest @ ..] if flag == "--tasty-shell" => (None, true, rest),
             [flag, value, rest @ ..] if flag == "--account" => match account_value(Some(value)) {
-                Ok(account) => (Some(account), rest),
+                Ok(account) => (Some(account), false, rest),
                 Err(e) => {
                     report("codex.session.bad_args", &e);
                     return Err(2);
                 }
             },
-            _ => (None, raw),
+            _ => (None, false, raw),
         };
         match super::native_args::parse(raw) {
             Ok(Some(native)) => Ok(Args {
                 account,
+                shell,
                 tui_args: native.policy.clone(),
                 native: Some(native),
                 ..Args::default()
@@ -2282,6 +2289,29 @@ mod account_tests {
         assert_eq!(
             entry_args(&s(&["--account", "Bob", "resume", THREAD]), true, &quiet).unwrap_err(),
             2
+        );
+    }
+
+    /// 셸 표지 뒤의 `--account`는 사용자 인자다. helper 옵션으로 읽지 않는다.
+    #[test]
+    fn the_shell_marker_leaves_every_later_argument_to_codex() {
+        let quiet = |_: &str, _: &str| {};
+        let args = entry_args(&s(&["--tasty-shell", "resume", THREAD]), true, &quiet).unwrap();
+        assert!(args.shell);
+        assert_eq!(args.account, None);
+        // 셸 표지 뒤의 값은 helper 옵션 해석을 거치지 않고 native 인자 해석으로 간다.
+        let args = entry_args(
+            &s(&["--tasty-shell", "-m", "gpt-x", "resume", THREAD]),
+            true,
+            &quiet,
+        )
+        .unwrap();
+        assert!(args.shell);
+        assert_eq!(args.account, None);
+        assert!(
+            !entry_args(&s(&["resume", THREAD]), true, &quiet)
+                .unwrap()
+                .shell
         );
     }
 

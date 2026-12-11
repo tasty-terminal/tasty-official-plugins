@@ -412,3 +412,63 @@ fn the_shell_home_of_a_helper_never_moves_the_shared_root() {
         assert_eq!(std::fs::read_link(&link).unwrap(), before);
     }
 }
+
+/// 셸 통합 함수가 감싼 실행(셸 표지)은 기본 계정으로 연다. 기본을 읽지 못하면 알림 1건과 오류다.
+#[test]
+fn a_shell_run_opens_with_the_default_account() {
+    let acc = fixture("ok", Some(&hooked_config()), Vec::new());
+    let b = add(&acc.accounts, "b");
+    acc.accounts
+        .handle_set_default(&json!({"account": b}), &tr())
+        .unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let host = Host::default();
+    let opened = open(
+        &acc.accounts,
+        state.path(),
+        &host,
+        json!({"surface": 9, "account_default": true, "system_home": "/shell/.codex"}),
+    )
+    .unwrap();
+    let id = tasty_plugin_agent_common::accounts::AccountId::parse(&b).unwrap();
+    assert_eq!(
+        opened["codex_home"],
+        json!(share::home_key(&acc.accounts.store.home_path(&id)))
+    );
+    let generation = registry::current_gen(state.path(), 9).unwrap().unwrap();
+    let session = registry::read_session(state.path(), &generation)
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.account.as_deref(), Some(b.as_str()));
+
+    // 기본이 System default면 셸 홈 그대로다.
+    acc.accounts
+        .handle_set_default(&json!({"account": "system"}), &tr())
+        .unwrap();
+    let opened = open(
+        &acc.accounts,
+        state.path(),
+        &host,
+        json!({"surface": 9, "account_default": true}),
+    )
+    .unwrap();
+    assert!(opened.get("codex_home").is_none(), "{opened}");
+
+    std::fs::write(
+        acc.data.path().join("accounts").join("accounts.json"),
+        "not json",
+    )
+    .unwrap();
+    let before = registry::current_gen(state.path(), 9).unwrap();
+    assert!(
+        open(
+            &acc.accounts,
+            state.path(),
+            &host,
+            json!({"surface": 9, "account_default": true}),
+        )
+        .is_err()
+    );
+    assert_eq!(host.count("notification.create"), 1);
+    assert_eq!(registry::current_gen(state.path(), 9).unwrap(), before);
+}

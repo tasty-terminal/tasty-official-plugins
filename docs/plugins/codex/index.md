@@ -309,9 +309,16 @@ SessionStart의 `source`나 thread ID 순서로는 판정하지 않는다. 이�
 Tasty의 Bash·zsh 통합은 프롬프트 준비 때 이 디렉터리의 스크립트를 읽는다([셸 통합 확장](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/plugin-development.md#셸-통합-확장-스크립트)).
 사용자 전역 rc나 기존 `codex` 셸 함수는 덮어쓰지 않는다. 이전 이름 `codex.sh`가 남아 있으면
 install과 uninstall이 지워 같은 스크립트를 두 번 읽지 않게 한다.
-대화형 터미널에서 입력한 `codex`·`codex resume`은 플러그인의 `terminal` 모드로 연결된다.
+대화형 터미널에서 입력한 `codex`·`codex resume`은 플러그인의 `terminal` 모드로 연결된다. 함수는
+`terminal --tasty-shell "$@"`로 부르고, helper는 이 표지가 있는 실행을 새 실행으로 보아 기본 계정으로
+연다([세션의 계정](#세션의-계정)). helper 옵션은 표지 앞에서만 읽으므로 사용자가 친 인자(`--account`
+같은 이름 포함)는 모두 Codex 인자로 남는다.
 Codex 도구 안의 실행, 비대화형 stdin, `command codex`, 유틸리티 명령과 명시적 `--remote`는
-원래 CLI로 실행한다. uninstall은 통합 파일도 제거한다.
+원래 CLI로 실행한다. 이 실행은 Tasty 세션이 아니라 계정을 정하지 않고 셸 환경 그대로다(`login`·`logout`을
+기본 계정 홈에서 돌리면 계정 저장소의 재인증 순서를 거치지 않고 그 인증을 바꾸기 때문이다).
+uninstall은 통합 파일도 제거한다. 플러그인이 시작할 때 설치된 스크립트가 지금 판이 만들 내용과 다르면
+다시 쓴다(스크립트가 없으면 만들지 않는다). 다시 쓰기 전에 함수를 읽어 둔 셸과 표지 없는 옛 함수는
+System default로 실행한다.
 유틸리티 명령은 codex-cli 0.167.1의 Commands 이름(alias `e`·`a` 포함, `resume`·`fork` 제외)으로 정한 고정 목록이며 정본은
 `src/session/native_args.rs`의 `NATIVE_COMMANDS`다. 설치된 codex의 목록을 실행 때 읽지 않으므로 다른 판에서 생기거나 없어진 명령은 반영되지 않는다. codex처럼 첫 위치 인자가 그 이름과 정확히 같을 때만 넘기고,
 `doctor=x`처럼 `=`가 붙은 단어나 Commands에 없는 `mcp-server`는 프롬프트로 본다.
@@ -849,6 +856,8 @@ tasty codex result <event_id>
 | respawn | index로 찾은 자식(`terminal.children`)의 현재 세대 기록의 계정. 기본 계정은 보지 않는다. 기록의 계정이 지워졌거나 자식이 없으면 `terminal.respawn` 전에 오류, 조회한 자식과 재시작한 자식이 다르면 명령을 보내지 않는다 |
 | reboot | 그 surface의 현재 세대 기록의 계정 |
 | 저장 복원 | 복원 줄의 `--account`. 두 갈래(`session`·`terminal resume`) 모두 세대 기록의 계정을 적는다 |
+| 셸 통합이 감싼 `codex` | 기본 계정(`--tasty-shell` 표지, [셸 통합](#터미널-세션-복원)). 기본을 읽지 못하면 알림 1건과 실패 |
+| 셸 통합 passthrough(유틸리티 명령 등)·`command codex` | 관리 밖. 셸 환경 그대로 |
 | 계정이 없는 줄 | 계정 기능 이전에 기록한 복원 줄과 계정 필드가 없는 세대 기록이다. 기본 계정과 상관없이 System default로 연다 |
 
 세대 기록(`sessions/<gen>/session.json`)에는 `account`와 그 세대가 실제로 쓰는 홈(`codex_home`: 등록

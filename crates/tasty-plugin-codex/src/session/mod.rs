@@ -63,9 +63,20 @@ pub(crate) fn handle_open<H: tasty_plugin_agent_common::host_call::HostCall>(
         }
     }
     command::validate_tui_args(&tui_args).map_err(|e| IpcMethodError::invalid_params(&e))?;
+    let shell_default = params
+        .get("account_default")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let account = match params.get("account").and_then(Value::as_str) {
         Some(raw) => AccountArg::parse(raw)
             .ok_or_else(|| IpcMethodError::invalid_params(tr.t("codex.accounts.bad_account")))?,
+        // 셸 통합 함수가 감싼 실행은 새 실행이라 기본 계정이다. 기본을 읽지 못하면 다른 계정으로
+        // 대체하지 않고 알린다.
+        None if shell_default => match accounts.map(|a| a.default_account(tr)) {
+            None => AccountArg::SystemDefault,
+            Some(Ok(arg)) => arg,
+            Some(Err(detail)) => return Err(run_refused(host, surface, "-", &detail, tr)),
+        },
         None => AccountArg::SystemDefault,
     };
     let system_home = match params.get("system_home").and_then(Value::as_str) {

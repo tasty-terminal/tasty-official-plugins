@@ -364,6 +364,9 @@ help = "TUI에 넘길 정책·모델 인자의 JSON 배열"
 [codex.cli.arg.session_open_args.account]
 help = "helper 줄의 계정 ID 또는 system. 없으면 셸의 Codex 홈으로 실행"
 
+[codex.cli.arg.session_open_args.account_default]
+help = "셸 통합 함수가 감싼 실행 표지. 기본 계정으로 실행"
+
 [codex.cli.arg.session_open_args.system_home]
 help = "helper가 자기 환경에서 정한 Codex 홈의 절대 경로. system 세션 기록에 사용"
 

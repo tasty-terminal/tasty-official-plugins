@@ -812,6 +812,18 @@ pub(crate) struct RunHome {
 }
 
 impl Accounts {
+    /// 기본 계정. 저장소를 읽지 못하면 사용자에게 보일 사유다.
+    pub(crate) fn default_account(&self, tr: &Translator) -> Result<AccountArg, String> {
+        let list = self
+            .store
+            .list(None)
+            .map_err(|e| store_error(tr, &e).message)?;
+        Ok(match list.default {
+            DefaultAccount::SystemDefault => AccountArg::SystemDefault,
+            DefaultAccount::Account(id) => AccountArg::Id(id),
+        })
+    }
+
     /// 등록 계정 세션을 열기 전 점검: 계정 행이 있고, 기록된 공유 루트로 홈을 구성하고
     /// (`ensure_shared_home`), 필수 공유 항목이 갖춰져야 한다. 실패하면 사용자에게 보일 사유다.
     pub(crate) fn prepare_run(&self, id: &AccountId, tr: &Translator) -> Result<RunHome, String> {

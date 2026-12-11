@@ -364,6 +364,9 @@ help = "传给 TUI 的策略和模型参数的 JSON 数组"
 [codex.cli.arg.session_open_args.account]
 help = "helper 命令行中的账户 ID 或 system；省略时以 shell 的 Codex 主目录运行"
 
+[codex.cli.arg.session_open_args.account_default]
+help = "由 shell 集成函数包装的运行；使用默认账户打开"
+
 [codex.cli.arg.session_open_args.system_home]
 help = "helper 根据自身环境确定的 Codex 主目录绝对路径，记录在 system 会话中"
 
