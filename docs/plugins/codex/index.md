@@ -854,6 +854,7 @@ tasty codex result <event_id>
 
 | 실행 | 계정 |
 |---|---|
+| 원격(mirror) spawn | `--account` 값(ID·`system` 문자열)만 서버로 보내고, 서버 플러그인이 자기 계정 저장소로 정한다(명시가 없으면 서버의 기본 계정). 없는 ID면 서버가 자식을 만들기 전에 거절한다. 형식이 틀린 값은 원격 호출 전에 거절한다. 계정을 모르는 옛 서버 플러그인은 값을 무시하고 System default로 연다 |
 | launch·spawn | `--account <id\|system>`, 없으면 기본 계정. 첫 호스트 상태 변경(`workspace.create`·`terminal.spawn`) 전에 정하고, 없는 ID나 읽을 수 없는 저장소면 아무것도 만들지 않고 오류다 |
 | respawn | index로 찾은 자식(`terminal.children`)의 현재 세대 기록의 계정. 기본 계정은 보지 않는다. 기록의 계정이 지워졌거나 자식이 없으면 `terminal.respawn` 전에 오류, 조회한 자식과 재시작한 자식이 다르면 명령을 보내지 않는다 |
 | reboot | 그 surface의 현재 세대 기록의 계정 |

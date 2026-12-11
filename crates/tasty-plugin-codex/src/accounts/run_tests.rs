@@ -584,3 +584,44 @@ fn a_running_thread_is_not_opened_by_a_second_session() {
         Some(second.generation.as_str())
     );
 }
+
+/// 원격 부모가 보낸 spawn(서버 쪽): 계정은 이 서버의 저장소로 정한다. 명시가 없으면 이 서버의 기본
+/// 계정, 명시하면 그 계정, 없는 ID면 자식을 만들기 전에 거절한다.
+#[test]
+fn a_remote_spawn_takes_the_account_from_the_server_store() {
+    let t = two_accounts();
+    let origin = |account: Option<&str>| {
+        let mut p = json!({
+            "parent_external": "attach:o3",
+            "attach_context": "opaque",
+            "workspace": "2",
+            "return_route": "0123456789abcdef0123456789abcdef",
+        });
+        if let Some(account) = account {
+            p["account"] = json!(account);
+        }
+        p
+    };
+    for (account, want) in [
+        (None, t.b.as_str()),
+        (Some(t.a.as_str()), t.a.as_str()),
+        (Some("system"), "system"),
+    ] {
+        let host = Host::default();
+        spawn(&t, &host, origin(account)).unwrap();
+        let sent = host.sent();
+        assert_eq!(sent.len(), 1, "{account:?}");
+        assert!(
+            sent[0].contains(&format!(" session --account '{want}'")),
+            "{account:?}: {}",
+            sent[0]
+        );
+    }
+    let host = Host::default();
+    // 형식은 맞고 행은 없는 ID.
+    let last = if t.a.ends_with('0') { '1' } else { '0' };
+    let missing = format!("{}{last}", &t.a[..t.a.len() - 1]);
+    assert_ne!(missing, t.b);
+    assert!(spawn(&t, &host, origin(Some(&missing))).is_err());
+    assert_eq!(host.count("terminal.spawn"), 0);
+}

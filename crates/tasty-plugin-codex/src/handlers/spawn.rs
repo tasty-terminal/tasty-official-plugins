@@ -25,8 +25,14 @@ pub(crate) fn handle_spawn<H: HostCall>(
     };
     policy.append(&mut args);
     // 계정은 이 플러그인의 저장소로 정한다. mirror 대상은 실행하는 쪽 서버가 정한다.
+    // mirror 대상에는 값의 형식만 확인해 그대로 보낸다(그 ID가 있는지는 서버가 본다).
     let account = match anchor {
-        Some(_) => None,
+        Some(_) => {
+            if params.get("account").is_some_and(|v| !v.is_null()) {
+                crate::accounts::parse_account(params, tr)?;
+            }
+            None
+        }
         None => Some(crate::accounts::resolve_new(delivery.accounts, params, tr)?),
     };
 

@@ -185,6 +185,7 @@ fn a_codex_parent_spawns_on_the_server_and_binds_before_commit() {
     );
     assert_eq!(sent["sandbox"], json!("read-only"));
     assert_eq!(sent["cwd"], json!("/srv/w"));
+    assert!(!sent.contains_key("account"));
     for key in ["_tasty_context", "workspace", "surface", "parent_external"] {
         assert!(!sent.contains_key(key), "{key} must not be forwarded");
     }
@@ -1469,4 +1470,31 @@ fn a_server_refusal_leaves_the_issued_route_token() {
         .unwrap()
         .count();
     assert_eq!(tokens, 1);
+}
+
+/// mirror spawn 의 계정: 값은 그대로 서버로 보내고(그 ID 가 있는지는 서버가 본다), 형식이 틀리면 원격 호출 전에
+/// 거절한다.
+#[test]
+fn a_mirror_spawn_forwards_the_account_for_the_server_to_resolve() {
+    let fx = Fixture::new();
+    let host = Host::new(&fx, client);
+    spawn(
+        &fx,
+        &host,
+        json!({ "workspace": "3", "surface": 5, "account": "system" }),
+    )
+    .unwrap();
+    let call = &host.params_of("attach.agent_call")[0];
+    assert_eq!(call["params"]["account"], json!("system"));
+
+    let host = Host::new(&fx, client);
+    assert!(
+        spawn(
+            &fx,
+            &host,
+            json!({ "workspace": "3", "surface": 5, "account": "../x" }),
+        )
+        .is_err()
+    );
+    assert!(host.params_of("attach.agent_call").is_empty());
 }
