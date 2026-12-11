@@ -4,6 +4,9 @@
 //! so a test also pins which reads a script makes. An entry can answer only the n-th call
 //! with its arguments, and only before or after the first `release edit`. A downloaded
 //! copy of an asset named with `Fake::unreadable` loses its read permission.
+//! `release download` without a repository copies the assets of `Fake::new`; with
+//! `-R OWNER/NAME` right after the tag, it copies only the assets that
+//! `Fake::release_assets` gave that repository and tag, and fails for any other tag.
 //! The script runs under bash 3.2, as the macOS CI runner has it.
 
 use std::collections::BTreeMap;
@@ -14,7 +17,19 @@ const SCRIPT: &str = r#"#!/usr/bin/env bash
 d="$FAKE_GH_DIR"
 printf '%s\n' "$*" >>"$d/calls.log"
 if [[ "$1 ${2:-}" == "release download" ]]; then
+  src="$d/assets"
+  tag=${3:-}
   shift 3
+  # Another repository's assets: only `release download TAG -R OWNER/NAME ...`, from the
+  # folder of that repository and tag.
+  if [[ "${1:-}" == -R ]]; then
+    src="$d/releases/${2/\//__}/$tag"
+    if [[ ! -d "$src" ]]; then
+      echo "fake gh: release not found: $2 $tag" >&2
+      exit 1
+    fi
+    shift 2
+  fi
   out="" pats=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -24,7 +39,8 @@ if [[ "$1 ${2:-}" == "release download" ]]; then
     esac
     shift 2
   done
-  for f in "$d/assets"/*; do
+  for f in "$src"/*; do
+    [[ -e "$f" ]] || continue
     n=$(basename "$f")
     for p in "${pats[@]}"; do
       # shellcheck disable=SC2053
@@ -142,6 +158,21 @@ impl Fake {
             std::fs::write(r.join("code"), e.reply.code.to_string()).expect("code");
         }
         Self { dir }
+    }
+
+    /// The files `release download TAG -R REPO` can copy for `repo` and `tag`. A repository
+    /// and tag without this call have no Release.
+    pub fn release_assets(&self, repo: &str, tag: &str, assets: &BTreeMap<String, Vec<u8>>) {
+        let dir = self
+            .dir
+            .path()
+            .join("releases")
+            .join(repo.replace('/', "__"))
+            .join(tag);
+        std::fs::create_dir_all(&dir).expect("release assets dir");
+        for (name, data) in assets {
+            std::fs::write(dir.join(name), data).expect("release asset");
+        }
     }
 
     /// `release download` leaves its copy of the asset `name` without read permission.
