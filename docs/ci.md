@@ -240,6 +240,21 @@ The tests are confirmed on Linux x64 only. The claude tests that read the notifi
 and the hook input keys need the single-file `claude` executable; with another kind of
 install they end as a reading failure.
 
+By claude 2.1.339 the executable carries bytecode without its JavaScript source (2.1.334
+still carried the source), and neither list can be read from its bytes. On such a build the
+two claude tests take the lists from elsewhere and need network access to the npm registry
+and to the Claude Code documentation:
+
+- `the_hook_input_keys_are_in_the_installed_payload` compares the hook input keys with
+  `sdk.d.ts` of the `@anthropic-ai/claude-agent-sdk` release made with the installed
+  version.
+- `notification_types_match_the_installed_list` compares the notification types with the
+  matcher table of the public hooks reference. The reference names no version and leaves
+  out some types; the test names the types it sets aside for that and prints them. Its
+  output says that the types came from the reference.
+
+How a build is recognized and how each source is read is in the test file.
+
 ## Actions and cache
 
 - Actions are pinned to a commit sha, with the version in a comment

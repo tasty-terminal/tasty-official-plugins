@@ -144,8 +144,14 @@ by its ID; a wait or a check on every run of the commit can count another run.
    it ends with `verified <n> release files`. Remove the folders afterwards.
 5. On a machine with `claude` and `codex` on `PATH`, run the two tests of
    [External CLI contrast tests](ci.md#external-cli-contrast-tests) on a checkout of
-   `S`; both must pass. No CI job runs them, because no runner has these CLIs.
-6. Record the run ID, `S`, and the `claude` and `codex` versions of step 5.
+   `S`; both must pass. No CI job runs them, because no runner has these CLIs. On a
+   `claude` that carries bytecode without its source, two claude tests read their lists
+   from the matching SDK release and from the public hooks reference
+   ([External CLI contrast tests](ci.md#external-cli-contrast-tests)), so the machine
+   needs network access.
+6. Record the run ID, `S`, and the `claude` and `codex` versions of step 5. When the
+   notification types were read from the hooks reference, record that, with the plugin
+   types the test printed as not compared.
 7. Before tagging, check the version commit: its parent is `S`, it changes only
    `VERSION`, and `scripts/release-check.sh tag vX.Y.Z "$(tr -d '\r\n' < VERSION)"`
    passes on it, the check that `create-release` runs. Any other change after `S` needs
