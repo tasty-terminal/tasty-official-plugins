@@ -44,7 +44,7 @@ use crate::session_options::SessionOptions;
 const GATE: &str = "TASTY_CLAUDE_CONTRAST";
 /// The installed version every contrast last passed on. A different installed version is
 /// reported, not failed: the lists may still be the same.
-const CHECKED_VERSION: &str = "2.1.334";
+const CHECKED_VERSION: &str = "2.1.340";
 const BOGUS_FLAG: &str = "--bogus-flag-xyz";
 const BOGUS_LITERAL: &str = "\"bogus_notification_xyz\"";
 const EFFORT_WARNING: &str = "Unknown --effort value";
