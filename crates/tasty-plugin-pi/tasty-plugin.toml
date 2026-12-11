@@ -2,9 +2,12 @@
 manifest_version = 1
 id = "com.tasty.pi"
 name = "pi"
-version = "0.1.49"
+version = "0.1.50"
 description = "pi coding agent integration for Tasty"
 api_version = "1"
+# 배포 번들에는 포함하지 않는다(docs/plugins/pi/index.md). Tasty는 pi를 배포 패키지에 싣지 않고 따로 받아 설치한다.
+# 개발 번들 동기화는 이 플래그와 별개다.
+bundle = false
 lang_dir = "lang"
 min_tasty_version = "0.15.2"
 

@@ -2,7 +2,8 @@
 
 - **Status**: Implemented
 - **주체**: AI Agent / 로컬 사용자 (`tasty pi` CLI · IPC)
-- **배포/통합**: cli + ipc_namespace + 멀티에이전트 — [plugins 개념](https://github.com/tasty-terminal/tasty/blob/develop/docs/concepts/plugins.md). 이 레포의 릴리스는 pi를 번들 대상으로 기록한다(매니페스트에 `bundle` 키가 없으면 `scripts/release-meta.sh`의 `render`가 `bundle = true`로 적는다. [docs/ci.md](../../ci.md)의 `release-meta.toml` 설명). Tasty가 이 플러그인을 실제로 싣고 등록하는지는 Tasty의 공식 플러그인 목록과 번들 목록이 정한다. 공식 플러그인 목록에 `com.tasty.pi`가 든 Tasty에서만 설치·등록된다. 필요한 Tasty 판은 `crates/tasty-plugin-pi/tasty-plugin.toml`의 `min_tasty_version`이 정본이다.
+- **배포/통합**: cli + ipc_namespace + 멀티에이전트 — [plugins 개념](https://github.com/tasty-terminal/tasty/blob/develop/docs/concepts/plugins.md). 이 레포의 릴리스는 pi를 번들 대상이 아닌 것으로 기록한다(매니페스트의 `bundle = false`를 `scripts/release-meta.sh`가 `release-meta.toml`에 옮긴다. [docs/ci.md](../../ci.md)의 `release-meta.toml` 설명). Tasty가 이 플러그인을 실제로 싣고 등록하는지는 Tasty의 공식 플러그인 목록과 번들 목록이 정한다. 공식 플러그인 목록에 `com.tasty.pi`가 든 Tasty에서만 설치·등록된다. 필요한 Tasty 판은 `crates/tasty-plugin-pi/tasty-plugin.toml`의 `min_tasty_version`이 정본이다.
+  - `bundle = false` — 배포 패키징(DMG / AppImage / MSIX / deb)에서는 제외한다. Tasty는 pi를 배포 패키지에 싣지 않고 따로 받아 설치한다. 워크스페이스 빌드의 dev 번들 sync 는 그대로 동작한다.
 - **코드**: `crates/tasty-plugin-pi/`
 - **화면**: 없음 — CLI/IPC 실행 관리 플러그인 (headless).
 - **검증한 pi 판**: pi 코딩 에이전트(`@earendil-works/pi-coding-agent`) 1.7.0. 확장 API와 패키지 명령(`pi install`·`pi list`·`pi remove`)을 이 판에서 확인했다. 다른 판은 보장하지 않는다([한계와 보장 밖](#한계와-보장-밖)).
