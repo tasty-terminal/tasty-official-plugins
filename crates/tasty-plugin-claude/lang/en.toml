@@ -665,6 +665,9 @@ help = "JSON object of setting keys and values to check as if saved, e.g. '{\"de
 help = "Skip running the installed claude; check only the values this plugin accepts"
 
 [claude.accounts]
+remote_unsupported = "The Claude plugin on the attached server does not support choosing an account. Update the plugin on that server. Nothing was started."
+remote_mirror = "This mirrored surface was not started by this Tasty, so the server cannot tell which Claude session it is. Its account cannot be shown or changed from here; the server's account list is shown instead."
+remote_only = "This method only takes calls from an attached Tasty. Use 'claude spawn --account' here."
 old_hooks = "The Tasty hooks in the Claude settings are from an older version, so a late hook of a previous run can still change this surface. Run 'tasty claude install' to update them."
 begin_failed = "The login job could not be started: {}"
 cancel_left = "The login was cancelled, but these were not removed yet: {}. They are removed again at the next account command."
@@ -818,3 +821,6 @@ help = "Claude surface ID (defaults to caller's TASTY_SURFACE_ID)"
 
 [claude.cli.arg.account_resume_with_args.account]
 help = "Account ID, or 'system' for the System default"
+
+[claude.cli.arg.account_list_args.remote_surface]
+help = "A mirrored surface of an attached server: list the accounts of that server instead of this Tasty"

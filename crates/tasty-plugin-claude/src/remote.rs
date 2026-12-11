@@ -158,6 +158,18 @@ pub(crate) fn spawn<H: HostCall>(
     tr: &Translator,
 ) -> Result<Value, IpcMethodError> {
     let mut remote = forward(params, SPAWN_KEYS);
+    // 계정을 고른 spawn은 새 메서드로만 보낸다. 구판 서버는 그 메서드를 선언하지 않아 실행 없이 거절한다
+    // (기존 `spawn`에 계정을 실으면 구판 서버가 버리고 서버의 기본 인증으로 실행한다).
+    let account = crate::handlers::account_param(params).filter(|a| !a.is_empty());
+    if let Some(account) = account {
+        crate::account_run::resolve::parse_account(account, tr)?;
+        remote.insert("account".into(), json!(account));
+    }
+    let method = if account.is_some() {
+        crate::account_run::remote::SPAWN_ACCOUNT
+    } else {
+        "spawn"
+    };
     let to = match target {
         ParentTarget::Codex(resolved) => Some(RouteTo::Codex(resolved.receiver_id.clone())),
         ParentTarget::Legacy(Some(parent)) => Some(RouteTo::Surface {
@@ -183,7 +195,7 @@ pub(crate) fn spawn<H: HostCall>(
     let reply = match remote_attach::call(
         host,
         Request {
-            method: "spawn",
+            method,
             anchor_surface_id: anchor,
             target_surface_id: None,
             params: remote,
@@ -208,6 +220,9 @@ pub(crate) fn spawn<H: HostCall>(
                         at: Instant::now(),
                     },
                 );
+            }
+            if account.is_some() {
+                return Err(crate::account_run::remote::call_failed(host, e, tr));
             }
             return Err(call_error(e, tr));
         }
@@ -560,12 +575,17 @@ fn path_error(problem: remote_attach::PathProblem, tr: &Translator) -> IpcMethod
 }
 
 /// 서버: 원격 출처 부모의 새 자식을 이 Tasty 의 설정·CLI 로 실행한다.
+///
+/// `account`는 계정을 고른 원격 spawn(`spawn_account`)의 계정이다. `None`이면 서버의 기본 계정이다. 계정을 정하지
+/// 못하면(서버에 없는 계정 등) 서버 쪽 알림 1건과 오류이고 자식을 만들지 않는다. 그 밖의 요청 키 처리는 같다.
+#[allow(clippy::too_many_arguments)] // reason: 원격 출처 spawn에 필요한 플러그인 상태를 각각 받는다.
 pub(crate) fn serve_spawn<H: HostCall>(
     scanner: &Arc<Mutex<ErrorScanner>>,
     returns: &Returns,
     host: &H,
     params: &Value,
     origin: &AttachOrigin,
+    account: Option<&str>,
     data_dir: Option<&Path>,
     tr: &Translator,
 ) -> Result<Value, IpcMethodError> {
@@ -578,9 +598,14 @@ pub(crate) fn serve_spawn<H: HostCall>(
     let profile_file = crate::handlers::resolve_profile_file_param(data_dir, params, tr)?;
     let permission_mode =
         crate::handlers::resolve_permission_mode(host, params, profile_file.as_deref(), tr)?;
-    // 서버의 기본 계정으로 띄운다. 정하지 못하면 자식을 만들지 않는다. 계정을 고른 원격 실행은 이 메서드로
-    // 오지 않으므로 요청의 계정 값은 보지 않는다.
-    let launcher = crate::handlers::account_launcher(host, data_dir, &Value::Null, tr)?;
+    // 고른 계정, 없으면 서버의 기본 계정으로 띄운다. 정하지 못하면 자식을 만들지 않는다. 기존 `spawn`으로 온
+    // 요청의 계정 값은 보지 않는다(계정을 고른 원격 실행은 `spawn_account`로만 온다).
+    let launcher = crate::handlers::account_launcher(
+        host,
+        data_dir,
+        &account.map_or(Value::Null, |a| json!({ "account": a })),
+        tr,
+    )?;
     if origin.return_route.is_some() && !returns.is_available() {
         return Err(IpcMethodError::new(tr.t("claude.codex.no_data_dir")));
     }

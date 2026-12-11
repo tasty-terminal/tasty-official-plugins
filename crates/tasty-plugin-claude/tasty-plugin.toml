@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.claude"
 name = "Claude Code"
-version = "0.3.64"
+version = "0.3.65"
 description = "Claude Code CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -60,9 +60,10 @@ values = [{ name = "AI_AGENT", prefixes = ["claude-code_", "claude-code/"] }]
 prefix = "claude"
 
 # attach mirror 의 원격 자식. 서버에서는 holder 대신 spawn·tell·kill 을 실행하고, client 에서는 서버가 보낸 턴 결과를
-# remote_receive 로 받는다. relay_meta 는 부모 쪽 완료 알림 문구가 읽는 메타다.
+# remote_receive 로 받는다. relay_meta 는 부모 쪽 완료 알림 문구가 읽는 메타다. 계정을 고른 spawn(spawn_account)·
+# 서버 계정 목록·재개 대상·명시 재개는 서버의 계정 저장소로 처리한다.
 [contributes.remote_attach]
-methods = ["spawn", "tell", "kill"]
+methods = ["spawn", "tell", "kill", "spawn_account", "accounts_list", "accounts_resume_targets", "accounts_resume_with"]
 receive = "remote_receive"
 relay_meta = ["claude-last-stop-failure", "claude-background-wait", "claude-background-quiet", "claude-stall-notice", "claude-activity-seq"]
 
@@ -140,7 +141,7 @@ subcommands = [
     { name = "gate-list",       ipc_method = "claude.gate_list",       args = "no_args",            description = "List registered Stop-hook gates plus the built-in ones, with each gate's effective sentinel, round limit and on/off state", description_i18n_key = "claude.cli.sub.gate-list.description" },
     { name = "gate-show",       ipc_method = "claude.gate_show",       args = "gate_name_args",     description = "Show a Stop-hook gate's definition and body text", description_i18n_key = "claude.cli.sub.gate-show.description" },
     # 계정: 목록·추가·재인증·로그인 상태·취소·기본·삭제. 로그인은 새 터미널에서 helper `login`이 한다.
-    { name = "account-list", ipc_method = "claude.accounts_list", args = "no_args", description = "List the registered Claude accounts with their state (ready, unreadable, unknown) and the default account. 'system' is the System default: the Claude folder Tasty itself uses.", description_i18n_key = "claude.cli.sub.account-list.description" },
+    { name = "account-list", ipc_method = "claude.accounts_list", args = "account_list_args", description = "List the registered Claude accounts with their state (ready, unreadable, unknown) and the default account. 'system' is the System default: the Claude folder Tasty itself uses.", description_i18n_key = "claude.cli.sub.account-list.description" },
     { name = "account-add", ipc_method = "claude.accounts_add", args = "account_add_args", description = "Add a Claude account: opens a terminal that runs 'claude auth login' with a new account home. Returns the login job; the account is listed only after the login succeeds and its credentials file exists. Not supported on macOS.", description_i18n_key = "claude.cli.sub.account-add.description" },
     { name = "account-reauth", ipc_method = "claude.accounts_reauth", args = "account_args", description = "Log in to a registered account again in a new terminal. The old credentials stay until the new login succeeds. Not supported on macOS.", description_i18n_key = "claude.cli.sub.account-reauth.description" },
     { name = "account-login-status", ipc_method = "claude.accounts_login_status", args = "login_job_args", description = "Show the state of a login job: signing_in, done, cancelled, failed, or deferred (a job from before Tasty restarted whose login may still run).", description_i18n_key = "claude.cli.sub.account-login-status.description" },
@@ -402,6 +403,11 @@ flags = [
 [contributes.cli.arg_groups.account_args_or_system]
 flags = [
     { name = "account", type = "string", flag = "--account", required = true, help = "Account ID, or 'system' for the System default", help_i18n_key = "claude.cli.arg.account_args_or_system.account.help" },
+]
+
+[contributes.cli.arg_groups.account_list_args]
+flags = [
+    { name = "remote_surface", type = "u32", flag = "--remote-surface", required = false, help = "A mirrored surface of an attached server: list the accounts of that server instead of this Tasty", help_i18n_key = "claude.cli.arg.account_list_args.remote_surface.help" },
 ]
 
 [contributes.cli.arg_groups.account_resume_targets_args]

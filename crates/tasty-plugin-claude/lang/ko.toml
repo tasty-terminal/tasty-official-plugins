@@ -664,6 +664,9 @@ help = "저장한 것처럼 검사할 설정 키와 값의 JSON 객체(예: '{\"
 help = "설치된 claude를 실행하지 않고 이 플러그인이 받는 값만 검사합니다"
 
 [claude.accounts]
+remote_unsupported = "연결한 서버의 Claude 플러그인이 계정 선택을 지원하지 않습니다. 그 서버의 플러그인을 갱신하세요. 아무것도 실행하지 않았습니다."
+remote_mirror = "이 mirror surface는 이 Tasty가 띄우지 않아 서버가 어느 Claude 세션인지 알 수 없습니다. 여기서는 계정을 보이거나 바꿀 수 없고, 대신 서버의 계정 목록을 보입니다."
+remote_only = "이 메서드는 연결한 Tasty의 호출만 받습니다. 여기서는 'claude spawn --account'를 쓰세요."
 old_hooks = "Claude 설정의 Tasty 훅이 이전 버전이라 앞 실행의 늦은 훅이 이 surface를 바꿀 수 있습니다. 'tasty claude install'로 훅을 갱신하세요."
 begin_failed = "로그인 작업을 시작하지 못했습니다: {}"
 cancel_left = "로그인을 취소했지만 다음 항목은 아직 지우지 못했습니다: {}. 다음 계정 명령 때 다시 지웁니다."
@@ -817,3 +820,6 @@ help = "Claude surface ID(생략하면 호출한 쪽의 TASTY_SURFACE_ID)"
 
 [claude.cli.arg.account_resume_with_args.account]
 help = "계정 ID, 또는 System default를 뜻하는 'system'"
+
+[claude.cli.arg.account_list_args.remote_surface]
+help = "연결한 서버의 mirror surface: 이 Tasty 대신 그 서버의 계정 목록을 보입니다"

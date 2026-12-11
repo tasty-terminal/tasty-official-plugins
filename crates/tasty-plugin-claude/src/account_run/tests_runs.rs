@@ -31,6 +31,12 @@ struct Inner {
     children: Vec<(u32, u32)>,
     /// 재시작 절차에 넘어온 재개 줄.
     sequences: Vec<String>,
+    /// `attach.agent_target`이 surface별로 돌려줄 응답. 없으면 이 Tasty의 surface다.
+    places: HashMap<u32, Value>,
+    /// `attach.agent_call`의 응답. `Err`면 그 코드로 실패한다.
+    agent_reply: Option<Result<Value, i32>>,
+    /// `terminal.parent`가 surface별로 돌려줄 응답.
+    parents: HashMap<u32, Value>,
 }
 
 /// 메타를 실제처럼 저장하고 호출을 기록하는 호스트. 재시작 절차는 돌리지 않고 줄만 남긴다.
@@ -98,7 +104,29 @@ impl HostCall for RunHost {
         inner.calls.push((method.to_owned(), params.clone()));
         let surface = params["surface_id"].as_u64().unwrap_or(0) as u32;
         let key = params["key"].as_str().unwrap_or("").to_owned();
+        if method == "attach.agent_call"
+            && let Some(Err(code)) = &inner.agent_reply
+        {
+            return Err(tasty_plugin_sdk::PluginError::HostCall {
+                method: method.to_owned(),
+                message: "method not declared".to_owned(),
+                code: Some(*code),
+            });
+        }
         Ok(match method {
+            "attach.agent_target" => inner
+                .places
+                .get(&surface)
+                .cloned()
+                .unwrap_or_else(|| json!({ "remote": false })),
+            "attach.agent_call" => match &inner.agent_reply {
+                Some(Ok(reply)) => reply.clone(),
+                _ => json!({}),
+            },
+            "terminal.parent" => {
+                let of = params["surface"].as_u64().unwrap_or(0) as u32;
+                inner.parents.get(&of).cloned().unwrap_or_else(|| json!({}))
+            }
             "surface.meta.get" => json!({ "value": inner.meta.get(&(surface, key)) }),
             "surface.meta.set" => {
                 let value = params["value"].as_str().unwrap_or("").to_owned();
@@ -154,7 +182,7 @@ fn add_account(data: &Path, root: &Path, name: &str) -> AccountId {
 /// 계정 A·B가 있고 기본은 B다.
 struct Rig {
     data: tempfile::TempDir,
-    _root: tempfile::TempDir,
+    root: tempfile::TempDir,
     a: AccountId,
     b: AccountId,
     host: RunHost,
@@ -172,7 +200,7 @@ impl Rig {
             .unwrap();
         Rig {
             data,
-            _root: root,
+            root,
             a,
             b,
             host: RunHost::default(),
@@ -1023,4 +1051,231 @@ fn account_run_records_the_run_that_owns_the_surface() {
         meta::read_last_account(&rig.host, SURFACE),
         Some(Ok(id(&account)))
     );
+}
+
+// --- 원격 서버의 계정 ---
+
+/// 서버에 온 원격 출처 호출의 인자. 대상 자식이 있으면 `attach_target_surface`로 싣는다.
+fn origin_params(target: Option<u32>, extra: Value) -> Value {
+    let mut params = json!({
+        "parent_external": "attach:o3",
+        "attach_context": "ctx",
+        "workspace": "5",
+        "pane": 6,
+    });
+    if let Some(target) = target {
+        params["attach_target_surface"] = json!(target);
+    }
+    params
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    params
+}
+
+fn serve_spawn(rig: &Rig, account: Option<&str>) -> Result<Value, String> {
+    let params = origin_params(None, json!({ "prompt": "p" }));
+    let origin = tasty_plugin_agent_common::remote_attach::AttachOrigin::of(&params).unwrap();
+    crate::remote::serve_spawn(
+        &Arc::new(Mutex::new(crate::error_scan::ErrorScanner::new())),
+        &crate::codex_return::Returns::new(None),
+        &rig.host,
+        &params,
+        &origin,
+        account,
+        rig.data(),
+        &tr(),
+    )
+    .map_err(|e| e.message)
+}
+
+/// 서버: 원격 spawn은 고른 계정, 없으면 서버의 기본 계정으로 띄운다. 서버에 없는 계정이면 자식을 만들지 않는다.
+/// `claude.spawn_account`는 원격 출처 호출만 받는다.
+#[test]
+fn the_server_spawns_with_the_given_or_its_default_account() {
+    let _prompts = crate::prompt_files::test_dir::scoped();
+    let rig = Rig::new();
+    let has = |text: &str, account: &str| text.contains(&format!("'--account' '{account}'"));
+
+    serve_spawn(&rig, None).unwrap();
+    assert!(has(rig.host.sent().last().unwrap(), rig.b.as_str()));
+    serve_spawn(&rig, Some(rig.a.as_str())).unwrap();
+    assert!(has(rig.host.sent().last().unwrap(), rig.a.as_str()));
+    serve_spawn(&rig, Some("system")).unwrap();
+    assert!(has(rig.host.sent().last().unwrap(), "system"));
+
+    let spawns = rig.host.count("terminal.spawn");
+    let missing = "a".repeat(32);
+    let err = serve_spawn(&rig, Some(&missing)).unwrap_err();
+    assert!(err.contains(&missing), "{err}");
+    assert_eq!(rig.host.count("terminal.spawn"), spawns);
+
+    // 기본 계정이 없으면 System default다.
+    resolve::store(rig.data.path())
+        .set_default(DefaultAccount::SystemDefault)
+        .unwrap();
+    serve_spawn(&rig, None).unwrap();
+    assert!(has(rig.host.sent().last().unwrap(), "system"));
+
+    assert!(super::remote::require_origin(&json!({ "account": "system" }), &tr()).is_err());
+    assert!(super::remote::require_origin(&origin_params(None, json!({})), &tr()).is_ok());
+}
+
+/// 원격 자식(15)과 일반 mirror(16). 둘 다 실행 위치는 12다.
+fn remote_rig() -> Rig {
+    let rig = Rig::new();
+    {
+        let mut inner = rig.host.inner();
+        inner.places.insert(
+            15,
+            json!({ "remote": true, "capable": true, "anchor_surface_id": 12, "child": true }),
+        );
+        inner.places.insert(
+            16,
+            json!({ "remote": true, "capable": true, "anchor_surface_id": 12, "child": false }),
+        );
+        inner.agent_reply = Some(Ok(json!({
+            "call_id": 3,
+            "result": { "host": "srv", "current": { "account": "system" }, "choices": [] },
+        })));
+    }
+    rig
+}
+
+fn agent_calls(rig: &Rig) -> Vec<Value> {
+    rig.host
+        .inner()
+        .calls
+        .iter()
+        .filter(|(m, _)| m == "attach.agent_call")
+        .map(|(_, p)| p.clone())
+        .collect()
+}
+
+fn resume_with(rig: &Rig, params: Value) -> Result<Value, String> {
+    super::resume::resume_with(
+        &Arc::new(Mutex::new(HashSet::new())),
+        &rig.host,
+        &params,
+        rig.data(),
+        &tr(),
+    )
+    .map_err(|e| e.message)
+}
+
+/// client: 원격 자식은 서버의 그 surface로 묻고 재개한다. 일반 mirror는 서버 목록과 `current: unknown`만 주고
+/// 재개는 거절한다. 이 Tasty의 계정과 재시작 절차는 쓰지 않는다.
+#[test]
+fn remote_surfaces_ask_the_server_for_accounts() {
+    let rig = remote_rig();
+
+    let out =
+        super::resume::targets(&rig.host, &json!({ "surface": 15 }), rig.data(), &tr()).unwrap();
+    assert_eq!(out["surface_id"], json!(15));
+    assert_eq!(out["remote"], json!(true));
+    assert_eq!(out["host"], json!("srv"));
+    let call = agent_calls(&rig).pop().unwrap();
+    assert_eq!(call["method"], json!(super::remote::RESUME_TARGETS));
+    assert_eq!(call["anchor_surface_id"], json!(12));
+    assert_eq!(call["target_surface_id"], json!(15));
+    assert_eq!(rig.host.count("attach.agent_commit"), 1);
+
+    let out =
+        super::resume::targets(&rig.host, &json!({ "surface": 16 }), rig.data(), &tr()).unwrap();
+    assert_eq!(out["current"], json!("unknown"));
+    assert_eq!(out["host"], json!("srv"));
+    let call = agent_calls(&rig).pop().unwrap();
+    assert_eq!(call["method"], json!(super::remote::LIST));
+    assert!(call.get("target_surface_id").is_none(), "{call}");
+
+    let out = resume_with(&rig, json!({ "surface": 15, "account": rig.a.as_str() })).unwrap();
+    assert_eq!(out["remote"], json!(true));
+    let call = agent_calls(&rig).pop().unwrap();
+    assert_eq!(call["method"], json!(super::remote::RESUME_WITH));
+    assert_eq!(call["target_surface_id"], json!(15));
+    assert_eq!(call["params"]["account"], json!(rig.a.as_str()));
+
+    let calls = agent_calls(&rig).len();
+    assert!(resume_with(&rig, json!({ "surface": 16, "account": "system" })).is_err());
+    assert_eq!(agent_calls(&rig).len(), calls);
+
+    let accounts = super::commands::Accounts::with_root(rig.root.path().to_path_buf());
+    let out = super::resume::list(
+        &accounts,
+        &rig.host,
+        &json!({ "remote_surface": 16 }),
+        rig.data(),
+        &tr(),
+    )
+    .unwrap();
+    assert_eq!(out["remote"], json!(true));
+    assert_eq!(
+        agent_calls(&rig).pop().unwrap()["method"],
+        json!(super::remote::LIST)
+    );
+
+    assert!(rig.host.inner().sequences.is_empty());
+    assert_eq!(rig.host.count("surface.send"), 0);
+}
+
+/// client: 계정 메서드를 선언하지 않은 구판 서버는 실행 없이 거절하고 알림 1건을 낸다.
+#[test]
+fn an_old_server_refuses_the_account_methods_with_one_notice() {
+    let rig = remote_rig();
+    rig.host.inner().agent_reply = Some(Err(-32601));
+    let before = rig.host.notifications().len();
+    let err = resume_with(&rig, json!({ "surface": 15, "account": "system" })).unwrap_err();
+    assert_eq!(rig.host.notifications().len(), before + 1);
+    assert_eq!(rig.host.notifications().last().unwrap(), &err);
+    assert_eq!(rig.host.count("attach.agent_commit"), 0);
+    assert!(rig.host.inner().sequences.is_empty());
+}
+
+/// 서버: 원격 출처 호출은 host가 확인한 그 출처의 자식만 대상으로 한다. 지금 계정과 서버 이름을 돌려준다.
+#[test]
+fn the_server_answers_only_for_the_child_of_the_origin() {
+    let rig = Rig::new();
+    rig.host.set_meta(SURFACE, "claude-session-id", S1);
+    rig.host.set_meta(
+        SURFACE,
+        meta::SESSION_ACCOUNT_META_KEY,
+        &json!({ "session_id": S1, "account": rig.a.as_str() }).to_string(),
+    );
+    rig.host
+        .inner()
+        .parents
+        .insert(SURFACE, json!({ "parent_external": "attach:o3" }));
+
+    let out = super::resume::targets(
+        &rig.host,
+        &origin_params(Some(SURFACE), json!({})),
+        rig.data(),
+        &tr(),
+    )
+    .unwrap();
+    assert_eq!(out["current"]["account"], json!(rig.a.as_str()));
+    assert!(out.get("host").is_some(), "{out}");
+
+    // 다른 출처의 자식이면 거절하고 재시작하지 않는다.
+    rig.host
+        .inner()
+        .parents
+        .insert(SURFACE, json!({ "parent_external": "attach:other" }));
+    assert!(
+        super::resume::targets(
+            &rig.host,
+            &origin_params(Some(SURFACE), json!({})),
+            rig.data(),
+            &tr(),
+        )
+        .is_err()
+    );
+    assert!(
+        resume_with(
+            &rig,
+            origin_params(Some(SURFACE), json!({ "account": "system" }))
+        )
+        .is_err()
+    );
+    assert!(rig.host.inner().sequences.is_empty());
 }

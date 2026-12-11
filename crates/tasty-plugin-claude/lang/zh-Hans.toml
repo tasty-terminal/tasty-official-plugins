@@ -665,6 +665,9 @@ help = "按已保存来检查的设置键和值的 JSON 对象（例如 '{\"defa
 help = "不运行已安装的 claude，只检查本插件接受的值"
 
 [claude.accounts]
+remote_unsupported = "所连接服务器上的 Claude 插件不支持选择账户。请更新该服务器上的插件。未启动任何内容。"
+remote_mirror = "此 mirror surface 不是由此 Tasty 启动的，服务器无法确定它是哪个 Claude 会话。无法在此显示或更改其账户，改为显示服务器的账户列表。"
+remote_only = "此方法只接受来自已连接 Tasty 的调用。请在此使用 'claude spawn --account'。"
 old_hooks = "Claude 设置中的 Tasty 钩子来自旧版本，之前运行的迟到钩子仍可能更改此 surface。请运行 'tasty claude install' 更新钩子。"
 begin_failed = "无法开始登录任务：{}"
 cancel_left = "已取消登录，但以下项尚未删除：{}。下次执行账户命令时会再次删除。"
@@ -818,3 +821,6 @@ help = "Claude surface ID（默认为调用方的 TASTY_SURFACE_ID）"
 
 [claude.cli.arg.account_resume_with_args.account]
 help = "账户 ID，或表示 System default 的 'system'"
+
+[claude.cli.arg.account_list_args.remote_surface]
+help = "已连接服务器的 mirror surface：列出该服务器而非此 Tasty 的账户"

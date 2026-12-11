@@ -270,6 +270,84 @@ fn an_old_server_is_refused_before_any_call() {
     );
 }
 
+/// 계정을 고른 원격 spawn은 `spawn_account`로만 가고 계정 값은 서버로 간다. 고르지 않으면 `spawn` 그대로다.
+#[test]
+fn a_mirror_spawn_with_an_account_goes_to_the_account_method() {
+    let account = "0123456789abcdef0123456789abcdef";
+    let (_d, returns) = store();
+    let host = client_host(true, spawned);
+    crate::handlers::handle_spawn(
+        &scanner(),
+        &returns,
+        &host,
+        &spawn_params(json!({ "account": account })),
+        None,
+        &tr(),
+    )
+    .unwrap();
+    let call = &host.params_of("attach.agent_call")[0];
+    assert_eq!(call["method"], json!("spawn_account"));
+    assert_eq!(call["params"]["account"], json!(account));
+    assert_eq!(host.params_of("attach.agent_commit").len(), 1);
+
+    let (_d, returns) = store();
+    let host = client_host(true, spawned);
+    crate::handlers::handle_spawn(
+        &scanner(),
+        &returns,
+        &host,
+        &spawn_params(json!({})),
+        None,
+        &tr(),
+    )
+    .unwrap();
+    let call = &host.params_of("attach.agent_call")[0];
+    assert_eq!(call["method"], json!("spawn"));
+    assert!(call["params"].get("account").is_none(), "{call}");
+}
+
+/// 구판 서버는 `spawn_account`를 선언하지 않아 실행 없이 거절한다. client 는 알림 1건을 내고 훅·commit 을 하지 않는다.
+/// 형식이 틀린 계정은 서버에 묻지 않는다.
+#[test]
+fn an_old_server_refuses_an_account_spawn_with_one_notice() {
+    let (_d, returns) = store();
+    let host = client_host(true, || fail(-32601, "method not declared"));
+    let err = crate::handlers::handle_spawn(
+        &scanner(),
+        &returns,
+        &host,
+        &spawn_params(json!({ "account": "system" })),
+        None,
+        &tr(),
+    )
+    .unwrap_err();
+    let notices = host.params_of("notification.create");
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0]["body"], json!(err.message));
+    let methods = host.methods();
+    assert!(
+        !methods
+            .iter()
+            .any(|m| m == "hook.set" || m == "attach.agent_commit" || m == "terminal.spawn"),
+        "{methods:?}"
+    );
+
+    let (_d, returns) = store();
+    let host = client_host(true, spawned);
+    assert!(
+        crate::handlers::handle_spawn(
+            &scanner(),
+            &returns,
+            &host,
+            &spawn_params(json!({ "account": "not-an-id" })),
+            None,
+            &tr(),
+        )
+        .is_err()
+    );
+    assert!(host.params_of("attach.agent_call").is_empty());
+}
+
 /// 로컬 spawn: 무효 저장값이면 자식 생성과 반환 경로 준비 전에 오류로 끝난다.
 #[test]
 fn a_local_spawn_with_an_unknown_stored_mode_makes_no_child() {
@@ -1290,7 +1368,9 @@ fn the_manifest_declares_the_remote_attach_contract() {
         .next()
         .unwrap();
     assert!(
-        section.contains(r#"methods = ["spawn", "tell", "kill"]"#),
+        section.contains(
+            r#"methods = ["spawn", "tell", "kill", "spawn_account", "accounts_list", "accounts_resume_targets", "accounts_resume_with"]"#
+        ),
         "{section}"
     );
     assert!(

@@ -192,10 +192,13 @@ impl Plugin for ClaudePlugin {
                 &self.account_notices,
                 &self.translator,
             ),
-            "claude.accounts_list" => {
-                self.accounts
-                    .list(&ctx.host, self.plugin_data_dir.as_deref(), &self.translator)
-            }
+            "claude.accounts_list" => account_run::resume::list(
+                &self.accounts,
+                &ctx.host,
+                &ctx.params,
+                self.plugin_data_dir.as_deref(),
+                &self.translator,
+            ),
             "claude.accounts_add" | "claude.accounts_reauth" => self.accounts.begin_login(
                 &ctx.host,
                 &ctx.params,
@@ -238,13 +241,24 @@ impl Plugin for ClaudePlugin {
                 self.plugin_data_dir.as_deref(),
                 &self.translator,
             ),
-            // 명시 재개는 계정 인자를 반드시 받는 reboot다. 같은 진행 중 집합을 쓴다.
-            "claude.accounts_resume_with" => {
-                account_run::resume::require_account(&ctx.params, &self.translator)?;
-                reboot::handle_reboot(
-                    &self.rebooting,
+            "claude.accounts_resume_with" => account_run::resume::resume_with(
+                &self.rebooting,
+                &ctx.host,
+                &ctx.params,
+                self.plugin_data_dir.as_deref(),
+                &self.translator,
+            ),
+            // 계정을 고른 원격 spawn의 서버 쪽. 원격 출처 호출만 받는다.
+            "claude.spawn_account" => {
+                let origin = account_run::remote::require_origin(&ctx.params, &self.translator)?;
+                let account = account_run::resume::require_account(&ctx.params, &self.translator)?;
+                remote::serve_spawn(
+                    &self.scanner,
+                    &self.returns,
                     &ctx.host,
                     &ctx.params,
+                    &origin,
+                    Some(account),
                     self.plugin_data_dir.as_deref(),
                     &self.translator,
                 )

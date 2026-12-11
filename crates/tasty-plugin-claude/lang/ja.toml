@@ -664,6 +664,9 @@ help = "保存したものとして検査する設定キーと値の JSON オブ
 help = "インストール済みの claude を実行せず、このプラグインが受け付ける値だけを検査します"
 
 [claude.accounts]
+remote_unsupported = "接続したサーバーの Claude プラグインはアカウントの選択に対応していません。そのサーバーのプラグインを更新してください。何も起動していません。"
+remote_mirror = "この mirror surface はこの Tasty が起動したものではないため、サーバーはどの Claude セッションか判別できません。ここではアカウントを表示・変更できず、代わりにサーバーのアカウント一覧を表示します。"
+remote_only = "このメソッドは接続した Tasty からの呼び出しだけを受け付けます。ここでは 'claude spawn --account' を使ってください。"
 old_hooks = "Claude 設定の Tasty フックが以前のバージョンのため、前の実行の遅れたフックがこの surface を変更する可能性があります。'tasty claude install' でフックを更新してください。"
 begin_failed = "ログインジョブを開始できませんでした: {}"
 cancel_left = "ログインをキャンセルしましたが、次の項目はまだ削除できていません: {}。次のアカウントコマンドで再度削除します。"
@@ -817,3 +820,6 @@ help = "Claude の surface ID (省略すると呼び出し元の TASTY_SURFACE_I
 
 [claude.cli.arg.account_resume_with_args.account]
 help = "アカウント ID、または System default を表す 'system'"
+
+[claude.cli.arg.account_list_args.remote_surface]
+help = "接続したサーバーの mirror surface: この Tasty の代わりにそのサーバーのアカウント一覧を表示します"

@@ -13,6 +13,7 @@ pub(crate) mod helper;
 pub(crate) mod line;
 pub(crate) mod login;
 pub(crate) mod meta;
+pub(crate) mod remote;
 pub(crate) mod resolve;
 pub(crate) mod resume;
 pub(crate) mod spec;

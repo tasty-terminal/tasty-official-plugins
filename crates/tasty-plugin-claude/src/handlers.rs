@@ -1495,7 +1495,9 @@ pub(crate) fn handle_spawn<H: HostCall>(
     tr: &Translator,
 ) -> Result<Value, IpcMethodError> {
     if let Some(origin) = AttachOrigin::of(params) {
-        return crate::remote::serve_spawn(scanner, returns, host, params, &origin, data_dir, tr);
+        return crate::remote::serve_spawn(
+            scanner, returns, host, params, &origin, None, data_dir, tr,
+        );
     }
     let options = crate::session_options::SessionOptions::parse(params, tr)?;
     let target = require_parent(host, returns, params, tr)?;
