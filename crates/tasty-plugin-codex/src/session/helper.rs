@@ -34,6 +34,8 @@ const HERDR_ENV: &str = "HERDR_ENV";
 
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Args {
+    /// helper 줄의 `--account`(`AccountArg` 문자열). 없으면 계정 기능 이전의 복원 줄이다.
+    pub account: Option<String>,
     pub resume: Option<String>,
     pub prompt_file: Option<PathBuf>,
     pub tui_args: Vec<String>,
@@ -45,6 +47,9 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
+            "--account" => {
+                out.account = Some(account_value(it.next())?);
+            }
             "--resume" => {
                 let v = it.next().ok_or("missing value after --resume")?;
                 if !crate::ids::is_uuid(v) {
@@ -67,6 +72,14 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(out)
 }
 
+/// `--account` 값. 계정 ID 형식이나 `system`만 받는다.
+fn account_value(value: Option<&String>) -> Result<String, String> {
+    let value = value.ok_or("missing value after --account")?;
+    tasty_plugin_agent_common::accounts::AccountArg::parse(value)
+        .map(|arg| arg.as_arg().to_string())
+        .ok_or_else(|| "--account needs an account id or system".to_string())
+}
+
 /// 플러그인이 발급한 세대 등록.
 #[derive(Debug)]
 pub(crate) struct Opened {
@@ -76,6 +89,10 @@ pub(crate) struct Opened {
     pub token_file: Option<PathBuf>,
     /// helper가 만들 socket 디렉터리([`SocketDir`]). 세대 디렉터리 안에 socket을 두면 없다.
     pub socket_dir: Option<PathBuf>,
+    /// 등록 계정 세대의 Codex 홈(절대 경로). System default 세대에는 없다.
+    pub codex_home: Option<PathBuf>,
+    /// 등록 계정 세대의 상태 DB 위치(공유 루트, 절대 경로).
+    pub sqlite_home: Option<PathBuf>,
 }
 
 pub(crate) fn parse_opened(value: &Value) -> Result<Opened, String> {
@@ -96,13 +113,38 @@ pub(crate) fn parse_opened(value: &Value) -> Result<Opened, String> {
             .filter(|p| p.is_absolute())
             .map(Some),
     };
-    match (generation, state_dir, listen, socket_dir) {
-        (Some(generation), Some(state_dir), Some(listen), Some(socket_dir)) => Ok(Opened {
+    // 계정 홈은 없거나 절대 경로여야 한다. 다른 값이면 홈을 모른 채 실행하지 않는다.
+    let absolute = |key: &str| match &value[key] {
+        Value::Null => Some(None),
+        other => other
+            .as_str()
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .map(Some),
+    };
+    match (
+        generation,
+        state_dir,
+        listen,
+        socket_dir,
+        absolute("codex_home"),
+        absolute("sqlite_home"),
+    ) {
+        (
+            Some(generation),
+            Some(state_dir),
+            Some(listen),
+            Some(socket_dir),
+            Some(codex_home),
+            Some(sqlite_home),
+        ) => Ok(Opened {
             generation: generation.into(),
             state_dir,
             listen: listen.into(),
             token_file: value["token_file"].as_str().map(PathBuf::from),
             socket_dir,
+            codex_home,
+            sqlite_home,
         }),
         _ => Err(format!("unexpected session-open response: {value}")),
     }
@@ -122,6 +164,14 @@ fn host_cli() -> Command {
 fn open_via_cli(surface: u32, args: &Args) -> Result<Opened, String> {
     let mut cmd = host_cli();
     cmd.args(["codex", "session-open", "--surface", &surface.to_string()]);
+    if let Some(account) = &args.account {
+        cmd.args(["--account", account]);
+    }
+    // System default 세대의 홈 키. 이 helper 환경에서 정한 값이다(공유 루트를 바꾸는 데 쓰지 않는다).
+    if let Some(home) = crate::accounts::share::env_system_home() {
+        cmd.arg("--system-home");
+        cmd.arg(crate::accounts::share::home_key(&home));
+    }
     if let Some(thread) = &args.resume {
         cmd.args(["--resume", thread]);
     }
@@ -758,9 +808,11 @@ fn entry(raw: &[String], native: bool) -> i32 {
     #[cfg(not(unix))]
     let probe = ws_ready();
     let relay_token = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let home = HomeEnv::of(&opened, std::env::var_os("CODEX_HOME").as_deref());
     let commands = SessionCommands {
         execution: &execution,
         opened: &opened,
+        home: &home,
         args: &args,
         token: token.as_deref(),
         prompt: prompt.as_deref(),
@@ -817,15 +869,18 @@ fn entry(raw: &[String], native: bool) -> i32 {
 struct SessionCommands<'a> {
     execution: &'a tasty_utils::execution::ExecutionContext,
     opened: &'a Opened,
+    home: &'a HomeEnv,
     args: &'a Args,
     token: Option<&'a str>,
     prompt: Option<&'a str>,
 }
 
 impl SessionCommands<'_> {
-    /// 전용 app-server. 환경은 helper 것을 그대로 물려준다.
+    /// 전용 app-server. 환경은 helper 것을 물려주고 [`HomeEnv`]만 이 명령에 지정한다.
     fn server(&self) -> Command {
-        server_command_with(self.opened, self.execution.command())
+        let mut cmd = server_command_with(self.opened, self.execution.command());
+        self.home.apply(&mut cmd);
+        cmd
     }
 
     /// `terminal`(native)·`session` 두 갈래의 TUI. 두 갈래가 합쳐진 뒤 [`supply_herdr_env`]를 한
@@ -848,7 +903,45 @@ impl SessionCommands<'_> {
         };
         set_relay_auth(&mut cmd, relay_token);
         supply_herdr_env(&mut cmd);
+        self.home.apply(&mut cmd);
         cmd
+    }
+}
+
+/// 서버·TUI의 Codex 홈 환경. 프로세스 환경(`set_var`)은 바꾸지 않고 각 `Command`에만 준다.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct HomeEnv {
+    pub codex_home: Option<PathBuf>,
+    pub sqlite_home: Option<PathBuf>,
+}
+
+impl HomeEnv {
+    /// 등록 계정이면 응답의 홈. System default는 상속 그대로이되, 상대 `CODEX_HOME`은 helper cwd
+    /// 기준 절대 경로로 준다(도구 자식이 다른 cwd에서 부른 CLI도 같은 홈을 보게 한다).
+    pub(crate) fn of(opened: &Opened, env_codex_home: Option<&std::ffi::OsStr>) -> HomeEnv {
+        if let Some(home) = &opened.codex_home {
+            return HomeEnv {
+                codex_home: Some(home.clone()),
+                sqlite_home: opened.sqlite_home.clone(),
+            };
+        }
+        let relative = env_codex_home
+            .filter(|v| !v.is_empty())
+            .map(Path::new)
+            .filter(|p| !p.is_absolute());
+        HomeEnv {
+            codex_home: relative.and_then(|p| std::path::absolute(p).ok()),
+            sqlite_home: None,
+        }
+    }
+
+    fn apply(&self, cmd: &mut Command) {
+        if let Some(home) = &self.codex_home {
+            cmd.env("CODEX_HOME", home);
+        }
+        if let Some(home) = &self.sqlite_home {
+            cmd.env("CODEX_SQLITE_HOME", home);
+        }
     }
 }
 
@@ -862,6 +955,8 @@ pub(crate) fn native_tui_args(url: &str, native: super::native_args::NativeArgs)
         listen: String::new(),
         token_file: None,
         socket_dir: None,
+        codex_home: None,
+        sqlite_home: None,
     };
     let args = Args {
         native: Some(native),
@@ -870,6 +965,7 @@ pub(crate) fn native_tui_args(url: &str, native: super::native_args::NativeArgs)
     let commands = SessionCommands {
         execution: &execution,
         opened: &opened,
+        home: &HomeEnv::default(),
         args: &args,
         token: None,
         prompt: None,
@@ -910,8 +1006,20 @@ fn set_relay_auth(cmd: &mut Command, relay_token: &std::sync::Mutex<Option<Strin
 /// 세션 복원 없이 native Codex 로 넘긴다.
 fn entry_args(raw: &[String], native: bool, report: &dyn Fn(&str, &str)) -> Result<Args, i32> {
     let parsed = if native {
+        // helper 고유 옵션은 맨 앞에서만 읽는다. 플러그인이 쓴 복원 줄만 `--account`를 둔다.
+        let (account, raw) = match raw {
+            [flag, value, rest @ ..] if flag == "--account" => match account_value(Some(value)) {
+                Ok(account) => (Some(account), rest),
+                Err(e) => {
+                    report("codex.session.bad_args", &e);
+                    return Err(2);
+                }
+            },
+            _ => (None, raw),
+        };
         match super::native_args::parse(raw) {
             Ok(Some(native)) => Ok(Args {
+                account,
                 tui_args: native.policy.clone(),
                 native: Some(native),
                 ..Args::default()
@@ -1479,6 +1587,8 @@ mod tests {
             listen: "ws://127.0.0.1:0".into(),
             token_file: Some("/x/token".into()),
             socket_dir: None,
+            codex_home: None,
+            sqlite_home: None,
         };
         let cmd = server_command(&opened);
         let argv: Vec<_> = cmd
@@ -1525,6 +1635,8 @@ mod tests {
                 listen: "server".into(),
                 token_file: None,
                 socket_dir: None,
+                codex_home: None,
+                sqlite_home: None,
             };
             let native = Args {
                 native: super::super::native_args::parse(&s(&["tui-native"])).unwrap(),
@@ -1533,9 +1645,11 @@ mod tests {
             assert!(native.native.is_some());
             let session = Args::default();
             let relay_token = std::sync::Mutex::new(None);
+            let home = HomeEnv::default();
             let [native, session] = [&native, &session].map(|args| SessionCommands {
                 execution: &execution,
                 opened: &opened,
+                home: &home,
                 args,
                 token: None,
                 prompt: Some("tui-session"),
@@ -2030,6 +2144,8 @@ mod tests {
                 },
                 token_file: websocket.then(|| token_file.clone()),
                 socket_dir: None,
+                codex_home: None,
+                sqlite_home: None,
             };
             let log_path = dir.path().join(format!("server-{websocket}.log"));
             let log = std::fs::File::create(&log_path).unwrap();
@@ -2097,3 +2213,135 @@ mod signal_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "helper_resume_tests.rs"]
 mod resume_tests;
+
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+    use serde_json::json;
+
+    const ID: &str = "0123456789abcdef0123456789abcdef";
+    const THREAD: &str = "019f55e7-3dfa-7a00-8000-0123456789ab";
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|a| a.to_string()).collect()
+    }
+
+    fn opened(codex_home: Option<&str>, sqlite_home: Option<&str>) -> Opened {
+        Opened {
+            generation: "0123456789abcdef".into(),
+            state_dir: "/x".into(),
+            listen: "ws://127.0.0.1:0".into(),
+            token_file: None,
+            socket_dir: None,
+            codex_home: codex_home.map(PathBuf::from),
+            sqlite_home: sqlite_home.map(PathBuf::from),
+        }
+    }
+
+    fn env_of(cmd: &Command, key: &str) -> Option<Option<OsString>> {
+        cmd.get_envs()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.map(|v| v.to_os_string()))
+    }
+
+    #[test]
+    fn the_session_line_takes_an_account_id_or_system() {
+        assert_eq!(
+            parse_args(&s(&["--account", ID, "--resume", THREAD]))
+                .unwrap()
+                .account
+                .as_deref(),
+            Some(ID)
+        );
+        assert_eq!(
+            parse_args(&s(&["--account", "system"]))
+                .unwrap()
+                .account
+                .as_deref(),
+            Some("system")
+        );
+        assert_eq!(parse_args(&[]).unwrap().account, None);
+        for bad in [
+            &["--account"][..],
+            &["--account", "Bob"],
+            &["--account", ""],
+        ] {
+            assert!(parse_args(&s(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    /// `terminal` 갈래는 맨 앞의 `--account`만 helper 옵션으로 읽는다.
+    #[test]
+    fn the_terminal_line_reads_the_account_only_in_front() {
+        let quiet = |_: &str, _: &str| {};
+        let args = entry_args(&s(&["--account", ID, "resume", THREAD]), true, &quiet).unwrap();
+        assert_eq!(args.account.as_deref(), Some(ID));
+        assert!(args.native.is_some());
+        let args = entry_args(&s(&["resume", THREAD]), true, &quiet).unwrap();
+        assert_eq!(args.account, None);
+        assert_eq!(
+            entry_args(&s(&["--account", "Bob", "resume", THREAD]), true, &quiet).unwrap_err(),
+            2
+        );
+    }
+
+    #[test]
+    fn an_account_home_in_the_open_response_must_be_absolute() {
+        let base =
+            json!({"gen": "0123456789abcdef", "state_dir": "/s", "listen": "unix:///s/a.sock"});
+        let mut ok = base.clone();
+        ok["codex_home"] = json!("/h/a");
+        ok["sqlite_home"] = json!("/h/root");
+        let parsed = parse_opened(&ok).unwrap();
+        assert_eq!(parsed.codex_home, Some(PathBuf::from("/h/a")));
+        assert_eq!(parsed.sqlite_home, Some(PathBuf::from("/h/root")));
+        assert_eq!(parse_opened(&base).unwrap().codex_home, None);
+        for (key, value) in [("codex_home", json!("rel")), ("sqlite_home", json!(3))] {
+            let mut bad = ok.clone();
+            bad[key] = value;
+            assert!(parse_opened(&bad).is_err(), "{bad}");
+        }
+    }
+
+    /// 두 계정의 명령이 서로 다른 홈을 받고, 프로세스 환경은 바뀌지 않는다.
+    #[test]
+    fn each_account_command_gets_its_own_home_and_the_process_env_stays() {
+        let before = std::env::var_os("CODEX_HOME");
+        let a = HomeEnv::of(&opened(Some("/h/a"), Some("/h/root")), None);
+        let b = HomeEnv::of(&opened(Some("/h/b"), Some("/h/root")), None);
+        for (home, want) in [(&a, "/h/a"), (&b, "/h/b")] {
+            for mut cmd in [
+                server_command(&opened(None, None)),
+                Command::new("codex-tui"),
+            ] {
+                home.apply(&mut cmd);
+                assert_eq!(env_of(&cmd, "CODEX_HOME"), Some(Some(want.into())));
+                assert_eq!(
+                    env_of(&cmd, "CODEX_SQLITE_HOME"),
+                    Some(Some("/h/root".into()))
+                );
+            }
+        }
+        assert_eq!(std::env::var_os("CODEX_HOME"), before);
+    }
+
+    /// System default는 셸 값을 물려준다. 상대 `CODEX_HOME`만 절대 경로로 준다.
+    #[test]
+    fn a_system_session_inherits_the_shell_home_except_a_relative_one() {
+        let system = opened(None, None);
+        assert_eq!(HomeEnv::of(&system, None), HomeEnv::default());
+        assert_eq!(
+            HomeEnv::of(&system, Some(std::ffi::OsStr::new("/abs/.codex"))),
+            HomeEnv::default()
+        );
+        let relative = HomeEnv::of(&system, Some(std::ffi::OsStr::new("rel/.codex")));
+        assert_eq!(
+            relative.codex_home,
+            Some(std::env::current_dir().unwrap().join("rel/.codex"))
+        );
+        assert_eq!(relative.sqlite_home, None);
+        let mut cmd = Command::new("codex");
+        HomeEnv::default().apply(&mut cmd);
+        assert_eq!(cmd.get_envs().count(), 0);
+    }
+}

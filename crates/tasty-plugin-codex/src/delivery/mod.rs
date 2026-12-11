@@ -48,6 +48,8 @@ pub(crate) struct Ctx<'a> {
     /// 이 프로세스의 송신 결과 확인 값.
     pub token: &'a str,
     pub pump: &'a Pump,
+    /// 계정 저장소. 데이터 폴더가 없으면 None이다.
+    pub accounts: Option<&'a crate::accounts::Accounts>,
 }
 
 /// 전체 동시 송신 상한. 외부 부모는 송신마다 proxy 프로세스를 띄우므로 작게 둔다.

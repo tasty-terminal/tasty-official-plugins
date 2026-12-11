@@ -67,6 +67,8 @@ fn start_server(dir: &Path, tag: &str) -> (ServerGuard, String) {
         listen: format!("unix://{}/{tag}.sock", dir.display()),
         token_file: None,
         socket_dir: None,
+        codex_home: None,
+        sqlite_home: None,
     };
     let log_path = dir.join(format!("server-{tag}.log"));
     let log = std::fs::File::create(&log_path).unwrap();

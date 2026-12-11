@@ -66,6 +66,7 @@ pub(crate) fn handle_reboot(
     params: &Value,
     tr: &Translator,
     root: Option<&std::path::Path>,
+    accounts: Option<&crate::accounts::Accounts>,
 ) -> Result<Value, IpcMethodError> {
     let surface_id = crate::handlers::require_target_surface(params, tr)?;
     let (delay_secs, extra_prompt) = parse_options(params);
@@ -112,6 +113,25 @@ pub(crate) fn handle_reboot(
     let exit_c0 = exit_marker_count(&screen);
     let banner_c0 = count_occurrences(&screen, BANNER_MARKER);
 
+    let mut thread_policy_args = policy_args.clone();
+    let mut recorded_account = None;
+    if let Some(root) = root
+        && let Ok(Some(generation)) = crate::session::registry::current_gen(root, surface_id)
+        && let Ok(Some(session)) = crate::session::registry::read_session(root, &generation)
+    {
+        let saved = crate::spawn_options::saved_tokens(&session);
+        if !saved.is_empty() {
+            thread_policy_args.push(' ');
+            thread_policy_args.push_str(&saved.join(" "));
+        }
+        recorded_account = session.account;
+    }
+    // 기존 세션이라 기본 계정이 아니라 세대 기록의 계정으로 다시 연다. 그 계정이 지워졌으면
+    // 재시작을 시작하지 않는다.
+    let thread_account =
+        crate::accounts::check_recorded(accounts, recorded_account.as_deref(), tr)?;
+    let thread_account = recorded_account.map(|_| thread_account.as_arg().to_string());
+
     {
         let mut set = inflight.lock().map_err(|e| {
             IpcMethodError::new(tr.t_replace(
@@ -132,17 +152,6 @@ pub(crate) fn handle_reboot(
     let thread_host = host.clone();
     let thread_inflight = inflight.clone();
     let thread_session = session_id.clone();
-    let mut thread_policy_args = policy_args.clone();
-    if let Some(root) = root
-        && let Ok(Some(generation)) = crate::session::registry::current_gen(root, surface_id)
-        && let Ok(Some(session)) = crate::session::registry::read_session(root, &generation)
-    {
-        let saved = crate::spawn_options::saved_tokens(&session);
-        if !saved.is_empty() {
-            thread_policy_args.push(' ');
-            thread_policy_args.push_str(&saved.join(" "));
-        }
-    }
     // 스레드에는 번역기를 빌려주지 않고 완성된 안내문을 넘긴다.
     let thread_notice = build_notice(tr.t(REBOOT_NOTICE_KEY), extra_prompt.as_deref());
     let spawned = thread::Builder::new()
@@ -157,6 +166,7 @@ pub(crate) fn handle_reboot(
                     &thread_session,
                     &thread_notice,
                     &thread_policy_args,
+                    thread_account.as_deref(),
                 ),
                 None => run_reboot_sequence(
                     &thread_host,
@@ -167,6 +177,7 @@ pub(crate) fn handle_reboot(
                     banner_c0,
                     &thread_notice,
                     &thread_policy_args,
+                    thread_account.as_deref(),
                 ),
             }
             tasty_utils::poison::recover_mutex(
@@ -229,8 +240,16 @@ fn fetch_session_id(
 /// 띄우고 같은 thread를 연다. 호출자가 정한 정책을 helper에 넘기고, helper가 소유 서버의
 /// `thread/resume`에 적용한다(`session::helper`의 `prepare_resume`, `session::command`의
 /// `resume_tui_args`).
-pub(crate) fn resume_command(session_id: &str, policy_args: &str) -> std::io::Result<String> {
+///
+/// `account`는 세대 기록의 계정이다. 계정 필드 이전 기록이면 None이라 줄에 적지 않는다(System
+/// default).
+pub(crate) fn resume_command(
+    session_id: &str,
+    policy_args: &str,
+    account: Option<&str>,
+) -> std::io::Result<String> {
     crate::session::submit_line(
+        account,
         Some(session_id),
         None,
         &crate::session::command::policy_tokens(policy_args),
@@ -325,6 +344,7 @@ fn parse_foreground(v: &Value) -> Option<crate::reboot_watch::Foreground> {
 }
 
 /// helper 세션을 재시작한다. 결과는 로그로 남긴다.
+#[allow(clippy::too_many_arguments)]
 fn run_helper_reboot(
     host: &HostHandle,
     watch: &crate::reboot_watch::HelperWatch,
@@ -333,11 +353,12 @@ fn run_helper_reboot(
     session_id: &str,
     notice: &str,
     policy_args: &str,
+    account: Option<&str>,
 ) {
     use crate::reboot_watch::{Outcome, restart};
     let surface_id = watch.surface;
     thread::sleep(Duration::from_secs(delay_secs));
-    let command = match resume_command(session_id, policy_args) {
+    let command = match resume_command(session_id, policy_args, account) {
         Ok(c) => c,
         Err(e) => {
             tracing::warn!("codex reboot s{surface_id}: resume command: {e}");
@@ -405,6 +426,7 @@ fn run_reboot_sequence(
     banner_c0: usize,
     notice: &str,
     policy_args: &str,
+    account: Option<&str>,
 ) {
     thread::sleep(Duration::from_secs(delay_secs));
 
@@ -417,7 +439,14 @@ fn run_reboot_sequence(
         return;
     }
 
-    if !resume_and_wait(host, surface_id, session_id, policy_args, banner_c0) {
+    if !resume_and_wait(
+        host,
+        surface_id,
+        session_id,
+        policy_args,
+        account,
+        banner_c0,
+    ) {
         return;
     }
     thread::sleep(TUI_READY_GRACE);
@@ -459,9 +488,10 @@ fn resume_and_wait(
     surface_id: u32,
     session_id: &str,
     policy_args: &str,
+    account: Option<&str>,
     banner_c0: usize,
 ) -> bool {
-    if !send_resume(host, surface_id, session_id, policy_args) {
+    if !send_resume(host, surface_id, session_id, policy_args, account) {
         return false;
     }
 
@@ -478,8 +508,14 @@ fn resume_and_wait(
 }
 
 /// resume 명령을 surface에 보낸다.
-fn send_resume(host: &HostHandle, surface_id: u32, session_id: &str, policy_args: &str) -> bool {
-    let command = match resume_command(session_id, policy_args) {
+fn send_resume(
+    host: &HostHandle,
+    surface_id: u32,
+    session_id: &str,
+    policy_args: &str,
+    account: Option<&str>,
+) -> bool {
+    let command = match resume_command(session_id, policy_args, account) {
         Ok(c) => c,
         Err(e) => {
             tracing::warn!("codex reboot s{surface_id}: resume command: {e}");
@@ -551,7 +587,7 @@ mod tests {
     #[test]
     fn resume_command_reopens_the_thread_through_the_session_helper() {
         let thread = "019f55e7-3dfa-7a00-8000-0123456789ab";
-        let line = resume_command(thread, "-a never -s read-only").unwrap();
+        let line = resume_command(thread, "-a never -s read-only", None).unwrap();
         let program = crate::session::command::helper_program().unwrap();
         assert_eq!(
             line,

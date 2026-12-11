@@ -188,6 +188,8 @@ mod tests {
             thread: thread.map(str::to_string),
             tui_args: vec![],
             native_args: None,
+            account: None,
+            codex_home: None,
             model: None,
             turn_attempts: vec![],
             listen: String::new(),

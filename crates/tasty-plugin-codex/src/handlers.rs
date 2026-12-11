@@ -118,15 +118,19 @@ pub(crate) struct CodexCommand {
 
 /// 터미널에 보낼 세션 helper 명령을 만든다. 프롬프트는 그 실행만의 파일로 넘기고 helper가 읽은 뒤
 /// 지운다. 서버·TUI의 실행과 훅 대상 세대는 helper가 정한다.
+/// `account`는 줄에 적을 계정(`AccountArg` 문자열)이다. 새 실행은 해석한 계정, 기존 세션은
+/// 세대 기록의 계정을 준다.
 fn make_codex_command(
     surface_id: u32,
     prompt: Option<&str>,
     policy_args: &str,
+    account: Option<&str>,
 ) -> Result<CodexCommand, IpcMethodError> {
     make_codex_command_with_args(
         surface_id,
         prompt,
         &crate::session::command::policy_tokens(policy_args),
+        account,
     )
 }
 
@@ -134,14 +138,20 @@ fn make_codex_command_with_args(
     surface_id: u32,
     prompt: Option<&str>,
     args: &[String],
+    account: Option<&str>,
 ) -> Result<CodexCommand, IpcMethodError> {
     let prompt_file = match prompt {
         Some(p) if !p.is_empty() => Some(crate::prompt_files::create(surface_id, p)?),
         _ => None,
     };
     // 여기서 실패하면 프롬프트 파일 값이 놓이면서 파일이 지워진다.
-    let text = crate::session::submit_line(None, prompt_file.as_ref().map(PromptFile::path), args)
-        .map_err(|e| IpcMethodError::new(format!("codex session command: {e}")))?;
+    let text = crate::session::submit_line(
+        account,
+        None,
+        prompt_file.as_ref().map(PromptFile::path),
+        args,
+    )
+    .map_err(|e| IpcMethodError::new(format!("codex session command: {e}")))?;
     Ok(CodexCommand { text, prompt_file })
 }
 
@@ -455,6 +465,7 @@ pub(crate) fn resolve_policy_args<H: HostCall>(
 
 pub(crate) fn handle_launch(
     host: &HostHandle,
+    accounts: Option<&crate::accounts::Accounts>,
     params: &Value,
     tr: &Translator,
 ) -> Result<Value, IpcMethodError> {
@@ -465,8 +476,9 @@ pub(crate) fn handle_launch(
         .to_string();
     let directory = optional_str(params, "directory");
     let task = optional_str(params, "task");
-    // 정책 오류는 워크스페이스를 만들기 전에 알린다.
+    // 정책·계정 오류는 워크스페이스를 만들기 전에 알린다.
     let policy_args = resolve_policy_args(host, params, tr)?;
+    let account = crate::accounts::resolve_new(accounts, params, tr)?;
 
     // cwd는 PTY의 시작 경로로 전달하므로 셸에 cd를 보내지 않는다.
     let mut ws_params = Map::new();
@@ -492,7 +504,7 @@ pub(crate) fn handle_launch(
         .map(|v| v as u32);
 
     if let Some(sid) = surface_id {
-        let cmd = make_codex_command(sid, task.as_deref(), &policy_args)?;
+        let cmd = make_codex_command(sid, task.as_deref(), &policy_args, Some(account.as_arg()))?;
         send_command(host, sid, cmd)?;
     }
 
@@ -1135,6 +1147,16 @@ pub(crate) fn handle_respawn<H: HostCall>(
         delivery,
         tr,
     )?;
+    // 재시작하는 자식은 기존 세션이라 기본 계정이 아니라 그 세대 기록의 계정으로 연다. 자식
+    // surface를 읽기 전용 조회로 먼저 정하고, 계정을 확인한 뒤에야 재시작한다.
+    let mut lookup = rp.clone();
+    for key in ["cwd", "role", "nickname"] {
+        lookup.remove(key);
+    }
+    let looked_up = remote::child_by_index(host, &lookup, child).ok_or_else(|| {
+        IpcMethodError::new(tr.t_replace("codex.respawn.no_child", "{child}", &child.to_string()))
+    })?;
+    let account = recorded_account(delivery, looked_up, tr)?;
     let resp = host_call(host, "terminal.respawn", Value::Object(rp))?;
     let child_sid = resp
         .get("child_surface_id")
@@ -1147,16 +1169,49 @@ pub(crate) fn handle_respawn<H: HostCall>(
                 &resp.to_string(),
             ))
         })?;
+    // 조회와 재시작 사이에 자식이 바뀌었으면 확인한 계정이 그 자식의 것이 아니다.
+    if child_sid != looked_up {
+        return Err(IpcMethodError::new(t_args(
+            tr,
+            "codex.respawn.child_changed",
+            &[
+                ("{expected}", &looked_up.to_string()),
+                ("{actual}", &child_sid.to_string()),
+            ],
+        )));
+    }
     // 새 Codex 명령을 보내기 전에 경로를 정한다. Codex 대화가 아닌 호출자는 이전 경로를 지운다.
     match &receiver {
         Some(receiver) => set_child_return(delivery, child_sid, child_index_of(&resp), receiver)?,
         None => ownership::invalidate_route(delivery, child_sid)?,
     }
 
-    let cmd = make_codex_command(child_sid, prompt.as_deref(), &policy_args)?;
+    let cmd = make_codex_command(
+        child_sid,
+        prompt.as_deref(),
+        &policy_args,
+        Some(account.as_arg()),
+    )?;
     send_command(host, child_sid, cmd)?;
 
     Ok(resp)
+}
+
+/// surface의 현재 세대 기록이 정한 계정. 기록이 없거나 계정 필드 이전 기록이면 System default다.
+/// 기록의 계정이 지워졌으면 오류다(다른 계정으로 대체하지 않는다).
+pub(crate) fn recorded_account(
+    delivery: &DeliveryCtx<'_>,
+    surface: u32,
+    tr: &Translator,
+) -> Result<tasty_plugin_agent_common::accounts::AccountArg, IpcMethodError> {
+    let recorded = crate::session::registry::current_gen(delivery.root, surface)
+        .and_then(|generation| match generation {
+            Some(generation) => crate::session::registry::read_session(delivery.root, &generation),
+            None => Ok(None),
+        })
+        .map_err(|e| IpcMethodError::new(format!("codex session registry: {e}")))?
+        .and_then(|session| session.account);
+    crate::accounts::check_recorded(delivery.accounts, recorded.as_deref(), tr)
 }
 
 /// 훅이 무시된 이유. 상태·메타데이터·턴 보고를 바꾸지 않는다.
@@ -2286,11 +2341,11 @@ mod tests {
     #[test]
     fn make_codex_command_no_prompt() {
         assert_eq!(
-            make_codex_command(42, None, "").unwrap().text,
+            make_codex_command(42, None, "", None).unwrap().text,
             format!("{} session\r", helper())
         );
         assert_eq!(
-            make_codex_command(42, Some(""), "").unwrap().text,
+            make_codex_command(42, Some(""), "", None).unwrap().text,
             format!("{} session\r", helper())
         );
     }
@@ -2299,7 +2354,7 @@ mod tests {
     #[test]
     fn make_codex_command_passes_the_prompt_as_a_file() {
         let prompts = crate::prompt_files::test_dir::scoped();
-        let cmd = make_codex_command(7, Some("hello"), "").unwrap();
+        let cmd = make_codex_command(7, Some("hello"), "", None).unwrap();
         let path = cmd.prompt_file.as_ref().unwrap().path().to_owned();
         assert_eq!(
             cmd.text,
@@ -2314,7 +2369,7 @@ mod tests {
         let prompt = "fix [!NOTE] \"bug\" in path\\to\\file $(x) 'q'";
         let _prompts = crate::prompt_files::test_dir::scoped();
         // 명령 문자열 대신 생성된 파일 내용을 검사한다.
-        let cmd = make_codex_command(7, Some(prompt), "").unwrap();
+        let cmd = make_codex_command(7, Some(prompt), "", None).unwrap();
         let written = std::fs::read_to_string(cmd.prompt_file.as_ref().unwrap().path())
             .expect("prompt file should exist");
         assert_eq!(written, prompt);
@@ -2324,7 +2379,7 @@ mod tests {
     #[test]
     fn a_command_that_is_never_sent_leaves_no_prompt_file() {
         let prompts = crate::prompt_files::test_dir::scoped();
-        let cmd = make_codex_command(7, Some("hello"), "").unwrap();
+        let cmd = make_codex_command(7, Some("hello"), "", None).unwrap();
         assert_eq!(prompts.files().len(), 1, "대조: 놓기 전에는 파일이 있다");
         drop(cmd);
         assert_eq!(prompts.files(), Vec::<std::path::PathBuf>::new());
@@ -2383,7 +2438,7 @@ mod tests {
                 fail,
                 sent: Default::default(),
             };
-            let cmd = make_codex_command(7, Some("hello"), "").unwrap();
+            let cmd = make_codex_command(7, Some("hello"), "", None).unwrap();
             let text = cmd.text.clone();
             let out = send_command(&host, 7, cmd);
             assert_eq!(out.is_ok(), fail.is_none(), "case {i}: {out:?}");
@@ -2401,26 +2456,26 @@ mod tests {
     fn make_codex_command_fails_when_the_prompt_file_cannot_be_written() {
         let base = tempfile::tempdir().unwrap();
         let _prompts = crate::prompt_files::test_dir::scoped_at(base.path().join("missing"));
-        let error = make_codex_command(7, Some("hello"), "").unwrap_err();
+        let error = make_codex_command(7, Some("hello"), "", None).unwrap_err();
         assert!(
             error.message.starts_with("codex prompt file: "),
             "{}",
             error.message
         );
         // 대조: 프롬프트가 없으면 같은 폴더 설정에서도 명령이 만들어진다.
-        make_codex_command(7, None, "").unwrap();
+        make_codex_command(7, None, "", None).unwrap();
     }
 
     #[test]
     fn make_codex_command_passes_policy_arguments_to_the_helper() {
         assert_eq!(
-            make_codex_command(42, None, "-a never -s read-only")
+            make_codex_command(42, None, "-a never -s read-only", None)
                 .unwrap()
                 .text,
             format!("{} session -- '-a' 'never' '-s' 'read-only'\r", helper())
         );
         assert_eq!(
-            make_codex_command(42, None, "--dangerously-bypass-approvals-and-sandbox")
+            make_codex_command(42, None, "--dangerously-bypass-approvals-and-sandbox", None)
                 .unwrap()
                 .text,
             format!(
@@ -2428,7 +2483,7 @@ mod tests {
                 helper()
             )
         );
-        let cmd = make_codex_command(42, None, "-a never").unwrap().text;
+        let cmd = make_codex_command(42, None, "-a never", None).unwrap().text;
         assert!(
             !cmd.contains("bypass-hook-trust"),
             "훅 검토를 우회하지 않는다: {cmd}"

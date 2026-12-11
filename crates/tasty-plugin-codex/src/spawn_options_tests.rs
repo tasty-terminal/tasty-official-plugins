@@ -165,8 +165,13 @@ fn actual_shell_helper_argv_is_literal_for_each_child() {
         json!({}),
     ] {
         let args = parse(&params, &fx.tr).unwrap();
-        let line =
-            crate::session::command::command_line(program.to_str().unwrap(), None, None, &args);
+        let line = crate::session::command::command_line(
+            program.to_str().unwrap(),
+            None,
+            None,
+            None,
+            &args,
+        );
         let output = std::process::Command::new("sh")
             .args(["-c", &line])
             .output()

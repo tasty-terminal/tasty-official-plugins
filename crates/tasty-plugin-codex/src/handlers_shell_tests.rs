@@ -42,7 +42,7 @@ fn run_helper_command(
     prompt: Option<&std::path::Path>,
 ) {
     let tui = crate::session::command::policy_tokens(policy);
-    let line = crate::session::command::command_line(program, resume, prompt, &tui);
+    let line = crate::session::command::command_line(program, None, resume, prompt, &tui);
     let out = isolated_shell(shell)
         .args([
             "-c",

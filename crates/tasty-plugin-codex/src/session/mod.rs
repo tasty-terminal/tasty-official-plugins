@@ -16,10 +16,17 @@ pub(crate) mod relay;
 use std::path::Path;
 
 use serde_json::{Value, json};
+use tasty_plugin_agent_common::accounts::AccountArg;
 use tasty_plugin_sdk::{IpcMethodError, i18n::Translator};
 
 /// `codex.session_open`: helper가 자기 터미널의 새 세대를 발급받는다.
-pub(crate) fn handle_open(
+///
+/// 계정은 helper 줄의 `--account`다. 값이 없으면 계정 기능 이전의 복원 줄이라 System default다.
+/// 등록 계정이면 기록된 공유 루트로 그 홈을 점검한 뒤에만 세대를 등록한다. 점검이나 해석이
+/// 실패하면 알림 1건을 내고 IPC 오류를 돌려준다(helper는 서버·TUI를 띄우지 않고 끝난다).
+pub(crate) fn handle_open<H: tasty_plugin_agent_common::host_call::HostCall>(
+    host: &H,
+    accounts: Option<&crate::accounts::Accounts>,
     root: &Path,
     params: &Value,
     tr: &Translator,
@@ -56,10 +63,43 @@ pub(crate) fn handle_open(
         }
     }
     command::validate_tui_args(&tui_args).map_err(|e| IpcMethodError::invalid_params(&e))?;
-    let mut session = registry::open_session(root, surface, resume.as_deref(), tui_args)
+    let account = match params.get("account").and_then(Value::as_str) {
+        Some(raw) => AccountArg::parse(raw)
+            .ok_or_else(|| IpcMethodError::invalid_params(tr.t("codex.accounts.bad_account")))?,
+        None => AccountArg::SystemDefault,
+    };
+    let system_home = match params.get("system_home").and_then(Value::as_str) {
+        Some(raw) if Path::new(raw).is_absolute() => Some(std::path::PathBuf::from(raw)),
+        Some(_) => {
+            return Err(IpcMethodError::invalid_params(
+                "system_home must be an absolute path",
+            ));
+        }
+        None => None,
+    };
+    let run_home = match &account {
+        AccountArg::SystemDefault => None,
+        AccountArg::Id(id) => {
+            let prepared = match accounts {
+                Some(accounts) => accounts.prepare_run(id, tr),
+                None => Err(tr.t("codex.state.no_data_dir").to_string()),
+            };
+            match prepared {
+                Ok(home) => Some(home),
+                Err(detail) => return Err(run_refused(host, surface, id.as_str(), &detail, tr)),
+            }
+        }
+    };
+    let opening = registry::Opening {
+        native_args,
+        account: Some(account.as_arg().to_string()),
+        codex_home: match &run_home {
+            Some(home) => Some(home.codex_home.clone()),
+            None => system_home,
+        },
+    };
+    let session = registry::open_session_with(root, surface, resume.as_deref(), tui_args, opening)
         .map_err(|e| IpcMethodError::new(format!("codex session registry: {e}")))?;
-    session.native_args = native_args;
-    registry::write_session(root, &session).map_err(|e| IpcMethodError::new(e.to_string()))?;
     let mut opened = json!({
         "gen": session.generation,
         "state_dir": registry::session_dir(root, &session.generation),
@@ -70,7 +110,34 @@ pub(crate) fn handle_open(
     if let Some(dir) = &session.helper_socket_dir {
         opened["socket_dir"] = json!(dir);
     }
+    // 등록 계정만 홈을 준다. System default는 helper가 셸 환경 그대로 실행한다.
+    if let Some(home) = &run_home {
+        opened["codex_home"] = json!(home.codex_home);
+        opened["sqlite_home"] = json!(home.sqlite_home);
+    }
     Ok(opened)
+}
+
+/// 계정 세션을 열 수 없을 때: 그 터미널에 알림 1건을 내고 helper에 돌려줄 오류를 만든다.
+fn run_refused<H: tasty_plugin_agent_common::host_call::HostCall>(
+    host: &H,
+    surface: u32,
+    account: &str,
+    detail: &str,
+    tr: &Translator,
+) -> IpcMethodError {
+    let body = crate::handlers::t_args(
+        tr,
+        "codex.accounts.run_failed",
+        &[("{account}", account), ("{detail}", detail)],
+    );
+    if let Err(e) = host.call(
+        "notification.create",
+        json!({ "title": tr.t("codex.accounts.run_title"), "body": body, "surface_id": surface }),
+    ) {
+        tracing::warn!("codex session s{surface}: account notification failed: {e}");
+    }
+    IpcMethodError::new(body)
 }
 
 /// codex 실행 파일을 이 프로세스의 PATH·cwd로 찾는다. helper가 자식 터미널에서 서버·TUI를
@@ -81,26 +148,37 @@ pub(crate) fn codex_execution() -> std::io::Result<tasty_utils::execution::Execu
 
 /// 터미널에 보낼 helper 명령(제출 문자 포함).
 pub(crate) fn submit_line(
+    account: Option<&str>,
     resume: Option<&str>,
     prompt_file: Option<&Path>,
     tui_args: &[String],
 ) -> std::io::Result<String> {
     Ok(format!(
         "{}\r",
-        command::command_line(&command::helper_program()?, resume, prompt_file, tui_args)
+        command::command_line(
+            &command::helper_program()?,
+            account,
+            resume,
+            prompt_file,
+            tui_args
+        )
     ))
 }
 
 /// 저장 복원(`restore.command`)이 같은 thread를 기록한 실행 옵션으로 다시 여는 명령(제출 문자 없음).
-/// reboot는 이 함수를 쓰지 않고 [`submit_line`]으로 명령을 만든다.
+/// reboot는 이 함수를 쓰지 않고 [`submit_line`]으로 명령을 만든다. 두 갈래 모두 세대 기록의 계정을
+/// 적는다. 계정 필드가 없는 옛 기록은 줄에 적지 않는다(복원하면 System default).
 pub(crate) fn restore_line(session: &registry::Session, thread: &str) -> std::io::Result<String> {
     if let Some(args) = &session.native_args {
         let mut parts = vec![
             command::sh_quote(&command::helper_program()?),
             "terminal".into(),
-            "resume".into(),
-            command::sh_quote(thread),
         ];
+        if let Some(account) = &session.account {
+            parts.push("--account".into());
+            parts.push(command::sh_quote(account));
+        }
+        parts.extend(["resume".into(), command::sh_quote(thread)]);
         let args = command::with_model(args.clone(), session.model.as_deref());
         parts.extend(args.iter().map(|a| command::sh_quote(a)));
         return Ok(parts.join(" "));
@@ -108,6 +186,7 @@ pub(crate) fn restore_line(session: &registry::Session, thread: &str) -> std::io
     let args = command::with_model(session.tui_args.clone(), session.model.as_deref());
     Ok(command::command_line(
         &command::helper_program()?,
+        session.account.as_deref(),
         Some(thread),
         None,
         &args,

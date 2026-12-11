@@ -30,13 +30,20 @@ pub(crate) fn helper_program() -> std::io::Result<String> {
 }
 
 /// 제출 문자 없는 helper 명령. 복원 명령으로 저장하는 형태다.
+/// `account`는 계정 인자(`AccountArg`의 문자열, `system` 포함)다. None이면 줄에 적지 않는다
+/// (계정 기능 이전 기록의 복원 = System default).
 pub(crate) fn command_line(
     program: &str,
+    account: Option<&str>,
     resume: Option<&str>,
     prompt_file: Option<&Path>,
     tui_args: &[String],
 ) -> String {
     let mut parts = vec![sh_quote(program), "session".to_string()];
+    if let Some(account) = account {
+        parts.push("--account".into());
+        parts.push(sh_quote(account));
+    }
     if let Some(thread) = resume {
         parts.push("--resume".into());
         parts.push(sh_quote(thread));
@@ -312,23 +319,29 @@ mod tests {
     fn the_command_line_names_the_helper_mode_and_quotes_each_part() {
         let line = command_line(
             "/opt/my plugins/tasty-plugin-codex",
+            Some("0123456789abcdef0123456789abcdef"),
             Some("01a12f74-dab9-7a00-8000-0123456789ab"),
             Some(Path::new("/tmp/p'1")),
             &policy_tokens("-a never -s read-only"),
         );
         assert_eq!(
             line,
-            "'/opt/my plugins/tasty-plugin-codex' session --resume '01a12f74-dab9-7a00-8000-0123456789ab' \
+            "'/opt/my plugins/tasty-plugin-codex' session --account '0123456789abcdef0123456789abcdef' \
+             --resume '01a12f74-dab9-7a00-8000-0123456789ab' \
              --prompt-file '/tmp/p'\\''1' -- '-a' 'never' '-s' 'read-only'"
         );
-        assert_eq!(command_line("p", None, None, &[]), "'p' session");
+        assert_eq!(command_line("p", None, None, None, &[]), "'p' session");
+        assert_eq!(
+            command_line("p", Some("system"), None, None, &[]),
+            "'p' session --account 'system'"
+        );
     }
 
     /// 정책을 고르지 않으면 helper 줄에 `--`와 정책 인자를 붙이지 않는다.
     #[test]
     fn without_a_policy_the_helper_line_ends_at_the_mode() {
         assert_eq!(
-            command_line("/p/tasty-plugin-codex", None, None, &[]),
+            command_line("/p/tasty-plugin-codex", None, None, None, &[]),
             "'/p/tasty-plugin-codex' session"
         );
     }
@@ -339,6 +352,7 @@ mod tests {
         assert_eq!(
             command_line(
                 "/p/tasty-plugin-codex",
+                None,
                 None,
                 None,
                 &strings(&["-a", "never"])

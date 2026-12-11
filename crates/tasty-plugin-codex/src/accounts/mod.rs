@@ -4,6 +4,8 @@
 //! 공유 루트(처음 계정을 추가할 때의 System default 홈, [`share::fix_root`])를 가리키는 링크다.
 //! 로그인은 플러그인 프로세스의 자식으로 공식 `codex login`을 그 홈(`CODEX_HOME`)에서 실행한다.
 
+#[cfg(all(test, unix))]
+mod run_tests;
 pub(crate) mod share;
 #[cfg(all(test, unix))]
 pub(crate) mod tests;
@@ -733,4 +735,142 @@ fn parse_job(params: &Value, tr: &Translator) -> Result<JobId, IpcMethodError> {
         .and_then(Value::as_str)
         .and_then(JobId::parse)
         .ok_or_else(|| IpcMethodError::invalid_params(tr.t("codex.accounts.no_job")))
+}
+
+/// 새 실행(launch·spawn)의 계정. 명시 값이 있으면 그 계정(행이 있어야 한다), 없으면 기본 계정이다.
+/// 저장소를 읽지 못하면 다른 계정으로 대체하지 않고 오류다. 첫 상태 변경 호출 전에 부른다.
+pub(crate) fn resolve_new(
+    accounts: Option<&Accounts>,
+    params: &Value,
+    tr: &Translator,
+) -> Result<AccountArg, IpcMethodError> {
+    let explicit = match params.get("account").filter(|v| !v.is_null()) {
+        Some(_) => Some(parse_account(params, tr)?),
+        None => None,
+    };
+    let Some(accounts) = accounts else {
+        return match explicit {
+            None | Some(AccountArg::SystemDefault) => Ok(AccountArg::SystemDefault),
+            Some(AccountArg::Id(_)) => Err(IpcMethodError::new(tr.t("codex.state.no_data_dir"))),
+        };
+    };
+    let list = accounts.store.list(None).map_err(|e| store_error(tr, &e))?;
+    match explicit {
+        Some(AccountArg::Id(id)) => {
+            if list.rows.iter().any(|row| row.id == id) {
+                Ok(AccountArg::Id(id))
+            } else {
+                Err(IpcMethodError::invalid_params(
+                    tr.t("codex.accounts.missing"),
+                ))
+            }
+        }
+        Some(AccountArg::SystemDefault) => Ok(AccountArg::SystemDefault),
+        None => Ok(match list.default {
+            DefaultAccount::SystemDefault => AccountArg::SystemDefault,
+            DefaultAccount::Account(id) => AccountArg::Id(id),
+        }),
+    }
+}
+
+/// 세대 기록의 계정 문자열(없으면 계정 기능 이전 기록 = System default).
+pub(crate) fn recorded_arg(recorded: Option<&str>) -> Option<AccountArg> {
+    match recorded {
+        None => Some(AccountArg::SystemDefault),
+        Some(raw) => AccountArg::parse(raw),
+    }
+}
+
+/// 기존 세션(respawn·reboot)의 기록 계정이 아직 있는지 본다. System default는 늘 있다.
+pub(crate) fn check_recorded(
+    accounts: Option<&Accounts>,
+    recorded: Option<&str>,
+    tr: &Translator,
+) -> Result<AccountArg, IpcMethodError> {
+    let arg = recorded_arg(recorded)
+        .ok_or_else(|| IpcMethodError::invalid_params(tr.t("codex.accounts.bad_account")))?;
+    if let AccountArg::Id(id) = &arg {
+        let accounts =
+            accounts.ok_or_else(|| IpcMethodError::new(tr.t("codex.state.no_data_dir")))?;
+        let list = accounts.store.list(None).map_err(|e| store_error(tr, &e))?;
+        if !list.rows.iter().any(|row| &row.id == id) {
+            return Err(IpcMethodError::invalid_params(
+                tr.t("codex.accounts.missing"),
+            ));
+        }
+    }
+    Ok(arg)
+}
+
+/// 등록 계정 세대가 helper에 넘기는 홈.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunHome {
+    /// 그 계정 홈의 홈 키([`share::home_key`]). 서버·TUI의 `CODEX_HOME`이다.
+    pub codex_home: PathBuf,
+    /// 공유 루트. 계정 홈에는 상태 DB가 없으므로 서버·TUI의 `CODEX_SQLITE_HOME`으로 준다.
+    pub sqlite_home: PathBuf,
+}
+
+impl Accounts {
+    /// 등록 계정 세션을 열기 전 점검: 계정 행이 있고, 기록된 공유 루트로 홈을 구성하고
+    /// (`ensure_shared_home`), 필수 공유 항목이 갖춰져야 한다. 실패하면 사용자에게 보일 사유다.
+    pub(crate) fn prepare_run(&self, id: &AccountId, tr: &Translator) -> Result<RunHome, String> {
+        let list = self
+            .store
+            .list(None)
+            .map_err(|e| store_error(tr, &e).message)?;
+        if !list.rows.iter().any(|row| &row.id == id) {
+            return Err(tr.t("codex.accounts.missing").to_string());
+        }
+        let root = match share::recorded_root(&self.data_dir) {
+            Ok(Some(root)) => root,
+            Ok(None) => {
+                return Err(tr.t_replace("codex.accounts.no_share_root", "{detail}", "-"));
+            }
+            Err(e) => {
+                return Err(tr.t_replace(
+                    "codex.accounts.no_share_root",
+                    "{detail}",
+                    &e.to_string(),
+                ));
+            }
+        };
+        let ready = self
+            .store
+            .ensure_shared_home(id, &root, &share::spec())
+            .map_err(|e| {
+                tr.t_replace("codex.accounts.share_failed", "{detail}", &share_error(&e))
+            })?;
+        match share::required_from_report(&root, &ready.report) {
+            share::Required::Ok => Ok(RunHome {
+                codex_home: share::home_key(&self.store.home_path(id)),
+                sqlite_home: share::home_key(&root),
+            }),
+            other => Err(crate::handlers::t_args(
+                tr,
+                "codex.accounts.required_failed",
+                &[
+                    ("{reason}", other.as_str()),
+                    ("{root}", &root.to_string_lossy()),
+                ],
+            )),
+        }
+    }
+}
+
+fn share_error(e: &tasty_plugin_agent_common::accounts::ShareError) -> String {
+    use tasty_plugin_agent_common::accounts::ShareError;
+    match e {
+        ShareError::Blocked { report } => {
+            let names: Vec<String> = share::issues(report)
+                .iter()
+                .filter_map(|v| v.get("item").and_then(Value::as_str).map(str::to_string))
+                .collect();
+            format!("blocked: {}", names.join(", "))
+        }
+        ShareError::HomeMissing => "home_missing".into(),
+        ShareError::SelfReference => "self_reference".into(),
+        ShareError::Rejected(r) => format!("rejected: {r:?}"),
+        ShareError::Io { path, message } => format!("{}: {message}", path.display()),
+    }
 }

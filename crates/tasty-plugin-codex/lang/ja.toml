@@ -88,6 +88,8 @@ missing_child_surface_id = "ホストの terminal.spawn 応答に 'child_surface
 
 [codex.respawn]
 missing_child_surface_id = "ホストの terminal.respawn 応答に 'child_surface_id' がありません: {resp}"
+no_child = "この親の下に index {child} の子が見つからなかったため、何も再起動していません"
+child_changed = "再起動の間にその index の子が変わりました（照会した surface {expected}、再起動した surface {actual}）。Codex は起動していません"
 
 [codex.install]
 read_failed = "Codex設定を読み取れません: {detail}"
@@ -161,6 +163,9 @@ help = "サンドボックスモード（read-only|workspace-write|danger-full-a
 [codex.cli.arg.launch_args.full_auto]
 help = "承認とサンドボックスを両方省略（--dangerously-bypass-approvals-and-sandbox）。--approval/--sandboxと併用不可"
 
+[codex.cli.arg.launch_args.account]
+help = "このセッションの Codex アカウント ID。system はシェルの Codex ホーム。省略すると既定のアカウント"
+
 [codex.cli.arg.parent_args.surface]
 help = "親を照会する子CodexサーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
 
@@ -205,6 +210,9 @@ help = "サンドボックスモード（read-only|workspace-write|danger-full-a
 
 [codex.cli.arg.spawn_args.full_auto]
 help = "承認とサンドボックスを両方省略（--dangerously-bypass-approvals-and-sandbox）。--approval/--sandboxと併用不可"
+
+[codex.cli.arg.spawn_args.account]
+help = "この子の Codex アカウント ID。system はシェルの Codex ホーム。省略すると既定のアカウント"
 
 [codex.cli.arg.children_args.surface]
 help = "親サーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID、なければ親が一つだけのときその親）"
@@ -353,6 +361,12 @@ help = "helper が再開する thread UUID"
 [codex.cli.arg.session_open_args.tui_args]
 help = "TUI に渡すポリシー・モデル引数の JSON 配列"
 
+[codex.cli.arg.session_open_args.account]
+help = "helper 行のアカウント ID または system。なければシェルの Codex ホームで実行"
+
+[codex.cli.arg.session_open_args.system_home]
+help = "helper が自分の環境から決めた Codex ホームの絶対パス。system セッションの記録に使用"
+
 [codex.cli.arg.hook_args.gen]
 help = "Tasty セッション helper が設定したセッション世代。現在の世代でないフックは無視します。"
 
@@ -466,3 +480,7 @@ login_failed = "アカウントのログインを開始できませんでした�
 name_empty = "アカウント名を指定してください。"
 name_duplicate = "同じ名前のアカウントがすでにあるか、追加中です。"
 login_params = "アカウントを追加するには --name を、再ログインするには --account を指定してください。"
+run_title = "Codex アカウント"
+run_failed = "アカウント {account} で Codex を起動しませんでした: {detail}"
+share_failed = "アカウントホームを準備できませんでした: {detail}"
+required_failed = "アカウントが共有する Codex 設定が整っていません（{reason}）。tasty codex install --codex-home '{root}' を実行し、そのアカウントで /hooks からフックを確認してから Codex を起動し直してください"

@@ -1003,6 +1003,8 @@ fn the_app_server_command_is_accepted() {
         listen: listen.to_owned(),
         token_file,
         socket_dir: None,
+        codex_home: None,
+        sqlite_home: None,
     };
     let mut differences = Vec::new();
     for opened in [

@@ -88,6 +88,8 @@ missing_child_surface_id = "宿主 terminal.spawn 响应缺少 'child_surface_id
 
 [codex.respawn]
 missing_child_surface_id = "宿主 terminal.respawn 响应缺少 'child_surface_id'：{resp}"
+no_child = "在此父实例下未找到 index 为 {child} 的子实例，因此没有重启任何实例"
+child_changed = "重启期间该 index 的子实例发生了变化（查询到的 surface {expected}，重启的 surface {actual}）。未启动 Codex"
 
 [codex.install]
 read_failed = "无法读取 Codex 配置：{detail}"
@@ -161,6 +163,9 @@ help = "沙箱模式（read-only|workspace-write|danger-full-access）。仅在�
 [codex.cli.arg.launch_args.full_auto]
 help = "完全绕过批准和沙箱（--dangerously-bypass-approvals-and-sandbox）。不能与 --approval/--sandbox 同时使用"
 
+[codex.cli.arg.launch_args.account]
+help = "此会话的 Codex 账户 ID；system 表示 shell 的 Codex 主目录。省略时使用默认账户"
+
 [codex.cli.arg.parent_args.surface]
 help = "要查询父实例的子 Codex Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
 
@@ -205,6 +210,9 @@ help = "沙箱模式（read-only|workspace-write|danger-full-access）。仅在�
 
 [codex.cli.arg.spawn_args.full_auto]
 help = "完全绕过批准和沙箱（--dangerously-bypass-approvals-and-sandbox）。不能与 --approval/--sandbox 同时使用"
+
+[codex.cli.arg.spawn_args.account]
+help = "此子实例的 Codex 账户 ID；system 表示 shell 的 Codex 主目录。省略时使用默认账户"
 
 [codex.cli.arg.children_args.surface]
 help = "父 Surface ID（默认为调用方的 TASTY_SURFACE_ID；未设置时，若恰有一个父实例则使用该实例）"
@@ -353,6 +361,12 @@ help = "辅助程序恢复的线程 UUID"
 [codex.cli.arg.session_open_args.tui_args]
 help = "传给 TUI 的策略和模型参数的 JSON 数组"
 
+[codex.cli.arg.session_open_args.account]
+help = "helper 命令行中的账户 ID 或 system；省略时以 shell 的 Codex 主目录运行"
+
+[codex.cli.arg.session_open_args.system_home]
+help = "helper 根据自身环境确定的 Codex 主目录绝对路径，记录在 system 会话中"
+
 [codex.cli.arg.hook_args.gen]
 help = "Tasty 会话辅助程序设置的会话代次。忽略不属于当前代次的钩子。"
 
@@ -466,3 +480,7 @@ login_failed = "无法开始账户登录（{reason}）。未添加或更改任�
 name_empty = "请为账户指定名称。"
 name_duplicate = "同名账户已存在或正在添加。"
 login_params = "添加账户请给出 --name，重新登录请给出 --account。"
+run_title = "Codex 账户"
+run_failed = "未以账户 {account} 启动 Codex：{detail}"
+share_failed = "无法准备账户主目录：{detail}"
+required_failed = "账户共享的 Codex 配置尚未就绪（{reason}）。请运行 tasty codex install --codex-home '{root}'，在该账户中用 /hooks 审核钩子，然后重新启动 Codex"

@@ -89,6 +89,8 @@ fn previous_generation_and_another_surface_cannot_overwrite_restore_metadata() {
 fn open_with_native(root: &Path, args: &[&str]) -> Result<Value, IpcMethodError> {
     let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
     handle_open(
+        &Host::default(),
+        None,
         root,
         &json!({"surface":9,"native_args":serde_json::to_string(&args).unwrap()}),
         &Translator::default(),

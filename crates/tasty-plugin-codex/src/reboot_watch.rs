@@ -503,6 +503,8 @@ mod tests {
             thread: thread.map(str::to_string),
             tui_args: Vec::new(),
             native_args: None,
+            account: None,
+            codex_home: None,
             model: None,
             turn_attempts: Vec::new(),
             listen: "unix:///x/s.sock".into(),

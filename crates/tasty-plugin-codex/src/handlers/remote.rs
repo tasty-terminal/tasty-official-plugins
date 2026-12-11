@@ -744,7 +744,7 @@ pub(crate) fn serve_spawn<H: HostCall>(
     } else {
         ownership::invalidate_route(delivery, child)?;
     }
-    let cmd = make_codex_command_with_args(child, prompt.as_deref(), &policy)?;
+    let cmd = make_codex_command_with_args(child, prompt.as_deref(), &policy, None)?;
     send_command(host, child, cmd)?;
     let done_from = next_activity_threshold(host, child);
     let mut out = resp;

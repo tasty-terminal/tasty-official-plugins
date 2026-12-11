@@ -30,6 +30,14 @@ pub(crate) struct Session {
     pub tui_args: Vec<String>,
     #[serde(default)]
     pub native_args: Option<Vec<String>>,
+    /// 이 세대의 계정(`AccountArg` 문자열, `system` 포함). None은 계정 필드 이전 기록이며
+    /// System default로 본다. 복원·reboot·respawn은 기본 계정이 아니라 이 값을 쓴다.
+    #[serde(default)]
+    pub account: Option<String>,
+    /// 이 세대가 실제로 쓰는 Codex 홈(등록 계정이면 그 계정 홈, System default면 helper가 보낸
+    /// 홈 키). 계정 필드 이전 기록에는 없다.
+    #[serde(default)]
+    pub codex_home: Option<PathBuf>,
     /// 기록한 모델. SessionStart 훅 처리가 훅 입력의 `model`을, `session-bind`가 native relay가
     /// 전한 서버 응답의 모델을 기록한다. 없을 수 있다. 복원 명령에 보충하는지는
     /// [`super::restore_line`]이 정한다.
@@ -172,12 +180,32 @@ pub(crate) fn unbind_thread(root: &Path, thread: &str, generation: &str) -> std:
 #[cfg(unix)]
 const SOCKET_PATH_MAX: usize = 100;
 
+/// 등록 때 세대 기록에 함께 쓰는 값. 기록은 이 값까지 채운 뒤 surface 포인터로 게시한다.
+#[derive(Debug, Default)]
+pub(crate) struct Opening {
+    pub native_args: Option<Vec<String>>,
+    pub account: Option<String>,
+    pub codex_home: Option<PathBuf>,
+}
+
 /// 새 세대를 등록한다. 세대 디렉터리와 listen 주소는 Tasty가 만든 것만 쓴다.
+#[cfg(test)]
 pub(crate) fn open_session(
     root: &Path,
     surface: u32,
     resume: Option<&str>,
     tui_args: Vec<String>,
+) -> std::io::Result<Session> {
+    open_session_with(root, surface, resume, tui_args, Opening::default())
+}
+
+/// [`Opening`]의 값까지 채운 세대 기록을 쓴 뒤 surface 포인터와 thread 색인을 바꾼다.
+pub(crate) fn open_session_with(
+    root: &Path,
+    surface: u32,
+    resume: Option<&str>,
+    tui_args: Vec<String>,
+    opening: Opening,
 ) -> std::io::Result<Session> {
     let generation = crate::ids::new_generation()?;
     let dir = session_dir(root, &generation);
@@ -190,7 +218,9 @@ pub(crate) fn open_session(
         surface,
         thread: resume.map(str::to_ascii_lowercase),
         tui_args,
-        native_args: None,
+        native_args: opening.native_args,
+        account: opening.account,
+        codex_home: opening.codex_home,
         model: None,
         turn_attempts: Vec::new(),
         listen,

@@ -354,7 +354,11 @@ fn a_spawn_without_a_chosen_policy_sends_no_approval() {
     let calls = rig.host.calls.borrow();
     let sent: Vec<&str> = calls.iter().filter_map(|c| c["text"].as_str()).collect();
     assert_eq!(sent.len(), 1, "{sent:?}");
-    assert!(sent[0].ends_with(" session\r"), "{sent:?}");
+    // 기본 계정이 없으면 System default를 명시한다.
+    assert!(
+        sent[0].ends_with(" session --account 'system'\r"),
+        "{sent:?}"
+    );
     assert!(!sent[0].contains("'-a'"), "{sent:?}");
 }
 

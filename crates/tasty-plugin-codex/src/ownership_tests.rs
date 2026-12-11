@@ -124,8 +124,11 @@ impl HostCall for Host {
                 json!({ "value": *self.stored_approval.borrow() })
             }
             "terminal.spawn" => json!({ "child_surface_id": 40, "child_index": 1 }),
-            "terminal.respawn" => json!({ "child_surface_id": 41, "child_index": 1 }),
             // 시험의 자식 index n은 surface 39+n이다.
+            "terminal.respawn" => {
+                let child = params["child"].as_u64().unwrap();
+                json!({ "child_surface_id": 39 + child, "child_index": child })
+            }
             // 그 부모의 자식이 아니면 실제 호스트처럼 거절한다.
             "terminal.kill" => {
                 let child = 39 + params["child"].as_u64().unwrap() as u32;
@@ -140,7 +143,13 @@ impl HostCall for Host {
             }
             // 이 모의 호스트는 모든 workspace를 한 창으로 본다. 실제 GUI 호스트는 workspace로 고른
             // 창 안의 자식에게만 보내므로 다른 창의 자식은 그 창의 workspace로 따로 요청해야 한다.
-            "terminal.children" => json!({ "children": self.children_of(&params) }),
+            "terminal.children" => json!({
+                "children": self
+                    .children_of(&params)
+                    .iter()
+                    .map(|c| json!({ "surface_id": c, "index": c - 39 }))
+                    .collect::<Vec<_>>()
+            }),
             "terminal.broadcast" => {
                 let children = self.children_of(&params);
                 json!({ "sent_count": children.len(), "children": children })
@@ -269,7 +278,8 @@ fn a_legacy_instruction_clears_the_codex_route_but_keeps_captured_results() {
     assert!(ledger::read_event(fx.root(), &captured).unwrap().is_some());
 
     ledger::set_child_receiver(fx.root(), 41, &rid, Some(1)).unwrap();
-    fx.with(|d| handlers::handle_respawn(&host, &json!({ "surface": 7, "child": 1 }), &fx.tr, d))
+    host.child_of_surface(41, 7);
+    fx.with(|d| handlers::handle_respawn(&host, &json!({ "surface": 7, "child": 2 }), &fx.tr, d))
         .unwrap();
     assert_eq!(ledger::child_receiver(fx.root(), 41).unwrap(), None);
 }
@@ -458,7 +468,11 @@ fn an_external_parent_sends_one_request_routed_by_the_child_workspace() {
     assert!(host.calls_of("terminal.broadcast").is_empty());
 
     let out = children(json!({ "workspace": "3" })).unwrap();
-    assert_eq!(out["children"], json!([40, 41]), "중복 행이 없다");
+    assert_eq!(
+        out["children"],
+        json!([{ "surface_id": 40, "index": 1 }, { "surface_id": 41, "index": 2 }]),
+        "중복 행이 없다"
+    );
     let sent = broadcast(json!({ "text": "t", "workspace": "3" })).unwrap();
     assert_eq!(sent["sent_count"], 2, "각 자식에게 한 번씩");
     assert_eq!(host.calls_of("terminal.broadcast").len(), 1);

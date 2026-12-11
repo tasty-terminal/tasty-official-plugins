@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.codex"
 name = "Codex"
-version = "0.3.69"
+version = "0.3.70"
 description = "Codex CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -94,6 +94,7 @@ flags = [
     { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting.", help_i18n_key = "codex.cli.arg.launch_args.approval.help" },
     { name = "sandbox",   type = "string", flag = "--sandbox",   required = false, help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only", help_i18n_key = "codex.cli.arg.launch_args.sandbox.help" },
     { name = "full_auto", type = "bool",   flag = "--full-auto", required = false, help = "Bypass approvals and sandbox entirely (--dangerously-bypass-approvals-and-sandbox). Cannot be combined with --approval/--sandbox", help_i18n_key = "codex.cli.arg.launch_args.full_auto.help" },
+    { name = "account",   type = "string", flag = "--account",   required = false, help = "Codex account id for this session, or system for the Codex home of the shell. Defaults to the default account", help_i18n_key = "codex.cli.arg.launch_args.account.help" },
 ]
 
 [contributes.cli.arg_groups.account_list_args]
@@ -140,6 +141,8 @@ flags = [
     { name = "surface",  type = "u32",    flag = "--surface",  required = true,  help = "Terminal surface the helper runs in", help_i18n_key = "codex.cli.arg.session_open_args.surface.help" },
     { name = "resume",   type = "string", flag = "--resume",   required = false, help = "Thread UUID the helper resumes", help_i18n_key = "codex.cli.arg.session_open_args.resume.help" },
     { name = "tui_args", type = "string", flag = "--tui-args", required = false, help = "JSON array of policy and model arguments passed to the TUI", help_i18n_key = "codex.cli.arg.session_open_args.tui_args.help" },
+    { name = "account", type = "string", flag = "--account", required = false, help = "Account id or system from the helper line; without it the session runs with the Codex home of the shell", help_i18n_key = "codex.cli.arg.session_open_args.account.help" },
+    { name = "system_home", type = "string", flag = "--system-home", required = false, help = "Absolute Codex home the helper resolved from its environment, recorded for system sessions", help_i18n_key = "codex.cli.arg.session_open_args.system_home.help" },
 ]
 
 [contributes.cli.arg_groups.state_args]
@@ -170,6 +173,7 @@ flags = [
     { name = "approval",  type = "string", flag = "--approval",  required = false, help = "Approval policy: on-request|never. Overrides default_approval_policy for this call. If omitted, uses that setting; inherit or no setting passes no -a, so codex uses its own setting.", help_i18n_key = "codex.cli.arg.spawn_args.approval.help" },
     { name = "sandbox",   type = "string", flag = "--sandbox",   required = false, help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides the default_sandbox_mode setting for this call only — use \"read-only\" for review/crosscheck children that must not write files", help_i18n_key = "codex.cli.arg.spawn_args.sandbox.help" },
     { name = "full_auto", type = "bool",   flag = "--full-auto", required = false, help = "Bypass approvals and sandbox entirely (--dangerously-bypass-approvals-and-sandbox). Cannot be combined with --approval/--sandbox", help_i18n_key = "codex.cli.arg.spawn_args.full_auto.help" },
+    { name = "account",   type = "string", flag = "--account",   required = false, help = "Codex account id for this child, or system for the Codex home of the shell. Defaults to the default account", help_i18n_key = "codex.cli.arg.spawn_args.account.help" },
 ]
 
 [contributes.cli.arg_groups.children_args]

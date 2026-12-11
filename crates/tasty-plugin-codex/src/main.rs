@@ -95,6 +95,7 @@ impl CodexPlugin {
             tr: &self.translator,
             token: &self.outcome_token,
             pump: &self.pump,
+            accounts: self.accounts.as_deref(),
         };
         f(&ctx)
     }
@@ -143,7 +144,7 @@ impl Plugin for CodexPlugin {
             handlers::remote::refuse_public(&host, name, &params, tr)?;
         }
         match method.as_str() {
-            "codex.launch" => handlers::handle_launch(&host, &params, tr),
+            "codex.launch" => handlers::handle_launch(&host, self.accounts.as_deref(), &params, tr),
             "codex.spawn" => {
                 self.with_delivery(&host, |d| handlers::handle_spawn(&host, &params, tr, d))
             }
@@ -172,7 +173,9 @@ impl Plugin for CodexPlugin {
             "codex.turn_wake" => {
                 self.with_delivery(&host, |d| delivery::turns::handle_turn_wake(d, &params))
             }
-            "codex.session_open" => session::handle_open(self.root()?, &params, tr),
+            "codex.session_open" => {
+                session::handle_open(&host, self.accounts.as_deref(), self.root()?, &params, tr)
+            }
             "codex.session_bind" => self.with_delivery(&host, |d| {
                 let result = session::handle_bind(&host, d.root, &params, tr)?;
                 if let (Some(generation), Some(thread)) =
@@ -220,6 +223,7 @@ impl Plugin for CodexPlugin {
                 &params,
                 tr,
                 self.state_root.as_deref(),
+                self.accounts.as_deref(),
             ),
             other => Err(IpcMethodError::not_found(other)),
         }

@@ -55,6 +55,8 @@ fn lifecycle_signal_child() {
                 listen: listen.clone(),
                 token_file: None,
                 socket_dir: None,
+                codex_home: None,
+                sqlite_home: None,
             };
             let mut cmd = server_command(&opened);
             cmd.env(

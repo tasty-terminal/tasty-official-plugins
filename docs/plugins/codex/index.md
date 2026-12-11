@@ -111,8 +111,9 @@ launch·spawn·respawn·reboot은 플러그인 실행 파일의 `session` 모드
 `terminal resume`으로, `session` 모드(launch·spawn·respawn·reboot)로 열렸으면 `session --resume`으로
 실행한다(판정은 `src/session/mod.rs`의 `restore_line`이 한다). 셸 통합에서 시작한 대화도 reboot한
 뒤에는 새 세대가 복원 명령을 다시 기록하므로 `session --resume`으로 복원된다.
-`session` 모드 명령은 `'<플러그인 폴더>/tasty-plugin-codex' session [--resume <thread>]
-[--prompt-file <파일>] [-- <정책·모델 인자>]` 형태이며 각 인자를 작은따옴표로 감싼다. 셸의
+`session` 모드 명령은 `'<플러그인 폴더>/tasty-plugin-codex' session [--account <id|system>]
+[--resume <thread>] [--prompt-file <파일>] [-- <정책·모델 인자>]` 형태이며 각 인자를 작은따옴표로
+감싼다. 계정은 [세션의 계정](#세션의-계정)이 정한다. 셸의
 `codex` alias·function은 이 명령에 영향을 주지 않는다. 프롬프트는 그 실행만의 임시 파일로 넘기고
 helper가 읽은 뒤 지운다. 명령을 보내지 못한 실행의 파일은 플러그인이 바로 지우고(`send_command`),
 helper가 읽지 못한 채 남은 파일은 10분 뒤 다음 프롬프트 파일을 만들 때나 플러그인을 시작할 때 지운다.
@@ -129,7 +130,10 @@ helper 문구는 터미널 셸이 물려받은 `TASTY_LOCALE`(설정 `general.la
 helper는 그 터미널의 cwd와 환경에서 다음 순서로 실행한다.
 
 1. `tasty codex session-open`으로 surface의 새 세대를 발급받는다. 같은 surface의 이전 세대는
-   helper가 시작 중이거나 준비된 상태가 아니면 정리한다.
+   helper가 시작 중이거나 준비된 상태가 아니면 정리한다. 등록 계정이면 응답의 `codex_home`(그 계정
+   홈)과 `sqlite_home`(공유 루트)을 서버·TUI 명령에만 `CODEX_HOME`·`CODEX_SQLITE_HOME`으로 준다.
+   helper 자기 환경은 바꾸지 않는다. System default는 셸 환경 그대로이고, 셸의 `CODEX_HOME`이 상대
+   경로일 때만 helper cwd 기준 절대 경로로 바꿔 준다.
 2. `codex app-server --listen <주소>`를 자식 프로세스로 띄운다. 서버 환경에는 `TASTY_CODEX_GEN`이
    들어가며 훅은 이 서버의 자식으로 실행된다. 출력은 세대 폴더의 `server.log`에 쓴다.
 3. 서버 준비를 최대 30초 기다린다. 준비되지 않거나 서버가 먼저 끝나면 서버를 정리하고 실패로
@@ -836,6 +840,23 @@ tasty codex result <event_id>
 - 시작 복구: 플러그인이 시작할 때 끝나지 않은 로그인 작업의 홈·스테이징을 회수한다. 로그인 자식의
   생존은 Linux에서 `/proc/<pid>/environ`의 `CODEX_HOME`으로 판정하고, 다른 OS는 판정하지 못해
   다음 시작까지 남긴다.
+
+### 세션의 계정
+
+| 실행 | 계정 |
+|---|---|
+| launch·spawn | `--account <id\|system>`, 없으면 기본 계정. 첫 호스트 상태 변경(`workspace.create`·`terminal.spawn`) 전에 정하고, 없는 ID나 읽을 수 없는 저장소면 아무것도 만들지 않고 오류다 |
+| respawn | index로 찾은 자식(`terminal.children`)의 현재 세대 기록의 계정. 기본 계정은 보지 않는다. 기록의 계정이 지워졌거나 자식이 없으면 `terminal.respawn` 전에 오류, 조회한 자식과 재시작한 자식이 다르면 명령을 보내지 않는다 |
+| reboot | 그 surface의 현재 세대 기록의 계정 |
+| 저장 복원 | 복원 줄의 `--account`. 두 갈래(`session`·`terminal resume`) 모두 세대 기록의 계정을 적는다 |
+| 계정이 없는 줄 | 계정 기능 이전에 기록한 복원 줄과 계정 필드가 없는 세대 기록이다. 기본 계정과 상관없이 System default로 연다 |
+
+세대 기록(`sessions/<gen>/session.json`)에는 `account`와 그 세대가 실제로 쓰는 홈(`codex_home`: 등록
+계정이면 그 홈, System default면 helper가 보낸 홈)을 쓴다. 기본 계정을 바꿔도 이미 연 세션의 기록은
+바뀌지 않는다. 등록 계정 세대는 `session-open`이 기록된 공유 루트로 계정 홈을 점검(`ensure_shared_home`)하고
+아래 필수 공유 항목이 `ok`일 때만 등록한다. 해석이나 점검이 실패하면 그 터미널에 알림 1건을 내고 helper는
+서버·TUI를 띄우지 않고 끝난다. helper가 보내는 System default 홈(`--system-home`)은 기록에만 쓰고 공유
+루트를 바꾸지 않는다.
 
 ### 필수 공유 항목과 훅 검토
 

@@ -81,6 +81,8 @@ pub(crate) struct Fixture {
     pub pump: super::Pump,
     /// 이 준비물로 띄운 실행의 프롬프트 파일이 들어갈 폴더.
     pub prompts: crate::prompt_files::test_dir::Scoped,
+    /// 계정 저장소. 없으면 계정 기능이 없는 플러그인과 같다.
+    pub accounts: Option<std::sync::Arc<crate::accounts::Accounts>>,
 }
 
 impl Fixture {
@@ -95,6 +97,7 @@ impl Fixture {
             owned_loaded: RefCell::new(None),
             pump: super::Pump::default(),
             prompts: crate::prompt_files::test_dir::scoped(),
+            accounts: None,
         }
     }
 
@@ -122,6 +125,7 @@ impl Fixture {
             tr: &self.tr,
             token: TOKEN,
             pump: &self.pump,
+            accounts: self.accounts.as_deref(),
         };
         f(&ctx)
     }
@@ -181,6 +185,7 @@ impl Fixture {
             owned_loaded: self.owned_loaded,
             pump: super::Pump::default(),
             prompts: self.prompts,
+            accounts: self.accounts,
         }
     }
 

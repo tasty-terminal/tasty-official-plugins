@@ -88,6 +88,8 @@ missing_child_surface_id = "host terminal.spawn response is missing 'child_surfa
 
 [codex.respawn]
 missing_child_surface_id = "host terminal.respawn response is missing 'child_surface_id': {resp}"
+no_child = "No child with index {child} was found under this parent, so nothing was restarted"
+child_changed = "The child at that index changed while it was being restarted (looked up surface {expected}, restarted surface {actual}); Codex was not started"
 
 [codex.install]
 read_failed = "Cannot read Codex configuration: {detail}"
@@ -161,6 +163,9 @@ help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides t
 [codex.cli.arg.launch_args.full_auto]
 help = "Bypass approvals and sandbox entirely (--dangerously-bypass-approvals-and-sandbox). Cannot be combined with --approval/--sandbox"
 
+[codex.cli.arg.launch_args.account]
+help = "Codex account id for this session, or system for the Codex home of the shell. Defaults to the default account"
+
 [codex.cli.arg.parent_args.surface]
 help = "Child Codex surface ID to look up the parent of (defaults to caller's TASTY_SURFACE_ID)"
 
@@ -205,6 +210,9 @@ help = "Sandbox mode (read-only|workspace-write|danger-full-access). Overrides t
 
 [codex.cli.arg.spawn_args.full_auto]
 help = "Bypass approvals and sandbox entirely (--dangerously-bypass-approvals-and-sandbox). Cannot be combined with --approval/--sandbox"
+
+[codex.cli.arg.spawn_args.account]
+help = "Codex account id for this child, or system for the Codex home of the shell. Defaults to the default account"
 
 [codex.cli.arg.children_args.surface]
 help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID; without it, the only parent when exactly one exists)"
@@ -353,6 +361,12 @@ help = "Thread UUID the helper resumes"
 [codex.cli.arg.session_open_args.tui_args]
 help = "JSON array of policy and model arguments passed to the TUI"
 
+[codex.cli.arg.session_open_args.account]
+help = "Account id or system from the helper line; without it the session runs with the Codex home of the shell"
+
+[codex.cli.arg.session_open_args.system_home]
+help = "Absolute Codex home the helper resolved from its environment, recorded for system sessions"
+
 [codex.cli.arg.hook_args.gen]
 help = "Session generation set by the Tasty session helper. Hooks without the current generation are ignored."
 
@@ -466,3 +480,7 @@ login_failed = "The account login could not start ({reason}). Nothing was added 
 name_empty = "Give the account a name."
 name_duplicate = "An account with that name already exists or is being added."
 login_params = "Give --name to add an account or --account to sign in to one again."
+run_title = "Codex account"
+run_failed = "Codex did not start with account {account}: {detail}"
+share_failed = "the account home could not be prepared: {detail}"
+required_failed = "the shared Codex configuration is not ready for accounts ({reason}). Run tasty codex install --codex-home '{root}', review the hooks with /hooks in that account, then start Codex again"

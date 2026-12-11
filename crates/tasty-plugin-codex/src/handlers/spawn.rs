@@ -24,6 +24,11 @@ pub(crate) fn handle_spawn<H: HostCall>(
         None => crate::session::command::policy_tokens(&resolve_policy_args(host, params, tr)?),
     };
     policy.append(&mut args);
+    // 계정은 이 플러그인의 저장소로 정한다. mirror 대상은 실행하는 쪽 서버가 정한다.
+    let account = match anchor {
+        Some(_) => None,
+        None => Some(crate::accounts::resolve_new(delivery.accounts, params, tr)?),
+    };
 
     // 먼저 자식 터미널을 만들고 아래에서 Codex 기동 명령을 보낸다.
     let mut sp = forward(params, &["workspace", "pane", "cwd", "role", "nickname"]);
@@ -68,7 +73,12 @@ pub(crate) fn handle_spawn<H: HostCall>(
         None => ownership::invalidate_route(delivery, child_sid)?,
     }
 
-    let cmd = make_codex_command_with_args(child_sid, prompt.as_deref(), &policy)?;
+    let cmd = make_codex_command_with_args(
+        child_sid,
+        prompt.as_deref(),
+        &policy,
+        account.as_ref().map(|a| a.as_arg()),
+    )?;
     send_command(host, child_sid, cmd)?;
 
     // 수신자가 있으면 결과는 부모 대화로 간다. 상태 로그 훅은 surface 부모의 기존 경로다.
