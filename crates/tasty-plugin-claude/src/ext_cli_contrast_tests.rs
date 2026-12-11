@@ -10,6 +10,13 @@
 //! that refuses connections. The hook payload keys and the notification types are not in the
 //! help, so those tests read the bytes of the installed executable instead of running it.
 //!
+//! An executable that carries bytecode without its JavaScript source (seen in claude 2.1.339
+//! and 2.1.340 but not in 2.1.334, see [`build_of`]) holds neither list. For such a build the hook input keys are read
+//! from `sdk.d.ts` of the `@anthropic-ai/claude-agent-sdk` release whose `claudeCodeVersion`
+//! is the installed version, and the notification types from the matcher table of the public
+//! hooks reference, which names no version and lists only part of the types. Both are fetched
+//! with `curl` into the temporary directory of the run.
+//!
 //! A failure message starts with `method failure` when a control did not hold, which means the
 //! way of reading the installed CLI no longer works. It starts with `branch check` when the
 //! product did not assemble the command a sample was meant to produce. It starts with
@@ -42,6 +49,13 @@ const BOGUS_FLAG: &str = "--bogus-flag-xyz";
 const BOGUS_LITERAL: &str = "\"bogus_notification_xyz\"";
 const EFFORT_WARNING: &str = "Unknown --effort value";
 const RUN_LIMIT: Duration = Duration::from_secs(20);
+/// Present in an executable that carries the JavaScript source of the hook input schemas.
+const SOURCE_MARK: &str = "hook_event_name:";
+/// The header of a Bun bytecode module.
+const BYTECODE_MARK: &str = "// @bun @bytecode";
+const SDK_PACKUMENT: &str = "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk";
+const HOOKS_REFERENCE: &str = "https://code.claude.com/docs/en/hooks.md";
+const FETCH_LIMIT_SECS: &str = "120";
 const SESSION: &str = "11111111-2222-4333-8444-555555555555";
 const SURFACE: u32 = 5;
 
@@ -629,6 +643,266 @@ fn executable_text() -> String {
     }
 }
 
+/// How the installed executable carries its JavaScript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Build {
+    /// The source text is in the executable.
+    Source,
+    /// Only bytecode modules are, so the lists cannot be read from the bytes.
+    Bytecode,
+}
+
+fn build_of(text: &str) -> Build {
+    let build = if text.contains(SOURCE_MARK) {
+        Build::Source
+    } else if text.contains(BYTECODE_MARK) {
+        Build::Bytecode
+    } else {
+        method_failure(format!(
+            "the executable holds neither {SOURCE_MARK:?} nor {BYTECODE_MARK:?}"
+        ));
+    };
+    println!("claude contrast: build={build:?}");
+    build
+}
+
+/// Downloads `url` to `to` with curl, outside the private home of the CLI runs.
+fn fetch(url: &str, to: &Path) {
+    let ran = Command::new("curl")
+        .args(["-fsSL", "--max-time", FETCH_LIMIT_SECS, "-o"])
+        .arg(to)
+        .arg(url)
+        .stdin(Stdio::null())
+        .output();
+    match ran {
+        Ok(out) if out.status.success() => {}
+        Ok(out) => method_failure(format!(
+            "cannot fetch {url}: {} {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+        Err(e) => method_failure(format!("cannot start curl for {url}: {e}")),
+    }
+}
+
+fn read_text(path: &Path) -> String {
+    match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) => method_failure(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
+/// The SDK releases whose `claudeCodeVersion` is `installed`, from the registry document.
+fn sdk_releases_of(packument: &Value, installed: &str) -> Vec<(String, String)> {
+    let Some(versions) = packument["versions"].as_object() else {
+        return Vec::new();
+    };
+    versions
+        .iter()
+        .filter(|(_, meta)| meta["claudeCodeVersion"].as_str() == Some(installed))
+        .filter_map(|(version, meta)| {
+            let tarball = meta["dist"]["tarball"].as_str()?;
+            Some((version.clone(), tarball.to_owned()))
+        })
+        .collect()
+}
+
+/// `sdk.d.ts` of the SDK release made with the installed claude, kept in the run directory.
+fn sdk_types(cli: &Cli) -> String {
+    let dir = cli.path().join("sdk");
+    std::fs::create_dir_all(&dir).expect("sdk directory");
+    let packument_path = dir.join("packument.json");
+    fetch(SDK_PACKUMENT, &packument_path);
+    let packument: Value = match serde_json::from_str(&read_text(&packument_path)) {
+        Ok(value) => value,
+        Err(e) => method_failure(format!("the SDK registry document is not JSON: {e}")),
+    };
+    let releases = sdk_releases_of(&packument, &cli.installed);
+    let [(version, tarball)] = releases.as_slice() else {
+        method_failure(format!(
+            "{} SDK releases with claudeCodeVersion {}, not one: {releases:?}",
+            releases.len(),
+            cli.installed
+        ));
+    };
+    let archive = dir.join("sdk.tgz");
+    fetch(tarball, &archive);
+    let untar = Command::new("tar")
+        .arg("-xzf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&dir)
+        .args(["package/package.json", "package/sdk.d.ts"])
+        .stdin(Stdio::null())
+        .output();
+    match untar {
+        Ok(out) if out.status.success() => {}
+        Ok(out) => method_failure(format!(
+            "cannot unpack {tarball}: {} {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+        Err(e) => method_failure(format!("cannot start tar: {e}")),
+    }
+    let meta: Value =
+        serde_json::from_str(&read_text(&dir.join("package/package.json"))).unwrap_or(Value::Null);
+    let made_with = meta["claudeCodeVersion"].as_str().unwrap_or_default();
+    control(made_with == cli.installed, || {
+        format!(
+            "the SDK package {version} names claudeCodeVersion {made_with:?}, not {}",
+            cli.installed
+        )
+    });
+    let types = read_text(&dir.join("package/sdk.d.ts"));
+    println!(
+        "claude contrast: hook input source=claude-agent-sdk {version} sdk.d.ts length={}",
+        types.len()
+    );
+    types
+}
+
+/// The lines of `sdk.d.ts` with every comment line made empty: a line that starts with `//`
+/// or `*`, and every line from one that starts with `/*` to the one that holds `*/`.
+fn sdk_code_lines(types: &str) -> Vec<&str> {
+    let mut in_block = false;
+    types
+        .lines()
+        .map(|line| {
+            let code = line.trim_start();
+            let comment = if in_block {
+                in_block = !code.contains("*/");
+                true
+            } else if let Some(rest) = code.strip_prefix("/*") {
+                in_block = !rest.contains("*/");
+                true
+            } else {
+                code.starts_with("//") || code.starts_with('*')
+            };
+            if comment { "" } else { line }
+        })
+        .collect()
+}
+
+/// The top-level property names of each type literal in `sdk.d.ts` that declares
+/// `hook_event_name: '<event>';`. A property line is indented by four spaces; comment lines
+/// are skipped.
+fn sdk_hook_keys(types: &str, event: &str) -> Vec<BTreeSet<String>> {
+    let mark = format!("    hook_event_name: '{event}';");
+    let lines = sdk_code_lines(types);
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.trim_end() == mark)
+        .map(|(at, _)| {
+            let start = lines[..at]
+                .iter()
+                .rposition(|line| line.trim_end().ends_with('{') && !line.starts_with(' '))
+                .map_or(at, |open| open + 1);
+            let end = lines[at..]
+                .iter()
+                .position(|line| line.starts_with('}'))
+                .map_or(lines.len(), |close| at + close);
+            lines[start..end]
+                .iter()
+                .filter_map(|line| {
+                    let name = line.strip_prefix("    ")?;
+                    if name.starts_with(' ') {
+                        return None;
+                    }
+                    let (name, _) = name.split_once(':')?;
+                    let name = name.strip_suffix('?').unwrap_or(name);
+                    name.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                        .then(|| name.to_owned())
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The key sets of an event's SDK type that hold its anchor key, with the controls that show
+/// the type was read.
+fn anchored_key_sets(types: &str, event: &str, anchor: &str) -> Vec<BTreeSet<String>> {
+    let sets: Vec<BTreeSet<String>> = sdk_hook_keys(types, event)
+        .into_iter()
+        .filter(|keys| keys.contains(anchor))
+        .collect();
+    control(!sets.is_empty(), || {
+        format!("no {event} hook input type with {anchor} in sdk.d.ts")
+    });
+    for absent in ["waiting_on_background_work", "bogus_key_xyz"] {
+        control(!sets.iter().any(|keys| keys.contains(absent)), || {
+            format!("the {event} hook input type holds {absent}")
+        });
+    }
+    println!(
+        "claude contrast: {event} hook input types={} {sets:?}",
+        sets.len()
+    );
+    sets
+}
+
+/// The values of each `Notification` row of the matcher table of the hooks reference: the
+/// third cell of a row whose second cell is `notification type`, a list of names in
+/// backticks separated by `, `. A value outside backticks is a method failure.
+fn reference_notification_rows(markdown: &str) -> Vec<BTreeSet<String>> {
+    markdown
+        .lines()
+        .filter_map(|line| {
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            match cells.as_slice() {
+                ["", "`Notification`", "notification type", values, ""] => Some(*values),
+                _ => None,
+            }
+        })
+        .map(|values| {
+            values
+                .split(", ")
+                .map(|item| {
+                    let name = item
+                        .strip_prefix('`')
+                        .and_then(|item| item.strip_suffix('`'))
+                        .filter(|name| !name.contains('`'));
+                    match name {
+                        Some(name) => name.to_owned(),
+                        None => method_failure(format!(
+                            "the notification type row holds {item:?}, not a name in backticks: {values:?}"
+                        )),
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The notification types of the hooks reference, with the controls that show the table was
+/// read.
+fn reference_notification_types(cli: &Cli) -> BTreeSet<String> {
+    let path = cli.path().join("hooks.md");
+    fetch(HOOKS_REFERENCE, &path);
+    let rows = reference_notification_rows(&read_text(&path));
+    control(rows.len() == 1, || {
+        format!("{} notification type rows, not one: {rows:?}", rows.len())
+    });
+    let types = rows.into_iter().flatten().collect::<BTreeSet<_>>();
+    control(
+        ["permission_prompt", "idle_prompt"]
+            .iter()
+            .all(|anchor| types.contains(*anchor)),
+        || format!("the notification type row lacks an anchor: {types:?}"),
+    );
+    control(
+        types.iter().all(|name| {
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        }),
+        || format!("the notification type row holds a value that is not a name: {types:?}"),
+    );
+    control(!types.contains("bogus_notification_xyz"), || {
+        "the notification type row holds the bogus name".into()
+    });
+    types
+}
+
 fn quoted(name: &str) -> String {
     format!("\"{name}\"")
 }
@@ -851,11 +1125,39 @@ fn effort_levels_are_known_to_the_installed_cli() {
 fn notification_types_match_the_installed_list() {
     // Matcher values of the hooks reference that the installed type list does not hold.
     const MATCHER_ONLY: [&str; 2] = ["elicitation_complete", "elicitation_response"];
+    // Types of the installed list of claude 2.1.334 that the hooks reference does not list.
+    const NOT_IN_THE_REFERENCE: [&str; 5] = [
+        "computer_use_enter",
+        "computer_use_exit",
+        "model_refusal_fallback",
+        "push_notification",
+        "worker_permission_prompt",
+    ];
     let cli = Cli::open();
     let text = executable_text();
     control(!text.contains(BOGUS_LITERAL), || {
         "the executable holds the bogus literal".into()
     });
+    let plugin: BTreeSet<String> = NOTIFICATION_EFFECTS
+        .iter()
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    if build_of(&text) == Build::Bytecode {
+        // The reference leaves out the types in NOT_IN_THE_REFERENCE, so those are not compared.
+        let documented = reference_notification_types(&cli);
+        println!(
+            "claude contrast: notification types read from the hooks reference, not from the installed executable: {} {documented:?}",
+            documented.len()
+        );
+        println!(
+            "claude contrast: plugin notification types the hooks reference does not list (not compared): {} {NOT_IN_THE_REFERENCE:?}",
+            NOT_IN_THE_REFERENCE.len()
+        );
+        let differences = differences_with_exceptions(&plugin, &documented, &NOT_IN_THE_REFERENCE);
+        list_difference("notification types, hooks reference", &differences);
+        cli.finish();
+        return;
+    }
     let arrays = name_arrays(&text, &["permission_prompt", "idle_prompt"]);
     control(arrays.len() == 1, || {
         format!(
@@ -868,10 +1170,6 @@ fn notification_types_match_the_installed_list() {
         "claude contrast: notification types={} {installed:?}",
         installed.len()
     );
-    let plugin: BTreeSet<String> = NOTIFICATION_EFFECTS
-        .iter()
-        .map(|(name, _)| (*name).to_owned())
-        .collect();
     let mut differences = differences_with_exceptions(&plugin, &installed, &MATCHER_ONLY);
     for name in MATCHER_ONLY {
         if !text.contains(&quoted(name)) {
@@ -887,13 +1185,24 @@ fn notification_types_match_the_installed_list() {
 fn the_hook_input_keys_are_in_the_installed_payload() {
     let cli = Cli::open();
     let text = executable_text();
+    let types = match build_of(&text) {
+        Build::Source => None,
+        Build::Bytecode => Some(sdk_types(&cli)),
+    };
     let mut differences = Vec::new();
     for (event, anchor, key) in [
         ("Stop", "stop_hook_active", STOP_BACKGROUND_TASKS_KEY),
         ("Notification", "message", NOTIFICATION_TYPE_KEY),
     ] {
-        let fragments = anchored_fragments(&text, event, anchor);
-        if !fragments.iter().any(|f| f.contains(&format!("{key}:"))) {
+        let declared = match &types {
+            None => anchored_fragments(&text, event, anchor)
+                .iter()
+                .any(|f| f.contains(&format!("{key}:"))),
+            Some(types) => anchored_key_sets(types, event, anchor)
+                .iter()
+                .any(|keys| keys.contains(key)),
+        };
+        if !declared {
             differences.push(format!("{event}: only in the plugin: {key}"));
         }
     }
@@ -1039,4 +1348,138 @@ B=q.extend({hook_event_name:x(\"Other\"),message:o()});C=y(\"Stop\"),z";
         vec!["stop_hook_active:b(),background_tasks:o()});B=q.extend({"]
     );
     assert!(hook_fragments(text, "Notification").is_empty());
+}
+
+#[test]
+fn the_build_kind_follows_the_source_mark() {
+    assert_eq!(
+        build_of("// @bun @bytecode\nx={hook_event_name:y(\"Stop\")}"),
+        Build::Source
+    );
+    assert_eq!(
+        build_of("// @bun @bytecode\npermissionDisplaystop_hook_active"),
+        Build::Bytecode
+    );
+}
+
+#[test]
+#[should_panic(expected = "method failure")]
+fn an_executable_without_either_mark_is_a_method_failure() {
+    build_of("stop_hook_active");
+}
+
+// An excerpt of sdk.d.ts of @anthropic-ai/claude-agent-sdk 0.3.340 (claudeCodeVersion 2.1.340).
+const SDK_EXCERPT: &str = "\
+export declare type NotificationHookInput = BaseHookInput & {
+    hook_event_name: 'Notification';
+    message: string;
+    title?: string;
+    notification_type: string;
+};
+
+export declare type StopHookInput = BaseHookInput & {
+    hook_event_name: 'Stop';
+    stop_hook_active: boolean;
+    /**
+     * Text content of the last assistant message before stopping: a summary.
+     */
+    last_assistant_message?: string;
+    background_tasks?: BackgroundTaskSummary[];
+    session_crons?: {
+        id: string;
+    }[];
+    /*
+    waiting_on_background_work?: boolean;
+    */
+    // bogus_key_xyz?: string;
+
+
+};
+
+export declare type SubagentStopHookInput = BaseHookInput & {
+    hook_event_name: 'SubagentStop';
+    stop_hook_active: boolean;
+};
+";
+
+#[test]
+fn hook_input_keys_are_read_from_the_sdk_types() {
+    assert_eq!(
+        sdk_hook_keys(SDK_EXCERPT, "Stop"),
+        vec![owned_set(&[
+            "hook_event_name",
+            "stop_hook_active",
+            "last_assistant_message",
+            "background_tasks",
+            "session_crons",
+        ])]
+    );
+    assert_eq!(
+        sdk_hook_keys(SDK_EXCERPT, "Notification"),
+        vec![owned_set(&[
+            "hook_event_name",
+            "message",
+            "title",
+            "notification_type",
+        ])]
+    );
+    assert!(sdk_hook_keys(SDK_EXCERPT, "Other").is_empty());
+    assert_eq!(
+        sdk_code_lines("a\n/* b\n    c: d;\n */\n    e: f; /* g */\n/** h */\n    i: j;"),
+        vec!["a", "", "", "", "    e: f; /* g */", "", "    i: j;"]
+    );
+    assert_eq!(
+        anchored_key_sets(SDK_EXCERPT, "Stop", "stop_hook_active").len(),
+        1
+    );
+}
+
+#[test]
+#[should_panic(expected = "method failure: no Stop hook input type with bogus_anchor_xyz")]
+fn a_missing_sdk_anchor_is_a_method_failure() {
+    anchored_key_sets(SDK_EXCERPT, "Stop", "bogus_anchor_xyz");
+}
+
+#[test]
+fn sdk_releases_are_chosen_by_the_claude_code_version() {
+    let packument = json!({ "versions": {
+        "0.3.339": { "claudeCodeVersion": "2.1.339", "dist": { "tarball": "https://r/a-0.3.339.tgz" } },
+        "0.3.340": { "claudeCodeVersion": "2.1.340", "dist": { "tarball": "https://r/a-0.3.340.tgz" } },
+        "0.1.0": { "dist": { "tarball": "https://r/a-0.1.0.tgz" } },
+    }});
+    assert_eq!(
+        sdk_releases_of(&packument, "2.1.340"),
+        vec![("0.3.340".to_owned(), "https://r/a-0.3.340.tgz".to_owned())]
+    );
+    assert!(sdk_releases_of(&packument, "2.1.341").is_empty());
+    assert!(sdk_releases_of(&json!({}), "2.1.340").is_empty());
+}
+
+#[test]
+fn notification_types_are_read_from_the_reference_table() {
+    let markdown = "\
+| `Notification` | When Claude Code sends a notification |
+| Event | What the matcher filters | Example matcher values |
+| :- | :- | :- |
+| `SessionStart` | how the session started | `startup`, `resume` |
+| `Notification` | notification type | `permission_prompt`, `idle_prompt`, `auth_success` |
+| `Notification` | No | Exit code and stderr are ignored |
+";
+    assert_eq!(
+        reference_notification_rows(markdown),
+        vec![owned_set(&[
+            "permission_prompt",
+            "idle_prompt",
+            "auth_success"
+        ])]
+    );
+    assert!(reference_notification_rows("| `Notification` | No | x |").is_empty());
+}
+
+#[test]
+#[should_panic(expected = "method failure: the notification type row holds \"agent_completed\"")]
+fn a_notification_type_outside_backticks_is_a_method_failure() {
+    reference_notification_rows(
+        "| `Notification` | notification type | `permission_prompt`, `idle_prompt`, agent_completed |",
+    );
 }
