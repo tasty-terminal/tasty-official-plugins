@@ -24,8 +24,25 @@
 #      block is the commit the tag points at (an annotated tag is peeled).
 #   2. tasty has published Releases v<new-tasty> and v<min-tasty> (not drafts or
 #      pre-releases).
-#   3. official-plugins.lock.toml at tasty tag v<new-tasty> names this repository, this
-#      tag, and the peeled commit in [release].
+#   3. The lock of the bundling Tasty names this Release. Below RESOLVED_FROM (Tasty
+#      releases without the resolution assets): official-plugins.lock.toml at tasty tag
+#      v<new-tasty> names this repository, this tag, and the peeled commit in [release].
+#      From RESOLVED_FROM on, Tasty picks the plugin Release when it releases, and the
+#      Tasty Release v<new-tasty> carries what it picked; the tag's lock file is not read.
+#      In order (the format the reads assume is in "The Tasty Release format" below):
+#      a. The marker block of its notes has one line each for the Tasty tag, the Tasty
+#         commit, and the sha256 of the two assets. The tag is v<new-tasty>, and the
+#         commit is the one that tag points at (an annotated tag is peeled).
+#      b. The lock asset and the audit bundle are published and downloaded; the sha256 of
+#         each file is its GitHub digest and its marker line.
+#      c. The audit bundle is a tar.gz with exactly one resolution member, read without
+#         unpacking it; its lock sha256 is the marker value.
+#      d. The bundled ids come from neither asset: builtin.rs at the peeled Tasty commit is
+#         read from the tasty repository (contents API), and each const BUILTINS block in
+#         it gives the same nonempty id set. The BUILTINS list of the resolution member is
+#         that set.
+#      e. The lock asset names this repository, this tag, and the peeled commit in
+#         [release].
 #   4. min-tasty is not higher than new-tasty.
 #   5. The Latest Release is older than the tag, or there is no Latest Release. Checked
 #      again right before the edit.
@@ -34,10 +51,22 @@
 #      file missing or extra. The expected archives come from the tag commit, not from the
 #      published lists: its scripts/check.sh list-bins and the id and version in each
 #      crate's tasty-plugin.toml, named as scripts/package-plugin.sh names archives. The
-#      published SHA256SUMS lists, plugins TSV lists, release-meta.toml plugins, and lock
-#      file list exactly those archives, with the GitHub digests as hashes; the published
+#      published SHA256SUMS lists, plugins TSV lists, and release-meta.toml plugins list
+#      exactly those archives, with the GitHub digests as hashes; the published
 #      release-meta.toml is for this tag and commit; and the marker block matches it as
-#      scripts/release-check.sh verify judges. The lock file has the same tasty_rev.
+#      scripts/release-check.sh verify judges. The lock of check 3 has the same tasty_rev,
+#      and pins:
+#      - below RESOLVED_FROM: exactly those archives, with the same hashes (the lock file
+#        lists every archive);
+#      - from RESOLVED_FROM on: exactly the plugins Tasty bundles, no subset. They are the
+#        BUILTINS ids of check 3 taken through release-meta.toml: every id must be there,
+#        and each of its [[plugin]] tables must say bundle = true or bundle = false, all
+#        alike; false leaves the id out, true keeps it (one table only). Ids outside
+#        BUILTINS are left out, and an empty set fails. Each [[plugin]] of the lock has
+#        the version of the tag commit, bundle = true, and one [[plugin.artifact]] per
+#        release platform, with the file name, download URL of this tag, and GitHub
+#        digest of the published archive. A plugin table twice, a key twice in one table,
+#        or an artifact before the first plugin table fails.
 #   8. Every manifest of the tag commit (each crate of list-bins, read on its own) requires
 #      the minimum Tasty: its top-level min_tasty_version equals --min-tasty. In order:
 #      a. A tag in UNVALUED_TAGS whose commit is the listed one skips the check before any
@@ -66,7 +95,7 @@
 #
 # Runs in a clone that has the tag commit (git reads its tree for check 7).
 # Needs bash 3.2 or later (the macOS /bin/bash: no bash 4 syntax), git, gh, sha256sum, awk,
-# and sed.
+# sed, and tar with gzip (the audit bundle of check 3).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -90,6 +119,34 @@ UNVALUED_TAGS=(
   "v0.1.1 92385b5a08e6b34cb109bdb781b7f92905a8c395"
   "v0.1.2 7dc7ec7d8ff23700a9da8944fa161744c43b6b9b"
 )
+
+# ---- The Tasty Release format ----
+# The first Tasty release whose Release carries the lock it was built with; checks 3 and 7
+# read older ones from the lock file of the tag.
+RESOLVED_FROM=0.15.2
+# What checks 3 and 7 assume about the Tasty Release from RESOLVED_FROM on is here and in
+# tasty_marker, audit_value, builtin_ids, and lock_entries below; a change of the format
+# changes only these.
+# The marker block is the last paragraph of the notes: one "<key>: <value>" line per value,
+# a commit as 40 and a sha256 as 64 lowercase hex digits, without a prefix.
+TASTY_MARK_TAG="Tasty tag"
+TASTY_MARK_COMMIT="Tasty commit"
+TASTY_MARK_LOCK="Official plugins lock sha256"
+TASTY_MARK_AUDIT="Official plugins resolution sha256"
+# The two assets: the lock Tasty was built with, and the audit bundle (a tar.gz).
+TASTY_LOCK_ASSET=official-plugins.lock.toml
+TASTY_AUDIT_ASSET=official-plugins-resolution.tar.gz
+# The member of the audit bundle that records the resolution, at its root, with
+# "<key>: <value>" lines: the sha256 of the lock asset, and the BUILTINS ids on one line,
+# separated by spaces.
+AUDIT_MEMBER=resolution.txt
+AUDIT_LOCK="lock sha256"
+AUDIT_BUILTINS="BUILTINS"
+# Where tasty names the plugins it bundles: the const BUILTINS blocks of builtin.rs, whose
+# string literals that start with com.tasty. are the ids.
+BUILTINS_FILE=crates/tasty-host-plugin/src/builtin.rs
+BUILTINS_CONST=BUILTINS
+BUILTINS_ID_PREFIX=com.tasty.
 
 say() {
   if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
@@ -177,28 +234,194 @@ check_latest_is_older() {
     fail "check $1: the Latest Release $latest is not older than $TAG; an older tag is never made Latest again"
 }
 
-# The commit the tag points at, through annotated tags.
+# The commit tag $2 of repository $1 points at, through annotated tags; failures name
+# check $3.
 peel_tag() {
-  local obj type sha i
-  obj=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '"\(.object.type) \(.object.sha)"') ||
-    fail "check 1: cannot read the tag $TAG"
+  local repo=$1 tag=$2 check=$3 obj type sha i
+  obj=$(gh api "repos/$repo/git/ref/tags/$tag" --jq '"\(.object.type) \(.object.sha)"') ||
+    fail "check $check: cannot read the tag $tag"
   for i in 1 2 3 4 5; do
     type=${obj%% *}
     sha=${obj#* }
-    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "check 1: unexpected tag object reply: '$obj'"
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "check $check: unexpected tag object reply: '$obj'"
     case "$type" in
       commit)
         echo "$sha"
         return 0
         ;;
       tag)
-        obj=$(gh api "repos/$GH_REPO/git/tags/$sha" --jq '"\(.object.type) \(.object.sha)"') ||
-          fail "check 1: cannot read the tag object $sha"
+        obj=$(gh api "repos/$repo/git/tags/$sha" --jq '"\(.object.type) \(.object.sha)"') ||
+          fail "check $check: cannot read the tag object $sha"
         ;;
-      *) fail "check 1: the tag $TAG points at a $type" ;;
+      *) fail "check $check: the tag $tag points at a $type" ;;
     esac
   done
-  fail "check 1: the tag $TAG is nested deeper than $i tag objects"
+  fail "check $check: the tag $tag is nested deeper than $i tag objects"
+}
+
+# The value of the one line "$2: <value>" in the marker block of Tasty notes file $1: its
+# last paragraph (blank lines end a paragraph). Fails unless there is exactly one.
+tasty_marker() {
+  local found count
+  found=$(awk -v key="$2: " '
+    { sub(/\r$/, ""); sub(/[[:space:]]+$/, "") }
+    /^[[:space:]]*$/ { gap = 1; next }
+    {
+      if (gap) { n = 0; gap = 0 }
+      par[++n] = $0
+    }
+    END {
+      for (i = 1; i <= n; i++) if (index(par[i], key) == 1) print substr(par[i], length(key) + 1)
+    }' "$1")
+  count=0
+  [[ -z "$found" ]] || count=$(wc -l <<<"$found")
+  ((count == 1)) ||
+    fail "check 3: the marker block of $TASTY_REPO Release v$NEW has $count '$2' lines, expected one"
+  printf '%s\n' "$found"
+}
+
+# The value of the one line "$2: <value>" of resolution file $1; fails unless there is
+# exactly one.
+audit_value() {
+  local found count
+  found=$(awk -v key="$2: " '
+    { sub(/\r$/, ""); sub(/[[:space:]]+$/, "") }
+    index($0, key) == 1 { print substr($0, length(key) + 1) }' "$1")
+  count=0
+  [[ -z "$found" ]] || count=$(wc -l <<<"$found")
+  ((count == 1)) ||
+    fail "check 3: $AUDIT_MEMBER of $TASTY_AUDIT_ASSET has $count '$2' lines, expected one"
+  printf '%s\n' "$found"
+}
+
+# The ids of const BUILTINS in Rust file $1 ($2 names it in messages), one per line, sorted.
+# It reads as tasty's own doc guard reads the const (id_sets_in_const in
+# crates/tasty-doc-guards/tests/official_plugins_lock.rs): from "const BUILTINS:" to the
+# next line that starts with "];", each line cut at "//", the string literals that start
+# with the prefix. Every definition must give the same nonempty set.
+builtin_ids() {
+  local out defs n set first=""
+  out=$(awk -v def="const $BUILTINS_CONST:" -v prefix="$BUILTINS_ID_PREFIX" '
+    inblk && /^\];/ { inblk = 0; next }
+    !inblk && index($0, def) {
+      inblk = 1
+      n++
+      print "def", n
+      $0 = substr($0, index($0, def) + length(def))
+    }
+    inblk {
+      line = $0
+      sub(/\/\/.*/, "", line)
+      m = split(line, part, "\"")
+      for (i = 2; i <= m; i += 2) if (index(part[i], prefix) == 1) print n "\t" part[i]
+    }
+    END { if (inblk) print "open" }' "$1")
+  if grep -qx open <<<"$out"; then
+    fail "check 3: a const $BUILTINS_CONST of $2 has no end (a line that starts with \"];\")"
+  fi
+  defs=$(grep -c '^def ' <<<"$out" || true)
+  ((defs > 0)) || fail "check 3: $2 has no const $BUILTINS_CONST"
+  for ((n = 1; n <= defs; n++)); do
+    set=$(awk -F'\t' -v n="$n" '$1 == n { print substr($0, length($1) + 2) }' <<<"$out" | LC_ALL=C sort -u)
+    [[ -n "$set" ]] || fail "check 3: a const $BUILTINS_CONST of $2 names no $BUILTINS_ID_PREFIX id"
+    if ((n == 1)); then
+      first=$set
+    elif [[ "$set" != "$first" ]]; then
+      fail "check 3: the const $BUILTINS_CONST definitions of $2 name different ids"
+    fi
+  done
+  printf '%s\n' "$first"
+}
+
+# An awk function for lock_entries and the bundle values of release-meta.toml: tval(line)
+# is the value of a "key = value" line. It sets tq to 1 for a string in double quotes and
+# to 0 for a bare word (true, false), and tok to 0 when the line holds more than the value
+# and a comment, which TOML refuses.
+TOML_VALUE_AWK='
+function tval(line,   s, t, i) {
+  s = line
+  sub(/\r$/, "", s)
+  sub(/^[^=]*=[[:space:]]*/, "", s)
+  tok = 1
+  tq = 0
+  if (substr(s, 1, 1) == "\"") {
+    tq = 1
+    s = substr(s, 2)
+    i = index(s, "\"")
+    if (!i) { tok = 0; return s }
+    t = substr(s, i + 1)
+    s = substr(s, 1, i - 1)
+  } else {
+    t = s
+    sub(/[[:space:]#].*/, "", s)
+    t = substr(t, length(s) + 1)
+  }
+  sub(/^[[:space:]]*/, "", t)
+  if (t != "" && substr(t, 1, 1) != "#") tok = 0
+  return s
+}
+'
+
+# The [[plugin]] and [[plugin.artifact]] tables of lock file $1, one line each:
+# "plugin <id> <version> <bundle>" and "artifact <plugin id> <platform> <file> <url>
+# <sha256>", with "-" for a missing or empty value. A shape tasty refuses (a key twice in
+# one table, an artifact before the first plugin, a value TOML cannot read, bundle as a
+# string, or an id, version, platform, file, url, or sha256 that is not a string) prints
+# "error <reason>" and ends the read.
+lock_entries() {
+  awk "$TOML_VALUE_AWK"'
+    BEGIN { n = split("id version platform file url sha256", keys, " "); for (i = 1; i <= n; i++) text[keys[i]] = 1 }
+    function get(k) { return (k in v) ? v[k] : "-" }
+    function flush() {
+      if (kind == "plugin") print "plugin", get("id"), get("version"), get("bundle")
+      if (kind == "artifact") print "artifact", pid, get("platform"), get("file"), get("url"), get("sha256")
+      kind = ""
+      split("", v)
+    }
+    function bad(s) { print "error", s; stop = 1; exit }
+    /^[[:space:]]*\[/ {
+      flush()
+      h = $0
+      sub(/#.*/, "", h)
+      gsub(/[[:space:]]/, "", h)
+      if (h == "[[plugin]]") {
+        kind = "plugin"
+        pid = "-"
+        plugins++
+      } else if (h == "[[plugin.artifact]]") {
+        if (!plugins) bad("an artifact table comes before the first plugin table")
+        kind = "artifact"
+      }
+      next
+    }
+    kind != "" && /^[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*=/ {
+      k = $0
+      sub(/^[[:space:]]*/, "", k)
+      sub(/[[:space:]]*=.*/, "", k)
+      s = tval($0)
+      if (k in v) bad("a " kind " table has " k " twice")
+      if (!tok) bad("a " kind " table has a " k " line that is not one value")
+      if (k == "bundle" && tq) bad("a plugin table gives bundle as a string, not as true or false")
+      if ((k in text) && !tq) bad("a " kind " table gives " k " without double quotes")
+      if (s == "" || s ~ /[[:space:]]/) s = "-"
+      v[k] = s
+      if (kind == "plugin" && k == "id") pid = s
+    }
+    END { if (!stop) flush() }' "$1"
+}
+
+# Downloaded Tasty asset $1 has the sha256 of its marker line $2 and of its GitHub digest.
+check_tasty_asset() {
+  local file="$tdl/$1" lines digest
+  lines=$(awk -v n="$1" '$1 == n' "$WORK/tasty-assets.txt")
+  [[ -n "$lines" ]] || fail "check 3: $TASTY_REPO Release v$NEW has no $1"
+  [[ "$(wc -l <<<"$lines")" -eq 1 ]] || fail "check 3: $TASTY_REPO Release v$NEW lists $1 twice"
+  [[ "$lines" =~ ^[^[:space:]]+\ sha256:([0-9a-f]{64})$ ]] ||
+    fail "check 3: unexpected file reply for $1 (a name and a sha256 digest): '$lines'"
+  digest=${BASH_REMATCH[1]}
+  [[ -f "$file" ]] || fail "check 3: $1 of $TASTY_REPO Release v$NEW was not downloaded"
+  [[ "$(sha_of "$file")" == "$digest" ]] || fail "check 3: $1 of Release v$NEW differs from its GitHub digest"
+  [[ "$digest" == "$2" ]] || fail "check 3: $1 of Release v$NEW has sha256 $digest, but the marker block names $2"
 }
 
 # The value of key $2 in table [$3] of TOML file $1; fails unless there is exactly one.
@@ -245,7 +468,7 @@ fi
 state=$(release_api '"\(.draft) \(.prerelease)"') || fail "check 1: cannot read Release $TAG"
 [[ "$state" == "false true" ]] ||
   fail "check 1: Release $TAG is not a published pre-release (draft prerelease: $state)"
-commit=$(peel_tag)
+commit=$(peel_tag "$GH_REPO" "$TAG" 1)
 read_notes
 marked=$("$CHECK" marker "$WORK/notes.md" Commit) || fail "check 1: the marker block has no single Commit line"
 [[ "$marked" == "$commit" ]] ||
@@ -259,17 +482,89 @@ for version in "$NEW" "$MIN"; do
     fail "check 2: $TASTY_REPO Release v$version is not published as a release (draft prerelease: $tasty_state)"
 done
 
-# ---- 3. The lock file of the bundling Tasty names this Release ----
-lock="$WORK/official-plugins.lock.toml"
-gh api -H 'Accept: application/vnd.github.raw+json' \
-  "repos/$TASTY_REPO/contents/official-plugins.lock.toml?ref=v$NEW" >"$lock" ||
-  fail "check 3: $TASTY_REPO v$NEW has no readable official-plugins.lock.toml"
-lock_repo=$(toml_value "$lock" repository release "check 3")
-lock_tag=$(toml_value "$lock" tag release "check 3")
-lock_commit=$(toml_value "$lock" commit release "check 3")
-[[ "$lock_repo" == "$GH_REPO" ]] || fail "check 3: the lock file of v$NEW is for $lock_repo, not $GH_REPO"
-[[ "$lock_tag" == "$TAG" ]] || fail "check 3: the lock file of v$NEW pins $lock_tag, not $TAG"
-[[ "$lock_commit" == "$commit" ]] || fail "check 3: the lock file of v$NEW pins commit $lock_commit, not $commit"
+# ---- 3. The lock of the bundling Tasty names this Release ----
+# Empty below RESOLVED_FROM: the lock file of the tag. Otherwise the Tasty Release assets.
+resolved=""
+if ! "$CHECK" semver-lt "$NEW" "$RESOLVED_FROM"; then
+  resolved=yes
+fi
+if [[ -z "$resolved" ]]; then
+  lock="$WORK/official-plugins.lock.toml"
+  gh api -H 'Accept: application/vnd.github.raw+json' \
+    "repos/$TASTY_REPO/contents/official-plugins.lock.toml?ref=v$NEW" >"$lock" ||
+    fail "check 3: $TASTY_REPO v$NEW has no readable official-plugins.lock.toml"
+  lock_repo=$(toml_value "$lock" repository release "check 3")
+  lock_tag=$(toml_value "$lock" tag release "check 3")
+  lock_commit=$(toml_value "$lock" commit release "check 3")
+  [[ "$lock_repo" == "$GH_REPO" ]] || fail "check 3: the lock file of v$NEW is for $lock_repo, not $GH_REPO"
+  [[ "$lock_tag" == "$TAG" ]] || fail "check 3: the lock file of v$NEW pins $lock_tag, not $TAG"
+  [[ "$lock_commit" == "$commit" ]] || fail "check 3: the lock file of v$NEW pins commit $lock_commit, not $commit"
+else
+  # a. The marker block names the Tasty tag and the commit it points at.
+  gh api "repos/$TASTY_REPO/releases/tags/v$NEW" --jq .body >"$WORK/tasty-notes.md" ||
+    fail "check 3: cannot read the notes of $TASTY_REPO Release v$NEW"
+  marked_tag=$(tasty_marker "$WORK/tasty-notes.md" "$TASTY_MARK_TAG")
+  marked_commit=$(tasty_marker "$WORK/tasty-notes.md" "$TASTY_MARK_COMMIT")
+  marked_lock=$(tasty_marker "$WORK/tasty-notes.md" "$TASTY_MARK_LOCK")
+  marked_audit=$(tasty_marker "$WORK/tasty-notes.md" "$TASTY_MARK_AUDIT")
+  [[ "$marked_tag" == "v$NEW" ]] ||
+    fail "check 3: the marker block of $TASTY_REPO Release v$NEW names the tag '$marked_tag'"
+  [[ "$marked_commit" =~ ^[0-9a-f]{40}$ ]] ||
+    fail "check 3: the $TASTY_MARK_COMMIT line of Release v$NEW is not a commit: '$marked_commit'"
+  for value in "$marked_lock" "$marked_audit"; do
+    [[ "$value" =~ ^[0-9a-f]{64}$ ]] || fail "check 3: a sha256 line of the marker block of Release v$NEW is not a sha256: '$value'"
+  done
+  tasty_commit=$(peel_tag "$TASTY_REPO" "v$NEW" 3)
+  [[ "$marked_commit" == "$tasty_commit" ]] ||
+    fail "check 3: the marker block of $TASTY_REPO Release v$NEW names commit $marked_commit, but v$NEW points at $tasty_commit"
+
+  # b. Both assets, with the hashes of the marker block and of GitHub.
+  gh api "repos/$TASTY_REPO/releases/tags/v$NEW" --jq '.assets[] | "\(.name) \(.digest)"' \
+    >"$WORK/tasty-assets.txt" || fail "check 3: cannot list the files of $TASTY_REPO Release v$NEW"
+  tdl="$WORK/tasty-download"
+  mkdir -p "$tdl"
+  gh release download "v$NEW" -R "$TASTY_REPO" --dir "$tdl" --pattern "$TASTY_LOCK_ASSET" \
+    --pattern "$TASTY_AUDIT_ASSET" || fail "check 3: cannot download the assets of $TASTY_REPO Release v$NEW"
+  check_tasty_asset "$TASTY_LOCK_ASSET" "$marked_lock"
+  check_tasty_asset "$TASTY_AUDIT_ASSET" "$marked_audit"
+  lock="$tdl/$TASTY_LOCK_ASSET"
+
+  # c. The resolution member, read to standard output: the bundle is not unpacked. tar
+  # joins the contents of members with the same name, so there must be one.
+  audit="$tdl/$TASTY_AUDIT_ASSET"
+  members=$(tar -tzf "$audit") || fail "check 3: $TASTY_AUDIT_ASSET of Release v$NEW is not a readable tar.gz"
+  count=$(grep -cxF "$AUDIT_MEMBER" <<<"$members" || true)
+  [[ "$count" -eq 1 ]] ||
+    fail "check 3: $TASTY_AUDIT_ASSET of Release v$NEW has $count $AUDIT_MEMBER members, expected one"
+  tar -xOzf "$audit" "$AUDIT_MEMBER" >"$WORK/resolution.txt" ||
+    fail "check 3: cannot read $AUDIT_MEMBER of $TASTY_AUDIT_ASSET"
+  audit_lock=$(audit_value "$WORK/resolution.txt" "$AUDIT_LOCK")
+  [[ "$audit_lock" == "$marked_lock" ]] ||
+    fail "check 3: $AUDIT_MEMBER names lock sha256 $audit_lock, but the marker block of Release v$NEW names $marked_lock"
+
+  # d. The bundled ids, read from the Tasty commit itself.
+  gh api -H 'Accept: application/vnd.github.raw+json' \
+    "repos/$TASTY_REPO/contents/$BUILTINS_FILE?ref=$tasty_commit" >"$WORK/builtin.rs" ||
+    fail "check 3: cannot read $BUILTINS_FILE at $TASTY_REPO commit $tasty_commit"
+  builtins="$WORK/builtins.txt"
+  ids=$(builtin_ids "$WORK/builtin.rs" "$BUILTINS_FILE at $tasty_commit")
+  printf '%s\n' "$ids" >"$builtins"
+  audit_builtins=$(audit_value "$WORK/resolution.txt" "$AUDIT_BUILTINS")
+  if ! diff <(tr ' ' '\n' <<<"$audit_builtins" | grep -v '^$' | LC_ALL=C sort -u) "$builtins" \
+    >"$WORK/builtins.diff"; then
+    sed 's/^/  /' "$WORK/builtins.diff" >&2
+    fail "check 3: the $AUDIT_BUILTINS list of $AUDIT_MEMBER is not the const $BUILTINS_CONST of $BUILTINS_FILE at $tasty_commit (< $AUDIT_MEMBER, > $BUILTINS_FILE)"
+  fi
+
+  # e. The lock asset names this Release.
+  lock_repo=$(toml_value "$lock" repository release "check 3")
+  lock_tag=$(toml_value "$lock" tag release "check 3")
+  lock_commit=$(toml_value "$lock" commit release "check 3")
+  [[ "$lock_repo" == "$GH_REPO" ]] || fail "check 3: the lock asset of Release v$NEW is for $lock_repo, not $GH_REPO"
+  [[ "$lock_tag" == "$TAG" ]] || fail "check 3: the lock asset of Release v$NEW pins $lock_tag, not $TAG"
+  [[ "$lock_commit" == "$commit" ]] ||
+    fail "check 3: the lock asset of Release v$NEW pins commit $lock_commit, not $commit"
+fi
 
 # ---- 4. min-tasty <= new-tasty ----
 if "$CHECK" semver-lt "$NEW" "$MIN"; then
@@ -388,19 +683,100 @@ while read -r name hash; do
   [[ "$(digest_of "$name")" == "$hash" ]] || fail "check 7: $name differs from its SHA256SUMS hash"
 done <"$archives"
 
-# The lock file pins the same archives and hashes.
-if ! diff <(awk '
-    function val(s) { sub(/^[^=]*=[[:space:]]*"/, "", s); sub(/"[[:space:]]*$/, "", s); return s }
-    function flush() { if (inart) print file " " sha; inart = 0; file = ""; sha = "" }
-    /^[[:space:]]*\[/ { flush(); if ($0 ~ /^[[:space:]]*\[\[plugin\.artifact\]\][[:space:]]*$/) inart = 1; next }
-    inart && $1 == "file" { file = val($0) }
-    inart && $1 == "sha256" { sha = val($0) }
-    END { flush() }' "$lock" | sort) <(sort "$archives") >"$WORK/lock.diff"; then
-  sed 's/^/  /' "$WORK/lock.diff" >&2
-  fail "check 7: the lock file of v$NEW pins other archives or hashes than Release $TAG has (< lock, > Release)"
+if [[ -z "$resolved" ]]; then
+  # The lock file pins the same archives and hashes.
+  if ! diff <(awk '
+      function val(s) { sub(/^[^=]*=[[:space:]]*"/, "", s); sub(/"[[:space:]]*$/, "", s); return s }
+      function flush() { if (inart) print file " " sha; inart = 0; file = ""; sha = "" }
+      /^[[:space:]]*\[/ { flush(); if ($0 ~ /^[[:space:]]*\[\[plugin\.artifact\]\][[:space:]]*$/) inart = 1; next }
+      inart && $1 == "file" { file = val($0) }
+      inart && $1 == "sha256" { sha = val($0) }
+      END { flush() }' "$lock" | sort) <(sort "$archives") >"$WORK/lock.diff"; then
+    sed 's/^/  /' "$WORK/lock.diff" >&2
+    fail "check 7: the lock file of v$NEW pins other archives or hashes than Release $TAG has (< lock, > Release)"
+  fi
+  [[ "$(toml_value "$lock" tasty_rev release "check 7")" == "$(toml_value "$meta" tasty_rev release "check 7")" ]] ||
+    fail "check 7: the lock file of v$NEW and release-meta.toml name different tasty_rev values"
+else
+  # The plugins Tasty bundles: the BUILTINS ids of check 3 whose release-meta.toml plugin
+  # says bundle = true. "<id><tab><bundle>" per [[plugin]] of release-meta.toml, with the
+  # bundle value as TOML reads it (a string keeps its quotes, a line that is not one value
+  # keeps all it holds), "-" when missing, and "twice" when it is there twice.
+  awk "$TOML_VALUE_AWK"'
+    function flush() {
+      if (inplug) {
+        b = bundle
+        if (nb == 0) b = "-"
+        if (nb > 1) b = "twice"
+        print (id == "" ? "-" : id) "\t" b
+      }
+      inplug = 0; id = ""; bundle = ""; nb = 0
+    }
+    /^[[:space:]]*\[/ { flush(); if ($0 ~ /^[[:space:]]*\[\[plugin\]\][[:space:]]*$/) inplug = 1; next }
+    inplug && /^[[:space:]]*id[[:space:]]*=/ { id = tval($0) }
+    inplug && /^[[:space:]]*bundle[[:space:]]*=/ {
+      bundle = tval($0)
+      if (tq) bundle = "\"" bundle "\""
+      if (!tok) { bundle = $0; sub(/^[^=]*=[[:space:]]*/, "", bundle) }
+      nb++
+    }
+    END { flush() }' "$meta" >"$WORK/meta-bundle.txt"
+  bundled="$WORK/bundled.txt"
+  : >"$bundled"
+  while IFS= read -r id; do
+    rows=$(awk -F'\t' -v id="$id" '$1 == id { print $2 }' "$WORK/meta-bundle.txt")
+    [[ -n "$rows" ]] ||
+      fail "check 7: release-meta.toml lists no plugin $id, which $BUILTINS_CONST of tasty $tasty_commit names"
+    first=${rows%%$'\n'*}
+    while IFS= read -r value; do
+      [[ "$value" == true || "$value" == false ]] ||
+        fail "check 7: release-meta.toml cannot tell whether $id is bundled: bundle is '$value', not true or false"
+      [[ "$value" == "$first" ]] || fail "check 7: release-meta.toml gives $id different bundle values"
+    done <<<"$rows"
+    [[ "$first" == true ]] || continue
+    [[ "$(wc -l <<<"$rows")" -eq 1 ]] || fail "check 7: release-meta.toml lists the bundled plugin $id more than once"
+    echo "$id" >>"$bundled"
+  done <"$builtins"
+  [[ -s "$bundled" ]] ||
+    fail "check 7: no plugin of $TAG is bundled: no $BUILTINS_CONST id of tasty $tasty_commit has bundle = true in release-meta.toml"
+
+  # The lock asset pins exactly those plugins, each with the published archives.
+  lock_entries "$lock" >"$WORK/lock-entries.txt"
+  reason=$(sed -n 's/^error //p' "$WORK/lock-entries.txt")
+  [[ -z "$reason" ]] || fail "check 7: the lock asset of Release v$NEW cannot be read: $reason"
+  awk '$1 == "plugin" { print $2 }' "$WORK/lock-entries.txt" | LC_ALL=C sort >"$WORK/lock-ids.txt"
+  twice=$(uniq -d "$WORK/lock-ids.txt" | tr '\n' ' ')
+  [[ -z "$twice" ]] || fail "check 7: the lock asset of Release v$NEW has more than one plugin table for ${twice% }"
+  if ! diff "$WORK/lock-ids.txt" <(LC_ALL=C sort "$bundled") >"$WORK/lock.diff"; then
+    sed 's/^/  /' "$WORK/lock.diff" >&2
+    fail "check 7: the lock asset of Release v$NEW does not pin exactly the plugins Tasty bundles (< lock, > $BUILTINS_CONST with bundle = true)"
+  fi
+  awk '$1 == "plugin"' "$WORK/lock-entries.txt" >"$WORK/lock-plugins.txt"
+  while read -r _ id version bundle; do
+    want=$(awk -v id="$id" '$1 == id { print $2 }' "$plugins")
+    [[ "$version" == "$want" ]] ||
+      fail "check 7: the lock asset of Release v$NEW pins $id $version, but $commit packages $id $want"
+    [[ "$bundle" == true ]] || fail "check 7: the lock asset of Release v$NEW has bundle '$bundle' for $id, not true"
+    count=$(awk -v id="$id" '$1 == "artifact" && $2 == id' "$WORK/lock-entries.txt" | wc -l)
+    [[ "$count" -eq ${#PLATFORMS[@]} ]] ||
+      fail "check 7: the lock asset of Release v$NEW has $((count)) artifacts for $id, not one per release platform (${PLATFORMS[*]})"
+    for platform in "${PLATFORMS[@]}"; do
+      file="$id-$want-$platform.tar.gz"
+      rows=$(awk -v id="$id" -v p="$platform" '$1 == "artifact" && $2 == id && $3 == p' "$WORK/lock-entries.txt")
+      [[ -n "$rows" && "$(wc -l <<<"$rows")" -eq 1 ]] ||
+        fail "check 7: the lock asset of Release v$NEW does not have one $platform artifact for $id"
+      read -r _ _ _ art_file art_url art_sha <<<"$rows"
+      [[ "$art_file" == "$file" ]] ||
+        fail "check 7: the lock asset of Release v$NEW names $art_file for $id on $platform, not $file"
+      [[ "$art_url" == "https://github.com/$GH_REPO/releases/download/$TAG/$file" ]] ||
+        fail "check 7: the lock asset of Release v$NEW downloads $file from $art_url, not from Release $TAG of $GH_REPO"
+      [[ "$art_sha" == "$(digest_of "$file")" ]] ||
+        fail "check 7: the lock asset of Release v$NEW pins $file with sha256 $art_sha, not its GitHub digest"
+    done
+  done <"$WORK/lock-plugins.txt"
+  [[ "$(toml_value "$lock" tasty_rev release "check 7")" == "$(toml_value "$meta" tasty_rev release "check 7")" ]] ||
+    fail "check 7: the lock asset of Release v$NEW and release-meta.toml name different tasty_rev values"
 fi
-[[ "$(toml_value "$lock" tasty_rev release "check 7")" == "$(toml_value "$meta" tasty_rev release "check 7")" ]] ||
-  fail "check 7: the lock file of v$NEW and release-meta.toml name different tasty_rev values"
 "$CHECK" verify "$WORK/notes.md" "$meta" || fail "check 7: the marker block does not match release-meta.toml"
 
 # ---- 8. The manifests require the minimum Tasty ----

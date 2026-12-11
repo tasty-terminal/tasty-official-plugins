@@ -10,6 +10,12 @@
 //! release (9 plugins on 5 platforms, 56 files). Check 8 reads min_tasty_version from those
 //! manifests, so the tree drops the value the real files have and each world sets its own:
 //! the good world gives every manifest MIN.
+//!
+//! From the Tasty release RESOLVED on, checks 3 and 7 read the Tasty Release instead of the
+//! lock file of its tag: the notes with their marker block, the lock asset, the audit
+//! bundle, and builtin.rs at the Tasty commit. `World::resolved()` publishes them; the
+//! format they take is made in one place each (`tasty_notes`, `resolution_text`,
+//! `builtin_rs`, `render_lock`), as the script reads it in one place.
 
 #![cfg(unix)]
 
@@ -30,6 +36,15 @@ const TASTY_REV: &str = "3333333333333333333333333333333333333333";
 const OTHER_REV: &str = "4444444444444444444444444444444444444444";
 const MIN: &str = "0.15.0";
 const NEW: &str = "0.15.0";
+/// The first Tasty release whose Release carries the lock it was built with:
+/// RESOLVED_FROM in the script.
+const RESOLVED: &str = "0.15.2";
+const TASTY_COMMIT: &str = "6666666666666666666666666666666666666666";
+const TASTY_TAG_OBJECT: &str = "7777777777777777777777777777777777777777";
+const LOCK_ASSET: &str = "official-plugins.lock.toml";
+const AUDIT_ASSET: &str = "official-plugins-resolution.tar.gz";
+const AUDIT_MEMBER: &str = "resolution.txt";
+const BUILTINS_FILE: &str = "crates/tasty-host-plugin/src/builtin.rs";
 const ON: &str = "linux-x64, macos-arm64, windows-x64";
 const PLATFORMS: [&str; 5] = [
     "windows-x64",
@@ -42,6 +57,7 @@ const PLATFORMS: [&str; 5] = [
 const STATE_JQ: &str = r#""\(.draft) \(.prerelease)""#;
 const OBJECT_JQ: &str = r#""\(.object.type) \(.object.sha)""#;
 const ASSETS_JQ: &str = r#".assets[] | "\(.name) \(.digest)""#;
+const RAW: &str = "-H Accept: application/vnd.github.raw+json";
 
 /// A plugin as an archive names it: id and version.
 type Plugin = (String, String);
@@ -137,6 +153,9 @@ struct Tree {
     plugins: Vec<Plugin>,
     /// Their crates, in the same order.
     crates: Vec<String>,
+    /// The top-level bundle value of their manifests (true when missing), in the same
+    /// order.
+    bundles: Vec<bool>,
 }
 
 /// The tag commit whose manifests all carry min_tasty_version = MIN.
@@ -171,6 +190,7 @@ fn tree_with(manifest: impl Fn(usize, &str) -> String) -> Tree {
     assert!(bins.status.success(), "check.sh list-bins failed");
     let mut plugins = Vec::new();
     let mut crates = Vec::new();
+    let mut bundles = Vec::new();
     for (i, crate_name) in String::from_utf8_lossy(&bins.stdout).lines().enumerate() {
         let rel = format!("crates/{crate_name}/tasty-plugin.toml");
         let real = std::fs::read_to_string(support::repo_file(&rel)).expect("read manifest");
@@ -182,6 +202,14 @@ fn tree_with(manifest: impl Fn(usize, &str) -> String) -> Tree {
             manifest_value(&text, "version"),
         ));
         crates.push(crate_name.to_string());
+        // From the real manifest: some worlds give the tree manifests that are not TOML.
+        let table: toml::Table = toml::from_str(&real).expect("manifest is TOML");
+        bundles.push(
+            table
+                .get("bundle")
+                .map(|b| b.as_bool().expect("bundle is a boolean"))
+                .unwrap_or(true),
+        );
     }
     assert!(plugins.len() > 1, "list-bins names {plugins:?}");
     git(d, &["add", "-A"]);
@@ -192,6 +220,7 @@ fn tree_with(manifest: impl Fn(usize, &str) -> String) -> Tree {
         commit,
         plugins,
         crates,
+        bundles,
     };
     // The worlds do not lean on the tags the script lists: each run starts from an empty
     // list, and the list tests set their own.
@@ -229,7 +258,8 @@ fn list_unvalued(tree: &Tree, entries: &[String]) {
     std::fs::write(&path, out.join("\n") + "\n").expect("write script copy");
 }
 
-/// The GitHub state the fake gh shows. `World::good()` passes every check.
+/// The GitHub state the fake gh shows. `World::good()` passes every check on the path of a
+/// Tasty release below RESOLVED, `World::resolved()` on the path from RESOLVED on.
 struct World {
     tree: Tree,
     latest: Reply,
@@ -241,18 +271,64 @@ struct World {
     tag_ref: Reply,
     tag_object: Reply,
     notes: String,
+    /// The --new-tasty of the run: the Tasty release that bundles the tag.
+    new_tasty: String,
     tasty: BTreeMap<String, Reply>,
+    /// The lock file at the tasty tag, read below RESOLVED only.
     lock: Reply,
     /// The plugins whose archives, list rows, and lock entries are published.
     archived: Vec<Plugin>,
     /// The plugins the published release-meta.toml lists.
     meta_plugins: Vec<Plugin>,
+    /// The bundle line of a release-meta.toml plugin by id: the value as written, or None
+    /// for no line. An id not here gets "true".
+    bundle: BTreeMap<String, Option<String>>,
     /// The published files by name.
     assets: BTreeMap<String, Vec<u8>>,
     /// Digests that differ from the file content, by name.
     digests: BTreeMap<String, String>,
     /// Published files whose downloaded copies cannot be read.
     unreadable: Vec<String>,
+    /// The Tasty Release of `new_tasty` with its resolution assets. None: the run must not
+    /// read it (the fake has no reply for it).
+    resolved: Option<Resolved>,
+}
+
+/// The Tasty Release that carries the lock it was built with.
+struct Resolved {
+    tag_ref: Reply,
+    tag_object: Reply,
+    /// builtin.rs at TASTY_COMMIT.
+    builtin_rs: Reply,
+    /// The BUILTINS ids of the good builtin.rs.
+    builtins: Vec<String>,
+    /// The lock asset. None: not published.
+    lock: Option<String>,
+    /// The audit bundle. None: not published.
+    audit: Option<Vec<u8>>,
+    /// The marker block. None: the lines that match the assets (`World::marker_lines`).
+    marker: Option<Vec<String>>,
+    /// The notes reply. None: notes that end in the marker block.
+    notes: Option<Reply>,
+    /// GitHub digests of the Tasty assets that differ from their content, by name.
+    digests: BTreeMap<String, String>,
+}
+
+/// A [[plugin]] table of a lock, with its [[plugin.artifact]] tables.
+#[derive(Clone)]
+struct LockPlugin {
+    id: String,
+    version: String,
+    bundle: String,
+    artifacts: Vec<LockArtifact>,
+}
+
+#[derive(Clone)]
+struct LockArtifact {
+    platform: String,
+    file: String,
+    url: String,
+    sha256: String,
 }
 
 fn archive_name(plugin: &Plugin, platform: &str) -> String {
@@ -264,6 +340,87 @@ fn notes_with(block: &[String]) -> String {
         "Changes:\n- fixes\nCommit: {OTHER_COMMIT}\n\n{}\n",
         block.join("\n")
     )
+}
+
+/// A tasty lock in the format of the lock file and the lock asset (format F8).
+fn render_lock(repo: &str, tag: &str, commit: &str, rev: &str, plugins: &[LockPlugin]) -> String {
+    let mut s = format!(
+        "schema = 1\n\n[release]\nrepository = \"{repo}\"\ntag = \"{tag}\"\n\
+         commit = \"{commit}\"\ntasty_rev = \"{rev}\"\nmanifest_version = 1\n"
+    );
+    for p in plugins {
+        s.push_str(&format!(
+            "\n[[plugin]]\nid = \"{}\"\nversion = \"{}\"\nbundle = {}\n",
+            p.id, p.version, p.bundle
+        ));
+        for a in &p.artifacts {
+            s.push_str(&format!(
+                "\n  [[plugin.artifact]]\n  platform = \"{}\"\n  file = \"{}\"\n  \
+                 url = \"{}\"\n  sha256 = \"{}\"\n",
+                a.platform, a.file, a.url, a.sha256
+            ));
+        }
+    }
+    s
+}
+
+/// The notes of a Tasty Release that end in the marker block `marker` (formats F1 to F3).
+fn tasty_notes(marker: &[String]) -> String {
+    format!(
+        "## Tasty v{RESOLVED}\n\n- changes\n\n{}\n",
+        marker.join("\n")
+    )
+}
+
+/// The resolution member of the audit bundle (formats F6 and F7).
+fn resolution_text(lock_sha: &str, builtins: &[String]) -> String {
+    format!(
+        "tag: {TAG}\nlock sha256: {lock_sha}\nBUILTINS: {}\n",
+        builtins.join(" ")
+    )
+}
+
+/// builtin.rs with the const BUILTINS block of `ids`, shaped as tasty writes it (format F9).
+fn builtin_rs(ids: &[String]) -> String {
+    let mut s = String::from(
+        "//! Bundled plugins.\n\npub(crate) struct BuiltinSpec {\n    pub(crate) id: &'static str,\n}\n\n\
+         pub(crate) const BUILTINS: &[BuiltinSpec] = &[\n",
+    );
+    for id in ids {
+        s.push_str(&format!(
+            "    BuiltinSpec {{\n        id: \"{id}\",\n    }},\n"
+        ));
+    }
+    s.push_str("];\n\npub fn is_builtin_plugin(id: &str) -> bool {\n    BUILTINS.iter().any(|b| b.id == id)\n}\n");
+    s
+}
+
+/// A tar.gz of `files` (path, content), made with the system tar. Each file is added from
+/// its own folder, so two members may have the same path.
+fn tar_gz(files: &[(&str, &str)]) -> Vec<u8> {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut cmd = std::process::Command::new("tar");
+    cmd.arg("-czf").arg(dir.path().join("out.tar.gz"));
+    for (i, (path, content)) in files.iter().enumerate() {
+        let root = dir.path().join(format!("m{i}"));
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("member dir");
+        std::fs::write(&file, content).expect("member");
+        cmd.arg("-C").arg(&root).arg(path);
+    }
+    let out = cmd.output().expect("run tar");
+    assert!(
+        out.status.success(),
+        "tar failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::read(dir.path().join("out.tar.gz")).expect("read tar.gz")
+}
+
+fn sha256_of(data: &[u8]) -> String {
+    let mut one = BTreeMap::new();
+    one.insert("f".to_string(), data.to_vec());
+    sha256_all(&one).remove("f").expect("hash")
 }
 
 impl World {
@@ -278,13 +435,29 @@ impl World {
         Self::publishing(tree, plugins.clone(), plugins)
     }
 
+    /// The good world with --new-tasty `version`, a published Tasty release.
+    fn with_new_tasty(mut self, version: &str) -> Self {
+        self.new_tasty = version.to_string();
+        self.tasty.insert(version.to_string(), ok("false false\n"));
+        self
+    }
+
     /// Publishes archives, lists, and lock entries for `archived`, and a release-meta.toml
     /// that lists `meta_plugins`. All of them agree on names and hashes.
     fn publishing(tree: Tree, archived: Vec<Plugin>, meta_plugins: Vec<Plugin>) -> Self {
         let mut tasty = BTreeMap::new();
         tasty.insert(NEW.to_string(), ok("false false\n"));
+        tasty.insert(MIN.to_string(), ok("false false\n"));
         tasty.insert("0.14.0".to_string(), ok("false false\n"));
         let commit = tree.commit.clone();
+        // release-meta.toml says what the manifests of the tag commit say, as
+        // scripts/release-meta.sh writes it.
+        let bundle = tree
+            .plugins
+            .iter()
+            .zip(&tree.bundles)
+            .map(|(p, b)| (p.0.clone(), Some(b.to_string())))
+            .collect();
         let mut w = Self {
             tree,
             latest: ok("v1.2.2\n"),
@@ -294,13 +467,16 @@ impl World {
             tag_ref: ok(format!("tag {TAG_OBJECT}\n")),
             tag_object: ok(format!("commit {commit}\n")),
             notes: String::new(),
+            new_tasty: NEW.to_string(),
             tasty,
             lock: ok(String::new()),
             archived,
             meta_plugins,
+            bundle,
             assets: BTreeMap::new(),
             digests: BTreeMap::new(),
             unreadable: Vec::new(),
+            resolved: None,
         };
         w.notes = notes_with(&w.good_block());
         let mut archives = BTreeMap::new();
@@ -329,11 +505,120 @@ impl World {
                 .insert(format!("plugins-{platform}.tsv"), tsv.into_bytes());
         }
         w.assets.extend(archives);
-        let meta = w.meta_text(TAG, &commit, TASTY_REV);
-        w.assets
-            .insert("release-meta.toml".into(), meta.into_bytes());
+        w.set_meta(TAG, &commit, TASTY_REV);
         w.lock = ok(w.lock_text(REPO, TAG, &commit, TASTY_REV));
         w
+    }
+
+    /// The good world of a Tasty release from RESOLVED on: its Release carries a lock of
+    /// the bundled plugins of the tag (those with bundle = true), the audit bundle, and a
+    /// marker block that matches them, and builtin.rs at its commit lists the bundled
+    /// plugins and one plugin whose manifest says bundle = false. Another plugin with
+    /// bundle = false stays out of BUILTINS, as tasty has it.
+    fn resolved() -> Self {
+        let mut w = Self::good().with_new_tasty(RESOLVED);
+        let t = &w.tree;
+        let builtins: Vec<String> = t
+            .plugins
+            .iter()
+            .zip(&t.bundles)
+            .filter(|(p, b)| **b || p.0 == "com.tasty.agent-stream")
+            .map(|(p, _)| p.0.clone())
+            .collect();
+        let lock = w.resolved_lock(|_| {});
+        w.resolved = Some(Resolved {
+            tag_ref: ok(format!("tag {TASTY_TAG_OBJECT}\n")),
+            tag_object: ok(format!("commit {TASTY_COMMIT}\n")),
+            builtin_rs: ok(builtin_rs(&builtins)),
+            builtins,
+            lock: None,
+            audit: None,
+            marker: None,
+            notes: None,
+            digests: BTreeMap::new(),
+        });
+        w.set_lock(lock);
+        w
+    }
+
+    fn res(&mut self) -> &mut Resolved {
+        self.resolved.as_mut().expect("a resolved world")
+    }
+
+    fn builtins(&self) -> Vec<String> {
+        self.resolved.as_ref().expect("resolved").builtins.clone()
+    }
+
+    /// The plugins of the tag that Tasty bundles: those whose manifest says bundle = true.
+    fn bundled(&self) -> Vec<Plugin> {
+        let t = &self.tree;
+        t.plugins
+            .iter()
+            .zip(&t.bundles)
+            .filter(|(_, b)| **b)
+            .map(|(p, _)| p.clone())
+            .collect()
+    }
+
+    /// The good lock asset after `edit` changed its plugin tables.
+    fn resolved_lock(&self, edit: impl FnOnce(&mut Vec<LockPlugin>)) -> String {
+        let mut plugins = self.lock_plugins(REPO, TAG, &self.bundled());
+        edit(&mut plugins);
+        render_lock(REPO, TAG, self.commit(), TASTY_REV, &plugins)
+    }
+
+    /// Publishes `lock` as the lock asset, with an audit bundle and marker block that
+    /// match it and the good BUILTINS.
+    fn set_lock(&mut self, lock: String) {
+        let builtins = self.builtins();
+        self.reseal(lock, &builtins);
+    }
+
+    /// Publishes `lock` and an audit bundle whose resolution names its hash and
+    /// `builtins`, so that the marker block matches both.
+    fn reseal(&mut self, lock: String, builtins: &[String]) {
+        let resolution = resolution_text(&sha256_of(lock.as_bytes()), builtins);
+        self.res().lock = Some(lock);
+        self.set_audit(&[(AUDIT_MEMBER, resolution.as_str())]);
+    }
+
+    /// Publishes the audit bundle of `files`, with a candidate file as tasty keeps one.
+    fn set_audit(&mut self, files: &[(&str, &str)]) {
+        let meta = String::from_utf8(self.assets["release-meta.toml"].clone()).expect("utf-8");
+        let candidate = format!("candidates/{TAG}/release-meta.toml");
+        let mut all: Vec<(&str, &str)> = files.to_vec();
+        all.push((candidate.as_str(), meta.as_str()));
+        self.res().audit = Some(tar_gz(&all));
+    }
+
+    /// The sha256 of the published lock asset.
+    fn lock_sha(&self) -> String {
+        let r = self.resolved.as_ref().expect("resolved");
+        sha256_of(r.lock.as_ref().expect("a lock asset").as_bytes())
+    }
+
+    /// The marker block that matches the published assets.
+    fn marker_lines(&self) -> Vec<String> {
+        let r = self.resolved.as_ref().expect("resolved");
+        let sha = |data: &Option<Vec<u8>>| data.as_deref().map(sha256_of).unwrap_or_default();
+        vec![
+            format!("Tasty tag: v{}", self.new_tasty),
+            format!("Tasty commit: {TASTY_COMMIT}"),
+            format!("Official plugins tag: {TAG}"),
+            format!(
+                "Official plugins lock sha256: {}",
+                sha(&r.lock.clone().map(String::into_bytes))
+            ),
+            format!("Official plugins resolution sha256: {}", sha(&r.audit)),
+            "Resolution run: 123456789".to_string(),
+        ]
+    }
+
+    /// The marker block with line `i` set to `line`.
+    fn set_marker_line(&mut self, i: usize, line: String) {
+        let mut lines = self.marker_lines();
+        lines[i] = line;
+        self.res().marker = Some(lines);
     }
 
     fn commit(&self) -> &str {
@@ -355,35 +640,60 @@ impl World {
         );
         for (id, version) in &self.meta_plugins {
             s.push_str(&format!(
-                "\n[[plugin]]\nid = \"{id}\"\nversion = \"{version}\"\nbundle = true\n"
+                "\n[[plugin]]\nid = \"{id}\"\nversion = \"{version}\"\n"
             ));
+            match self.bundle.get(id) {
+                Some(Some(value)) => s.push_str(&format!("bundle = {value}\n")),
+                Some(None) => {}
+                None => s.push_str("bundle = true\n"),
+            }
         }
         s
     }
 
+    /// Publishes the release-meta.toml of `meta_text`.
+    fn set_meta(&mut self, tag: &str, commit: &str, rev: &str) {
+        let meta = self.meta_text(tag, commit, rev);
+        self.assets
+            .insert("release-meta.toml".into(), meta.into_bytes());
+    }
+
+    /// The lock tables of `plugins`, with the published archives of Release `tag` of `repo`.
+    fn lock_plugins(&self, repo: &str, tag: &str, plugins: &[Plugin]) -> Vec<LockPlugin> {
+        let hashes = sha256_all(&self.assets);
+        plugins
+            .iter()
+            .map(|plugin| LockPlugin {
+                id: plugin.0.clone(),
+                version: plugin.1.clone(),
+                bundle: "true".into(),
+                artifacts: PLATFORMS
+                    .iter()
+                    .map(|platform| {
+                        let name = archive_name(plugin, platform);
+                        LockArtifact {
+                            platform: platform.to_string(),
+                            url: format!(
+                                "https://github.com/{repo}/releases/download/{tag}/{name}"
+                            ),
+                            sha256: hashes[&name].clone(),
+                            file: name,
+                        }
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
     /// The tasty lock file that bundles the published archives.
     fn lock_text(&self, repo: &str, tag: &str, commit: &str, rev: &str) -> String {
-        let hashes = sha256_all(&self.assets);
-        let mut s = format!(
-            "schema = 1\n\n[release]\nrepository = \"{repo}\"\ntag = \"{tag}\"\n\
-             commit = \"{commit}\"\ntasty_rev = \"{rev}\"\nmanifest_version = 1\n"
-        );
-        for plugin in &self.archived {
-            s.push_str(&format!(
-                "\n[[plugin]]\nid = \"{}\"\nversion = \"{}\"\nbundle = true\n",
-                plugin.0, plugin.1
-            ));
-            for platform in PLATFORMS {
-                let name = archive_name(plugin, platform);
-                let hash = &hashes[&name];
-                s.push_str(&format!(
-                    "\n  [[plugin.artifact]]\n  platform = \"{platform}\"\n  file = \"{name}\"\n  \
-                     url = \"https://github.com/{repo}/releases/download/{tag}/{name}\"\n  \
-                     sha256 = \"{hash}\"\n"
-                ));
-            }
-        }
-        s
+        render_lock(
+            repo,
+            tag,
+            commit,
+            rev,
+            &self.lock_plugins(repo, tag, &self.archived),
+        )
     }
 
     fn promoted_notes(&self) -> String {
@@ -396,8 +706,32 @@ impl World {
             format!("Commit: {}", self.commit()),
             format!("tasty rev: {TASTY_REV}"),
             format!("Requires Tasty: {MIN} or later"),
-            format!("Verified with Tasty: {MIN} (minimum), {NEW} (bundled) on {on}"),
+            format!(
+                "Verified with Tasty: {MIN} (minimum), {} (bundled) on {on}",
+                self.new_tasty
+            ),
         ])
+    }
+
+    /// The arguments of a good run: default_args with this world's --new-tasty.
+    fn args(&self) -> Vec<&str> {
+        let mut args: Vec<&str> = default_args();
+        args[5] = &self.new_tasty;
+        args
+    }
+
+    /// The published Tasty assets, by name.
+    fn tasty_assets(&self) -> BTreeMap<String, Vec<u8>> {
+        let mut assets = BTreeMap::new();
+        if let Some(r) = &self.resolved {
+            if let Some(lock) = &r.lock {
+                assets.insert(LOCK_ASSET.to_string(), lock.clone().into_bytes());
+            }
+            if let Some(audit) = &r.audit {
+                assets.insert(AUDIT_ASSET.to_string(), audit.clone());
+            }
+        }
+        assets
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -446,14 +780,48 @@ impl World {
                 format!("api repos/{REPO}/git/tags/{TAG_OBJECT} --jq {OBJECT_JQ}"),
                 self.tag_object.clone(),
             ),
-            entry(
-                format!(
-                    "api -H Accept: application/vnd.github.raw+json \
-                     repos/{TASTY}/contents/official-plugins.lock.toml?ref=v{NEW}"
-                ),
-                self.lock.clone(),
-            ),
         ]);
+        let new = &self.new_tasty;
+        match &self.resolved {
+            // Only one of the two ways to read the bundling Tasty has replies.
+            None => r.push(entry(
+                format!("api {RAW} repos/{TASTY}/contents/official-plugins.lock.toml?ref=v{new}"),
+                self.lock.clone(),
+            )),
+            Some(res) => {
+                let tasty_release = format!("api repos/{TASTY}/releases/tags/v{new} --jq");
+                let notes = res.notes.clone().unwrap_or_else(|| {
+                    let marker = res.marker.clone().unwrap_or_else(|| self.marker_lines());
+                    ok(tasty_notes(&marker))
+                });
+                let files = self.tasty_assets();
+                let hashes = sha256_all(&files);
+                let mut listed =
+                    format!("tasty-{new}-linux-x64.tar.gz sha256:{}\n", "a".repeat(64));
+                for name in files.keys() {
+                    let digest = res.digests.get(name).unwrap_or(&hashes[name]);
+                    listed.push_str(&format!("{name} sha256:{digest}\n"));
+                }
+                r.extend([
+                    entry(format!("{tasty_release} .body"), notes),
+                    entry(format!("{tasty_release} {ASSETS_JQ}"), ok(listed)),
+                    entry(
+                        format!("api repos/{TASTY}/git/ref/tags/v{new} --jq {OBJECT_JQ}"),
+                        res.tag_ref.clone(),
+                    ),
+                    entry(
+                        format!("api repos/{TASTY}/git/tags/{TASTY_TAG_OBJECT} --jq {OBJECT_JQ}"),
+                        res.tag_object.clone(),
+                    ),
+                    entry(
+                        format!(
+                            "api {RAW} repos/{TASTY}/contents/{BUILTINS_FILE}?ref={TASTY_COMMIT}"
+                        ),
+                        res.builtin_rs.clone(),
+                    ),
+                ]);
+            }
+        }
         for (version, reply) in &self.tasty {
             r.push(entry(
                 format!("api repos/{TASTY}/releases/tags/v{version} --jq {STATE_JQ}"),
@@ -484,23 +852,35 @@ impl Run {
             "{what}: refused run edited the Release\n{}",
             self.calls
         );
-        assert!(
-            !self.result.output.contains("fake gh: no reply"),
-            "{what}: the script made a call the fake does not know\n{:?}",
-            self.result
-        );
+        for unknown in [
+            "fake gh: no reply",
+            "fake gh: unknown download option",
+            "fake gh: release not found",
+        ] {
+            assert!(
+                !self.result.output.contains(unknown),
+                "{what}: the script made a call the fake does not know\n{:?}",
+                self.result
+            );
+        }
+    }
+
+    /// Refused by check `check`, with each of `words` in its message.
+    fn assert_check(&self, what: &str, check: u8, words: &[&str]) {
+        self.assert_refused(what);
+        let prefix = format!("check {check}: ");
+        for word in std::iter::once(prefix.as_str()).chain(words.iter().copied()) {
+            assert!(
+                self.result.output.contains(word),
+                "{what}: no {word:?} in\n{:?}",
+                self.result
+            );
+        }
     }
 
     /// Refused by check 8, with each of `names` in its message.
     fn assert_check_8(&self, what: &str, names: &[&str]) {
-        self.assert_refused(what);
-        for name in std::iter::once("check 8: ").chain(names.iter().copied()) {
-            assert!(
-                self.result.output.contains(name),
-                "{what}: no {name:?} in\n{:?}",
-                self.result
-            );
-        }
+        self.assert_check(what, 8, names);
     }
 
     /// Promoted with the one edit, check 8 skipped or not.
@@ -520,6 +900,10 @@ fn promote(world: &World, args: &[&str]) -> Run {
     let fake = Fake::new(&world.entries(), &world.assets);
     for name in &world.unreadable {
         fake.unreadable(name);
+    }
+    if world.resolved.is_some() {
+        let tag = format!("v{}", world.new_tasty);
+        fake.release_assets(TASTY, &tag, &world.tasty_assets());
     }
     let mut cmd = support::git_env::command("bash");
     cmd.arg(world.tree.dir.path().join("scripts/release-promote.sh"))
@@ -552,7 +936,7 @@ fn default_args() -> Vec<&'static str> {
 }
 
 fn run_good(world: &World) -> Run {
-    promote(world, &default_args())
+    promote(world, &world.args())
 }
 
 #[test]
@@ -1665,4 +2049,521 @@ fn the_promote_workflow_runs_the_script_one_at_a_time() {
         "{wf}"
     );
     assert!(wf.contains("refs/heads/main"), "{wf}");
+}
+
+// ---- A Tasty release from RESOLVED on: checks 3 and 7 read its Release ----
+
+/// The plugin of the tag that BUILTINS leaves out (pi in the real tree).
+fn outside_builtins(w: &World) -> Plugin {
+    let builtins = w.builtins();
+    let outside: Vec<&Plugin> = w
+        .tree
+        .plugins
+        .iter()
+        .filter(|p| !builtins.contains(&p.0))
+        .collect();
+    assert_eq!(outside.len(), 1, "{outside:?}");
+    outside[0].clone()
+}
+
+#[test]
+fn a_resolved_tasty_release_promotes_with_the_assets_of_its_release() {
+    let w = World::resolved();
+    // The world takes both ways out of BUILTINS: an id there whose manifest says
+    // bundle = false, and a plugin of the tag outside BUILTINS.
+    let builtins = w.builtins();
+    let bundled = w.bundled();
+    assert!(builtins.len() > bundled.len(), "{builtins:?}");
+    assert!(w.tree.plugins.len() > builtins.len(), "{builtins:?}");
+    let run = run_good(&w);
+    run.assert_promoted("resolved world", false);
+    let notes = run.edited_notes.expect("notes sent with the edit");
+    assert_eq!(notes, format!("{}\n", w.promoted_notes().trim_end()));
+    assert!(notes.contains(&format!("{RESOLVED} (bundled)")), "{notes}");
+    // The table has no reply for the lock file of the tag, and the run did not ask.
+    assert!(
+        !run.calls.contains("contents/official-plugins.lock.toml"),
+        "{}",
+        run.calls
+    );
+    assert!(
+        run.calls
+            .contains(&format!("release download v{RESOLVED} -R {TASTY} ")),
+        "{}",
+        run.calls
+    );
+}
+
+#[test]
+fn a_tasty_release_below_the_resolved_one_reads_the_lock_file_of_its_tag() {
+    for version in [NEW, "0.15.1"] {
+        let w = World::good().with_new_tasty(version);
+        let run = run_good(&w);
+        run.assert_promoted(version, false);
+        let notes = run.edited_notes.expect("notes sent with the edit");
+        assert_eq!(notes, format!("{}\n", w.promoted_notes().trim_end()));
+        assert!(
+            run.calls.contains(&format!(
+                "contents/official-plugins.lock.toml?ref=v{version}"
+            )),
+            "{}",
+            run.calls
+        );
+    }
+}
+
+#[test]
+fn a_resolved_tasty_release_without_its_marker_block_or_assets_is_refused() {
+    let mut w = World::resolved();
+    w.res().notes = Some(ok(format!("## Tasty v{RESOLVED}\n\n- changes\n")));
+    run_good(&w).assert_check("no marker block", 3, &["Tasty tag"]);
+
+    // The marker lines are there, but not in the last paragraph.
+    let mut w = World::resolved();
+    let marker = w.marker_lines();
+    w.res().notes = Some(ok(format!("{}\nThanks.\n", tasty_notes(&marker))));
+    run_good(&w).assert_check("marker block not last", 3, &["Tasty tag"]);
+
+    let mut w = World::resolved();
+    w.res().notes = Some(not_found());
+    run_good(&w).assert_check("no notes", 3, &["notes"]);
+
+    for asset in [LOCK_ASSET, AUDIT_ASSET] {
+        let mut w = World::resolved();
+        let marker = w.marker_lines();
+        w.res().marker = Some(marker);
+        if asset == LOCK_ASSET {
+            w.res().lock = None;
+        } else {
+            w.res().audit = None;
+        }
+        run_good(&w).assert_check(asset, 3, &[asset]);
+    }
+}
+
+#[test]
+fn the_marker_commit_must_be_the_peeled_tasty_tag_commit() {
+    for (what, line) in [
+        ("other commit", OTHER_COMMIT),
+        ("tag object", TASTY_TAG_OBJECT),
+    ] {
+        let mut w = World::resolved();
+        w.set_marker_line(1, format!("Tasty commit: {line}"));
+        run_good(&w).assert_check(what, 3, &["names commit", TASTY_COMMIT]);
+    }
+    // The annotated tag points at another commit.
+    let mut w = World::resolved();
+    w.res().tag_object = ok(format!("commit {OTHER_COMMIT}\n"));
+    run_good(&w).assert_check("tag points elsewhere", 3, &[OTHER_COMMIT]);
+    // A lightweight tag points at the commit directly.
+    let mut w = World::resolved();
+    w.res().tag_ref = ok(format!("commit {TASTY_COMMIT}\n"));
+    run_good(&w).assert_promoted("lightweight tag", false);
+}
+
+#[test]
+fn each_asset_must_have_the_sha256_of_its_marker_line_and_its_digest() {
+    for (line, asset) in [(3, LOCK_ASSET), (4, AUDIT_ASSET)] {
+        let mut w = World::resolved();
+        let lines = w.marker_lines();
+        let prefix = lines[line].split(": ").next().expect("key").to_string();
+        w.set_marker_line(line, format!("{prefix}: {}", "e".repeat(64)));
+        run_good(&w).assert_check(asset, 3, &[asset, "marker block"]);
+
+        let mut w = World::resolved();
+        w.res().digests.insert(asset.to_string(), "0".repeat(64));
+        run_good(&w).assert_check(asset, 3, &[asset, "GitHub digest"]);
+    }
+}
+
+#[test]
+fn a_lock_without_one_bundled_plugin_is_refused_by_check_7() {
+    // The marker block and the resolution follow the changed lock, so check 3 passes.
+    let mut w = World::resolved();
+    let lock = w.resolved_lock(|p| {
+        p.remove(0);
+    });
+    w.set_lock(lock);
+    run_good(&w).assert_check("one plugin left out", 7, &["exactly the plugins"]);
+}
+
+#[test]
+fn a_plugin_left_out_of_both_the_lock_and_the_audit_builtins_is_refused_by_check_3() {
+    // builtin.rs of the Tasty commit still names it.
+    let mut w = World::resolved();
+    let left_out = w.bundled()[0].0.clone();
+    let lock = w.resolved_lock(|p| p.retain(|x| x.id != left_out));
+    let builtins: Vec<String> = w
+        .builtins()
+        .into_iter()
+        .filter(|id| *id != left_out)
+        .collect();
+    w.reseal(lock, &builtins);
+    run_good(&w).assert_check("left out of lock and audit", 3, &["BUILTINS", &left_out]);
+}
+
+#[test]
+fn builtin_rs_that_cannot_be_read_is_refused() {
+    for reply in [not_found(), server_error()] {
+        let mut w = World::resolved();
+        w.res().builtin_rs = reply;
+        run_good(&w).assert_check("unreadable builtin.rs", 3, &[BUILTINS_FILE]);
+    }
+}
+
+#[test]
+fn an_empty_bundled_set_is_refused() {
+    let mut w = World::resolved();
+    w.res().builtin_rs = ok("pub fn is_builtin_plugin(_: &str) -> bool {\n    false\n}\n");
+    run_good(&w).assert_check("no BUILTINS", 3, &["no const BUILTINS"]);
+
+    let mut w = World::resolved();
+    w.res().builtin_rs = ok(builtin_rs(&[]));
+    run_good(&w).assert_check("empty BUILTINS", 3, &["names no"]);
+
+    // Every BUILTINS id has bundle = false in release-meta.toml.
+    let mut w = World::resolved();
+    for id in w.builtins() {
+        w.bundle.insert(id, Some("false".into()));
+    }
+    let commit = w.commit().to_string();
+    w.set_meta(TAG, &commit, TASTY_REV);
+    run_good(&w).assert_check("nothing bundled", 7, &["no plugin of"]);
+}
+
+#[test]
+fn a_lock_entry_on_one_platform_only_is_refused() {
+    let mut w = World::resolved();
+    let lock = w.resolved_lock(|p| p[0].artifacts.truncate(1));
+    w.set_lock(lock);
+    run_good(&w).assert_check("one platform", 7, &["artifacts for"]);
+}
+
+#[test]
+fn a_lock_hash_unlike_the_published_digest_is_refused() {
+    let mut w = World::resolved();
+    let lock = w.resolved_lock(|p| p[1].artifacts[2].sha256 = "e".repeat(64));
+    w.set_lock(lock);
+    run_good(&w).assert_check("lock hash", 7, &["GitHub digest"]);
+}
+
+#[test]
+fn below_the_resolved_release_the_lock_file_must_still_pin_every_archive() {
+    // The lock file of the tag leaves out a plugin that Tasty does not bundle.
+    let mut w = World::good().with_new_tasty("0.15.1");
+    let commit = w.commit().to_string();
+    let kept: Vec<Plugin> = w
+        .archived
+        .iter()
+        .filter(|p| p.0 != "com.tasty.agent-stream")
+        .cloned()
+        .collect();
+    assert!(kept.len() < w.archived.len());
+    let plugins = w.lock_plugins(REPO, TAG, &kept);
+    w.lock = ok(render_lock(REPO, TAG, &commit, TASTY_REV, &plugins));
+    run_good(&w).assert_check(
+        "lock file without agent-stream",
+        7,
+        &["the lock file of v0.15.1"],
+    );
+}
+
+#[test]
+fn builtin_rs_is_read_as_tasty_reads_its_const() {
+    // An id in a comment does not count.
+    let mut w = World::resolved();
+    let pi = outside_builtins(&w).0;
+    let text = builtin_rs(&w.builtins()).replace(
+        "= &[\n",
+        &format!("= &[\n    // BuiltinSpec {{ id: \"{pi}\" }},\n"),
+    );
+    w.res().builtin_rs = ok(text);
+    run_good(&w).assert_promoted("commented id", false);
+
+    // Two definitions with the same ids.
+    let mut w = World::resolved();
+    let one = builtin_rs(&w.builtins());
+    w.res().builtin_rs = ok(format!("{one}\n#[cfg(test)]\n{one}"));
+    run_good(&w).assert_promoted("two equal definitions", false);
+
+    // Two definitions with other ids.
+    let mut w = World::resolved();
+    let one = builtin_rs(&w.builtins());
+    let mut fewer = w.builtins();
+    fewer.pop();
+    w.res().builtin_rs = ok(format!("{one}\n#[cfg(test)]\n{}", builtin_rs(&fewer)));
+    run_good(&w).assert_check("two other definitions", 3, &["different ids"]);
+
+    // No line that starts with "];".
+    let mut w = World::resolved();
+    let open = builtin_rs(&w.builtins()).replace("\n];\n", "\n]\n");
+    w.res().builtin_rs = ok(open);
+    run_good(&w).assert_check("open block", 3, &["no end"]);
+
+    // A literal is an id as a whole, not up to its first space.
+    let mut w = World::resolved();
+    let id = w.builtins()[0].clone();
+    let text = builtin_rs(&w.builtins()).replace(&format!("\"{id}\""), &format!("\"{id} extra\""));
+    w.res().builtin_rs = ok(text);
+    run_good(&w).assert_check("literal with a space", 3, &["BUILTINS list"]);
+}
+
+#[test]
+fn release_meta_decides_which_builtins_are_bundled() {
+    // A BUILTINS id that release-meta.toml does not list.
+    let mut w = World::resolved();
+    let ghost = "com.tasty.ghost".to_string();
+    let mut builtins = w.builtins();
+    builtins.push(ghost.clone());
+    w.res().builtin_rs = ok(builtin_rs(&builtins));
+    let lock = w.resolved_lock(|_| {});
+    w.reseal(lock, &builtins);
+    run_good(&w).assert_check("id not in meta", 7, &["lists no plugin", &ghost]);
+
+    // A BUILTINS id whose bundle line is missing or not one boolean.
+    for value in [
+        None,
+        Some("\"yes\"".to_string()),
+        Some("\"true\"".to_string()),
+        Some("true garbage".to_string()),
+    ] {
+        let mut w = World::resolved();
+        let id = w.bundled()[0].0.clone();
+        w.bundle.insert(id.clone(), value.clone());
+        let commit = w.commit().to_string();
+        w.set_meta(TAG, &commit, TASTY_REV);
+        run_good(&w).assert_check(&format!("bundle {value:?}"), 7, &["cannot tell", &id]);
+    }
+
+    // A boolean is read without spaces around "=" and before a comment.
+    for (what, from, to) in [
+        ("no spaces", "bundle = true\n", "bundle=true\n"),
+        ("comment", "bundle = true\n", "bundle = true # bundled\n"),
+    ] {
+        let mut w = World::resolved();
+        let meta = String::from_utf8(w.assets["release-meta.toml"].clone()).expect("utf-8");
+        assert!(meta.contains(from), "{what}");
+        w.assets.insert(
+            "release-meta.toml".into(),
+            meta.replace(from, to).into_bytes(),
+        );
+        let lock = w.resolved_lock(|_| {});
+        w.set_lock(lock);
+        run_good(&w).assert_promoted(what, false);
+    }
+
+    // A plugin outside BUILTINS stays out even with bundle = true.
+    let mut w = World::resolved();
+    let pi = outside_builtins(&w);
+    w.bundle.insert(pi.0.clone(), Some("true".into()));
+    let commit = w.commit().to_string();
+    w.set_meta(TAG, &commit, TASTY_REV);
+    run_good(&w).assert_promoted("outside BUILTINS with bundle = true", false);
+
+    // So a lock that pins it too is not the bundled set: no subset passes.
+    let mut w = World::resolved();
+    let pi = outside_builtins(&w);
+    let extra = w.lock_plugins(REPO, TAG, &[pi]);
+    let lock = w.resolved_lock(|p| p.extend(extra));
+    w.set_lock(lock);
+    run_good(&w).assert_check("extra plugin in the lock", 7, &["exactly the plugins"]);
+}
+
+#[test]
+fn the_lock_asset_must_name_this_release() {
+    for what in [
+        "other repository",
+        "other tag",
+        "other commit",
+        "tag object",
+    ] {
+        let mut w = World::resolved();
+        let commit = w.commit().to_string();
+        let plugins = w.lock_plugins(REPO, TAG, &w.bundled());
+        let (repo, tag, commit) = match what {
+            "other repository" => ("someone/tasty-official-plugins", TAG, commit.as_str()),
+            "other tag" => (REPO, "v1.2.2", commit.as_str()),
+            "other commit" => (REPO, TAG, OTHER_COMMIT),
+            _ => (REPO, TAG, TAG_OBJECT),
+        };
+        w.set_lock(render_lock(repo, tag, commit, TASTY_REV, &plugins));
+        run_good(&w).assert_check(what, 3, &["the lock asset"]);
+    }
+}
+
+#[test]
+fn each_lock_entry_needs_one_artifact_per_platform_with_its_own_file() {
+    // One platform twice.
+    let mut w = World::resolved();
+    let lock = w.resolved_lock(|p| {
+        let again = p[0].artifacts[0].clone();
+        p[0].artifacts.push(again);
+    });
+    w.set_lock(lock);
+    run_good(&w).assert_check("platform twice", 7, &["artifacts for"]);
+
+    // A platform that is not a release platform in place of one.
+    let mut w = World::resolved();
+    let lock = w.resolved_lock(|p| p[0].artifacts[4].platform = "freebsd-x64".into());
+    w.set_lock(lock);
+    run_good(&w).assert_check("unknown platform", 7, &["linux-arm64 artifact"]);
+
+    // The file, URL, and hash of another platform.
+    let mut w = World::resolved();
+    let lock = w.resolved_lock(|p| {
+        let other = p[0].artifacts[1].clone();
+        let a = &mut p[0].artifacts[0];
+        a.file = other.file;
+        a.url = other.url;
+        a.sha256 = other.sha256;
+    });
+    w.set_lock(lock);
+    run_good(&w).assert_check("file of another platform", 7, &["windows-x64"]);
+}
+
+#[test]
+fn the_audit_bundle_must_agree_with_the_marker_and_builtin_rs() {
+    // The marker block names another Tasty tag.
+    let mut w = World::resolved();
+    w.set_marker_line(0, "Tasty tag: v0.15.3".into());
+    run_good(&w).assert_check("other Tasty tag", 3, &["v0.15.3"]);
+
+    // No resolution member at the root, and the member twice.
+    let mut w = World::resolved();
+    let good = resolution_text(&w.lock_sha(), &w.builtins());
+    w.set_audit(&[("audit/resolution.txt", good.as_str())]);
+    run_good(&w).assert_check("no member", 3, &["0 resolution.txt members"]);
+    let mut w = World::resolved();
+    w.set_audit(&[(AUDIT_MEMBER, good.as_str()), (AUDIT_MEMBER, good.as_str())]);
+    run_good(&w).assert_check("member twice", 3, &["2 resolution.txt members"]);
+
+    // Not a gzip.
+    let mut w = World::resolved();
+    w.res().audit = Some(b"not a gzip stream\n".to_vec());
+    run_good(&w).assert_check("broken gzip", 3, &["not a readable tar.gz"]);
+
+    // Only the lock sha256 of the resolution differs; the marker names the changed bundle.
+    let mut w = World::resolved();
+    let text = resolution_text(&"e".repeat(64), &w.builtins());
+    w.set_audit(&[(AUDIT_MEMBER, text.as_str())]);
+    run_good(&w).assert_check("resolution lock sha256", 3, &["lock sha256"]);
+
+    // Only the BUILTINS list of the resolution differs; the lock is the good one.
+    let mut w = World::resolved();
+    let mut fewer = w.builtins();
+    fewer.remove(0);
+    let text = resolution_text(&w.lock_sha(), &fewer);
+    w.set_audit(&[(AUDIT_MEMBER, text.as_str())]);
+    run_good(&w).assert_check("resolution BUILTINS", 3, &["BUILTINS list"]);
+}
+
+/// A change of the plugin tables of the good lock asset.
+type LockEdit = Box<dyn Fn(&mut Vec<LockPlugin>)>;
+
+#[test]
+fn the_lock_values_must_be_those_of_the_published_archives() {
+    let cases: Vec<(&str, &str, LockEdit)> = vec![
+        (
+            "other version",
+            "pins",
+            Box::new(|p| p[0].version = "9.9.9".into()),
+        ),
+        (
+            "bundle false",
+            "bundle 'false'",
+            Box::new(|p| p[0].bundle = "false".into()),
+        ),
+        (
+            "bundle as a string",
+            "bundle as a string",
+            Box::new(|p| p[0].bundle = "\"true\"".into()),
+        ),
+        (
+            "bundle with more than one value",
+            "not one value",
+            Box::new(|p| p[0].bundle = "true garbage".into()),
+        ),
+        (
+            "url of another tag",
+            "downloads",
+            Box::new(|p| p[0].artifacts[0].url = p[0].artifacts[0].url.replace(TAG, "v1.2.2")),
+        ),
+        (
+            "url of another repository",
+            "downloads",
+            Box::new(|p| {
+                p[0].artifacts[0].url = p[0].artifacts[0].url.replace(REPO, "someone/plugins")
+            }),
+        ),
+        (
+            "plugin table twice",
+            "more than one plugin table",
+            Box::new(|p| {
+                let again = p[0].clone();
+                p.push(again);
+            }),
+        ),
+    ];
+    for (what, word, edit) in cases {
+        let mut w = World::resolved();
+        let lock = w.resolved_lock(|p| edit(p));
+        w.set_lock(lock);
+        run_good(&w).assert_check(what, 7, &[word]);
+    }
+
+    // A key twice in one table, a string value without quotes, and an artifact before the
+    // first plugin. Each tree has its own commit, so each lock is made from the world it is
+    // published in.
+    type TextEdit = fn(&str, &str) -> String;
+    let cases: [(&str, &str, TextEdit); 4] = [
+        ("id twice", "twice", |good, id| {
+            let line = format!("id = \"{id}\"\n");
+            good.replacen(&line, &format!("{line}{line}"), 1)
+        }),
+        (
+            "version without quotes",
+            "without double quotes",
+            |good, id| {
+                let at = good
+                    .find(&format!("id = \"{id}\"\nversion = \""))
+                    .expect("id");
+                let line = &good[at..];
+                let start = at + line.find("version = \"").expect("version");
+                let end = start + good[start..].find('\n').expect("line end");
+                let bare = good[start..end].replace('"', "");
+                format!("{}{bare}{}", &good[..start], &good[end..])
+            },
+        ),
+        ("platform twice", "twice", |good, _| {
+            let line = "  platform = \"windows-x64\"\n";
+            good.replacen(line, &format!("{line}{line}"), 1)
+        }),
+        (
+            "artifact without a plugin",
+            "before the first plugin",
+            |good, _| {
+                good.replacen(
+                    "\n[[plugin]]\n",
+                    "\n[[plugin.artifact]]\nplatform = \"linux-x64\"\n\n[[plugin]]\n",
+                    1,
+                )
+            },
+        ),
+    ];
+    for (what, word, edit) in cases {
+        let mut w = World::resolved();
+        let good = w.resolved_lock(|_| {});
+        let id = w.bundled()[0].0.clone();
+        let lock = edit(&good, &id);
+        assert_ne!(lock, good, "{what}");
+        w.set_lock(lock);
+        run_good(&w).assert_check(what, 7, &[word]);
+    }
+
+    // The lock asset was made from another tasty rev.
+    let mut w = World::resolved();
+    let commit = w.commit().to_string();
+    let plugins = w.lock_plugins(REPO, TAG, &w.bundled());
+    w.set_lock(render_lock(REPO, TAG, &commit, OTHER_REV, &plugins));
+    run_good(&w).assert_check("lock tasty_rev", 7, &["tasty_rev"]);
 }
