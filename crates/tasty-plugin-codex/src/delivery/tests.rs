@@ -2051,3 +2051,104 @@ fn a_turn_of_an_attach_child_goes_to_the_attach_parent_not_the_ledger() {
     assert_eq!(super::attach_out::pending(fx.root()), 0);
     assert_eq!(fx.rec.notices.borrow().len(), 2);
 }
+
+#[test]
+fn a_held_receiver_does_not_block_another_home_or_share_its_claim() {
+    let mut fx = Fixture::new();
+    fx.loaded = Ok(true);
+    let home = fx.root().join("owned");
+    let other = fx.root().join("other");
+    let s = registry::open_session_with(
+        fx.root(),
+        9,
+        Some(PARENT),
+        vec![],
+        registry::Opening {
+            codex_home: Some(home.clone()),
+            ..Default::default()
+        },
+        &|_| false,
+    )
+    .unwrap();
+    let prepare = |path: &Path| {
+        let mut params = ctx_of(PARENT);
+        params["codex_home"] = json!(path);
+        let caller = codex_caller(&json!({"_tasty_context":params}))
+            .unwrap()
+            .unwrap();
+        fx.with(|d| prepare_receiver(d, &caller)).unwrap().0
+    };
+    let a = prepare(&home);
+    let b = prepare(&other);
+    assert_eq!(a.kind, ReceiverKind::Owned);
+    assert_eq!(b.kind, ReceiverKind::External);
+    let held = deliver_id(&fx, &a.receiver_id, "one");
+    let sent = deliver_id(&fx, &b.receiver_id, "one");
+    assert_ne!(held, sent);
+    assert_eq!(event(&fx, &held).delivery.state, DeliveryState::Held);
+    assert_eq!(fx.take_jobs()[0].event_id, sent);
+    fx.ready(&s.generation, "unix:///owned/s.sock");
+    fx.with(|d| flush_thread(d, PARENT));
+    assert_eq!(fx.take_jobs()[0].event_id, held);
+}
+
+#[test]
+fn recovery_preserves_unknown_owners_and_removes_confirmed_dead_ones() {
+    use crate::session::claims;
+    let fx = Fixture::new();
+    let s = registry::open_session(fx.root(), 5, Some(PARENT), vec![]).unwrap();
+    claims::admit(fx.root(), OTHER, "0000000000000001", &|_| false).unwrap();
+    assert!(claims::release(fx.root(), PARENT, &s.generation).unwrap());
+    claims::recover(fx.root()).unwrap();
+    assert_eq!(
+        claims::owner(fx.root(), PARENT).unwrap(),
+        Some(s.generation.clone())
+    );
+    std::fs::write(
+        registry::session_dir(fx.root(), &s.generation).join(claims::SERVER_GONE_FILE),
+        b"",
+    )
+    .unwrap();
+    claims::recover(fx.root()).unwrap();
+    assert_eq!(claims::owner(fx.root(), PARENT).unwrap(), None);
+    assert_eq!(
+        claims::owner(fx.root(), OTHER).unwrap().as_deref(),
+        Some("0000000000000001")
+    );
+}
+
+#[test]
+fn legacy_receiver_claims_follow_only_the_first_system_home() {
+    let fx = Fixture::new();
+    let old = ledger::receiver_for(fx.root(), PARENT, ReceiverKind::Owned, None).unwrap();
+    let old_id = deliver_id(&fx, &old.receiver_id, "legacy");
+    let open = |name: &str| {
+        let path = fx.root().join(name);
+        registry::open_session_with(
+            fx.root(),
+            9,
+            Some(PARENT),
+            vec![],
+            registry::Opening {
+                account: Some("system".into()),
+                codex_home: Some(path.clone()),
+                ..Default::default()
+            },
+            &|_| true,
+        )
+        .unwrap();
+        ledger::receiver_for(fx.root(), PARENT, ReceiverKind::Owned, Some(path)).unwrap()
+    };
+    let first = open("one");
+    assert_eq!(first.receiver_id, old.receiver_id);
+    assert_eq!(deliver_id(&fx, &first.receiver_id, "legacy"), old_id);
+    let second = open("two");
+    assert_ne!(first.receiver_id, second.receiver_id);
+    assert_eq!(
+        ledger::read_receiver(fx.root(), &old.receiver_id)
+            .unwrap()
+            .unwrap()
+            .codex_home,
+        Some(fx.root().join("one"))
+    );
+}

@@ -60,7 +60,7 @@ pub(super) fn request(
         }
         return Ok(None);
     }
-    if params["ephemeral"] == true {
+    if params["ephemeral"] == true && method != Some("thread/resume") {
         return Ok(None);
     }
     let params = params
@@ -98,4 +98,32 @@ pub(super) fn reply(text: &str, pending: &Pending, bind: &Bind) -> io::Result<Op
         }
     }
     Ok(None)
+}
+
+pub(super) fn resume(text: &str) -> io::Result<Option<(Value, String)>> {
+    let env: Envelope<'_> = serde_json::from_str(text).map_err(invalid_json)?;
+    if env.method.as_deref() != Some("thread/resume") {
+        return Ok(None);
+    }
+    let Some(id) = env.id else {
+        return Err(io::Error::other("missing resume request id"));
+    };
+    let params: Value = serde_json::from_str(
+        env.params
+            .ok_or_else(|| io::Error::other("missing resume arguments"))?
+            .get(),
+    )
+    .map_err(invalid_json)?;
+    Ok(Some((
+        id,
+        params["threadId"].as_str().unwrap_or_default().to_owned(),
+    )))
+}
+
+pub(super) fn response(text: &str) -> io::Result<Option<(String, bool)>> {
+    let env: Envelope<'_> = serde_json::from_str(text).map_err(invalid_json)?;
+    if env.result.is_none() && env.error.is_none() {
+        return Ok(None);
+    }
+    Ok(env.id.map(|id| (id.to_string(), env.error.is_some())))
 }

@@ -19,6 +19,30 @@ pub(crate) enum JobKind {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) struct OwnedRoute {
+    pub root: std::path::PathBuf,
+    pub generation: String,
+    pub home: Option<std::path::PathBuf>,
+}
+
+impl OwnedRoute {
+    fn check(&self, thread: &str) -> std::io::Result<crate::session::claims::Lock> {
+        use crate::session::{claims, registry};
+        let lock = claims::lock(&self.root)?;
+        let current = registry::thread_session_at(&self.root, self.home.as_deref(), thread)?;
+        if !current.is_some_and(|s| s.generation == self.generation && s.codex_home == self.home)
+            || claims::is_opening(&self.root, thread)
+            || claims::owner(&self.root, thread)?.as_ref() != Some(&self.generation)
+        {
+            return Err(std::io::Error::other(
+                "Codex receiver changed before delivery",
+            ));
+        }
+        Ok(lock)
+    }
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct Job {
     pub kind: JobKind,
     pub event_id: String,
@@ -26,6 +50,7 @@ pub(crate) struct Job {
     pub endpoint: Endpoint,
     /// 외부 부모는 보내기 전에 로드 여부를 확인한다.
     pub check_loaded: bool,
+    pub owned: Option<OwnedRoute>,
     pub text: String,
 }
 
@@ -119,11 +144,31 @@ pub(crate) fn run(job: &Job) -> Outcome {
             }
         }
     }
-    let added = rpc::queue_add(
+    let guard = if let Some(route) = &job.owned {
+        if rpc::thread_presence(&mut client, &job.thread) != rpc::Presence::Present {
+            client.close();
+            return Outcome::NotSent {
+                detail: "owned thread presence not confirmed".into(),
+            };
+        }
+        match route.check(&job.thread) {
+            Ok(lock) => Some(lock),
+            Err(e) => {
+                client.close();
+                return Outcome::NotSent {
+                    detail: e.to_string(),
+                };
+            }
+        }
+    } else {
+        None
+    };
+    let added = rpc::queue_add_guarded(
         &mut client,
         &job.thread,
         &job.text,
         &job.client_message_id(),
+        guard,
     );
     client.close();
     match added {
@@ -537,6 +582,22 @@ pub(crate) mod fake {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn changing_the_session_after_dispatch_invalidates_the_job() {
+        use crate::session::registry;
+        let dir = tempfile::tempdir().unwrap();
+        let thread = "019f55e7-3dfa-7a00-8000-0123456789ab";
+        let session = registry::open_session(dir.path(), 7, Some(thread), vec![]).unwrap();
+        let route = super::OwnedRoute {
+            root: dir.path().into(),
+            generation: session.generation,
+            home: None,
+        };
+        assert!(route.check(thread).is_ok());
+        registry::open_session(dir.path(), 7, Some(thread), vec![]).unwrap();
+        assert!(route.check(thread).is_err());
+    }
+
     use super::fake::{QueueAdd, Rules, start};
     use super::*;
 
@@ -552,6 +613,7 @@ mod tests {
                 token: "t".into(),
             },
             check_loaded,
+            owned: None,
             text: reference_text("claude", "turn_ended", "0123456789abcdef0123456789abcdef"),
         }
     }

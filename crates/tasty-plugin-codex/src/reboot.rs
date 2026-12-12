@@ -84,7 +84,7 @@ pub(crate) fn handle_resume_with(
     accounts: Option<&crate::accounts::Accounts>,
 ) -> Result<Value, IpcMethodError> {
     crate::handlers::require_target_surface(params, tr)?;
-    crate::handlers::remote::refuse_public(host, "reboot", params, tr)?;
+    // account_request가 공개 호출과 호스트가 검증한 원격 자식 호출을 구분한다.
     let chosen = resume_choice(accounts, params, tr)?;
     reboot_as(inflight, host, params, tr, root, accounts, Some(chosen))
 }

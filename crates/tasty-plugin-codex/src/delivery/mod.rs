@@ -75,7 +75,7 @@ pub(crate) struct Pump {
 
 #[derive(Default)]
 struct PumpState {
-    /// 송신·확인 중인 thread.
+    /// 송신·확인 중인 수신자 ID.
     inflight: HashSet<String>,
     /// 재시도를 예약한 thread와 그 시각(ms).
     timers: HashMap<String, u64>,
@@ -96,21 +96,21 @@ impl Pump {
         )
     }
 
-    fn try_begin(&self, thread: &str) -> bool {
+    fn try_begin(&self, receiver: &str) -> bool {
         let mut s = self.lock();
-        if s.inflight.len() >= MAX_INFLIGHT || s.inflight.contains(thread) {
+        if s.inflight.len() >= MAX_INFLIGHT || s.inflight.contains(receiver) {
             return false;
         }
-        s.inflight.insert(thread.to_string());
+        s.inflight.insert(receiver.to_string());
         true
     }
 
-    fn finish(&self, thread: &str) {
-        self.lock().inflight.remove(thread);
+    fn finish(&self, receiver: &str) {
+        self.lock().inflight.remove(receiver);
     }
 
-    fn is_busy(&self, thread: &str) -> bool {
-        self.lock().inflight.contains(thread)
+    fn is_busy(&self, receiver: &str) -> bool {
+        self.lock().inflight.contains(receiver)
     }
 
     /// 후보 `id`의 확인을 시작한다. 전체 상한에 닿았거나 그 후보를 이미 확인 중이면 거짓이다.
@@ -240,7 +240,11 @@ pub(crate) fn owned_thread_active(endpoint: &Endpoint, thread: &str) -> Result<b
 pub(crate) fn owned_thread_loaded(endpoint: &Endpoint, thread: &str) -> Result<bool, String> {
     let mut client =
         crate::rpc::Client::connect(endpoint, LIVE_TIMEOUT).map_err(|e| e.to_string())?;
-    let loaded = crate::rpc::thread_loaded(&mut client, thread).map_err(|e| e.to_string());
+    let loaded = match crate::rpc::thread_presence(&mut client, thread) {
+        crate::rpc::Presence::Present => Ok(true),
+        crate::rpc::Presence::Absent => Ok(false),
+        crate::rpc::Presence::Unknown => Err("incomplete loaded thread list".into()),
+    };
     client.close();
     loaded
 }
@@ -260,12 +264,17 @@ pub(crate) fn prepare_receiver(
     ctx: &Ctx<'_>,
     caller: &CallerContext,
 ) -> Result<(Receiver, Value), IpcMethodError> {
-    if registry::thread_session(ctx.root, &caller.thread)
-        .map_err(io_err)?
-        .is_some()
+    if let Some(session) =
+        registry::thread_session_at(ctx.root, caller.codex_home.as_deref(), &caller.thread)
+            .map_err(io_err)?
     {
-        let receiver = ledger::receiver_for(ctx.root, &caller.thread, ReceiverKind::Owned, None)
-            .map_err(io_err)?;
+        let receiver = ledger::receiver_for(
+            ctx.root,
+            &caller.thread,
+            ReceiverKind::Owned,
+            session.codex_home,
+        )
+        .map_err(io_err)?;
         return Ok((receiver, caller_parent_key(caller)));
     }
     match (ctx.loaded)(caller) {
@@ -315,7 +324,10 @@ pub(crate) fn caller_parent_key(caller: &CallerContext) -> Value {
 
 /// 호출자 thread가 지금 바인딩된 Tasty helper surface. 부모 키가 아니라 실행 위치다.
 pub(crate) fn caller_surface(root: &Path, caller: &CallerContext) -> std::io::Result<Option<u32>> {
-    Ok(registry::thread_session(root, &caller.thread)?.map(|s| s.surface))
+    Ok(
+        registry::thread_session_at(root, caller.codex_home.as_deref(), &caller.thread)?
+            .map(|s| s.surface),
+    )
 }
 
 pub(crate) fn handle_parent(ctx: &Ctx<'_>, params: &Value) -> Result<Value, IpcMethodError> {
@@ -476,20 +488,39 @@ fn set_state(event: &mut Event, state: DeliveryState, detail: Option<String>) {
 }
 
 /// 이벤트의 송신 대상. Tasty 세션 thread가 지금 붙어 있지 않으면 Err(보류 사유)다.
-fn target(ctx: &Ctx<'_>, receiver: &Receiver) -> Result<(Endpoint, bool), String> {
+fn target(
+    ctx: &Ctx<'_>,
+    receiver: &Receiver,
+) -> Result<(Endpoint, Option<send::OwnedRoute>), String> {
     match receiver.kind {
         ReceiverKind::External => Ok((
             Endpoint::Proxy {
                 codex_home: receiver.codex_home.clone(),
                 execution: receiver.execution.clone(),
             },
-            true,
+            None,
         )),
         ReceiverKind::Owned => {
-            let session = registry::thread_session(ctx.root, &receiver.thread)
-                .map_err(|e| e.to_string())?
-                .ok_or("the parent thread is not running in a Tasty session")?;
-            registry::ready_endpoint(ctx.root, &session).map(|ep| (ep, false))
+            let session = registry::thread_session_at(
+                ctx.root,
+                receiver.codex_home.as_deref(),
+                &receiver.thread,
+            )
+            .map_err(|e| e.to_string())?
+            .ok_or("the parent thread is not running in a Tasty session")?;
+            if !ledger::pin_owned_home(ctx.root, receiver, &session).map_err(|e| e.to_string())? {
+                return Err("parent belongs to a different Codex home".into());
+            }
+            registry::ready_endpoint(ctx.root, &session).map(|ep| {
+                (
+                    ep,
+                    Some(send::OwnedRoute {
+                        root: ctx.root.to_owned(),
+                        generation: session.generation,
+                        home: session.codex_home,
+                    }),
+                )
+            })
         }
     }
 }
@@ -515,7 +546,7 @@ fn drop_pending(ctx: &Ctx<'_>, event: &Event) {
     }
 }
 
-/// 이 thread의 다음 할 일을 시작한다. 기록 순서를 지키려고 맨 앞 이벤트가 기다리는 중이면
+/// 이 thread의 다음 할 일을 시작한다. 같은 수신자의 맨 앞 이벤트가 기다리는 중이면
 /// 뒤 이벤트도 기다린다. 자동 재시도 상한에 닿아 보류한 이벤트는 새 계기(같은 thread의
 /// 완료, 부모 TUI 연결)에서만 다시 시도한다.
 pub(crate) fn pump_thread(ctx: &Ctx<'_>, thread: &str) {
@@ -523,9 +554,7 @@ pub(crate) fn pump_thread(ctx: &Ctx<'_>, thread: &str) {
 }
 
 fn pump(ctx: &Ctx<'_>, thread: &str, resume: bool) {
-    if ctx.pump.is_busy(thread) {
-        return;
-    }
+    let mut blocked = HashSet::new();
     for id in ledger::pending_ids(ctx.root, thread) {
         let event = match ledger::read_event(ctx.root, &id) {
             Ok(Some(e)) => e,
@@ -541,8 +570,12 @@ fn pump(ctx: &Ctx<'_>, thread: &str, resume: bool) {
                 return;
             }
         };
+        let receiver = event.receiver_id.clone();
+        if blocked.contains(&receiver) || ctx.pump.is_busy(&receiver) {
+            continue;
+        }
         if !advance(ctx, event, resume) {
-            return;
+            blocked.insert(receiver);
         }
     }
 }
@@ -610,7 +643,7 @@ fn start_send(ctx: &Ctx<'_>, mut event: Event) {
             return;
         }
     };
-    let (endpoint, check_loaded) = match target(ctx, &receiver) {
+    let (endpoint, owned) = match target(ctx, &receiver) {
         Ok(t) => t,
         Err(reason) => {
             if event.delivery.state != DeliveryState::Held
@@ -631,7 +664,7 @@ fn start_send(ctx: &Ctx<'_>, mut event: Event) {
         );
         return;
     }
-    if !ctx.pump.try_begin(&event.thread) {
+    if !ctx.pump.try_begin(&event.receiver_id) {
         // 상한에 걸렸다. 다른 송신이 끝나면 pump_all이 다시 시작한다.
         return;
     }
@@ -639,7 +672,7 @@ fn start_send(ctx: &Ctx<'_>, mut event: Event) {
     set_state(&mut event, DeliveryState::Sending, None);
     event.delivery.attempts += 1;
     if !write_or_warn(ctx, &event, "sending state write failed, not sent") {
-        ctx.pump.finish(&event.thread);
+        ctx.pump.finish(&event.receiver_id);
         return;
     }
     let job = Job {
@@ -647,11 +680,12 @@ fn start_send(ctx: &Ctx<'_>, mut event: Event) {
         event_id: event.event_id.clone(),
         thread: event.thread.clone(),
         endpoint,
-        check_loaded,
+        check_loaded: owned.is_none(),
+        owned,
         text: send::reference_text(&event.provider, &event.status, &event.event_id),
     };
     if let Err(e) = ctx.dispatch.dispatch(job) {
-        ctx.pump.finish(&event.thread);
+        ctx.pump.finish(&event.receiver_id);
         schedule_retry(ctx, &mut event, format!("send thread: {e}"));
         write_or_warn(ctx, &event, "revert to captured");
     }
@@ -734,7 +768,7 @@ pub(crate) fn handle_outcome(ctx: &Ctx<'_>, params: &Value) -> Result<Value, Ipc
     if event.delivery.state != expected {
         return Ok(json!({ "applied": false }));
     }
-    ctx.pump.finish(&event.thread);
+    ctx.pump.finish(&event.receiver_id);
     let mut done = true;
     match outcome {
         Outcome::Accepted {
@@ -837,7 +871,7 @@ fn verify_unknown(ctx: &Ctx<'_>, event: &Event) {
     let Ok((endpoint, _)) = target(ctx, &receiver) else {
         return;
     };
-    if !ctx.pump.try_begin(&event.thread) {
+    if !ctx.pump.try_begin(&event.receiver_id) {
         return;
     }
     let job = Job {
@@ -846,10 +880,11 @@ fn verify_unknown(ctx: &Ctx<'_>, event: &Event) {
         thread: event.thread.clone(),
         endpoint,
         check_loaded: false,
+        owned: None,
         text: String::new(),
     };
     if let Err(e) = ctx.dispatch.dispatch(job) {
-        ctx.pump.finish(&event.thread);
+        ctx.pump.finish(&event.receiver_id);
         tracing::warn!("codex delivery {}: verify thread: {e}", event.event_id);
     }
 }

@@ -16,7 +16,7 @@ use crate::store;
 pub(crate) const SERVER_GONE_FILE: &str = "server-gone";
 
 /// 소유 서버 조회의 연결 상한.
-const PRESENCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+pub(super) const PRESENCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Claim {
@@ -50,11 +50,15 @@ pub(crate) enum Admit {
     },
 }
 
+pub(crate) fn is_opening(root: &Path, thread: &str) -> bool {
+    super::reservation::opening(root, thread)
+}
+
 fn threads_dir(root: &Path) -> PathBuf {
     root.join("threads")
 }
 
-fn claim_file(root: &Path, thread: &str) -> PathBuf {
+pub(super) fn claim_file(root: &Path, thread: &str) -> PathBuf {
     threads_dir(root).join(format!("{}.claim", thread.to_ascii_lowercase()))
 }
 
@@ -81,7 +85,7 @@ pub(crate) fn owner(root: &Path, thread: &str) -> std::io::Result<Option<String>
     Ok(store::read_json::<Claim>(&claim_file(root, thread))?.map(|c| c.generation))
 }
 
-fn write_claim(root: &Path, thread: &str, generation: &str) -> std::io::Result<()> {
+pub(super) fn write_claim(root: &Path, thread: &str, generation: &str) -> std::io::Result<()> {
     store::write_json(
         &claim_file(root, thread),
         &Claim {
@@ -106,7 +110,20 @@ pub(crate) fn admit_locked(
                 .flatten()
                 .map(|s| s.surface),
         }),
-        _ => {
+        current => {
+            if current.is_none()
+                && let Some(indexed) = registry::indexed(root, thread)?
+                && indexed != generation
+                && !ended(&indexed)
+            {
+                let surface = registry::read_session(root, &indexed)?.map(|s| s.surface);
+                return Ok(Admit::Busy { surface });
+            }
+            if let Some(surface) = super::legacy::conflict(root, thread, generation)? {
+                return Ok(Admit::Busy {
+                    surface: Some(surface),
+                });
+            }
             write_claim(root, thread, generation)?;
             Ok(Admit::Admitted)
         }
@@ -126,7 +143,19 @@ pub(crate) fn admit(
 
 /// 소유가 `generation`일 때만 claim을 지운다. 지웠으면 참.
 pub(crate) fn release(root: &Path, thread: &str, generation: &str) -> std::io::Result<bool> {
-    let _lock = lock(root)?;
+    let guard = lock(root)?;
+    if super::reservation::opening(root, thread) {
+        return Ok(false);
+    }
+    release_locked(&guard, root, thread, generation)
+}
+
+pub(super) fn release_locked(
+    _guard: &Lock,
+    root: &Path,
+    thread: &str,
+    generation: &str,
+) -> std::io::Result<bool> {
     if owner(root, thread)?.as_deref() != Some(generation) {
         return Ok(false);
     }
@@ -141,7 +170,8 @@ pub(crate) fn owns_any(root: &Path, generation: &str) -> bool {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
         Err(_) => return true,
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let Ok(entry) = entry else { return true };
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("claim") {
             continue;
@@ -153,6 +183,43 @@ pub(crate) fn owns_any(root: &Path, generation: &str) -> bool {
         }
     }
     false
+}
+
+/// 시작할 때 종료가 확인된 소유만 회수한다. 응답 없는 서버나 아직 여는 중인 대화는 남긴다.
+pub(crate) fn recover(root: &Path) -> std::io::Result<()> {
+    let _guard = lock(root)?;
+    for entry in std::fs::read_dir(threads_dir(root))? {
+        let path = entry?.path();
+        let Some(thread) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !crate::ids::is_uuid(thread) {
+            continue;
+        }
+        if path.extension().is_some_and(|e| e == "json")
+            && owner(root, thread)?.is_none()
+            && let Some(generation) = registry::indexed(root, thread)?
+            && crate::ids::is_generation(&generation)
+            && registry::read_session(root, &generation)?.is_some()
+            && !generation_ended(root, &generation, thread, &server_presence)
+        {
+            write_claim(root, thread, &generation)?;
+        }
+        if path != claim_file(root, thread) {
+            continue;
+        }
+        match owner(root, thread) {
+            Ok(Some(generation)) if crate::ids::is_generation(&generation) => {
+                if generation_ended(root, &generation, thread, &server_presence) {
+                    store::remove_file(&path)?;
+                } else if !registry::session_dir(root, &generation).is_dir() {
+                    tracing::warn!(?path, "missing Codex claim owner");
+                }
+            }
+            _ => tracing::warn!(?path, "unreadable Codex claim"),
+        }
+    }
+    super::legacy::recover(root)
 }
 
 /// 이 프로세스의 helper 식별값.
@@ -253,6 +320,9 @@ pub(crate) fn generation_ended(
     }
     if id_less_socket_gone(&session, &state) {
         return true;
+    }
+    if super::reservation::opening(root, thread) {
+        return false;
     }
     match registry::ready_endpoint(root, &session) {
         Ok(endpoint) => presence(&endpoint, thread) == Presence::Absent,

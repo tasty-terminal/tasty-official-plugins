@@ -124,6 +124,10 @@ fn thread_file(root: &Path, thread: &str) -> PathBuf {
         .join(format!("{}.json", thread.to_ascii_lowercase()))
 }
 
+pub(super) fn indexed(root: &Path, thread: &str) -> std::io::Result<Option<String>> {
+    Ok(store::read_json::<ThreadEntry>(&thread_file(root, thread))?.map(|entry| entry.generation))
+}
+
 pub(crate) fn read_session(root: &Path, generation: &str) -> std::io::Result<Option<Session>> {
     if !crate::ids::is_generation(generation) {
         return Ok(None);
@@ -156,6 +160,7 @@ pub(crate) fn current_session(
 }
 
 /// thread를 실행 중인 현재 세대 등록. 다른 세대로 바뀌었거나 없으면 None이다.
+#[cfg(test)]
 pub(crate) fn thread_session(root: &Path, thread: &str) -> std::io::Result<Option<Session>> {
     thread_session_at(root, None, thread)
 }
@@ -179,7 +184,10 @@ pub(crate) fn thread_session_at(
     let Some(session) = read_session(root, &pointer.generation)? else {
         return Ok(None);
     };
-    if current_gen(root, session.surface)?.as_deref() != Some(pointer.generation.as_str()) {
+    if session.generation != pointer.generation
+        || matches!((&session.codex_home,home),(Some(a),Some(b)) if a!=b)
+        || current_gen(root, session.surface)?.as_deref() != Some(pointer.generation.as_str())
+    {
         return Ok(None);
     }
     Ok(Some(session))
@@ -187,7 +195,25 @@ pub(crate) fn thread_session_at(
 
 /// thread 색인을 세대로 쓴다. 홈은 그 세대 기록의 `codex_home`이다.
 pub(crate) fn bind_thread(root: &Path, thread: &str, generation: &str) -> std::io::Result<()> {
-    let home = read_session(root, generation)?.and_then(|s| s.codex_home);
+    let lock = super::claims::lock(root)?;
+    bind_locked(&lock, root, thread, generation)
+}
+
+fn bind_locked(
+    _lock: &super::claims::Lock,
+    root: &Path,
+    thread: &str,
+    generation: &str,
+) -> std::io::Result<()> {
+    let Some(session) = read_session(root, generation)? else {
+        return Err(std::io::Error::other("session disappeared before binding"));
+    };
+    if current_gen(root, session.surface)?.as_deref() != Some(generation)
+        || super::claims::owner(root, thread)?.as_deref() != Some(generation)
+    {
+        return Err(std::io::Error::other("thread owner changed before binding"));
+    }
+    let home = session.codex_home;
     store::write_json(
         &thread_file(root, thread),
         &ThreadEntry {
@@ -199,6 +225,7 @@ pub(crate) fn bind_thread(root: &Path, thread: &str, generation: &str) -> std::i
 
 /// thread 색인이 gen을 가리킬 때만 지운다. 이미 다른 세대가 이어받았으면 그대로 둔다.
 pub(crate) fn unbind_thread(root: &Path, thread: &str, generation: &str) -> std::io::Result<()> {
+    let _guard = super::claims::lock(root)?;
     let path = thread_file(root, thread);
     if store::read_json::<ThreadEntry>(&path)?.is_some_and(|p| p.generation == generation) {
         store::remove_file(&path)?;
@@ -270,7 +297,7 @@ pub(crate) fn open_session_with(
     store::private_dir(&root.join("sessions"))?;
     store::private_dir_new(&dir)?;
     let (listen, token_file, helper_socket_dir) = listen_address(&dir, &generation)?;
-    let previous = current_gen(root, surface)?;
+
     let session = Session {
         generation: generation.clone(),
         surface,
@@ -289,29 +316,71 @@ pub(crate) fn open_session_with(
         created_at_ms: store::now_ms(),
     };
     write_session(root, &session)?;
-    let lock = super::claims::lock(root)?;
-    if let Some(thread) = &session.thread {
-        let refused = match super::claims::admit_locked(&lock, root, thread, &generation, ended) {
-            Ok(super::claims::Admit::Admitted) => None,
-            Ok(super::claims::Admit::Busy { surface }) => Some(OpenError::Busy { surface }),
-            Err(e) => Some(OpenError::Io(e)),
-        };
-        if let Some(refused) = refused {
-            if let Err(e) = std::fs::remove_dir_all(&dir) {
-                tracing::warn!("codex session {generation}: refused registration cleanup: {e}");
-            }
-            return Err(refused);
+    let publish = || -> Result<_, OpenError> {
+        let lock = super::claims::lock(root)?;
+        let previous = current_gen(root, surface)?;
+        let mut paths = Vec::new();
+        if let Some(thread) = &session.thread {
+            paths.push(super::claims::claim_file(root, thread));
         }
-    }
-    store::write_json(
-        &surface_file(root, surface),
-        &Pointer {
-            generation: generation.clone(),
-        },
-    )?;
-    if let Some(thread) = &session.thread {
-        bind_thread(root, thread, &generation)?;
-    }
+        paths.push(surface_file(root, surface));
+        if let Some(thread) = &session.thread {
+            paths.push(thread_file(root, thread));
+        }
+        let saved = paths
+            .iter()
+            .map(|p| store::read_text(p))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        let mut touched = 0;
+        let result = (|| -> Result<(), OpenError> {
+            if let Some(thread) = &session.thread {
+                touched += 1;
+                if let super::claims::Admit::Busy { surface } =
+                    super::claims::admit_locked(&lock, root, thread, &generation, ended)?
+                {
+                    return Err(OpenError::Busy { surface });
+                }
+            }
+            touched += 1;
+            store::write_json(
+                &surface_file(root, surface),
+                &Pointer {
+                    generation: generation.clone(),
+                },
+            )?;
+            if let Some(thread) = &session.thread {
+                touched += 1;
+                bind_locked(&lock, root, thread, &generation)?;
+            }
+            Ok(())
+        })();
+        if let Err(OpenError::Io(_)) = &result {
+            // rename 후 디렉터리 동기화에서 실패해도 방금 쓴 파일까지 되돌린다.
+            for (path, old) in paths.iter().zip(saved).take(touched).rev() {
+                let restored = match old {
+                    Some(text) => store::replace_text(path, &text),
+                    None => store::remove_file(path),
+                };
+                if let Err(error) = restored {
+                    tracing::error!(?path, %error, "Codex registration rollback failed");
+                }
+            }
+        }
+        result?;
+        Ok((lock, previous))
+    };
+    let (_guard, previous) = match publish() {
+        Ok(pair) => pair,
+        Err(error) => {
+            if !super::claims::owns_any(root, &generation)
+                && current_gen(root, surface).is_ok_and(|g| g.as_ref() != Some(&generation))
+                && let Err(e) = std::fs::remove_dir_all(&dir)
+            {
+                tracing::warn!("codex session {generation}: registration cleanup: {e}");
+            }
+            return Err(error);
+        }
+    };
     if let Some(old) = previous.filter(|old| old != &generation) {
         retire(root, &old);
     }
@@ -501,6 +570,30 @@ mod tests {
             },
         )
         .unwrap();
+    }
+
+    #[test]
+    fn an_index_write_failure_restores_the_previous_surface_and_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let thread = "019f55e7-3dfa-7a00-8000-0123456789ab";
+        let old = open_session(root, 7, Some(thread), vec![]).unwrap();
+        let path = thread_file(root, thread);
+        let result = open_session_with(root, 7, Some(thread), vec![], Opening::default(), &|_| {
+            // The old index has already been snapshotted. Force rename to fail after publishing the surface.
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            true
+        });
+        assert!(matches!(result, Err(OpenError::Io(_))));
+        assert_eq!(
+            current_gen(root, 7).unwrap().as_ref(),
+            Some(&old.generation)
+        );
+        assert_eq!(
+            super::super::claims::owner(root, thread).unwrap(),
+            Some(old.generation)
+        );
     }
 
     #[test]

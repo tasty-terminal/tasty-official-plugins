@@ -9,10 +9,12 @@
 pub(crate) mod claims;
 pub(crate) mod command;
 pub(crate) mod helper;
+mod legacy;
 pub(crate) mod native_args;
 mod readiness;
 pub(crate) mod registry;
 pub(crate) mod relay;
+mod reservation;
 
 use std::path::Path;
 
@@ -310,8 +312,7 @@ fn handle_bind_with<H: tasty_plugin_agent_common::host_call::HostCall>(
     let io_error = |e: std::io::Error| IpcMethodError::new(e.to_string());
     let mut session = registry::current_session(root, surface, generation)
         .map_err(io_error)?
-        .filter(|s| s.native_args.is_some())
-        .ok_or_else(|| IpcMethodError::invalid_params("stale native session"))?;
+        .ok_or_else(|| IpcMethodError::invalid_params("stale session"))?;
     let endpoint = registry::ready_endpoint(root, &session).map_err(IpcMethodError::new)?;
     if !loaded(&endpoint, &thread).map_err(IpcMethodError::new)? {
         return Err(IpcMethodError::invalid_params(

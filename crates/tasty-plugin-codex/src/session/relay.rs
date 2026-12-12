@@ -378,6 +378,24 @@ pub(crate) struct Relay {
     task: Option<JoinHandle<()>>,
 }
 impl Relay {
+    pub(super) fn for_session(
+        endpoint: Endpoint,
+        settings: ResumeSettings,
+        bind: Bind,
+        owner: super::reservation::Owner,
+    ) -> io::Result<Self> {
+        Self::start_with(
+            endpoint,
+            settings,
+            bind,
+            Sockets {
+                owner: Some(owner),
+                ..Sockets::new()
+            },
+        )
+    }
+
+    #[cfg(test)]
     pub(crate) fn start(
         endpoint: Endpoint,
         settings: ResumeSettings,
@@ -502,6 +520,7 @@ static SOCKETS_POISON_REPORTED: AtomicBool = AtomicBool::new(false);
 
 /// 연결이 쓰는 소켓 목록과 relay 종료 표지. 표지와 등록은 같은 락 아래에서만 바뀐다.
 struct Sockets {
+    owner: Option<super::reservation::Owner>,
     state: Mutex<SocketState>,
     #[cfg(test)]
     probe: Option<Probe>,
@@ -514,6 +533,7 @@ struct SocketState {
 impl Sockets {
     fn new() -> Self {
         Self {
+            owner: None,
             state: Mutex::new(SocketState {
                 closing: false,
                 live: Vec::new(),
@@ -839,11 +859,15 @@ fn connection(
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
         );
-        let (mut from_tui, mut to_tui) = pair(&front, true, (up.clone(), down.clone()), sockets)
+        let (mut from_tui, to_tui) = pair(&front, true, (up.clone(), down.clone()), sockets)
             .at(Site::Pair, Source::Other)?;
         let (mut from_server, mut to_server) =
             pair(&backend, false, (down.clone(), up.clone()), sockets)
                 .at(Site::Pair, Source::Other)?;
+        let to_tui = Arc::new(Mutex::new(to_tui));
+        let errors = to_tui.clone();
+        let holds = Arc::new(Mutex::new(HashMap::new()));
+        let opening = holds.clone();
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
         let (requests, overrides) = (pending.clone(), settings.clone());
         let close = backend
@@ -860,6 +884,38 @@ fn connection(
                     let text = transfer(from_tui.recv_text(), Site::Read(Direction::Up), &up)?;
                     let rewritten = message::request(&text, &overrides, &chosen, &requests)
                         .at(Site::Message(Direction::Up), Source::Other)?;
+                    if let (Some(owner), Some(body)) = (&registry.owner, &rewritten)
+                        && let Some((id, thread)) =
+                            message::resume(body).at(Site::Message(Direction::Up), Source::Other)?
+                    {
+                        match owner.reserve(&thread) {
+                            Ok(hold) => {
+                                opening
+                                    .lock()
+                                    .map_err(|_| io::Error::other("reservation lock poisoned"))
+                                    .at(Site::Message(Direction::Up), Source::Other)?
+                                    .insert(id.to_string(), hold);
+                            }
+                            Err(e) => {
+                                requests
+                                    .lock()
+                                    .map_err(|_| io::Error::other("pending lock poisoned"))
+                                    .at(Site::Message(Direction::Up), Source::Other)?
+                                    .remove(&id.to_string());
+                                let response=serde_json::json!({"id":id,"error":{"code":-32000,"message":e.to_string()}}).to_string();
+                                let mut writer = errors
+                                    .lock()
+                                    .map_err(|_| io::Error::other("writer lock poisoned"))
+                                    .at(Site::Message(Direction::Up), Source::Other)?;
+                                transfer(
+                                    writer.send_text(&response),
+                                    Site::Write(Direction::Down),
+                                    &up,
+                                )?;
+                                continue;
+                            }
+                        }
+                    }
                     #[cfg(test)]
                     registry.mark(Point::BeforeWrite(Direction::Up));
                     transfer(
@@ -884,12 +940,28 @@ fn connection(
                 #[cfg(test)]
                 sockets.mark(Point::BeforeRead(Direction::Down));
                 let text = transfer(from_server.recv_text(), Site::Read(Direction::Down), &down)?;
+                if let Some((id, rejected)) =
+                    message::response(&text).at(Site::Message(Direction::Down), Source::Other)?
+                {
+                    let hold = holds
+                        .lock()
+                        .map_err(|_| io::Error::other("reservation lock poisoned"))
+                        .at(Site::Message(Direction::Down), Source::Other)?
+                        .remove(&id);
+                    if rejected && let Some(hold) = hold {
+                        hold.rejected();
+                    }
+                }
                 let rewritten = message::reply(&text, &pending, &bind)
                     .at(Site::Message(Direction::Down), Source::Other)?;
                 #[cfg(test)]
                 sockets.mark(Point::BeforeWrite(Direction::Down));
                 transfer(
-                    to_tui.send_text(rewritten.as_deref().unwrap_or(&text)),
+                    to_tui
+                        .lock()
+                        .map_err(|_| io::Error::other("writer lock poisoned"))
+                        .at(Site::Message(Direction::Down), Source::Other)?
+                        .send_text(rewritten.as_deref().unwrap_or(&text)),
                     Site::Write(Direction::Down),
                     &down,
                 )?;

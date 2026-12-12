@@ -2,6 +2,7 @@
 
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct NativeArgs {
+    pub explicit_resume: Option<String>,
     pub tui: Vec<String>,
     pub policy: Vec<String>,
     pub restore: Vec<String>,
@@ -116,10 +117,17 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<NativeArgs>, String> {
     let mut out = NativeArgs::default();
     let mut positional = false;
     let mut resume = false;
+    let mut first_resume_arg = false;
     let mut has_position = false;
     let mut i = 0;
     while i < args.len() {
         let arg = &args[i];
+        if first_resume_arg && (positional || !arg.starts_with('-')) {
+            first_resume_arg = false;
+            if crate::ids::is_uuid(arg) {
+                out.explicit_resume = Some(arg.to_ascii_lowercase());
+            }
+        }
         if positional {
             out.tui.push(arg.clone());
             i += 1;
@@ -138,6 +146,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<NativeArgs>, String> {
         if !has_position && key == "resume" {
             has_position = true;
             resume = true;
+            first_resume_arg = true;
             out.tui.push(arg.clone());
             i += 1;
             continue;
@@ -171,6 +180,9 @@ pub(crate) fn parse(args: &[String]) -> Result<Option<NativeArgs>, String> {
             out.policy.push(arg.clone());
             out.restore.push(arg.clone());
         } else if RESUME_ONLY_FLAGS.contains(&key) && resume {
+            if key == "--last" {
+                first_resume_arg = false;
+            }
             out.tui.push(arg.clone());
         } else if TUI_FLAGS.contains(&key) {
             out.tui.push(arg.clone());
@@ -275,6 +287,7 @@ mod tests {
 
     fn interactive(tui: &[&str], policy: &[&str], restore: &[&str]) -> NativeArgs {
         NativeArgs {
+            explicit_resume: None,
             tui: s(tui),
             policy: s(policy),
             restore: s(restore),
@@ -516,5 +529,26 @@ mod tests {
             parse(&s(&["-m"])),
             Err("missing value after -m".to_string())
         );
+    }
+}
+
+#[test]
+fn only_the_explicit_resume_position_reserves_a_thread() {
+    let id = "019f55e7-3dfa-7a00-8000-0000000000aa";
+    let parsed = |args: &[&str]| {
+        parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+            .unwrap()
+            .unwrap()
+            .explicit_resume
+    };
+    assert_eq!(parsed(&["resume", "--all", id]).as_deref(), Some(id));
+    assert_eq!(parsed(&["resume", "--", id]).as_deref(), Some(id));
+    for args in [
+        &[id][..],
+        &["resume", "--last", id],
+        &["resume", "name", id],
+        &["--", "resume", id],
+    ] {
+        assert!(parsed(args).is_none());
     }
 }

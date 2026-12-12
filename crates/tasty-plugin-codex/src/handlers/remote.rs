@@ -882,6 +882,83 @@ pub(crate) fn refuse_public<H: HostCall>(
     }
 }
 
+/// 서버는 호스트가 이 연결의 자식으로 확인한 대상만 받는다. 공개 호출의 surface와
+/// 서버로 보내는 계정 선택 인자를 분리해 로컬 경로와 호출 문맥이 넘어가지 않게 한다.
+pub(crate) fn account_request<H: HostCall>(
+    host: &H,
+    params: &Value,
+    tr: &Translator,
+    change: bool,
+    run: impl FnOnce(&Value) -> Result<Value, IpcMethodError>,
+) -> Result<Value, IpcMethodError> {
+    let origin = AttachOrigin::of(params);
+    let surface = match &origin {
+        Some(origin) => origin_target(host, origin, tr)?,
+        None => {
+            let surface = require_target_surface(params, tr)?;
+            refuse_public(host, "reboot", params, tr)?;
+            surface
+        }
+    };
+    let mut args = Map::new();
+    if change {
+        let account = crate::accounts::parse_account(params, tr)?;
+        args.insert("account".into(), json!(account.as_arg()));
+        if let Some(delay) = params.get("delay").filter(|v| !v.is_null()) {
+            let seconds = delay
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or_else(|| IpcMethodError::invalid_params("invalid delay"))?;
+            args.insert("delay".into(), json!(seconds));
+        }
+    }
+    if origin.is_none() {
+        let query = Map::from_iter([("surface_id".into(), json!(surface))]);
+        if let Target::Remote {
+            anchor_surface_id,
+            child,
+        } = remote_attach::target(host, query).map_err(|e| target_error(e, tr))?
+        {
+            if !child {
+                return Err(IpcMethodError::invalid_params(
+                    tr.t("codex.remote.no_target"),
+                ));
+            }
+            let method = if change {
+                "accounts_resume_with"
+            } else {
+                "accounts_resume_targets"
+            };
+            let reply = remote_attach::call(
+                host,
+                child_request(method, anchor_surface_id, surface, args),
+            )
+            .map_err(|e| call_error(e, tr))?;
+            let Value::Object(mut out) = reply.result else {
+                return Err(IpcMethodError::new(tr.t("codex.remote.no_target")));
+            };
+            out.insert("surface_id".into(), json!(surface));
+            out.insert("remote".into(), json!(true));
+            return Ok(Value::Object(out));
+        }
+    }
+    args.insert("surface".into(), json!(surface));
+    let mut result = run(&Value::Object(args))?;
+    if origin.is_some()
+        && let Some(fields) = result.as_object_mut()
+    {
+        let name = std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .or_else(|_| std::fs::read_to_string("/etc/hostname"))
+            .ok();
+        fields.insert(
+            "host".into(),
+            json!(name.as_deref().map(str::trim).filter(|v| !v.is_empty())),
+        );
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 pub(crate) mod test_log {
     use std::cell::RefCell;

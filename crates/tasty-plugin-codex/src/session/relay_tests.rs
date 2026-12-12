@@ -1466,3 +1466,61 @@ fn only_permission_keys_the_installed_codex_knows_keep_the_launch_policy_out() {
         assert_eq!(policy_after(config.clone()), (None, None), "{config}");
     }
 }
+
+#[test]
+fn a_busy_resume_is_rejected_before_forwarding_and_the_connection_stays_open() {
+    use crate::session::{registry, reservation::Owner};
+    let root = tempfile::tempdir().unwrap();
+    let thread = "019f55e7-3dfa-7a00-8000-0000000000aa";
+    registry::open_session(root.path(), 7, Some(thread), vec![]).unwrap();
+    let next = registry::open_session(root.path(), 8, None, vec![]).unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let backend = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let _head = test_server::accept_handshake(&mut socket);
+        for method in ["initialize", "initialized", "thread/list"] {
+            let request: Value =
+                serde_json::from_str(&test_server::read_text(&mut socket).unwrap()).unwrap();
+            assert_eq!(request["method"], method);
+            if method != "initialized" {
+                test_server::write_text(
+                    &mut socket,
+                    &json!({"id":request["id"],"result":{}}).to_string(),
+                );
+            }
+        }
+    });
+    let relay = Relay::for_session(
+        Endpoint::Ws {
+            port,
+            token: "fixture".into(),
+        },
+        ResumeSettings::default(),
+        Arc::new(|_| panic!("must not bind")),
+        Owner {
+            root: root.path().into(),
+            surface: 8,
+            generation: next.generation,
+        },
+    )
+    .unwrap();
+    let mut client = Client::connect(
+        &Endpoint::Ws {
+            port: relay.url.rsplit(':').next().unwrap().parse().unwrap(),
+            token: relay.token.clone(),
+        },
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    assert!(matches!(
+        client.call("thread/resume", json!({"threadId":thread})),
+        Err(crate::rpc::RpcError::Server { code: -32000, .. })
+    ));
+    assert_eq!(client.call("thread/list", json!({})).unwrap(), json!({}));
+    client.close();
+    backend.join().unwrap();
+}

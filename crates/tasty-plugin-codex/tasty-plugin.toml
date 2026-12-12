@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.codex"
 name = "Codex"
-version = "0.3.73"
+version = "0.3.74"
 description = "Codex CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -29,7 +29,11 @@ provider = "codex"
 id_env = "CODEX_THREAD_ID"
 id_format = "uuid"
 id_field = "thread_id"
-path_env = [{ env = "CODEX_HOME", field = "codex_home" }]
+path_env = [
+    { env = "CODEX_HOME", field = "codex_home" },
+    { env = "HOME", field = "home" },
+    { env = "USERPROFILE", field = "userprofile" },
+]
 executable = "codex"
 
 [[contributes.ipc_namespace]]
@@ -39,7 +43,7 @@ prefix = "codex"
 # receive 메서드로 넘긴다. relay_meta 는 부모 쪽 완료 알림이 턴 종료를 셀 때 읽는 활동 순번과, 샌드박스 안내를
 # 판정할 때 읽는 도구 실패 순번이다.
 [contributes.remote_attach]
-methods = ["spawn", "tell", "kill"]
+methods = ["spawn", "tell", "kill", "accounts_resume_targets", "accounts_resume_with"]
 receive = "remote_receive"
 relay_meta = ["codex-activity-seq", "codex-sandbox-fail-seq"]
 

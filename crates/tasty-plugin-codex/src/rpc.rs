@@ -369,12 +369,22 @@ impl Client {
 
     /// 요청을 보내고 같은 id의 응답을 기다린다. 알림과 서버 요청은 건너뛴다.
     pub(crate) fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
+        self.call_after_write(method, params, || {})
+    }
+
+    fn call_after_write(
+        &mut self,
+        method: &str,
+        params: Value,
+        after_write: impl FnOnce(),
+    ) -> Result<Value, RpcError> {
         let id = self.next_id;
         self.next_id += 1;
         let request = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         self.ws
             .send_text(&request.to_string())
             .map_err(|e| RpcError::Ambiguous(e.to_string()))?;
+        after_write();
         loop {
             let text = self
                 .ws
@@ -468,6 +478,28 @@ pub(crate) enum Presence {
 /// 쪽 상한. [`thread_loaded`]와 같다. 상한에 닿으면 [`Presence::Unknown`]이다.
 const PRESENCE_PAGES: usize = 50;
 
+/// Read a complete snapshot for upgrading sessions with no thread claims.
+pub(crate) fn loaded_threads(client: &mut Client) -> Option<Vec<String>> {
+    let mut ids = Vec::new();
+    let mut params = json!({});
+    for _ in 0..PRESENCE_PAGES {
+        let page = client.call("thread/loaded/list", params.clone()).ok()?;
+        for value in page.get("data")?.as_array()? {
+            let id = value.as_str().or_else(|| value.get("id")?.as_str())?;
+            if !crate::ids::is_uuid(id) {
+                return None;
+            }
+            ids.push(id.to_ascii_lowercase());
+        }
+        match page_presence(&page, "") {
+            PagePresence::Last => return Some(ids),
+            PagePresence::Next(cursor) => params["cursor"] = json!(cursor),
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// `thread/loaded/list`로 thread의 로드 여부를 확정한다. 모든 쪽이 `data` 배열을 갖고, 모든 원소가
 /// ID로 읽히고(문자열 또는 문자열 `id`를 가진 객체), 커서가 정상 형식(`nextCursor` 키 없음·`null` =
 /// 마지막 쪽, 비지 않은 문자열 = 다음 쪽)일 때만 `Absent`를 돌려준다. 오류·형식 다름·쪽 상한은
@@ -544,19 +576,31 @@ pub(crate) fn queue_contains(
 }
 
 /// 텍스트 입력 하나를 thread 대기열에 넣는다. 성공하면 queuedSubmission ID를 돌려준다.
+#[cfg(all(test, unix))]
 pub(crate) fn queue_add(
     client: &mut Client,
     thread: &str,
     text: &str,
     client_message_id: &str,
 ) -> Result<Option<String>, RpcError> {
-    let result = client.call(
+    queue_add_guarded(client, thread, text, client_message_id, None)
+}
+
+pub(crate) fn queue_add_guarded(
+    client: &mut Client,
+    thread: &str,
+    text: &str,
+    client_message_id: &str,
+    guard: Option<crate::session::claims::Lock>,
+) -> Result<Option<String>, RpcError> {
+    let result = client.call_after_write(
         "thread/queue/add",
         json!({
             "threadId": thread,
             "input": [{ "type": "text", "text": text, "text_elements": [] }],
             "clientUserMessageId": client_message_id,
         }),
+        || drop(guard),
     )?;
     Ok(result
         .get("queuedSubmission")

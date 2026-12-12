@@ -176,6 +176,41 @@ fn receiver_index_file(
         .join(crate::ids::sha256_hex(&identity))
 }
 
+// 구판의 홈 없는 Owned 수신자는 첫 system 세대의 홈에 한 번만 연결한다.
+// 파일의 원래 형식과 receiver_id를 보존하므로 이미 쓴 완료 기록도 같은 큐에 남는다.
+fn old_home_file(root: &Path, id: &str) -> PathBuf {
+    receiver_file(root, id).with_extension("home")
+}
+
+pub(super) fn pin_owned_home(
+    root: &Path,
+    receiver: &Receiver,
+    session: &crate::session::registry::Session,
+) -> std::io::Result<bool> {
+    use crate::session::claims;
+    if let Some(home) = &receiver.codex_home {
+        return Ok(session.codex_home.as_ref() == Some(home));
+    }
+    if session.account.as_deref().is_some_and(|a| a != "system") {
+        return Ok(false);
+    }
+    let _guard = claims::lock(root)?;
+    let path = old_home_file(root, &receiver.receiver_id);
+    if claims::owner(root, &receiver.thread)?.as_ref() != Some(&session.generation) {
+        return Ok(false);
+    }
+    let Some(key) = &session.codex_home else {
+        return Ok(!path.try_exists()?);
+    };
+    let key = key
+        .to_str()
+        .ok_or_else(|| std::io::Error::other("invalid Codex home"))?;
+    if store::create_claim(&path, key)? {
+        return Ok(true);
+    }
+    Ok(store::read_text(&path)?.as_deref() == Some(key))
+}
+
 /// thread·전송 경로가 같은 수신자를 다시 쓴다. 없거나 색인이 손상됐으면 새로 만든다. 같은
 /// 부모를 여러 번 준비해도 수신자가 늘지 않고 중복 판정 범위도 바뀌지 않는다.
 pub(crate) fn receiver_for(
@@ -192,6 +227,21 @@ pub(crate) fn receiver_for(
         && existing.codex_home == codex_home
     {
         return Ok(existing);
+    }
+    if kind == ReceiverKind::Owned
+        && let Some(home) = codex_home.as_deref()
+        && let Some(id) = store::read_text(&receiver_index_file(root, thread, kind, None))?
+        && let Some(old) = read_receiver(root, id.trim())?
+        && old.thread.eq_ignore_ascii_case(thread)
+        && old.kind == kind
+        && let Some(session) =
+            crate::session::registry::thread_session_at(root, Some(home), thread)?
+        && session.codex_home.as_deref() == Some(home)
+        && pin_owned_home(root, &old, &session)?
+    {
+        store::replace_text(&index, &old.receiver_id)?;
+        return read_receiver(root, &old.receiver_id)?
+            .ok_or_else(|| std::io::Error::other("missing receiver"));
     }
     let receiver = Receiver {
         receiver_id: crate::ids::new_id()?,
@@ -210,7 +260,14 @@ pub(crate) fn read_receiver(root: &Path, id: &str) -> std::io::Result<Option<Rec
     if !crate::ids::is_id(id) {
         return Ok(None);
     }
-    store::read_json(&receiver_file(root, id))
+    let mut record = store::read_json::<Receiver>(&receiver_file(root, id))?;
+    if let Some(receiver) = &mut record
+        && receiver.kind == ReceiverKind::Owned
+        && receiver.codex_home.is_none()
+    {
+        receiver.codex_home = store::read_text(&old_home_file(root, id))?.map(PathBuf::from);
+    }
+    Ok(record)
 }
 
 pub(crate) fn read_event(root: &Path, id: &str) -> std::io::Result<Option<Event>> {

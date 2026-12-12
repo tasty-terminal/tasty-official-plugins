@@ -951,7 +951,9 @@ fn the_manifest_declares_remote_attach() {
         &vec![
             toml::Value::from("spawn"),
             toml::Value::from("tell"),
-            toml::Value::from("kill")
+            toml::Value::from("kill"),
+            toml::Value::from("accounts_resume_targets"),
+            toml::Value::from("accounts_resume_with")
         ]
     );
     assert_eq!(ra["receive"].as_str(), Some("remote_receive"));
@@ -1494,6 +1496,78 @@ fn a_mirror_spawn_forwards_the_account_for_the_server_to_resolve() {
             &host,
             json!({ "workspace": "3", "surface": 5, "account": "../x" }),
         )
+        .is_err()
+    );
+    assert!(host.params_of("attach.agent_call").is_empty());
+}
+
+#[test]
+fn account_requests_are_scoped_to_registered_children() {
+    let fx = Fixture::new();
+    let host = Host::new(&fx, client);
+    for change in [false, true] {
+        let result = account_request(
+            &host,
+            &json!({"surface":L,"account":"system","delay":2,"cwd":"local","prompt":"private"}),
+            &fx.tr,
+            change,
+            |_| panic!("mirror ran locally"),
+        )
+        .unwrap();
+        assert_eq!(result["surface_id"], L);
+        let sent = host.params_of("attach.agent_call").pop().unwrap();
+        assert_eq!(sent["target_surface_id"], L);
+        assert_eq!(
+            sent["method"],
+            if change {
+                "accounts_resume_with"
+            } else {
+                "accounts_resume_targets"
+            }
+        );
+        assert_eq!(
+            sent["params"],
+            if change {
+                json!({"account":"system","delay":2})
+            } else {
+                json!({})
+            }
+        );
+    }
+    let host = Host::new(&fx, server);
+    let request = origin(
+        json!({"attach_target_surface":R,"surface":7,"account":"system","prompt":"discard"}),
+    );
+    let reply = account_request(&host, &request, &fx.tr, true, |p| {
+        assert_eq!(p, &json!({"surface":R,"account":"system"}));
+        Ok(json!({}))
+    })
+    .unwrap();
+    assert!(reply.get("host").is_some());
+    let local = account_request(&host, &json!({"surface":7}), &fx.tr, false, |p| {
+        Ok(p.clone())
+    })
+    .unwrap();
+    assert_eq!(local, json!({"surface":7}));
+    for invalid in [
+        origin(json!({"attach_target_surface":7})),
+        json!({"surface":R}),
+    ] {
+        assert!(
+            account_request(&host, &invalid, &fx.tr, false, |_| panic!("wrong target")).is_err()
+        );
+    }
+    let host = Host::new(&fx, |method, _| {
+        Ok(if method == "attach.agent_target" {
+            json!({"remote":true,"capable":true,"child":false,"anchor_surface_id":12})
+        } else {
+            json!({})
+        })
+    });
+    assert!(
+        account_request(&host, &json!({"surface":L}), &fx.tr, false, |_| panic!(
+            "unregistered mirror"
+        ))
         .is_err()
     );
     assert!(host.params_of("attach.agent_call").is_empty());

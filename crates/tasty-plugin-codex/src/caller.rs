@@ -37,15 +37,21 @@ pub(crate) fn codex_caller(params: &Value) -> Result<Option<CallerContext>, Stri
         .filter(|t| crate::ids::is_uuid(t))
         .ok_or("_tasty_context.thread_id must be a UUID")?
         .to_ascii_lowercase();
-    let codex_home = match ctx.get("codex_home") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(
-            v.as_str()
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .ok_or("_tasty_context.codex_home must be an absolute path")?,
-        ),
+    let path = |key: &str| match ctx.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_str()
+            .map(std::path::Path::new)
+            .filter(|p| p.is_absolute())
+            .map(|p| Some(p.as_os_str()))
+            .ok_or_else(|| format!("_tasty_context.{key} must be an absolute path")),
     };
+    let codex_home = crate::accounts::share::system_home(
+        path("codex_home")?,
+        path("home")?,
+        path("userprofile")?,
+    )
+    .map(|p| crate::accounts::share::home_key(&p));
     let execution = ctx
         .get("execution")
         .filter(|v| !v.is_null())
@@ -120,5 +126,23 @@ mod tests {
         assert_eq!(c.thread, "01a12f74-dab9-7a00-8000-0123456789ab");
         assert!(!c.is_explicit(&json!({"surface": 3}), "surface"));
         assert!(c.is_explicit(&json!({"workspace": "w"}), "workspace"));
+    }
+}
+
+#[test]
+fn caller_home_precedence_matches_the_session_helper() {
+    let t = tempfile::tempdir().unwrap();
+    let mut ctx =
+        serde_json::json!({"provider":"codex","thread_id":"019f55e7-3dfa-7a00-8000-0000000000aa"});
+    for (key, expected) in [
+        ("userprofile", "userprofile/.codex"),
+        ("home", "home/.codex"),
+        ("codex_home", "codex_home"),
+    ] {
+        ctx[key] = serde_json::json!(t.path().join(key));
+        let caller = codex_caller(&serde_json::json!({"_tasty_context":ctx}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(caller.codex_home, Some(t.path().join(expected)));
     }
 }

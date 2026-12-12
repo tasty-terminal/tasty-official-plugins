@@ -176,7 +176,11 @@ fn open_via_cli(surface: u32, args: &Args) -> Result<Opened, String> {
         cmd.arg("--system-home");
         cmd.arg(crate::accounts::share::home_key(&home));
     }
-    if let Some(thread) = &args.resume {
+    if let Some(thread) = args
+        .resume
+        .as_ref()
+        .or_else(|| args.native.as_ref()?.explicit_resume.as_ref())
+    {
         cmd.args(["--resume", thread]);
     }
     // 세대가 끝났는지 판정할 helper 식별값.
@@ -846,41 +850,32 @@ fn entry(raw: &[String], native: bool) -> i32 {
         probe,
         READY_TIMEOUT,
         |url| {
-            if args.native.is_none() {
-                let mut prepared = prepare_resume(url, opened.token_file.as_deref(), &args)?;
-                let settings = super::command::ResumeSettings::from_tui_args(&args.tui_args);
-                if args.resume.is_none() && (settings.model.is_some() || settings.effort.is_some())
-                {
-                    let endpoint =
-                        super::registry::parse_endpoint(url, opened.token_file.as_deref())?;
-                    let relay = super::relay::Relay::start(
-                        endpoint,
-                        settings,
-                        std::sync::Arc::new(|_| Ok(())),
-                    )
-                    .map_err(|e| e.to_string())?;
-                    *relay_token.lock().map_err(|_| "relay token poisoned")? =
-                        Some(relay.token.clone());
-                    prepared.relay = Some(relay);
-                }
-                return Ok(prepared);
-            }
+            let mut prepared = prepare_resume(url, opened.token_file.as_deref(), &args)?;
             let endpoint = super::registry::parse_endpoint(url, opened.token_file.as_deref())?;
             let generation = opened.generation.clone();
             let bind = std::sync::Arc::new(move |reply: &Value| {
-                register_native_thread(surface, &generation, reply)
+                register_selected_thread(surface, &generation, reply)
             });
-            let relay = super::relay::Relay::start(
+            let root = opened
+                .state_dir
+                .parent()
+                .and_then(|p| p.parent())
+                .ok_or("missing session root")?;
+            let owner = super::reservation::Owner {
+                root: root.to_owned(),
+                generation: opened.generation.clone(),
+                surface,
+            };
+            let relay = super::relay::Relay::for_session(
                 endpoint,
                 super::command::ResumeSettings::from_tui_args(&args.tui_args),
                 bind,
+                owner,
             )
             .map_err(|e| e.to_string())?;
             *relay_token.lock().map_err(|_| "relay token poisoned")? = Some(relay.token.clone());
-            Ok(Prepared {
-                relay: Some(relay),
-                ..Prepared::default()
-            })
+            prepared.relay = Some(relay);
+            Ok(prepared)
         },
         |url| commands.tui(url, &relay_token),
     );
@@ -917,7 +912,8 @@ impl SessionCommands<'_> {
             }
             None => tui_command_with(
                 url,
-                self.token,
+                self.token
+                    .or_else(|| url.starts_with("ws://").then_some("")),
                 self.args,
                 self.prompt,
                 self.execution.command(),
@@ -1168,7 +1164,7 @@ fn native_passthrough(args: &[String]) -> i32 {
     }
 }
 
-fn register_native_thread(surface: u32, generation: &str, reply: &Value) -> Result<(), String> {
+fn register_selected_thread(surface: u32, generation: &str, reply: &Value) -> Result<(), String> {
     let thread = reply["thread"]["id"]
         .as_str()
         .filter(|id| crate::ids::is_uuid(id))
