@@ -374,10 +374,12 @@ fn tasty_notes(marker: &[String]) -> String {
 
 /// The resolution member of the audit bundle (formats F6 and F7).
 fn resolution_text(lock_sha: &str, builtins: &[String]) -> String {
-    format!(
-        "tag: {TAG}\nlock sha256: {lock_sha}\nBUILTINS: {}\n",
-        builtins.join(" ")
-    )
+    let mut text = String::from("resolution\t1\n");
+    for id in builtins {
+        text.push_str(&format!("builtin\t{id}\n"));
+    }
+    text.push_str(&format!("lock_sha256\t{lock_sha}\n"));
+    text
 }
 
 /// builtin.rs with the const BUILTINS block of `ids`, shaped as tasty writes it (format F9).
@@ -2448,6 +2450,14 @@ fn the_audit_bundle_must_agree_with_the_marker_and_builtin_rs() {
     let text = resolution_text(&"e".repeat(64), &w.builtins());
     w.set_audit(&[(AUDIT_MEMBER, text.as_str())]);
     run_good(&w).assert_check("resolution lock sha256", 3, &["lock sha256"]);
+
+    for extra in ["lock_sha256\t", "builtin\tcom.tasty.extra\tgarbage"] {
+        let mut w = World::resolved();
+        let good = resolution_text(&w.lock_sha(), &w.builtins());
+        let text = format!("{good}{extra}\n");
+        w.set_audit(&[(AUDIT_MEMBER, text.as_str())]);
+        run_good(&w).assert_check("invalid audit row", 3, &["malformed"]);
+    }
 
     // Only the BUILTINS list of the resolution differs; the lock is the good one.
     let mut w = World::resolved();

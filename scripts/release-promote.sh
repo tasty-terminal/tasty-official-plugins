@@ -136,12 +136,10 @@ TASTY_MARK_AUDIT="Official plugins resolution sha256"
 # The two assets: the lock Tasty was built with, and the audit bundle (a tar.gz).
 TASTY_LOCK_ASSET=official-plugins.lock.toml
 TASTY_AUDIT_ASSET=official-plugins-resolution.tar.gz
-# The member of the audit bundle that records the resolution, at its root, with
-# "<key>: <value>" lines: the sha256 of the lock asset, and the BUILTINS ids on one line,
-# separated by spaces.
+# resolve-official-plugins.sh writes tab-separated records, one builtin per row.
 AUDIT_MEMBER=resolution.txt
-AUDIT_LOCK="lock sha256"
-AUDIT_BUILTINS="BUILTINS"
+AUDIT_LOCK=lock_sha256
+AUDIT_BUILTINS=builtin
 # Where tasty names the plugins it bundles: the const BUILTINS blocks of builtin.rs, whose
 # string literals that start with com.tasty. are the ids.
 BUILTINS_FILE=crates/tasty-host-plugin/src/builtin.rs
@@ -280,18 +278,17 @@ tasty_marker() {
   printf '%s\n' "$found"
 }
 
-# The value of the one line "$2: <value>" of resolution file $1; fails unless there is
-# exactly one.
+# Read every matching record. Reject empty values and extra fields before comparison.
 audit_value() {
-  local found count
-  found=$(awk -v key="$2: " '
-    { sub(/\r$/, ""); sub(/[[:space:]]+$/, "") }
-    index($0, key) == 1 { print substr($0, length(key) + 1) }' "$1")
-  count=0
-  [[ -z "$found" ]] || count=$(wc -l <<<"$found")
-  ((count == 1)) ||
-    fail "check 3: $AUDIT_MEMBER of $TASTY_AUDIT_ASSET has $count '$2' lines, expected one"
-  printf '%s\n' "$found"
+  awk -F'\t' -v key="$2" '
+    { sub(/\r$/, "") }
+    $1 == key {
+      if (NF != 2 || $2 == "") exit 1
+      print $2
+      n++
+    }
+    END { if (!n) exit 1 }' "$1" ||
+    fail "check 3: missing or malformed '$2' in $AUDIT_MEMBER"
 }
 
 # The ids of const BUILTINS in Rust file $1 ($2 names it in messages), one per line, sorted.
@@ -550,10 +547,10 @@ else
   ids=$(builtin_ids "$WORK/builtin.rs" "$BUILTINS_FILE at $tasty_commit")
   printf '%s\n' "$ids" >"$builtins"
   audit_builtins=$(audit_value "$WORK/resolution.txt" "$AUDIT_BUILTINS")
-  if ! diff <(tr ' ' '\n' <<<"$audit_builtins" | grep -v '^$' | LC_ALL=C sort -u) "$builtins" \
+  if ! diff <(LC_ALL=C sort <<<"$audit_builtins") "$builtins" \
     >"$WORK/builtins.diff"; then
     sed 's/^/  /' "$WORK/builtins.diff" >&2
-    fail "check 3: the $AUDIT_BUILTINS list of $AUDIT_MEMBER is not the const $BUILTINS_CONST of $BUILTINS_FILE at $tasty_commit (< $AUDIT_MEMBER, > $BUILTINS_FILE)"
+    fail "check 3: the BUILTINS list of $AUDIT_MEMBER is not the const $BUILTINS_CONST of $BUILTINS_FILE at $tasty_commit (< $AUDIT_MEMBER, > $BUILTINS_FILE)"
   fi
 
   # e. The lock asset names this Release.
