@@ -529,6 +529,18 @@ fn a_direct_claude_after_a_managed_run_resumes_as_the_system_default() {
     record.pid = dead_pid();
     record.pid_start = None;
     meta::write_run(&rig.host, SURFACE, &record);
+    if !cfg!(unix) {
+        // 종료 여부를 확인할 수 없는 플랫폼에서는 명시적인 종료 보고까지 소유권을 유지한다.
+        rig.hook(
+            "session-start",
+            Some(S1),
+            Some("r:"),
+            json!({"source":"startup"}),
+        );
+        assert!(!rig.run().unwrap().ended);
+        assert_eq!(rig.session_account(), None);
+        meta::mark_ended(&rig.host, SURFACE, record);
+    }
 
     rig.hook(
         "session-start",
@@ -859,7 +871,10 @@ fn child_profile_keeps_the_child_session_account() {
         "{command}"
     );
     assert!(
-        command.contains(&format!("'--settings' '{}'", profile.display())),
+        command.contains(&format!(
+            "'--settings' {}",
+            line::shell_word(profile.to_str().unwrap()).unwrap()
+        )),
         "{command}"
     );
     let registered = rig.host.count("hook.set") - hooks_before;

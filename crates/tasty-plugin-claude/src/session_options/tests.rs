@@ -1235,11 +1235,11 @@ fn a_helper_start_sends_the_helper_line_and_hands_the_token_and_prompt_over_as_f
         text,
         format!(
             "'/opt/t/tasty-plugin-claude' 'run' '--account' 'system' '--surface' '{surface}' \
-             '--agent-id' 'claude_s{surface}' '--token-file' '{}' '--prompt-file' '{}' \
+             '--agent-id' 'claude_s{surface}' '--token-file' {} '--prompt-file' {} \
              '--prompt-trim-trailing-newlines' '--' '--session-id' '{session}' \
              '--permission-mode' 'plan' '--model' 'opus'\r",
-            token.display(),
-            prompt.display()
+            crate::account_run::line::shell_word(token.to_str().unwrap()).unwrap(),
+            crate::account_run::line::shell_word(prompt.to_str().unwrap()).unwrap()
         )
     );
 }

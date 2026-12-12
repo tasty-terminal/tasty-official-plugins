@@ -186,14 +186,15 @@ fn helper_program_uses_the_plugin_folder_and_falls_back_to_the_current_executabl
         line::helper_program_from(Some(OsString::from("rel/dir")), never),
         Err(line::HelperPathError::Relative(_))
     ));
-    let current = || Ok(PathBuf::from("/usr/lib/tasty/tasty-plugin-claude"));
+    let fallback = missing.path().join(line::HELPER_NAME);
+    let current = || Ok(fallback.clone());
     assert_eq!(
         line::helper_program_from(None, current).as_deref(),
-        Ok("/usr/lib/tasty/tasty-plugin-claude")
+        Ok(fallback.to_str().unwrap())
     );
     assert_eq!(
         line::helper_program_from(Some(OsString::new()), current).as_deref(),
-        Ok("/usr/lib/tasty/tasty-plugin-claude")
+        Ok(fallback.to_str().unwrap())
     );
 }
 
@@ -318,16 +319,19 @@ fn helper_prepare_consumes_the_files_and_builds_the_child_without_a_host_answer(
 
 #[test]
 fn root_resolution_follows_claude_config_dir_then_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let home = dir.path().join("home");
     assert_eq!(
-        spec::resolve_root(Some(OsString::from("/c")), Some(PathBuf::from("/h"))),
-        RootView::Path(PathBuf::from("/c"))
+        spec::resolve_root(Some(config.clone().into_os_string()), Some(home.clone())),
+        RootView::Path(config)
     );
     assert_eq!(
-        spec::resolve_root(None, Some(PathBuf::from("/home/u"))),
-        RootView::Path(PathBuf::from("/home/u/.claude"))
+        spec::resolve_root(None, Some(home.clone())),
+        RootView::Path(home.join(".claude"))
     );
     assert_eq!(
-        spec::resolve_root(Some(OsString::new()), Some(PathBuf::from("/h"))),
+        spec::resolve_root(Some(OsString::new()), Some(home.clone())),
         RootView::Unsupported(Unsupported::Empty)
     );
     assert_eq!(

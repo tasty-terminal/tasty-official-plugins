@@ -506,7 +506,14 @@ fn login_liveness_reads_the_record_of_the_same_resource() {
     }
     // 기록에 없는 pid: 살아 있으면 판정하지 않는다, 없으면 끝났다.
     assert_eq!(alive(Some(&mark(1)), &res), JobLiveness::Unknown);
-    assert_eq!(alive(Some(&mark(dead_pid())), &res), JobLiveness::Gone);
+    assert_eq!(
+        alive(Some(&mark(dead_pid())), &res),
+        if cfg!(unix) {
+            JobLiveness::Gone
+        } else {
+            JobLiveness::Unknown
+        }
+    );
     // 표지에 pid가 없으면 로그인 터미널로 본다.
     host.exists.set(Some(true));
     assert_eq!(alive(None, &res), JobLiveness::Alive);
