@@ -724,7 +724,7 @@ else
   bundled="$WORK/bundled.txt"
   : >"$bundled"
   while IFS= read -r id; do
-    rows=$(awk -F'\t' -v id="$id" '$1 == id { print $2 }' "$WORK/meta-bundle.txt")
+    rows=$(awk -F'\t' -v id="$id" '$1 == id { print substr($0, length($1) + 2) }' "$WORK/meta-bundle.txt")
     [[ -n "$rows" ]] ||
       fail "check 7: release-meta.toml lists no plugin $id, which $BUILTINS_CONST of tasty $tasty_commit names"
     first=${rows%%$'\n'*}

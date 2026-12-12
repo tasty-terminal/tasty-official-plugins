@@ -2326,6 +2326,7 @@ fn release_meta_decides_which_builtins_are_bundled() {
         Some("\"yes\"".to_string()),
         Some("\"true\"".to_string()),
         Some("true garbage".to_string()),
+        Some("true\tgarbage".to_string()),
     ] {
         let mut w = World::resolved();
         let id = w.bundled()[0].0.clone();
