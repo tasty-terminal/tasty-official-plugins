@@ -2,14 +2,16 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use tasty_plugin_agent_common::accounts::{
-    AccountId, JobId, JobResources, Liveness as JobLiveness, ProcessMark,
-};
+use tasty_plugin_agent_common::accounts::{JobResources, Liveness as JobLiveness, ProcessMark};
 use tasty_plugin_agent_common::host_call::HostCall;
 use tasty_plugin_sdk::i18n::Translator;
 
 use super::commands::{self, Accounts, JobRecord};
-use super::{resolve, spec};
+#[cfg(not(target_os = "macos"))]
+use super::resolve;
+use super::spec;
+#[cfg(not(target_os = "macos"))]
+use tasty_plugin_agent_common::accounts::{AccountId, JobId};
 
 fn tr() -> Translator {
     Translator::load(
@@ -87,7 +89,10 @@ impl Env {
             .unwrap()
             .clone()
     }
+}
 
+#[cfg(not(target_os = "macos"))]
+impl Env {
     /// 로그인 helper의 보고를 흉내 낸다.
     fn report(
         &self,
@@ -141,6 +146,24 @@ impl Env {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_refuses_add_and_reauth_before_opening_a_login_terminal() {
+    let env = Env::new();
+    let accounts = env.accounts();
+    let host = Host::default();
+    for reauth in [false, true] {
+        let error = accounts
+            .begin_login(&host, &json!({"name":"Work"}), reauth, env.data(), &tr())
+            .unwrap_err();
+        assert_eq!(error.message, tr().t("claude.accounts.login_unsupported"));
+    }
+    assert_eq!(host.count("workspace.create"), 0);
+    assert!(host.sent().is_empty());
+    assert!(env.rows(&accounts, &host).is_empty());
+}
+
+#[cfg(not(target_os = "macos"))]
 fn state(accounts: &Accounts, host: &Host, env: &Env, job: &str) -> String {
     accounts
         .status(host, &json!({ "job": job }), env.data(), &tr())
@@ -150,6 +173,7 @@ fn state(accounts: &Accounts, host: &Host, env: &Env, job: &str) -> String {
         .to_owned()
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn adding_opens_a_login_terminal_and_lists_the_account_only_after_success() {
     let env = Env::new();
@@ -191,6 +215,7 @@ fn adding_opens_a_login_terminal_and_lists_the_account_only_after_success() {
     );
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_failed_login_or_one_without_credentials_adds_nothing() {
     let env = Env::new();
@@ -218,6 +243,7 @@ fn a_failed_login_or_one_without_credentials_adds_nothing() {
     assert!(env.rows(&accounts, &host).is_empty());
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn cancelling_closes_the_terminal_and_discards_the_login() {
     let env = Env::new();
@@ -248,6 +274,7 @@ fn cancelling_closes_the_terminal_and_discards_the_login() {
     );
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn reauthentication_replaces_the_credentials_only_after_success() {
     let env = Env::new();
@@ -289,6 +316,7 @@ fn reauthentication_replaces_the_credentials_only_after_success() {
     assert_eq!(std::fs::read_to_string(&credentials).unwrap(), "new");
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn the_default_account_cannot_be_deleted_and_others_can() {
     let env = Env::new();
@@ -346,6 +374,7 @@ fn the_default_account_cannot_be_deleted_and_others_can() {
     );
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn names_are_checked_before_a_terminal_opens() {
     let env = Env::new();
@@ -367,7 +396,7 @@ fn names_are_checked_before_a_terminal_opens() {
 
 /// 재시작 뒤: 앞 프로세스의 작업은 보류되고, helper가 살아 있는 동안 자원을 지우지 않으며, 끝난 뒤에야
 /// 회수한다. 재시작 뒤 온 끝 보고는 게시하지 않는다.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn a_login_from_before_a_restart_is_deferred_and_reclaimed_after_its_helper_ends() {
     let env = Env::new();
@@ -405,6 +434,7 @@ fn a_login_from_before_a_restart_is_deferred_and_reclaimed_after_its_helper_ends
     assert!(commands::read_record(env.data.path(), &job_id).is_none());
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn cancelling_a_deferred_login_reclaims_it_once_the_terminal_is_gone() {
     let env = Env::new();

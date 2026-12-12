@@ -781,9 +781,15 @@ fn a_registered_account_refuses_an_unreadable_login_another_root_or_no_data_fold
     let home = resolve::store(shared.data.path()).home_path(&a);
     std::fs::remove_file(home.join(spec::CREDENTIALS)).unwrap();
     let host = Host::default();
-    let err = shared.run(&host, &a).unwrap_err();
-    assert!(err.contains("account-reauth"), "{err}");
-    assert_eq!(host.notifications(), vec![err]);
+    if cfg!(target_os = "macos") {
+        // Keychain을 쓰는 macOS에서는 파일이 없어도 인증 상태를 단정할 수 없다.
+        assert_eq!(shared.run(&host, &a).unwrap(), home);
+        assert!(host.notifications().is_empty());
+    } else {
+        let err = shared.run(&host, &a).unwrap_err();
+        assert!(err.contains("account-reauth"), "{err}");
+        assert_eq!(host.notifications(), vec![err]);
+    }
 }
 
 #[cfg(unix)]

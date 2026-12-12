@@ -2331,14 +2331,16 @@ mod account_tests {
 
     #[test]
     fn an_account_home_in_the_open_response_must_be_absolute() {
-        let base =
-            json!({"gen": "0123456789abcdef", "state_dir": "/s", "listen": "unix:///s/a.sock"});
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("account");
+        let shared = dir.path().join("shared");
+        let base = json!({"gen": "0123456789abcdef", "state_dir": dir.path(), "listen": "unix:///s/a.sock"});
         let mut ok = base.clone();
-        ok["codex_home"] = json!("/h/a");
-        ok["sqlite_home"] = json!("/h/root");
+        ok["codex_home"] = json!(home);
+        ok["sqlite_home"] = json!(shared);
         let parsed = parse_opened(&ok).unwrap();
-        assert_eq!(parsed.codex_home, Some(PathBuf::from("/h/a")));
-        assert_eq!(parsed.sqlite_home, Some(PathBuf::from("/h/root")));
+        assert_eq!(parsed.codex_home, Some(home));
+        assert_eq!(parsed.sqlite_home, Some(shared));
         assert_eq!(parse_opened(&base).unwrap().codex_home, None);
         for (key, value) in [("codex_home", json!("rel")), ("sqlite_home", json!(3))] {
             let mut bad = ok.clone();
@@ -2375,7 +2377,10 @@ mod account_tests {
         let system = opened(None, None);
         assert_eq!(HomeEnv::of(&system, None), HomeEnv::default());
         assert_eq!(
-            HomeEnv::of(&system, Some(std::ffi::OsStr::new("/abs/.codex"))),
+            HomeEnv::of(
+                &system,
+                Some(std::env::temp_dir().join(".codex").as_os_str())
+            ),
             HomeEnv::default()
         );
         let relative = HomeEnv::of(&system, Some(std::ffi::OsStr::new("rel/.codex")));
