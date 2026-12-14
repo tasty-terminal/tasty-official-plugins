@@ -9,7 +9,7 @@ pub(crate) struct NativeArgs {
 }
 
 /// Subcommands handed to the native CLI: the base names of `codex --help` Commands except
-/// `resume` (intercepted) and `fork` (refused), plus the aliases `e` and `a`. A first
+/// `resume` (intercepted) and `fork` (refused), plus the alias `e`. A first
 /// positional token is a subcommand only when it equals one of these names.
 pub(crate) const NATIVE_COMMANDS: &[&str] = &[
     "agents",
@@ -27,15 +27,12 @@ pub(crate) const NATIVE_COMMANDS: &[&str] = &[
     "doctor",
     "sandbox",
     "debug",
-    "apply",
-    "a",
     "queue",
     "archive",
     "delete",
     "migrate-rollouts",
     "migrate-nfs-db",
     "unarchive",
-    "cloud",
     "exec-server",
     "features",
     "help",
@@ -80,7 +77,7 @@ pub(crate) const TUI_FLAGS: &[&str] = &["--no-alt-screen", "--search"];
 /// Working directory options that take one value, recorded as an absolute path under `-C`.
 pub(crate) const CD_OPTIONS: &[&str] = &[CD, "--cd"];
 
-/// Options before the subcommand that take one value (`codex --help` Options, codex-cli 0.167.1).
+/// Options before the subcommand that take one value (`codex --help` Options, codex-cli 0.177.3).
 pub(crate) const ONE_VALUE_OPTIONS: &[&str] = &[
     "-c",
     "--config",
@@ -90,9 +87,10 @@ pub(crate) const ONE_VALUE_OPTIONS: &[&str] = &[
     "-p",
     "--profile",
     "--add-dir",
+    "--env",
 ];
 
-/// Options before the subcommand that take no value (`codex --help` Options, codex-cli 0.167.1).
+/// Options before the subcommand that take no value (`codex --help` Options, codex-cli 0.177.3).
 pub(crate) const FLAG_OPTIONS: &[&str] = &[
     "--strict-config",
     "--oss",
@@ -100,6 +98,7 @@ pub(crate) const FLAG_OPTIONS: &[&str] = &[
     "--dangerously-bypass-hook-trust",
     "--worktree",
     "--no-daemon",
+    "--cloud",
 ];
 
 fn unsupported(key: &str) -> String {
@@ -332,8 +331,8 @@ mod tests {
         }
     }
 
-    /// Commands of `codex --help`, codex-cli 0.167.1 (2026-12-02): base names and aliases.
-    const BASE_NAMES: [&str; 27] = [
+    /// Commands of `codex --help`, codex-cli 0.177.3 (2026-12-14): base names and aliases.
+    const BASE_NAMES: [&str; 25] = [
         "exec",
         "review",
         "login",
@@ -347,10 +346,8 @@ mod tests {
         "doctor",
         "sandbox",
         "debug",
-        "apply",
         "resume",
         "fork",
-        "cloud",
         "exec-server",
         "features",
         "agents",
@@ -362,7 +359,7 @@ mod tests {
         "migrate-nfs-db",
         "help",
     ];
-    const ALIASES: [&str; 2] = ["e", "a"];
+    const ALIASES: [&str; 1] = ["e"];
 
     #[test]
     fn current_subcommands_go_to_the_native_cli() {

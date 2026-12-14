@@ -319,7 +319,7 @@ Codex 도구 안의 실행, 비대화형 stdin, `command codex`, 유틸리티 �
 uninstall은 통합 파일도 제거한다. 플러그인이 시작할 때 설치된 스크립트가 지금 판이 만들 내용과 다르면
 다시 쓴다(스크립트가 없으면 만들지 않는다). 다시 쓰기 전에 함수를 읽어 둔 셸과 표지 없는 옛 함수는
 System default로 실행한다.
-유틸리티 명령은 codex-cli 0.167.1의 Commands 이름(alias `e`·`a` 포함, `resume`·`fork` 제외)으로 정한 고정 목록이며 정본은
+유틸리티 명령은 codex-cli 0.177.3의 Commands 이름(alias `e` 포함, `resume`·`fork` 제외)으로 정한 고정 목록이며 정본은
 `src/session/native_args.rs`의 `NATIVE_COMMANDS`다. 설치된 codex의 목록을 실행 때 읽지 않으므로 다른 판에서 생기거나 없어진 명령은 반영되지 않는다. codex처럼 첫 위치 인자가 그 이름과 정확히 같을 때만 넘기고,
 `doctor=x`처럼 `=`가 붙은 단어나 Commands에 없는 `mcp-server`는 프롬프트로 본다.
 이 목록과 플러그인이 codex에 넘기는 옵션·값은 opt-in 시험(`TASTY_CODEX_CONTRAST=1`, `src/ext_cli_contrast_tests.rs`)이

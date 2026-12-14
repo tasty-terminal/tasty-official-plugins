@@ -30,7 +30,7 @@ use crate::session::native_args::{self, NativeArgs};
 const GATE: &str = "TASTY_CODEX_CONTRAST";
 /// The installed version every contrast last passed on. A different installed version is
 /// reported, not failed: the lists may still be the same.
-const CHECKED_VERSION: &str = "0.167.1";
+const CHECKED_VERSION: &str = "0.177.3";
 const BOGUS_FLAG: &str = "--bogus-flag-xyz";
 const BOGUS_VALUE: &str = "bogus-xyz";
 /// `exec` prints this once the configuration loaded and only the prompt is missing.
