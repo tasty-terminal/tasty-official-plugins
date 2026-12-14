@@ -1,11 +1,11 @@
 manifest_version = 1
 id = "com.tasty.html"
 name = "HTML Viewer"
-version = "0.2.24"
+version = "0.2.26"
 description = "HTML viewer surface. Uses tasty's native WebView overlay toolkit."
 api_version = "1"
 lang_dir = "lang"
-min_tasty_version = "0.16.0"
+min_tasty_version = "0.16.1"
 # 확대·축소·되돌리기 요청을 받는다. 플러그인이 on_start에서 같은 목록을 구독한다.
 event_subscribe = ["surface.zoom_requested"]
 
