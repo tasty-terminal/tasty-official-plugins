@@ -104,3 +104,87 @@ fn an_unreachable_legacy_server_blocks_admission_until_it_is_gone() {
     std::fs::write(folder.join(claims::SERVER_GONE_FILE), b"").unwrap();
     registry::open_session(root, 2, Some(thread), vec![]).unwrap();
 }
+
+/// socket 폴더도 helper 식별값도 기록하지 않은 옛 세대는, 서버를 띄운 뒤의 상태이고 listen
+/// socket 경로가 없으면 끝난 것이다. 그런 기록이 남아 있어도 다른 surface의 접수를 막지 않는다.
+#[cfg(unix)]
+#[test]
+fn a_legacy_record_whose_listen_socket_is_gone_does_not_block_admission() {
+    use registry::{HelperPhase, HelperState};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let thread = "019f55e7-3dfa-7a00-8000-0000000000ac";
+    let mut surface = 1;
+    for phase in [HelperPhase::Exited, HelperPhase::Ready] {
+        let old = registry::open_session(root, surface, None, vec![]).unwrap();
+        assert_eq!(old.helper_socket_dir, None);
+        let folder = registry::session_dir(root, &old.generation);
+        let mut raw = serde_json::to_value(&old).unwrap();
+        raw.as_object_mut().unwrap().remove("helper");
+        store::write_json(&folder.join("session.json"), &raw).unwrap();
+        store::write_json(
+            &folder.join("helper.json"),
+            &HelperState {
+                phase,
+                url: None,
+                detail: None,
+                resumed: None,
+                updated_at_ms: 1,
+            },
+        )
+        .unwrap();
+        surface += 1;
+    }
+    // 가리키는 곳이 사라진 심볼릭 링크만 남은 기록도 같다.
+    let linked = registry::open_session(root, surface, None, vec![]).unwrap();
+    let folder = registry::session_dir(root, &linked.generation);
+    let mut raw = serde_json::to_value(&linked).unwrap();
+    raw.as_object_mut().unwrap().remove("helper");
+    store::write_json(&folder.join("session.json"), &raw).unwrap();
+    store::write_json(
+        &folder.join("helper.json"),
+        &HelperState {
+            phase: HelperPhase::Ready,
+            url: None,
+            detail: None,
+            resumed: None,
+            updated_at_ms: 1,
+        },
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(root.join("missing-target"), folder.join("s.sock")).unwrap();
+    registry::open_session(root, surface + 1, Some(thread), vec![]).unwrap();
+}
+
+/// listen socket 경로가 남아 있는 옛 세대는 서버에 닿지 못해도 끝났다고 보지 않는다.
+#[cfg(unix)]
+#[test]
+fn a_legacy_record_whose_listen_socket_is_left_still_blocks_admission() {
+    use registry::{HelperPhase, HelperState};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let old = registry::open_session(root, 1, None, vec![]).unwrap();
+    let folder = registry::session_dir(root, &old.generation);
+    let mut raw = serde_json::to_value(&old).unwrap();
+    raw.as_object_mut().unwrap().remove("helper");
+    store::write_json(&folder.join("session.json"), &raw).unwrap();
+    store::write_json(
+        &folder.join("helper.json"),
+        &HelperState {
+            phase: HelperPhase::Ready,
+            url: None,
+            detail: None,
+            resumed: None,
+            updated_at_ms: 1,
+        },
+    )
+    .unwrap();
+    std::fs::write(folder.join("s.sock"), b"").unwrap();
+    let thread = "019f55e7-3dfa-7a00-8000-0000000000ad";
+    assert!(matches!(
+        registry::open_session_with(root, 2, Some(thread), vec![], Default::default(), &|_| {
+            false
+        }),
+        Err(registry::OpenError::Busy { surface: Some(1) })
+    ));
+}

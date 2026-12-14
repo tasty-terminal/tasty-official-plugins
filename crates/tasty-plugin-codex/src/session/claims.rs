@@ -297,7 +297,8 @@ pub(crate) fn server_presence(endpoint: &Endpoint, thread: &str) -> Presence {
 /// - helper가 서버 그룹이 빈 것을 확인한 표지([`SERVER_GONE_FILE`])가 있다.
 /// - helper 식별값이 있고 helper가 없으며, helper가 상태를 한 번도 쓰지 않았다(서버를 띄우기 전).
 /// - 소유 서버에 연결해 `thread`가 끝까지 없음을 확인했다.
-/// - 식별값 없는 옛 기록: 서버를 띄운 뒤의 상태이고 기록된 socket 폴더가 없다.
+/// - 식별값 없는 옛 기록: 서버를 띄운 뒤의 상태이고 기록된 socket 폴더가 없다. socket 폴더를
+///   기록하지 않은 더 옛 기록은 listen 주소의 unix socket 경로가 없다.
 pub(crate) fn generation_ended(
     root: &Path,
     generation: &str,
@@ -338,10 +339,19 @@ fn id_less_socket_gone(
     cfg!(unix)
         && session.helper.is_none()
         && matches!(state, Ok(Some(h)) if !matches!(h.phase, HelperPhase::Starting))
-        && session
-            .helper_socket_dir
-            .as_ref()
-            .is_some_and(|dir| matches!(dir.try_exists(), Ok(false)))
+        && match &session.helper_socket_dir {
+            Some(dir) => matches!(dir.try_exists(), Ok(false)),
+            None => listen_socket_gone(&session.listen),
+        }
+}
+
+/// socket 폴더를 기록하기 전의 옛 기록은 listen 주소의 unix socket 경로로 판정한다. 경로가
+/// 없으면(가리키는 곳이 사라진 심볼릭 링크 포함) 그 서버에는 더 연결할 수 없다. unix 주소가
+/// 아니거나 경로를 확인하지 못하면 끝났다고 보지 않는다.
+fn listen_socket_gone(listen: &str) -> bool {
+    listen
+        .strip_prefix("unix://")
+        .is_some_and(|path| matches!(Path::new(path).try_exists(), Ok(false)))
 }
 
 /// 제품의 끝남 판정(실제 서버 조회).

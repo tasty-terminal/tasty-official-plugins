@@ -886,7 +886,8 @@ Codex 서버가 같은 기록에 쓴다. 그래서 thread마다 지금 그 대�
 
 앞 세대가 끝났다는 판정은 다음 중 하나다: helper가 서버 그룹이 끝난 것을 확인하고 남긴
 `server-gone` 표지, helper 프로세스(`--helper-pid`·`--helper-start`로 등록한 pid와 시작 시각)가 없고
-helper 상태도 없음, 식별값이 없는 옛 기록이면 helper socket 폴더가 없음, 그 세대 서버에 물어 그 thread가
+helper 상태도 없음, 식별값이 없는 옛 기록이면 helper socket 폴더가 없음(그 폴더도 기록하지 않은 더 옛
+기록이면 listen 주소의 unix socket 경로가 없음), 그 세대 서버에 물어 그 thread가
 로드돼 있지 않음. 어느 것도 확인하지 못하면 실행 중으로 본다(거절하는 쪽). 세대가 다른 thread로 옮기면
 앞 thread의 claim은 그 서버에서 내려간 것이 확인될 때만 지운다. claim이 남은 세대 기록은 대체돼도 지우지
 않는다(끝남 판정에 필요하다).
