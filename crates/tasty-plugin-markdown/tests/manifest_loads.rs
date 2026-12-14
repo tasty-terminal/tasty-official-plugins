@@ -125,3 +125,13 @@ fn the_zoom_setting_matches_the_html_viewer() {
         assert_ne!(md_tr.t(&md.label_key), md.label_key, "{locale}");
     }
 }
+
+#[test]
+fn markdown_fallback_backgrounds_match_the_host_focus_palette() {
+    let manifest = Manifest::load(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let colors = manifest.surface_kinds[0].default_colors.as_ref().unwrap();
+    let host = tasty_themes::mocha_fallback();
+    assert_eq!(colors.focused_bg, Some(host.surface_bed_focused()));
+    assert_eq!(colors.unfocused_bg, Some(host.surface_bed_unfocused()));
+    assert_ne!(colors.focused_bg, colors.unfocused_bg);
+}
