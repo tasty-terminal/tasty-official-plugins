@@ -826,3 +826,23 @@ help = "アカウント ID、または System default を表す 'system'"
 
 [claude.cli.arg.account_list_args.remote_surface]
 help = "接続したサーバーの mirror surface: この Tasty の代わりにそのサーバーのアカウント一覧を表示します"
+
+[picker]
+title = "Claude Code のアカウント"
+system_default = "システムの既定"
+system_default_desc = "このコンピューターでログイン済みのアカウントを使用"
+default_tag = "既定"
+make_default = "既定にする"
+default_note = "新規実行には既定のアカウントを使用します。実行中のセッションは現在のアカウントを使い続けます。"
+empty_note = "追加済みのアカウントはありません。新規実行にはシステムの既定を使用します。"
+add = "アカウントを追加"
+name_label = "名前"
+sign_in = "ログイン"
+cancel = "キャンセル"
+close = "閉じる"
+signing_in = "公式 CLI でのログインが完了するまで待機しています。"
+sign_in_failed = "ログインに失敗しました。アカウントは追加されていません。"
+try_again = "再試行"
+status_expired = "ログイン期限切れ"
+status_unreadable = "アカウントを読み取れない"
+sign_in_again = "再ログイン"

@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.claude"
 name = "Claude Code"
-version = "0.3.70"
+version = "0.3.71"
 description = "Claude Code CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -561,3 +561,8 @@ label_key = "claude.settings.auto_resume_max_attempts"
 storage_key = "auto_resume_max_attempts"
 default = 5.0
 min = 1.0
+
+[[contributes.tool]]
+id = "accounts"
+label_i18n_key = "picker.title"
+action = { kind = "open_popup", popup_id = "com.tasty.claude/accounts" }

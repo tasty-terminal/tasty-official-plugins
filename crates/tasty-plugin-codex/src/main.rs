@@ -60,6 +60,7 @@ struct CodexPlugin {
     /// 턴 후보 재확인 깨우기 스케줄러.
     turn_scheduler: Arc<delivery::turn_scheduler::TurnScheduler>,
     /// 계정 저장소. 데이터 폴더가 없으면 계정 기능을 쓰지 않는다.
+    account_picker: tasty_account_picker::Picker,
     accounts: Option<Arc<accounts::Accounts>>,
 }
 
@@ -110,9 +111,34 @@ impl Plugin for CodexPlugin {
         PLUGIN_VERSION
     }
 
+    fn paint_popup(&mut self, ctx: tasty_plugin_sdk::PopupSetContextCtx) {
+        use serde_json::json;
+        use tasty_account_picker::Request;
+        let tr = &self.translator;
+        let accounts = &self.accounts;
+        self.account_picker.paint(ctx, tr, |request| {
+            let accounts = accounts
+                .as_ref()
+                .ok_or_else(|| IpcMethodError::new(tr.t("codex.state.no_data_dir")))?;
+            match request {
+                Request::List => accounts.handle_list(tr),
+                Request::Select(id) => accounts.handle_set_default(&json!({"account":id}), tr),
+                Request::Add(name) => accounts.handle_login(&json!({"name":name}), tr),
+                Request::Reauth(id) => accounts.handle_login(&json!({"account":id}), tr),
+                Request::Status(job) => accounts.handle_login_status(&json!({"job":job}), tr),
+                Request::Cancel(job) => accounts.handle_login_cancel(&json!({"job":job}), tr),
+            }
+        });
+    }
+
+    fn on_popup_closed(&mut self, ctx: tasty_plugin_sdk::PopupClosedCtx) {
+        self.account_picker.close(ctx.instance_id);
+    }
+
     fn on_start(&mut self, host: HostHandle, _bus: BusHandle) {
         // 프롬프트 파일은 데이터 폴더와 무관하다. helper가 읽지 못한 채 TTL을 넘긴 파일을 지운다.
         prompt_files::sweep_at_start();
+        tasty_account_picker::declare(&host);
         // 사용자가 설치한 셸 통합이 이전 판이면 지금 판(셸 표지 포함)으로 바꾼다.
         install::refresh_shell_integration();
         if let Some(accounts) = &self.accounts {

@@ -2249,6 +2249,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
 
 [[package]]
+name = "tasty-account-picker"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "serde_json",
+ "tasty-egui-theme",
+ "tasty-plugin-manifest",
+ "tasty-plugin-sdk",
+ "tasty-themes",
+ "tasty-type-appearance",
+ "tasty-ui-widgets",
+ "tracing",
+]
+
+[[package]]
 name = "tasty-dag-layout"
 version = "0.1.0"
 source = "git+https://github.com/tasty-terminal/tasty?rev=a7972f360c46a019afafcc1945e7a58cd527835a#a7972f360c46a019afafcc1945e7a58cd527835a"
@@ -2343,7 +2358,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-agent-stream"
-version = "0.2.24"
+version = "0.2.25"
 dependencies = [
  "anyhow",
  "directories",
@@ -2359,7 +2374,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-claude"
-version = "0.3.70"
+version = "0.3.71"
 dependencies = [
  "anyhow",
  "directories",
@@ -2368,6 +2383,7 @@ dependencies = [
  "rustix",
  "serde_json",
  "shell-escape",
+ "tasty-account-picker",
  "tasty-i18n",
  "tasty-plugin-agent-common",
  "tasty-plugin-sdk",
@@ -2383,7 +2399,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-clipboard-viewer"
-version = "0.2.24"
+version = "0.2.25"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2407,7 +2423,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-codex"
-version = "0.3.82"
+version = "0.3.83"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -2415,6 +2431,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tasty-account-picker",
  "tasty-i18n",
  "tasty-plugin-agent-common",
  "tasty-plugin-sdk",
@@ -2429,7 +2446,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-git-viewer"
-version = "0.2.35"
+version = "0.2.36"
 dependencies = [
  "anyhow",
  "egui",
@@ -2454,7 +2471,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-html"
-version = "0.2.26"
+version = "0.2.27"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -2466,7 +2483,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-image"
-version = "0.2.30"
+version = "0.2.31"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2535,7 +2552,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-pi"
-version = "0.1.54"
+version = "0.1.55"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",

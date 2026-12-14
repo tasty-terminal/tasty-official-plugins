@@ -9,11 +9,11 @@ Ubuntu Font Licence 1.0, and the Bitstream Vera license.
 | mermaid | 11.16.1 | MIT | markdown plugin binary | [`LICENSES/mermaid-MIT.txt`](LICENSES/mermaid-MIT.txt) |
 | highlight.js | 11.10.0 | BSD-3-Clause | markdown plugin binary | [`LICENSES/highlightjs-BSD-3-Clause.txt`](LICENSES/highlightjs-BSD-3-Clause.txt) |
 | KaTeX | 0.18.4 | MIT | markdown plugin binary (JS, CSS, 20 fonts) | [`LICENSES/KaTeX-MIT.txt`](LICENSES/KaTeX-MIT.txt) |
-| egui default fonts: Hack Regular | epaint_default_fonts 0.31.1 | MIT, Bitstream Vera | clipboard-viewer, git-viewer, image, and markdown plugin binaries | [`LICENSES/Hack-MIT-Bitstream-Vera.txt`](LICENSES/Hack-MIT-Bitstream-Vera.txt) |
-| egui default fonts: Noto Emoji Regular | epaint_default_fonts 0.31.1 | OFL 1.1 | clipboard-viewer, git-viewer, image, and markdown plugin binaries | [`LICENSES/NotoEmoji-OFL-1.1.txt`](LICENSES/NotoEmoji-OFL-1.1.txt) |
-| egui default fonts: Ubuntu Light | epaint_default_fonts 0.31.1 | Ubuntu Font Licence 1.0 | clipboard-viewer, git-viewer, image, and markdown plugin binaries | [`LICENSES/Ubuntu-Ubuntu-font-1.0.txt`](LICENSES/Ubuntu-Ubuntu-font-1.0.txt) |
-| egui default fonts: emoji-icon-font | epaint_default_fonts 0.31.1 | MIT | clipboard-viewer, git-viewer, image, and markdown plugin binaries | [`LICENSES/emoji-icon-font-MIT.txt`](LICENSES/emoji-icon-font-MIT.txt) |
-| Lucide (including parts from Feather) | lucide-static 0.460.0 | ISC, MIT (Feather) | clipboard-viewer, git-viewer, image, and markdown plugins (those whose own normal and build dependencies include tasty-icons) | [`LICENSES/Lucide-ISC.txt`](LICENSES/Lucide-ISC.txt), [`LICENSES/Feather-MIT.txt`](LICENSES/Feather-MIT.txt) |
+| egui default fonts: Hack Regular | epaint_default_fonts 0.31.1 | MIT, Bitstream Vera | claude, clipboard-viewer, codex, git-viewer, image, and markdown plugin binaries | [`LICENSES/Hack-MIT-Bitstream-Vera.txt`](LICENSES/Hack-MIT-Bitstream-Vera.txt) |
+| egui default fonts: Noto Emoji Regular | epaint_default_fonts 0.31.1 | OFL 1.1 | claude, clipboard-viewer, codex, git-viewer, image, and markdown plugin binaries | [`LICENSES/NotoEmoji-OFL-1.1.txt`](LICENSES/NotoEmoji-OFL-1.1.txt) |
+| egui default fonts: Ubuntu Light | epaint_default_fonts 0.31.1 | Ubuntu Font Licence 1.0 | claude, clipboard-viewer, codex, git-viewer, image, and markdown plugin binaries | [`LICENSES/Ubuntu-Ubuntu-font-1.0.txt`](LICENSES/Ubuntu-Ubuntu-font-1.0.txt) |
+| egui default fonts: emoji-icon-font | epaint_default_fonts 0.31.1 | MIT | claude, clipboard-viewer, codex, git-viewer, image, and markdown plugin binaries | [`LICENSES/emoji-icon-font-MIT.txt`](LICENSES/emoji-icon-font-MIT.txt) |
+| Lucide (including parts from Feather) | lucide-static 0.460.0 | ISC, MIT (Feather) | claude, clipboard-viewer, codex, git-viewer, image, and markdown plugins (those whose own normal and build dependencies include tasty-icons) | [`LICENSES/Lucide-ISC.txt`](LICENSES/Lucide-ISC.txt), [`LICENSES/Feather-MIT.txt`](LICENSES/Feather-MIT.txt) |
 
 The files in `LICENSES/` are copied unchanged. The mermaid, highlight.js, and KaTeX texts
 are the `LICENSE` files at the tags of the bundled versions, the same files tasty ships.
@@ -67,7 +67,7 @@ archive also ships as `NOTICE.md`.
 
 ## egui default fonts
 
-The clipboard-viewer, git-viewer, image, and markdown plugins link egui's `epaint` with its
+The claude, clipboard-viewer, codex, git-viewer, image, and markdown plugins link egui's `epaint` with its
 `default_fonts` feature, so the four fonts of the `epaint_default_fonts` crate
 (https://github.com/emilk/egui, version 0.31.1) are compiled into those four plugin
 binaries. The other plugins do not link `epaint`. The notice set below still goes into

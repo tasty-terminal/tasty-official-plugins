@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-claude"
-version = "0.3.70"
+version = "0.3.71"
 edition = "2024"
 license = "MIT"
 description = "External Tasty plugin: Claude Code CLI integration"
@@ -11,6 +11,7 @@ name = "tasty-plugin-claude"
 path = "src/main.rs"
 
 [dependencies]
+tasty-account-picker = { path = "../tasty-account-picker" }
 tasty-plugin-sdk.workspace = true
 tasty-plugin-agent-common.workspace = true
 tasty-utils.workspace = true

@@ -91,6 +91,7 @@ struct ClaudePlugin {
     /// 계정 실행에서 프로세스당 한 번만 내는 알림의 표지.
     account_notices: account_run::resolve::Notices,
     /// 계정 명령의 로그인 작업 표와 변경 세대.
+    account_picker: tasty_account_picker::Picker,
     accounts: Arc<account_run::commands::Accounts>,
 }
 
@@ -129,6 +130,7 @@ impl ClaudePlugin {
             settings_check: Arc::new(settings_check),
             account_notices: account_run::resolve::Notices::default(),
             accounts: Arc::default(),
+            account_picker: Default::default(),
         }
     }
 }
@@ -482,11 +484,37 @@ impl Plugin for ClaudePlugin {
         }
     }
 
+    fn paint_popup(&mut self, ctx: tasty_plugin_sdk::PopupSetContextCtx) {
+        use serde_json::json;
+        use tasty_account_picker::Request;
+        let tr = &self.translator;
+        let host = ctx.host.clone();
+        let dir = self.plugin_data_dir.as_deref();
+        let accounts = &self.accounts;
+        self.account_picker.paint(ctx, tr, |request| match request {
+            Request::List => accounts.list(&host, dir, tr),
+            Request::Select(id) => accounts.set_default(&json!({"account": id}), dir, tr),
+            Request::Add(name) => {
+                accounts.begin_login(&host, &json!({"name": name}), false, dir, tr)
+            }
+            Request::Reauth(id) => {
+                accounts.begin_login(&host, &json!({"account": id}), true, dir, tr)
+            }
+            Request::Status(job) => accounts.status(&host, &json!({"job": job}), dir, tr),
+            Request::Cancel(job) => accounts.cancel(&host, &json!({"job": job}), dir, tr),
+        });
+    }
+
+    fn on_popup_closed(&mut self, ctx: tasty_plugin_sdk::PopupClosedCtx) {
+        self.account_picker.close(ctx.instance_id);
+    }
+
     fn on_start(&mut self, host: HostHandle, _bus: tasty_plugin_sdk::BusHandle) {
         // 이 플러그인의 다른 스레드를 띄우기 전에 응답을 기다려 부른다. 예산 안에 응답을 받았으면 호출 줄은
         // on_start 반환 전에 나갔다. 기다리는 범위와 예외(예산을 넘긴 뒤의 송신)는 함수 문서에 있고, 결과는 함수
         // 안에서 로그로 남긴다.
         input_default::register_input_default_within_limit(host.clone());
+        tasty_account_picker::declare(&host);
         // 재시작 전 로그인 작업을 복구한다. 로그인 터미널 조회가 호스트 응답을 기다리므로 따로 돈다.
         if let Some(data_dir) = self.plugin_data_dir.clone() {
             let (accounts, recover_host) = (self.accounts.clone(), host.clone());
