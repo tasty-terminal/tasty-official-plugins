@@ -2344,3 +2344,11 @@ fn zoom_range_matches_the_host_webview_range() {
         )
     );
 }
+
+#[test]
+fn page_keys_follow_the_selected_mac_modifier() {
+    assert_eq!(super::page_binding("alt+f", false), "alt+f");
+    assert_eq!(super::page_binding("alt+f", true), "extra+f");
+    assert_eq!(super::page_binding("Ctrl+EXTRA++", true), "Ctrl+alt++");
+    assert_eq!(super::page_binding("option+k", true), "option+k");
+}

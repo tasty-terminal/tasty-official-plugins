@@ -1,6 +1,6 @@
 //! 단축키 설정의 바인딩 문자열을 페이지 `keydown` 판정 값으로 바꾼다.
 //! 토큰 규칙은 `docs/design/policies/key-mapping.md`를 따른다. `alt`는 macOS에서 Command,
-//! `option`은 macOS Option·다른 OS의 Win·Super다. modifier가 있는 조합은 host와 같이
+//! `extra`은 macOS Option·다른 OS의 Win·Super다. modifier가 있는 조합은 host와 같이
 //! US 물리 키로 맞추므로 `KeyboardEvent.code`와 비교한다.
 
 use serde::Serialize;
@@ -32,7 +32,7 @@ pub(super) fn dom_matchers_json(bindings: &[String]) -> String {
 pub(super) fn dom_matcher(binding: &str, macos: bool) -> Option<DomKeyMatcher> {
     let lower = binding.trim().to_ascii_lowercase();
     let mut rest = lower.as_str();
-    let (mut ctrl, mut shift, mut alt, mut option) = (false, false, false, false);
+    let (mut ctrl, mut shift, mut alt, mut extra) = (false, false, false, false);
     loop {
         if let Some(r) = rest.strip_prefix("ctrl+") {
             ctrl = true;
@@ -43,16 +43,16 @@ pub(super) fn dom_matcher(binding: &str, macos: bool) -> Option<DomKeyMatcher> {
         } else if let Some(r) = rest.strip_prefix("alt+") {
             alt = true;
             rest = r;
-        } else if let Some(r) = rest.strip_prefix("option+") {
-            option = true;
+        } else if let Some(r) = rest.strip_prefix("extra+") {
+            extra = true;
             rest = r;
         } else {
             break;
         }
     }
     let code = key_code(rest)?;
-    let typing = !(ctrl || alt || option || is_function_key(&code));
-    let (alt_key, meta_key) = if macos { (option, alt) } else { (alt, option) };
+    let typing = !(ctrl || alt || extra || is_function_key(&code));
+    let (alt_key, meta_key) = if macos { (extra, alt) } else { (alt, extra) };
     Some(DomKeyMatcher {
         code,
         ctrl,
@@ -150,11 +150,11 @@ mod tests {
             Some(m("KeyF", false, true, false, false))
         );
         assert_eq!(
-            dom_matcher("option+k", false),
+            dom_matcher("extra+k", false),
             Some(m("KeyK", false, false, true, false))
         );
         assert_eq!(
-            dom_matcher("option+k", true),
+            dom_matcher("extra+k", true),
             Some(m("KeyK", false, true, false, false))
         );
     }

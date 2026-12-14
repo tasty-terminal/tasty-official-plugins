@@ -1322,7 +1322,14 @@ fn fetch_bindings(host: &HostHandle, action: &str, defaults: &[&str]) -> Vec<Str
         Ok(v) => match v.get("bindings").and_then(|b| b.as_array()) {
             Some(arr) => arr
                 .iter()
-                .filter_map(|b| b.as_str().map(str::to_string))
+                .filter_map(Value::as_str)
+                .map(|binding| {
+                    page_binding(
+                        binding,
+                        cfg!(target_os = "macos")
+                            && v.get("mac_alt_key").and_then(Value::as_str) == Some("option"),
+                    )
+                })
                 .collect(),
             None => {
                 tracing::warn!("settings.get_keybinding returned no bindings array: {v}");
@@ -1336,6 +1343,27 @@ fn fetch_bindings(host: &HostHandle, action: &str, defaults: &[&str]) -> Vec<Str
             fallback()
         }
     }
+}
+
+/// DOM 변환기가 쓰는 기본 축으로 바꾼다. 빈 조각도 보존해 + 키를 잃지 않는다.
+fn page_binding(binding: &str, swap: bool) -> String {
+    if !swap {
+        return binding.to_owned();
+    }
+    binding
+        .trim()
+        .split('+')
+        .map(|part| {
+            if part.eq_ignore_ascii_case("alt") {
+                "extra"
+            } else if part.eq_ignore_ascii_case("extra") {
+                "alt"
+            } else {
+                part
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("+")
 }
 
 /// `command.host_shortcut_changed` 가 문서에 넣은 검색·주소창 이동 바인딩을 바꾸는지.
