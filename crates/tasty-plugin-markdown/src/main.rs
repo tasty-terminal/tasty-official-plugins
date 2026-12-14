@@ -1497,6 +1497,8 @@ fn forwarded_navigate_params(mut params: Value) -> Value {
 }
 
 fn main() -> anyhow::Result<()> {
+    // The pinned SDK predates launch directory initialization in run().
+    tasty_utils::path_resolve::init_from_env();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),

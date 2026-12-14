@@ -119,3 +119,19 @@ fn path_selection_does_not_save_pixels_or_accept_multiple_paths() {
     assert!(doc.file_path.is_none());
     assert!(doc.save_path_popup);
 }
+
+#[test]
+fn unsaved_image_starts_in_the_host_launch_directory() {
+    use tasty_utils::path_resolve::{LaunchDir, pop_launch_dir_override, push_launch_dir_override};
+    let launch = std::env::temp_dir().join("host-launch");
+    let mut doc = ImageDoc::new(None);
+    doc.open_save_as();
+    push_launch_dir_override(LaunchDir::Known(launch.clone()));
+    let request = browse(&mut doc, 12, 1);
+    pop_launch_dir_override();
+    assert_eq!(request["start_dir"], launch.to_str().unwrap());
+    push_launch_dir_override(LaunchDir::Unavailable("missing".into()));
+    let request = browse(&mut doc, 12, 2);
+    pop_launch_dir_override();
+    assert!(request["start_dir"].is_null());
+}

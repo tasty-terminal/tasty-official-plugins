@@ -49,10 +49,11 @@ pub(crate) fn dispatch(
                 .filter(|p| p.is_absolute())
         })
         .map(|p| p.to_string_lossy().into_owned())
-        .or_else(|| {
-            std::env::current_dir()
-                .ok()
-                .map(|p| p.to_string_lossy().into_owned())
+        .or_else(|| match tasty_utils::path_resolve::launch_dir() {
+            tasty_utils::path_resolve::LaunchDir::Known(dir) => {
+                dir.into_os_string().into_string().ok()
+            }
+            tasty_utils::path_resolve::LaunchDir::Unavailable(_) => None,
         });
     let params = json!({ "mode": "save", "default_name": default_name,
         "filters": ["png"], "origin_surface_id": surface_id, "location": "local", "start_dir": start_dir });

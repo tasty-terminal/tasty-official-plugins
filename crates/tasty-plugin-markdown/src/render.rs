@@ -331,8 +331,12 @@ pub(crate) fn classify_link(dest: &str, base_dir: Option<&Path>) -> Option<LinkC
     } else {
         base_dir?.join(path)
     };
-    // 현재 작업 폴더 기준 절대경로로 바꾼 뒤 ..를 정리한다.
-    let abs = std::path::absolute(&joined).unwrap_or(joined);
+    // 문서의 상대 기준 폴더는 호스트 실행 폴더에서 푼다. 링크의 ~는 파일 이름이다.
+    let abs = if joined.is_absolute() {
+        joined
+    } else {
+        tasty_utils::path_resolve::resolve_os_path(joined.to_str()?).ok()?
+    };
     let abs = lexically_normalize(&abs);
     let abs = PathBuf::from(strip_verbatim_prefix(&abs.to_string_lossy()));
     Some(LinkClick::File(abs))
@@ -2178,6 +2182,21 @@ mod tests {
             Some(LinkClick::File(p)) => p.to_string_lossy().replace('\\', "/"),
             other => panic!("expected File, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn relative_document_folder_uses_host_launch_directory() {
+        use tasty_utils::path_resolve::{
+            LaunchDir, pop_launch_dir_override, push_launch_dir_override,
+        };
+        push_launch_dir_override(LaunchDir::Known(base()));
+        let link = classify_link("../x.md", Some(Path::new("sub")));
+        pop_launch_dir_override();
+        assert_eq!(link, Some(LinkClick::File(base().join("x.md"))));
+        push_launch_dir_override(LaunchDir::Unavailable("missing".into()));
+        let link = classify_link("x.md", Some(Path::new("sub")));
+        pop_launch_dir_override();
+        assert_eq!(link, None);
     }
 
     #[test]

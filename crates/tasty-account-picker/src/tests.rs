@@ -21,6 +21,11 @@ fn selection_changes_only_after_the_provider_confirms_it() {
     model.respond(&Request::List, Ok(json!({"default":"work","rows":[]})), &tr);
     assert_eq!(model.current, "work");
     assert!(model.error.is_none());
+    model.load(&json!({"default":"work","rows":[{"name":"Work","id":"work"}]}));
+    model.respond(&Request::List, Err(IpcMethodError::new("unavailable")), &tr);
+    assert!(model.error.is_some());
+    assert!(model.current.is_empty());
+    assert!(model.rows.is_empty());
 }
 
 #[test]

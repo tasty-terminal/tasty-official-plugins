@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-markdown"
-version = "0.2.34"
+version = "0.2.35"
 edition = "2024"
 license = "MIT"
 description = "Markdown viewer surface plugin (webview)"
@@ -11,6 +11,7 @@ name = "tasty-plugin-markdown"
 path = "src/main.rs"
 
 [dependencies]
+tasty-utils.workspace = true
 # 본문은 WebView, 팝업은 egui-mesh로 그린다.
 tasty-plugin-sdk = { workspace = true, features = ["egui-mesh"] }
 # 호스트와 같은 언어팩 글꼴 검증 함수를 사용한다.
@@ -48,6 +49,7 @@ usvg = { version = "0.37", default-features = false }
 tasty-icons = { workspace = true, default-features = false }
 
 [dev-dependencies]
+tasty-utils = { workspace = true, features = ["test-support"] }
 tasty-plugin-manifest.workspace = true
 # 렌더링 시험에서 완성된 테마 색 집합을 사용한다.
 tasty-themes.workspace = true

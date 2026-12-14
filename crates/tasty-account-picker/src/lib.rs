@@ -83,6 +83,10 @@ impl Model {
         let data = match response {
             Ok(data) => data,
             Err(err) => {
+                if matches!(req, Request::List) {
+                    self.current.clear();
+                    self.rows.clear();
+                }
                 if matches!(req, Request::Status(_)) {
                     self.job = None;
                 }
@@ -242,6 +246,9 @@ fn draw(
         if button(ui, theme, tr.t("picker.try_again")) {
             *action = Some(Request::List);
         }
+    }
+    if model.current.is_empty() && model.job.is_none() {
+        return;
     }
     let system = Row {
         id: "system".into(),

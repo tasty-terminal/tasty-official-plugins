@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-image"
-version = "0.2.31"
+version = "0.2.32"
 edition = "2024"
 license = "MIT"
 description = "Image surface viewer / paint canvas plugin (egui-mesh + bitmap texture)"
@@ -11,6 +11,7 @@ name = "tasty-plugin-image"
 path = "src/main.rs"
 
 [dependencies]
+tasty-utils.workspace = true
 tasty-plugin-sdk = { workspace = true, features = ["egui-mesh"] }
 # 호스트와 같은 언어팩 폰트 검사·설치 함수를 사용한다.
 tasty-egui-theme.workspace = true
@@ -40,6 +41,7 @@ usvg = { version = "0.37", default-features = false }
 tasty-icons = { workspace = true, default-features = false }
 
 [dev-dependencies]
+tasty-utils = { workspace = true, features = ["test-support"] }
 # 언어별 시험의 대상 목록을 내장 언어 정본에서 얻는다.
 tasty-i18n.workspace = true
 # 입력칸 시험이 기본 테마로 팝업을 그린다.
