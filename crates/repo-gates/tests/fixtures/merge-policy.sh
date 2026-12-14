@@ -32,8 +32,8 @@ expect() {
 # shellcheck source=scripts/lib/merge-policy.sh
 . "$root/scripts/lib/merge-policy.sh"
 allowed=" release:main develop:main develop:release release:develop main:release "
-for current in develop release main work/x conductor/wt-1; do
-    for source in develop release main work/x conductor/wt-1; do
+for current in develop release main work/x topic/wt-1; do
+    for source in develop release main work/x topic/wt-1; do
         want=1
         case "$allowed" in *" $current:$source "*) want=0 ;; esac
         got=0
