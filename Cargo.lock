@@ -2466,7 +2466,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-image"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "anyhow",
  "arboard",

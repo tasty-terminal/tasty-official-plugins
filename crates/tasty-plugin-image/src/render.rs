@@ -64,7 +64,11 @@ fn probed_input(
 
 /// Render one frame of the image surface into `ctx`.
 pub(crate) fn draw(ctx: &egui::Context, theme: &Theme, tr: &Translator, doc: &mut ImageDoc) {
-    let frame = egui::Frame::new().fill(theme.bg_panel().to_egui());
+    // Leave the canvas transparent. The host composites its local focus bed under the shared mesh.
+    let mut frame = egui::Frame::new();
+    if doc.new_image_popup || doc.save_path_popup {
+        frame = frame.fill(theme.bg_panel().to_egui());
+    }
     egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
         #[cfg(test)]
         {
@@ -79,6 +83,7 @@ pub(crate) fn draw(ctx: &egui::Context, theme: &Theme, tr: &Translator, doc: &mu
             return;
         }
 
+        let toolbar = ui.painter().add(egui::Shape::Noop);
         let pad = theme.spacing_sm.value();
         // 표시 모드와 비율 문구는 프레임 시작 값으로 고정한다. Edit·Cancel 과 줌 버튼은 그리는 도중 문서를
         // 바꾸므로, 고정하지 않으면 툴바의 측정과 그리기가 다른 값을 본다. 바뀐 값은 다음 프레임에 그려진다.
@@ -91,6 +96,12 @@ pub(crate) fn draw(ctx: &egui::Context, theme: &Theme, tr: &Translator, doc: &mu
 
         // 구분선은 툴바 아래(캔버스 top)에 긋는다. 캔버스 바탕이 획을 덮지 않도록 캔버스 다음에 그린다.
         let sep_y = ui.available_rect_before_wrap().top();
+        let mut bar = ui.max_rect();
+        bar.max.y = sep_y;
+        ui.painter().set(
+            toolbar,
+            egui::Shape::rect_filled(bar, 0.0, theme.bg_panel().to_egui()),
+        );
         let sep_x = ui.max_rect().x_range();
         draw_canvas(ui, theme, tr, doc);
         ui.painter().hline(
@@ -532,9 +543,6 @@ fn draw_canvas(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, doc: &mut Imag
     {
         probe::update(ui.ctx(), |p| p.canvas = Some(response.id));
     }
-
-    ui.painter()
-        .rect_filled(rect, 0.0, theme.bg_sidebar().to_egui());
 
     let Some(img) = doc.original_image.as_ref() else {
         if canvas_state(ui, theme, tr, rect, doc) {
