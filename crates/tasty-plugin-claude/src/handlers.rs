@@ -757,6 +757,25 @@ fn require_parent<H: HostCall>(
     }
 }
 
+/// 호출자가 `parent_external` 로 준 외부 부모 키. 없으면 `None` 이다. workflow 실행(`run:`)과
+/// task(`task:`)의 키만 받는다. `attach:`·`codex:` 처럼 다른 경로가 정하는 부모는 호출자가 직접 줄 수
+/// 없다. 키의 나머지 규칙은 호스트가 검사한다.
+fn external_parent(params: &Value, tr: &Translator) -> Result<Option<String>, IpcMethodError> {
+    match params.get("parent_external") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(key))
+            if ["run:", "task:"]
+                .iter()
+                .any(|p| key.len() > p.len() && key.starts_with(p)) =>
+        {
+            Ok(Some(key.clone()))
+        }
+        Some(_) => Err(IpcMethodError::invalid_params(
+            tr.t("claude.params.parent_external_invalid"),
+        )),
+    }
+}
+
 /// 응답에 싣는 부모. 물리 부모는 기존 `parent_surface_id`, 외부 부모는 `parent_external` 이다.
 pub(crate) fn describe_parent(target: &ParentTarget, out: &mut serde_json::Map<String, Value>) {
     match target {
@@ -1500,10 +1519,27 @@ pub(crate) fn handle_spawn<H: HostCall>(
         );
     }
     let options = crate::session_options::SessionOptions::parse(params, tr)?;
-    let target = require_parent(host, returns, params, tr)?;
+    // 호출자가 준 외부 부모. surface 가 없는 부모라 부모에게 알리는 훅과 체크를 걸지 않는다.
+    let external = external_parent(params, tr)?;
+    let target = match &external {
+        Some(_) => match parent_target(host, params, tr)? {
+            ParentTarget::Legacy(None) => ParentTarget::Legacy(None),
+            _ => {
+                return Err(IpcMethodError::invalid_params(
+                    tr.t("claude.params.parent_conflict"),
+                ));
+            }
+        },
+        None => require_parent(host, returns, params, tr)?,
+    };
     let registered_at = crate::error_scan::idle::At::now();
     let with_prompt = params.get("prompt").and_then(|v| v.as_str()).is_some();
     if let Some(anchor) = crate::remote::spawn_anchor(host, params, tr)? {
+        if external.is_some() {
+            return Err(IpcMethodError::invalid_params(
+                tr.t("claude.params.parent_external_remote"),
+            ));
+        }
         let out = crate::remote::spawn(returns, host, params, &target, anchor, tr)?;
         // 결과불명으로 늦게 묶이는 자식(late_spawn)에는 체크를 걸지 않는다. 응답에 자식이 있을 때만 건다.
         if let Some(child) = out
@@ -1533,6 +1569,9 @@ pub(crate) fn handle_spawn<H: HostCall>(
 
     let mut sp = forward(params, &["workspace", "pane", "cwd", "role", "nickname"]);
     target.insert(&mut sp, "parent");
+    if let Some(key) = &external {
+        sp.insert("parent_external".into(), json!(key));
+    }
     let (resp, child_surface_id) = create_child(
         returns,
         host,
@@ -1561,6 +1600,9 @@ pub(crate) fn handle_spawn<H: HostCall>(
     let mut out = resp;
     if let Some(obj) = out.as_object_mut() {
         describe_parent(&target, obj);
+        if let Some(key) = &external {
+            obj.insert("parent_external".into(), json!(key));
+        }
         obj.insert("requested_session_options".into(), options.json());
     }
 

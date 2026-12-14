@@ -982,6 +982,7 @@ surface 전체 선언은 작업 종료나 대기가 아닌 Stop으로 끝나지 
 - Given 입력을 기다리는(`needs_input`) Claude 자식에 답을 `tell`로 보낸 부모 When 자식이 답을 처리하고 그 턴을 끝냄 Then 그 Stop 하나가 체크를 끝내 idle 줄이 없다.
 - Given 오류 없이 `stale`로 멈춘 자식과 부모 A(idle 체크 있음)·부모 B(체크 없음) When `no_output_notice_secs`가 지남 Then A는 idle 줄 하나만, B는 정지 줄 하나를 받는다.
 - Given 부모 인스턴스 When `tasty claude spawn` Then 자식 인스턴스가 페인 분할로 생성되고 `children` 에 보인다.
+- Given IPC `claude.spawn` 호출에 `surface` 없이 `parent_external: "run:<실행 id>"`(또는 `task:<task id>`) When 호출 Then 그 키를 외부 부모로 하는 자식이 생기고 응답에 `parent_external` 이 실린다. 부모 surface 가 없으므로 부모에게 알리는 훅과 조용함 체크는 걸지 않는다. `surface` 와 함께 주거나, Codex 대화에서 온 호출이거나, 키가 `run:`·`task:` 로 시작하지 않으면(`attach:`·`codex:` 등) 자식을 만들지 않고 거절한다. 대상이 attach mirror 면 거절한다.
 - Given 상태 훅과 로그 기록이 정상 동작하는 자식 When `tasty claude spawn` 또는 `tell` 뒤 자식이 그 턴을 시작해 끝냄 Then caller의 completion-log에 `[info] … state changed` 한 줄이 남고, 그 뒤 자식이 스스로 연 턴은 줄을 남기지 않는다. 다음 `tell`의 턴 끝은 다시 한 줄이다.
 - Given `tell` 뒤 AskUserQuestion으로 입력을 기다리는 자식 When PreToolUse와 Notification(`permission_prompt`)이 함께 옴 Then `[warning] … waiting for input` 한 줄만 남는다.
 - Given 활동 없이 끝난 자식 When 프로세스가 끝남 Then `[error]` 종료 줄이 남는다.

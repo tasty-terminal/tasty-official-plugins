@@ -1074,6 +1074,7 @@ opt-in 실서버 시험 셋은 시험 밖 준비가 있어야 격리 환경에�
 - Given Linux/macOS 의 sh/bash/zsh 에 `codex` alias 또는 function 이 우회 옵션을 추가한다 When `launch`/`spawn`/`respawn`/`reboot` 의 helper 명령을 실행한다 Then helper 는 tasty 가 결정한 thread·프롬프트 파일·정책 인자만 받는다.
 
 - Given 플러그인 활성 When `tasty codex spawn --prompt "…"` Then 자식 Codex 가 페인 분할로 생성되고 CLI는 호스트 응답 후 반환하며 자식 작업 완료는 기다리지 않는다.
+- Given Codex 대화가 아닌 호출자의 IPC `codex.spawn` 호출에 `surface` 없이 `parent_external: "run:<실행 id>"`(또는 `task:<task id>`) When 호출 Then 그 키를 외부 부모로 하는 자식이 생긴다. 부모 surface 가 없으므로 상태 로그 훅은 걸지 않는다. `surface` 와 함께 주거나 키가 `run:`·`task:` 로 시작하지 않으면(`attach:`·`codex:` 등) 자식을 만들지 않고 거절한다. 대상이 attach mirror 면 거절한다.
 - Given 자식 When `tasty codex tell <msg>` Then 줄바꿈 보존하며 메시지가 전송·제출되고 CLI는 호스트 응답 후 반환하며 자식 작업 완료는 기다리지 않는다.
 - Given 상태 훅과 로그 기록이 정상 동작하는 대상 When `tell` 뒤 그 턴이 끝남 Then caller의 상태 로그에 `[info]` 완료 줄 한 줄이 남고, 그 뒤 대상이 스스로 연 턴은 줄을 남기지 않는다. 승인 대기는 `[warning] … waiting for approval` 한 줄, 프로세스 종료는 `[error]` 한 줄이다.
 - Given 같은 부모가 같은 자식에 `tasty codex tell`을 여러 번 보낸 상태 When 자식의 턴이 한 번 끝남 Then 부모의 상태 로그에 완료 줄이 한 줄 남는다. 다른 부모가 등록한 그룹은 지우지 않는다.

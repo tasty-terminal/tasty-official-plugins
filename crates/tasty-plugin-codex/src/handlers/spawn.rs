@@ -49,14 +49,34 @@ pub(crate) fn handle_spawn<H: HostCall>(
             sp.extend(parent.clone());
             (Some(receiver), parent)
         }
-        None => {
-            let parent = require_target_surface(params, tr)?;
-            sp.insert("parent".into(), json!(parent));
-            (
-                None,
-                Map::from_iter([("surface".to_string(), json!(parent))]),
-            )
-        }
+        // 호출자가 준 외부 부모. surface 가 없는 부모라 결과 수신처도 상태 로그 훅도 없다.
+        None => match external_parent(params, tr)? {
+            Some(key) => {
+                if optional_target_surface(params, tr)?.is_some() {
+                    return Err(IpcMethodError::invalid_params(
+                        tr.t("codex.params.parent_conflict"),
+                    ));
+                }
+                if anchor.is_some() {
+                    return Err(IpcMethodError::invalid_params(
+                        tr.t("codex.params.parent_external_remote"),
+                    ));
+                }
+                sp.insert("parent_external".into(), json!(key));
+                (
+                    None,
+                    Map::from_iter([("parent_external".to_string(), json!(key))]),
+                )
+            }
+            None => {
+                let parent = require_target_surface(params, tr)?;
+                sp.insert("parent".into(), json!(parent));
+                (
+                    None,
+                    Map::from_iter([("surface".to_string(), json!(parent))]),
+                )
+            }
+        },
     };
     if let Some(anchor) = anchor {
         let receiver_id = receiver.as_ref().map(|r| r.receiver_id.as_str());
@@ -103,7 +123,7 @@ pub(crate) fn handle_spawn<H: HostCall>(
 
     // 경고 기준을 넘어도 spawn은 성공으로 반환한다. 외부 부모의 자식 목록은 창을 고르도록
     // spawn한 workspace를 함께 넘긴다.
-    if receiver.is_some()
+    if !parent.contains_key("surface")
         && let Some(ws) = params.get("workspace").filter(|w| !w.is_null())
     {
         parent.insert("workspace".into(), ws.clone());
@@ -116,4 +136,23 @@ pub(crate) fn handle_spawn<H: HostCall>(
     }
 
     Ok(out)
+}
+
+/// 호출자가 `parent_external` 로 준 외부 부모 키. 없으면 `None` 이다. workflow 실행(`run:`)과
+/// task(`task:`)의 키만 받는다. `attach:`·`codex:` 처럼 다른 경로가 정하는 부모는 호출자가 직접 줄 수
+/// 없다. 키의 나머지 규칙은 호스트가 검사한다.
+fn external_parent(params: &Value, tr: &Translator) -> Result<Option<String>, IpcMethodError> {
+    match params.get("parent_external") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(key))
+            if ["run:", "task:"]
+                .iter()
+                .any(|p| key.len() > p.len() && key.starts_with(p)) =>
+        {
+            Ok(Some(key.clone()))
+        }
+        Some(_) => Err(IpcMethodError::invalid_params(
+            tr.t("codex.params.parent_external_invalid"),
+        )),
+    }
 }

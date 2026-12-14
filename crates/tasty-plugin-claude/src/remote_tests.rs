@@ -1977,3 +1977,50 @@ fn an_explicit_mode_runs_the_remote_spawn_past_an_unknown_server_setting() {
         "the child command carries the explicit mode"
     );
 }
+
+/// 호출자가 `parent_external` 을 주면 surface 없이 그 외부 부모 아래에 자식을 만든다. 부모 surface 가
+/// 없으므로 알림 훅은 걸지 않는다. surface 와 함께 주거나 빈 값이면 자식을 만들지 않고 거절한다.
+#[test]
+fn a_spawn_under_an_external_parent_needs_no_surface() {
+    let local = || {
+        Host::new(|method, _| match method {
+            "attach.agent_target" => Ok(json!({ "remote": false })),
+            "terminal.spawn" => Ok(json!({ "child_surface_id": 21, "child_index": 0 })),
+            "hook.list" => Ok(json!([])),
+            _ => Ok(json!({})),
+        })
+    };
+    let params = |extra: Value| {
+        let mut p =
+            json!({ "workspace": "1", "prompt": "do it", "parent_external": "run:w-1-000007" });
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        p
+    };
+
+    let (_d, returns) = store();
+    let host = local();
+    let out =
+        crate::handlers::handle_spawn(&scanner(), &returns, &host, &params(json!({})), None, &tr())
+            .unwrap();
+    assert_eq!(out["child_surface_id"], json!(21));
+    assert_eq!(out["parent_external"], json!("run:w-1-000007"));
+    let spawn = &host.params_of("terminal.spawn")[0];
+    assert_eq!(spawn["parent_external"], json!("run:w-1-000007"));
+    assert!(spawn.get("parent").is_none(), "{spawn}");
+    assert!(host.params_of("hook.set").is_empty());
+
+    for bad in [
+        json!({ "surface": 3 }),
+        json!({ "parent_external": "" }),
+        json!({ "parent_external": "codex:x" }),
+    ] {
+        let host = local();
+        let err =
+            crate::handlers::handle_spawn(&scanner(), &returns, &host, &params(bad), None, &tr())
+                .unwrap_err();
+        assert!(err.message.contains("parent_external"), "{}", err.message);
+        assert!(host.params_of("terminal.spawn").is_empty());
+    }
+}

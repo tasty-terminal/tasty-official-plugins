@@ -343,6 +343,53 @@ fn an_interrupt_ends_the_turn() {
     assert!(lines[0].contains("state changed (via tell)"), "{lines:?}");
 }
 
+/// 호출자가 `parent_external` 을 주면 surface 없이 그 외부 부모 아래에 자식을 만든다. 부모 surface 가
+/// 없으므로 완료 훅은 걸지 않는다. surface 와 함께 주거나 빈 값이면 자식을 만들지 않고 거절한다.
+#[test]
+fn a_spawn_under_an_external_parent_needs_no_surface() {
+    let rig = Rig::new();
+    let params = json!({ "workspace": "1", "parent_external": "run:w-1-000007" });
+    rig.fx
+        .with(|d| handle_spawn(&rig.host, &params, &rig.fx.tr, d))
+        .expect("spawn");
+    {
+        let calls = rig.host.calls.borrow();
+        let made: Vec<&Value> = calls
+            .iter()
+            .filter(|c| c.get("parent_external").is_some() && c.get("children").is_none())
+            .collect();
+        assert!(
+            made.iter()
+                .any(|c| c["parent_external"] == "run:w-1-000007" && c.get("parent").is_none()),
+            "{calls:?}"
+        );
+    }
+    assert!(rig.host.done_hooks().is_empty());
+
+    let spawns = |rig: &Rig| {
+        rig.host
+            .methods
+            .borrow()
+            .iter()
+            .filter(|m| *m == "terminal.spawn")
+            .count()
+    };
+    let before = spawns(&rig);
+    assert_eq!(before, 1);
+    for bad in [
+        json!({ "workspace": "1", "parent_external": "run:x", "surface": PARENT }),
+        json!({ "workspace": "1", "parent_external": "" }),
+        json!({ "workspace": "1", "parent_external": "attach:o3" }),
+    ] {
+        let err = rig
+            .fx
+            .with(|d| handle_spawn(&rig.host, &bad, &rig.fx.tr, d))
+            .unwrap_err();
+        assert!(err.message.contains("parent_external"), "{}", err.message);
+    }
+    assert_eq!(spawns(&rig), before);
+}
+
 /// 정책을 고르지 않은 spawn 은 자식에 보내는 helper 줄에 승인 인자를 붙이지 않는다.
 #[test]
 fn a_spawn_without_a_chosen_policy_sends_no_approval() {
