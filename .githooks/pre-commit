@@ -57,18 +57,13 @@ STAGED_RS=$(printf '%s\n' "$STAGED_ALL" | grep -E '\.rs$' || true)
 
 # ─
 # M.1  merge commits
-# Only back merges and promotions between develop, release and main. Same decision as pre-merge-commit.
-merge_commit_permitted() {
-    [ -f scripts/lib/merge-policy.sh ] || return 1
-    # shellcheck source=scripts/lib/merge-policy.sh
-    . scripts/lib/merge-policy.sh
-    merge_commit_allowed
-}
-if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 && ! merge_commit_permitted; then
+# Blocks every merge commit made with git commit after resolving a conflict. A merge without
+# a conflict is blocked by pre-merge-commit. The rule: docs/branching.md#no-merge-commits
+if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
     red "✘ A merge commit cannot be made here. Use rebase and fast-forward merges."
     echo
     yellow "▸ History stays linear: changes land with rebase."
-    yellow "  Merge commits are only for back merges and promotions between develop, release and main."
+    yellow "  develop, release and main move only by fast-forward. No merge commit is allowed."
     yellow "  Abort the merge in progress and try again as follows."
     echo
     yellow "▸ Commands:"

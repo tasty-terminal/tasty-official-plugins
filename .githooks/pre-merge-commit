@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Blocks merge commits except back merges and promotions. Fast-forward merges do not run this hook.
-# A merge commit made with git commit after resolving a conflict is checked by M.1 in pre-commit
-# with the same decision. Allowed merges: docs/branching.md.
+# Blocks every merge commit. The history of develop, release and main is a single line, and
+# the branches move only by fast-forward. Fast-forward merges do not run this hook.
+# A merge commit made with git commit after resolving a conflict is blocked by M.1 in pre-commit.
+# The rule: docs/branching.md#no-merge-commits
 # Install: bash scripts/dev-setup.sh
 # Ported from tasty .githooks/pre-merge-commit.
 set -e
@@ -9,19 +10,8 @@ set -e
 red()    { printf '\033[31m%s\033[0m\n' "$*" >&2; }
 yellow() { printf '\033[33m%s\033[0m\n' "$*" >&2; }
 
-cd "$(git rev-parse --show-toplevel)"
-
-# Without the decision file every merge commit is blocked.
-if [ -f scripts/lib/merge-policy.sh ]; then
-    # shellcheck source=scripts/lib/merge-policy.sh
-    . scripts/lib/merge-policy.sh
-    if merge_commit_allowed; then
-        exit 0
-    fi
-fi
-
 red 'A merge commit cannot be made here. Use rebase and fast-forward merges.'
-yellow 'Merge commits are only for back merges and promotions between develop, release and main.'
+yellow 'develop, release and main move only by fast-forward. No merge commit is allowed.'
 yellow 'Abort the merge in progress first:'
 yellow '    git merge --abort'
 yellow 'Then bring the target branch into the work branch:'

@@ -472,8 +472,8 @@ log shows that fetching the database failed, rerun the job.
 
 `release.yml` runs the same check in its own `audit` job, on the tag run and on the
 manual run of a candidate, and `publish` needs it, so no release is published with a
-vulnerable dependency. This matters because a hotfix candidate branch is not a push
-branch of `ci.yml`, and `release.yml` does not wait for `ci.yml`. The job uses the same
+vulnerable dependency. This matters because `release.yml` does not wait for `ci.yml`.
+The job uses the same
 `CARGO_AUDIT_VERSION`, the same install step, and `scripts/check.sh audit` on the commit
 of the run; when updating the tool, change both workflows. The `audit` job of `ci.yml`
 stays to report a new advisory early on `develop`. The tests
@@ -574,7 +574,7 @@ would leave that range unchecked.
   (`pin_check_included_build_scripts`). An
   update of a crates.io crate in `Cargo.lock` needs one too, unless the plugin is already
   above its version at the tip of `origin/main` (the local `main` only when there is no
-  `origin/main`). `main` moves only for releases and hotfixes, so its tip is the baseline.
+  `origin/main`). `main` moves only for releases, so its tip is the baseline.
   Neither tags nor the state of Releases are read, and the tip can be ahead of what is
   published: between a tag push and its publish, and while a pre-release waits for
   promotion. A local check uses the `origin/main` the clone last
@@ -1280,7 +1280,7 @@ releases up to v0.14.0 ignore it.
   nine manifests carry the same value: a Release builds them from one tasty rev and its
   notes have one `Requires Tasty` line. The value changes with every Release. It goes in
   after the tasty maintainers have fixed the release number and before the tag, in the
-  step of [Promoting to release](branching.md#promoting-to-release) that hotfixes share.
+  first step of [Promoting to release](branching.md#promoting-to-release).
   A guessed number above the version of the Tasty release that bundles the tag stops
   tasty's release build when it fetches the plugins.
 - **Format.** `crates/plugin-pin-check/tests/pin.rs` reads the nine manifests with

@@ -2615,7 +2615,7 @@ note() { NOTES="$NOTES
 [plugin-version] note: $*"; }
 
 # The baseline of released versions: the tip of origin/main, written "<ref> (<sha8>)".
-# main moves only for releases and hotfixes, so its tip is the baseline. Neither tags nor
+# main moves only for releases, so its tip is the baseline. Neither tags nor
 # the state of Releases are read, so the result does not depend on which tags a clone
 # fetched; the tip can be ahead of what is published (between a tag push and its publish,
 # and while a pre-release waits for promotion). A local main is used only when origin/main

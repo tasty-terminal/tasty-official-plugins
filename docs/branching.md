@@ -4,11 +4,18 @@ This repository uses the same three branches as tasty. The rules are defined in 
 [branch model](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/branching.md),
 which is the reference. This page summarizes them and lists what differs here.
 
-| Branch | Meaning | What goes in |
+The history of the three branches is a single line. Every commit goes to `develop`
+first, and `release` and `main` move only by fast-forward to a commit that is already on
+`develop`. No merge commit is made (decided 2026-12-15).
+
+| Branch | Meaning | How it moves |
 |---|---|---|
-| `develop` | Version under development. The integration branch and the GitHub default branch | Work branches that pass CI, fast-forwarded. Back-merges from `release` and `main` |
-| `release` | Release candidate | A commit chosen from `develop`. Verification on real runs, release fixes, and the version commit. Back-merges from `main` |
-| `main` | Released version. Release tags (`v*`) go only on `main` commits | `release` at release time. Hotfixes |
+| `develop` | Version under development. The integration branch and the GitHub default branch | Work branches that pass CI, fast-forwarded. Features, fixes, release fixes, and the version commit all land here first |
+| `release` | Release candidate | Fast-forwarded to a commit chosen from `develop`. Nothing is committed on it directly |
+| `main` | Released version. Release tags (`v*`) go only on `main` commits | Fast-forwarded to the `release` commit to release. Nothing is committed on it directly |
+
+So `main` is always an ancestor of `release` or the same commit, and `release` is always
+an ancestor of `develop` or the same commit.
 
 The repository version is in `VERSION`. A release tag is `v` + `VERSION`, for example
 `v0.1.0` for `0.1.0`.
@@ -33,33 +40,36 @@ target it, and a manual workflow run without `--ref` runs on it.
    Release takes this step, a hotfix included. Do not make a new tag whose manifests
    have no value: the only such tags are the ones `UNVALUED_TAGS` in
    `scripts/release-promote.sh` lists.
-2. Move `release` to a commit chosen from `develop`. If `release` is an ancestor of that
-   commit, use `git merge --ff-only <commit>`. Otherwise (a release fix is not yet on
-   `develop`) merge it with a merge commit.
-3. Verify the candidate on `release`. Commit release fixes on `release`. Then check the
-   [release run of the candidate](#release-run-of-the-candidate) with `--ref release`:
-   it is the only run that builds Windows ARM64 and Linux ARM64 before the tag. After
-   that run, only the version commit of step 4 may go on `release`. A release fix, or the
-   back-merge of a `main` hotfix in step 1 of [Releasing to main](#releasing-to-main),
+2. Fast-forward `release` to the candidate, a commit chosen from `develop`
+   (`git merge --ff-only <commit>`), and push `develop` and `release`.
+3. Verify the candidate on `release`. Commit release fixes on `develop`, not on
+   `release`, and fast-forward `release` again to the commit that holds them. Then check
+   the [release run of the candidate](#release-run-of-the-candidate) with
+   `--ref release`: it is the only run that builds Windows ARM64 and Linux ARM64 before
+   the tag. After that run, only the version commit of step 4 may follow the candidate.
+   A release fix, or any other commit that lands on `develop` before the version commit,
    makes a new candidate, which needs a new run.
-4. When verification is done, make the version commit on `release`: it bumps `VERSION`,
-   and its body is the release note. Check it before tagging, as the
+4. When verification is done, make the version commit on `develop`, on top of the
+   candidate: it bumps `VERSION`, and its body is the release note. Fast-forward
+   `release` to it. Check it before tagging, as the
    [release run of the candidate](#release-run-of-the-candidate) describes.
-5. Back-merge the fixes and the version commit from `release` into `develop`. If
-   `develop` is ahead, this is a merge commit.
 
-`release` takes no new features: only verification, release fixes, and the version
-commit.
+The version commit is made at the tip of `develop`, so a Release contains every commit
+on `develop` up to its version commit, including commits that landed after the candidate
+was first chosen. `release` takes no commit of its own: it only points at the candidate
+and then at the version commit.
 
 ## Releasing to main
 
-1. Fast-forward `main` to `release` (`git merge --ff-only release`). The release notes
-   are the body of the tag commit, so the tag goes on the version commit, not on a
-   merge commit. If `main` has a hotfix that `release` lacks, back-merge `main` into
-   `release` first and make the version commit on top of that merge.
+1. Fast-forward `main` to the version commit, the tip of `release`
+   (`git merge --ff-only release`). The release notes are the body of the tag commit, so
+   the tag goes on the version commit.
 2. Tag the version commit with `v` + `VERSION`: `git tag -a vX.Y.Z -m vX.Y.Z`.
-3. Push `release`, `main`, and the tag together:
-   `git push --atomic origin release main vX.Y.Z`.
+3. Push `develop`, `release`, `main`, and the tag together:
+   `git push --atomic origin develop release main vX.Y.Z`.
+
+After the push, `release` and `main` are the version commit and `develop` already
+contains it. No step brings the branches back together after a release.
 
 The tag push starts `release.yml`, which checks that the tag commit is on `main` and
 that the tag equals `v` + `VERSION`, then publishes the Release of the tag as a
@@ -81,31 +91,26 @@ in the upload step of `publish`); check the Release by hand as
 
 ## Hotfixes
 
-1. Branch from `main`, fix, and land the fix on `main`.
-2. Before the version commit, on `main`: set the minimum Tasty of the manifests and bump
-   the plugins as step 1 of [Promoting to release](#promoting-to-release) describes.
-   Then push this candidate to a hotfix branch on the remote and check the
-   [release run of the candidate](#release-run-of-the-candidate) with `--ref` set to
-   that branch. Only the version commit of step 3 may follow it on `main`.
-3. On `main`, make the version commit: it bumps the patch number in `VERSION`, and its
-   body is the release note. Check it before tagging, as the
-   [release run of the candidate](#release-run-of-the-candidate) describes.
-4. Tag the version commit (`git tag -a vX.Y.Z -m vX.Y.Z`) and push `main` with the tag
-   only: `git push --atomic origin main vX.Y.Z`. `release` is not part of this push.
-   The tag push publishes a pre-release, as for a release.
-5. Back-merge `main` into `release` and `develop`. If the target is ahead, this is a
-   merge commit.
-6. Promote the hotfix Release to Latest with `promote.yml` after a published Tasty
+An urgent fix of a released version goes out the same way as any release. There is no
+separate path from `main` and no hotfix candidate branch.
+
+1. Land the fix on `develop`.
+2. Release from `develop`: every step of [Promoting to release](#promoting-to-release)
+   and [Releasing to main](#releasing-to-main), with the patch number of `VERSION`
+   bumped in the version commit.
+3. Promote the hotfix Release to Latest with `promote.yml` after a published Tasty
    release bundles it, as in step 4 of [Releasing to main](#releasing-to-main).
 
-A change of the promotion checks alone (`scripts/release-promote.sh`, its tests, and its
-docs) goes to `main` without a version commit, tag, or Release, because `promote.yml` runs
-the script of `main` ([Promotion](ci.md#promotion)): fast-forward `develop`, `release`,
-and `main` to it, or, if `develop` or `release` holds other work, land it on `main` alone
-and back-merge `main` as in step 5.
+A hotfix Release therefore contains not only the fix but every commit on `develop` up to
+its version commit.
 
-Do not back-merge with cherry-pick. A cherry-picked commit has a different hash, so the
-next `release` to `main` promotion cannot fast-forward.
+A change of the promotion checks alone (`scripts/release-promote.sh`, its tests, and its
+docs) takes effect when it is on `main`, because `promote.yml` runs the script of `main`
+([Promotion](ci.md#promotion)). It lands on `develop` first, like every commit, and
+reaches `main` by fast-forward. If `develop` holds nothing else since `main`, fast-forward
+`release` and `main` to it without a version commit, tag, or Release. If `develop` holds
+other work, the change cannot reach `main` apart from that work: it reaches `main` with
+the next Release of `develop`.
 
 ## Release run of the candidate
 
@@ -113,19 +118,19 @@ The push and pull request workflows do not build Windows ARM64 or Linux ARM64
 ([Platforms and runners](ci.md#platforms-and-runners)). A manual run of `release.yml`
 on the candidate builds them before the tag. It runs `release-meta`, `audit`, and the
 five `package` jobs and skips `create-release` and `publish`, so it checks the packaging,
-the metadata, and the advisories of `Cargo.lock`, and creates no Release. A hotfix
-candidate branch is not a push branch of `ci.yml`, so for a hotfix this run is the first
-advisory check of the candidate ([Advisory check](ci.md#advisory-check)). The metadata check includes the tie of `epaint` to
+the metadata, and the advisories of `Cargo.lock`, and creates no Release
+([Advisory check](ci.md#advisory-check)). The metadata check includes the tie of `epaint` to
 the `epaint` row of tasty and the reading of each manifest's `min_tasty_version` as
 promotion reads it, which run only in release runs ([Jobs](ci.md#jobs)), so this run is
 the first to check them. Every step below that checks the run uses that one run, found
 by its ID; a wait or a check on every run of the commit can count another run.
 
-1. Push the candidate to the remote branch, note the commit (`S`) and the time, and
-   request the run once: `gh workflow run release.yml --ref <branch>`. Do not send the
-   request again if it fails; look for the run first.
+1. Push `develop` and `release` with the candidate at the tip of `release`, note the
+   commit (`S`) and the time, and request the run once:
+   `gh workflow run release.yml --ref release`. Do not send the request again if it
+   fails; look for the run first.
 2. Take the run ID from
-   `gh run list --workflow release.yml --event workflow_dispatch --branch <branch> --json databaseId,headBranch,headSha,event,createdAt`:
+   `gh run list --workflow release.yml --event workflow_dispatch --branch release --json databaseId,headBranch,headSha,event,createdAt`:
    the one run with that branch, `headSha` equal to `S`, and `createdAt` after the
    request.
 3. Wait on that ID only: `gh run watch <ID> --exit-status`. Then
@@ -160,34 +165,37 @@ by its ID; a wait or a check on every run of the commit can count another run.
    types the test printed as not compared.
 7. Before tagging, check the version commit: its parent is `S`, it changes only
    `VERSION`, and `scripts/release-check.sh tag vX.Y.Z "$(tr -d '\r\n' < VERSION)"`
-   passes on it, the check that `create-release` runs. Any other change after `S` needs
-   a new run on the new candidate.
+   passes on it, the check that `create-release` runs. Any other change after `S`,
+   including a commit that landed on `develop` in the meantime, needs a new run on the
+   new candidate.
 
 Whether the tag commit is on `main` is checked only by `create-release` on the tag push.
 
-## Merge commits
+## No merge commits
 
-Merge commits are made only in these cases:
+No merge commit is made on `develop`, `release`, or `main`, and there is no exception.
+A branch moves in one way only: by fast-forward (`git merge --ff-only`).
 
-| Current branch | Source branch | Kind |
-|---|---|---|
-| `release` | `main` | back-merge |
-| `develop` | `main` | back-merge |
-| `develop` | `release` | back-merge |
-| `release` | `develop` | promotion |
-| `main` | `release` | promotion |
+- When a work branch is behind `develop` and cannot fast-forward, rebase the work branch
+  onto `develop`.
+- When `release` or `main` cannot fast-forward, that branch holds a commit that
+  `develop` lacks. Do not merge it. Stop the release and find out where the commit came
+  from.
+- Do not cherry-pick a commit onto `release` or `main`. A cherry-picked commit has a
+  different hash, so the next fast-forward fails.
 
-The `pre-merge-commit` and `pre-commit` hooks enforce this table. Install them with
+The `pre-merge-commit` hook and the M.1 check of `pre-commit` refuse every merge commit,
+whatever the current branch and the merged branch are. Neither hook runs on a
+fast-forward. Install them with
 `bash scripts/dev-setup.sh`, which sets `core.hooksPath` to `.githooks` and then runs
 `cargo fetch --locked` for the plugin version check. The setting is shared by every
 worktree of the clone, and each worktree runs the hooks of its own branch, unless a
 worktree sets its own core.hooksPath with `git config --worktree` (`scripts/check.sh` then
 warns there).
 
-The merge commit rule is enforced only by the local hooks; CI does not check merge
-commits. A clone without the hooks can push a merge commit outside this table, so
-`scripts/check.sh` warns when `core.hooksPath` is not set (see the
-[README](../README.md#local-commands)).
+The rule is enforced only by the local hooks; CI does not check merge commits. A clone
+without the hooks can push a merge commit, so `scripts/check.sh` warns when
+`core.hooksPath` is not set (see the [README](../README.md#local-commands)).
 
 ## Delegated hook checks
 
@@ -261,8 +269,8 @@ commits are only checked by the hooks.
   for c in $(git rev-list --reverse <base>..HEAD); do bash scripts/check-plugin-version-bump.sh --range "$c^" "$c" || exit 1; done
   ```
 - The git hooks are in `.githooks/`, as in tasty, with fewer checks: `pre-commit` checks
-  merge commits, formatting, and plugin versions, `pre-merge-commit` blocks merge commits
-  outside the table above, and `pre-push` compares the plugin versions of the commits to
+  merge commits, formatting, and plugin versions, `pre-merge-commit` blocks every merge
+  commit, and `pre-push` compares the plugin versions of the commits to
   push with what the remote already has.
 - A manual run of `release.yml` builds the release files as workflow artifacts with the
   tag `unreleased` in `release-meta.toml` and creates no Release.

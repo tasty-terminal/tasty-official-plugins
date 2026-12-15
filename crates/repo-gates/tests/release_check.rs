@@ -2360,9 +2360,9 @@ fn audit_files() -> (String, String) {
     )
 }
 
-/// A dependency with an advisory in a published release is a release problem, and a
-/// hotfix candidate branch is not a ci.yml push branch, so every release run must run the
-/// advisory check of ci.yml on the commit it releases, and publish must wait for it.
+/// A dependency with an advisory in a published release is a release problem, and
+/// release.yml does not wait for ci.yml, so every release run must run the advisory
+/// check of ci.yml on the commit it releases, and publish must wait for it.
 #[test]
 fn release_workflow_runs_the_advisory_check_of_ci_before_publish() {
     let (rel, ci) = audit_files();
