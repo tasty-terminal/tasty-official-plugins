@@ -1,3 +1,7 @@
+[markdown.command]
+open = "Open Markdown"
+convert = "Convert to Markdown"
+
 [surface.kind]
 markdown = "Markdown"
 

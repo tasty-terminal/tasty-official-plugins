@@ -1,3 +1,7 @@
+[markdown.command]
+open = "Markdown を開く"
+convert = "Markdown に切り替え"
+
 [surface.kind]
 markdown = "マークダウン"
 

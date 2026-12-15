@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.markdown"
 name = "Markdown Viewer"
-version = "0.2.35"
+version = "0.2.36"
 description = "Markdown viewer surface (webview)"
 api_version = "1"
 # WebView에는 set_context가 오지 않으므로 테마·단축키 변경 이벤트로 문서를 다시 만든다.
@@ -64,7 +64,21 @@ unfocused_fg = "#a6adc8"
 prefix = "markdown"
 description_i18n_key = "markdown.namespace.desc"
 
-# 팝업 `large-file-confirm`과 `file-open`은 플러그인이 시작할 때 실행 중 선언(popup.declare)한다.
+# 실행 중 선언한 입력 팝업을 사용한다. 기본 단축키는 사용자가 지정한다.
+[[contributes.commands]]
+id = "open_markdown"
+title_i18n_key = "markdown.command.open"
+binding_mode = "independent"
+scope = "global"
+action = { kind = "open_popup", popup_id = "com.tasty.markdown/file-open" }
+
+[[contributes.commands]]
+id = "convert_to_markdown"
+title_i18n_key = "markdown.command.convert"
+binding_mode = "independent"
+scope = "global"
+action = { kind = "open_popup", popup_id = "com.tasty.markdown/file-convert" }
+
 # 콘텐츠는 플러그인, 외곽과 닫기는 호스트가 처리한다. 대용량 확인은 플러그인이 그 문서의
 # surface에 열고, 파일 열기는 호스트가 변환 대상 surface에 연다.
 

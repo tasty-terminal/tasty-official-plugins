@@ -1594,6 +1594,7 @@ fn the_popups_keep_their_manifest_behavior() {
         [
             ("large-file-confirm", LogicalPx(360.0), LogicalPx(150.0)),
             ("file-open", LogicalPx(420.0), LogicalPx(170.0)),
+            ("file-convert", LogicalPx(420.0), LogicalPx(170.0)),
         ]
     );
     for (id, d) in decls {
@@ -2351,4 +2352,47 @@ fn page_keys_follow_the_selected_mac_modifier() {
     assert_eq!(super::page_binding("alt+f", true), "extra+f");
     assert_eq!(super::page_binding("Ctrl+EXTRA++", true), "Ctrl+alt++");
     assert_eq!(super::page_binding("option+k", true), "option+k");
+}
+
+#[test]
+fn commands_bind_the_input_surface_only_for_conversion() {
+    let manifest =
+        tasty_plugin_manifest::Manifest::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut plugin = MarkdownPlugin::new(Translator::default());
+    for (instance_id, command_id, expected) in [
+        (1, "open_markdown", None),
+        (2, "convert_to_markdown", Some(27)),
+    ] {
+        let command = manifest
+            .contributes
+            .commands
+            .iter()
+            .find(|cmd| cmd.id == command_id)
+            .unwrap();
+        assert!(command.default_keybinding.is_none());
+        let Some(tasty_plugin_manifest::ToolAction::OpenPopup { popup_id }) = &command.action
+        else {
+            panic!("{command_id} must open an input popup");
+        };
+        let id = popup_id.strip_prefix("com.tasty.markdown/").unwrap();
+        assert!(popup_decls().iter().any(|(key, _)| *key == id));
+        plugin.open_popup(PopupOpenCtx {
+            popup_id: id.into(),
+            instance_id,
+            context: serde_json::json!({"origin_surface_id":27}),
+        });
+        assert_eq!(plugin.file_open[&instance_id].convert_surface_id, expected);
+    }
+    plugin.open_popup(PopupOpenCtx {
+        popup_id: FILE_OPEN_POPUP_ID.into(),
+        instance_id: 3,
+        context: serde_json::json!({"origin_surface_id":27,"surface_id":45}),
+    });
+    assert_eq!(plugin.file_open[&3].convert_surface_id, Some(45));
+    plugin.open_popup(PopupOpenCtx {
+        popup_id: FILE_CONVERT_POPUP_ID.into(),
+        instance_id: 4,
+        context: serde_json::json!({}),
+    });
+    assert!(!plugin.file_open.contains_key(&4));
 }

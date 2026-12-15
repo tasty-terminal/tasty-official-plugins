@@ -62,9 +62,11 @@ const LARGE_FILE_POPUP_ID: &str = "large-file-confirm";
 /// host가 변환 대상 surface에 연다.
 const FILE_OPEN_POPUP_ID: &str = "file-open";
 
-/// `on_start`에서 선언하는 팝업. 둘 다 surface 범위 가운데에 열리고 바깥을 누르면 닫힌다.
+const FILE_CONVERT_POPUP_ID: &str = "file-convert";
+
+/// `on_start`에서 선언하는 팝업. 모두 surface 범위 가운데에 열리고 바깥을 누르면 닫힌다.
 /// 인스턴스는 하나이고 키를 받는다.
-fn popup_decls() -> [(&'static str, PopupDeclSpec); 2] {
+fn popup_decls() -> [(&'static str, PopupDeclSpec); 3] {
     let decl = |width: f32, height: f32| PopupDeclSpec {
         instances: Some(PopupInstances::Single),
         keyboard: Some(PopupKeyboard::Text),
@@ -80,6 +82,7 @@ fn popup_decls() -> [(&'static str, PopupDeclSpec); 2] {
     [
         (LARGE_FILE_POPUP_ID, decl(360.0, 150.0)),
         (FILE_OPEN_POPUP_ID, decl(420.0, 170.0)),
+        (FILE_CONVERT_POPUP_ID, decl(420.0, 170.0)),
     ]
 }
 
@@ -698,7 +701,6 @@ impl Plugin for MarkdownPlugin {
 
     fn open_popup(&mut self, ctx: PopupOpenCtx) -> PopupOpenResult {
         // egui-mesh popup 이라 tree 를 반환하지 않는다(mesh 채널 paint_popup 로 그린다).
-        // popup_id 로 두 팝업을 구분한다.
         match ctx.popup_id.as_str() {
             // large-file 확인 — 플러그인이 `show_popup`에 넣은 {surface_id, path, size}가 context 로 온다.
             LARGE_FILE_POPUP_ID => {
@@ -713,14 +715,22 @@ impl Plugin for MarkdownPlugin {
                     );
                 }
             }
-            // 파일열기 폼 — 경로 입력 버퍼는 빈 상태로 시작. context 에 `surface_id` 가
-            // 있으면 그 surface 를 제자리 변환할 대상으로 기억한다(없으면 새 탭 열기).
-            FILE_OPEN_POPUP_ID => {
+            FILE_OPEN_POPUP_ID | FILE_CONVERT_POPUP_ID => {
+                // 명령은 입력 시점의 화면을 고정한다. 기존 종류 전환 요청은 surface_id를 명시한다.
+                let key = if ctx.popup_id == FILE_CONVERT_POPUP_ID {
+                    "origin_surface_id"
+                } else {
+                    "surface_id"
+                };
                 let convert_surface_id = ctx
                     .context
-                    .get("surface_id")
+                    .get(key)
                     .and_then(|v| v.as_u64())
-                    .map(|v| v as u32);
+                    .and_then(|id| u32::try_from(id).ok());
+                if ctx.popup_id == FILE_CONVERT_POPUP_ID && convert_surface_id.is_none() {
+                    tracing::warn!("markdown: missing conversion target");
+                    return PopupOpenResult::default();
+                }
                 self.file_open.insert(
                     ctx.instance_id,
                     FileOpenState {

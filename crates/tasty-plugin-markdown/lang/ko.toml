@@ -1,3 +1,7 @@
+[markdown.command]
+open = "마크다운 열기"
+convert = "마크다운으로 바꾸기"
+
 [surface.kind]
 markdown = "마크다운"
 
