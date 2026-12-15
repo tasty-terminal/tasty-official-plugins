@@ -40,7 +40,7 @@ git **status / log / diff 를 읽기 전용**으로 보여주는 popup 을 제�
 - **attach mirror 워크스페이스** — 로컬 프로세스에 실제 PTY/파일시스템이 없는 mirror surface
   에서 열리면(`popup.open` context 의 `mirror`/`local_surface_id`), 로컬 `git2::Repository::
   discover` 대신 host 가 attach 채널로 **원격**(mirror 대상) tasty 인스턴스에 조회를 왕복시킨다
-  (`git_viewer.query` plugin→host IPC → attach `git_query_request`/`git_query_result` 이벤트
+  (`mirror.git.query` plugin→host IPC → attach `git_query_request`/`git_query_result` 이벤트
   쌍 → Event Bus unicast로 plugin 회신). status/log/diff/worktrees 전부 이 경로로 동작하며,
   refresh·worktree 전환·파일→diff 클릭 각각 별도 왕복을 트리거한다. 서버는 client 가 forward한
   cwd 문자열이 아니라 서버의 `TerminalStore::cwd(surface_id)`로 OSC-7 캐시와 명시 Pty의 OS cwd를 조회해 저장소를

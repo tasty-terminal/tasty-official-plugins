@@ -44,7 +44,7 @@ fn viewer_popup_decl() -> PopupDeclSpec {
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 const LOG_LIMIT: usize = 200;
 /// 호스트가 조회 결과를 전달할 이벤트 이름. 양쪽 정의를 함께 갱신해야 한다.
-const GIT_VIEWER_QUERY_RESULT_EVENT: &str = "git_viewer.query_result";
+const GIT_VIEWER_QUERY_RESULT_EVENT: &str = "mirror.git.query_result";
 
 #[derive(Default)]
 pub(crate) struct ViewerState {
@@ -146,7 +146,7 @@ impl ViewerState {
             "consumer": remote.consumer,
             "worktree_path": worktree_path,
         });
-        match remote.host.call("git_viewer.query", params) {
+        match remote.host.call("mirror.git.query", params) {
             Ok(v) => {
                 remote.pending_request_id = v.get("request_id").and_then(Value::as_u64);
                 remote.pending_diff_idx = None;
@@ -154,7 +154,7 @@ impl ViewerState {
                 self.error = None;
             }
             Err(e) => {
-                tracing::warn!("git_viewer.query(snapshot) failed: {e}");
+                tracing::warn!("mirror.git.query(snapshot) failed: {e}");
                 self.error = Some(e.to_string());
                 self.loading = false;
             }
@@ -177,14 +177,14 @@ impl ViewerState {
             "worktree_path": worktree_path,
             "diff_path": diff_path,
         });
-        match remote.host.call("git_viewer.query", params) {
+        match remote.host.call("mirror.git.query", params) {
             Ok(v) => {
                 remote.pending_request_id = v.get("request_id").and_then(Value::as_u64);
                 remote.pending_diff_idx = Some(idx);
                 self.error = None;
             }
             Err(e) => {
-                tracing::warn!("git_viewer.query(diff) failed: {e}");
+                tracing::warn!("mirror.git.query(diff) failed: {e}");
                 self.error = Some(e.to_string());
             }
         }
@@ -222,7 +222,7 @@ impl ViewerState {
                     self.apply_remote_diff(idx, data);
                 }
             }
-            other => tracing::warn!("git-viewer: unknown git_viewer.query_result kind '{other}'"),
+            other => tracing::warn!("git-viewer: unknown mirror.git.query_result kind '{other}'"),
         }
     }
 
@@ -584,7 +584,7 @@ impl Plugin for GitViewerPlugin {
         };
         match serde_json::from_value::<GitQueryReplyWire>(ctx.envelope.payload) {
             Ok(reply) => state.apply_remote_reply(reply),
-            Err(e) => tracing::warn!("git-viewer: malformed git_viewer.query_result event: {e}"),
+            Err(e) => tracing::warn!("git-viewer: malformed mirror.git.query_result event: {e}"),
         }
     }
 

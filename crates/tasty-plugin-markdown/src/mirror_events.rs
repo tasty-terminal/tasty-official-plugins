@@ -8,7 +8,7 @@ use crate::{
 };
 
 impl MarkdownPlugin {
-    /// `markdown_mirror.content_result` — 대기 중인 요청의 회신이면 문서에 반영하고 다시 그린다.
+    /// `mirror.content.result` — 대기 중인 요청의 회신이면 문서에 반영하고 다시 그린다.
     pub(crate) fn on_mirror_content_result(&mut self, payload: Value) {
         let Ok(reply) = serde_json::from_value::<MirrorContentResultWire>(payload) else {
             tracing::warn!("markdown: malformed {MIRROR_CONTENT_RESULT_EVENT} event");
@@ -32,7 +32,7 @@ impl MarkdownPlugin {
         }
     }
 
-    /// `markdown_mirror.changed` — 원문을 보여 주는 문서는 stale 표시만 켜고, 끊김·실패를
+    /// `mirror.content.changed` — 원문을 보여 주는 문서는 stale 표시만 켜고, 끊김·실패를
     /// 보여 주는 문서는 다시 요청한다([`MdDoc::on_remote_changed`]).
     pub(crate) fn on_mirror_changed(&mut self, payload: &Value) {
         let Some(surface_id) = payload

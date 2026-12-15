@@ -2446,7 +2446,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-git-viewer"
-version = "0.2.36"
+version = "0.2.37"
 dependencies = [
  "anyhow",
  "egui",
@@ -2525,7 +2525,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-markdown"
-version = "0.2.36"
+version = "0.2.37"
 dependencies = [
  "ammonia",
  "anyhow",

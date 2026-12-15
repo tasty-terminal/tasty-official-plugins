@@ -107,7 +107,7 @@ const ADDRESS_ACTION: &str = "explorer_focus_address";
 /// attach mirror 문서의 원문 조회를 host 에 거는 메서드. host 는 `request_id` 만 즉시
 /// 돌려주고 원문은 [`MIRROR_CONTENT_RESULT_EVENT`] 로 나중에 온다
 /// (`docs/dev-guide/attach-behavior.md#markdown-content-채널`).
-const MIRROR_CONTENT_REQUEST_METHOD: &str = "markdown_mirror.content_request";
+const MIRROR_CONTENT_REQUEST_METHOD: &str = "mirror.content.request";
 
 /// 원문 요청의 출처. 에이전트 요청에는 원문 잘림 토스트를 띄우지 않는다.
 /// docs/design/systems/toast.md#origin이-적용되는-경로.
@@ -132,10 +132,10 @@ fn mirror_content_request_params(surface_id: u32, requester: RemoteRequester) ->
 }
 
 /// host 가 이 plugin 에 unicast 하는 원문 조회 회신 이벤트.
-const MIRROR_CONTENT_RESULT_EVENT: &str = "markdown_mirror.content_result";
+const MIRROR_CONTENT_RESULT_EVENT: &str = "mirror.content.result";
 
 /// 원격 변경 통지. 정상 문서는 stale 표시를 켜고, 끊김·실패 상태는 다시 조회한다.
-const MIRROR_CHANGED_EVENT: &str = "markdown_mirror.changed";
+const MIRROR_CHANGED_EVENT: &str = "mirror.content.changed";
 
 /// host 가 대기 중인 요청을 버리라고 알릴 때 쓰는 `request_id`. host 는 이 값을 발급하지
 /// 않는다(attach 연결이 끊겨 회신이 영영 안 올 때 보낸다).
@@ -277,7 +277,7 @@ enum RemoteChange {
     Refetch,
 }
 
-/// `markdown_mirror.content_result` 페이로드. host 가 surface_id 를 로컬 id 로 바꿔 보낸다.
+/// `mirror.content.result` 페이로드. host 가 surface_id 를 로컬 id 로 바꿔 보낸다.
 #[derive(Debug, serde::Deserialize)]
 struct MirrorContentResultWire {
     surface_id: u32,
