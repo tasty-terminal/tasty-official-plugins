@@ -55,9 +55,6 @@ save = "저장"
 file = "파일"
 file_hint = "이미지 파일 경로"
 
-[image.cli.sub.open]
-description = "서피스를 이미지 종류로 변환하고 지정 파일 로드"
-
 [image.cli.sub.save]
 description = "현재 이미지 서피스를 디스크에 PNG로 저장"
 
@@ -75,15 +72,6 @@ description = "클립보드 이미지를 떠 있는 선택 영역으로 붙여�
 
 [image.cli.sub.reload]
 description = "디스크에서 파일 다시 읽기(편집 세션 중이면 연기)"
-
-[image.cli.sub.list]
-description = "열린 이미지 서피스 모두 나열"
-
-[image.cli.arg.open_args.path]
-help = "열 이미지 파일 경로"
-
-[image.cli.arg.open_args.surface]
-help = "대상 서피스 ID"
 
 [image.cli.arg.save_args.surface]
 help = "대상 서피스 ID"

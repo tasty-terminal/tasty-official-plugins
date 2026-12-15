@@ -120,8 +120,13 @@ impl Plugin for ImagePlugin {
 
     fn handle_ipc_method(&mut self, ctx: IpcMethodCtx) -> Result<Value, IpcMethodError> {
         match ctx.method.as_str() {
-            // 화면 변환과 전체 목록 조회는 호스트에 맡긴다.
-            "image.open" | "image.list" => trampoline(&ctx.host, &ctx.method, ctx.params),
+            // 이전 IPC 호출자가 변환을 기다리면 호스트가 이 worker의 화면을 회수할 수 없다.
+            "image.open" => Err(IpcMethodError::invalid_params(
+                "use surface.file.open with kind=image and surface_id",
+            )),
+            "image.list" => Ok(ctx
+                .host
+                .call("surface.file.list", json!({"kind":"image"}))?),
             // 사용자 입력 없이 문서가 바뀌므로 마지막 컨텍스트로 다시 그린다.
             "image.save" | "image.export_png" => {
                 let out = self.image_save(&ctx.params)?;
@@ -379,7 +384,7 @@ impl ImagePlugin {
     fn repaint_after_edit(&mut self, _host: &HostHandle, _params: &Value) {}
 }
 
-/// 새 경로로 저장하거나 이동한 이미지를 호스트의 `image.open`으로 같은 surface에서 다시 연다.
+/// 새 경로로 저장하거나 이동한 이미지를 호스트의 `surface.file.open`으로 같은 surface에서 다시 연다.
 /// 호스트가 탭 제목과 복원 경로를 바꾸고 surface를 다시 만들어, 새 문서가 그 파일을 감시한다.
 /// 호스트는 다시 만들 때 이 플러그인의 응답을 기다리므로 플러그인 처리 스레드에서 호출하면
 /// 서로 기다리다 호출 시한(60초)까지 멈춘다. 그래서 별도 스레드에서 호출한다.
@@ -388,21 +393,16 @@ fn announce_surface_path(host: &HostHandle, surface_id: u32, path: String) {
     let spawned = std::thread::Builder::new()
         .name("image-path-announce".to_string())
         .spawn(move || {
-            let params = json!({ "surface_id": surface_id, "path": path });
-            if let Err(e) = host.call("image.open", params) {
+            let params = json!({ "kind":"image", "surface_id": surface_id, "path": path });
+            if let Err(e) = host.call("surface.file.open", params) {
                 tracing::warn!(
-                    "image surface {surface_id}: image.open after path change failed: {e}"
+                    "image surface {surface_id}: surface.file.open after path change failed: {e}"
                 );
             }
         });
     if let Err(e) = spawned {
         tracing::warn!("image surface {surface_id}: path announce thread spawn failed: {e}");
     }
-}
-
-/// 같은 이름의 호스트 메서드를 호출한다. 호스트가 이 자기 호출을 내부 처리기로 보낸다.
-fn trampoline(host: &HostHandle, method: &str, params: Value) -> Result<Value, IpcMethodError> {
-    Ok(host.call(method, params)?)
 }
 
 /// IPC의 surface 인자를 읽는다.

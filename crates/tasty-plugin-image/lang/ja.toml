@@ -55,9 +55,6 @@ save = "保存"
 file = "ファイル"
 file_hint = "画像ファイルのパス"
 
-[image.cli.sub.open]
-description = "サーフェスを画像種別に変換し指定ファイルを読み込む"
-
 [image.cli.sub.save]
 description = "現在の画像サーフェスをディスクにPNGで保存"
 
@@ -75,15 +72,6 @@ description = "クリップボード画像を浮動選択範囲として貼り�
 
 [image.cli.sub.reload]
 description = "ディスクからファイルを再読み込み（編集セッション中は延期）"
-
-[image.cli.sub.list]
-description = "開いている全画像サーフェスを一覧表示"
-
-[image.cli.arg.open_args.path]
-help = "開く画像ファイルのパス"
-
-[image.cli.arg.open_args.surface]
-help = "対象サーフェス ID"
 
 [image.cli.arg.save_args.surface]
 help = "対象サーフェス ID"

@@ -55,9 +55,6 @@ save = "保存"
 file = "文件"
 file_hint = "图像文件路径"
 
-[image.cli.sub.open]
-description = "将 Surface 转换为图像种类并加载指定文件"
-
 [image.cli.sub.save]
 description = "将当前图像 Surface 以 PNG 格式保存到磁盘"
 
@@ -75,15 +72,6 @@ description = "将剪贴板图像粘贴为浮动选区"
 
 [image.cli.sub.reload]
 description = "从磁盘重新读取文件（编辑会话处于活动状态时延后执行）"
-
-[image.cli.sub.list]
-description = "列出所有已打开的图像 Surface"
-
-[image.cli.arg.open_args.path]
-help = "要打开的图像文件路径"
-
-[image.cli.arg.open_args.surface]
-help = "目标 Surface ID"
 
 [image.cli.arg.save_args.surface]
 help = "目标 Surface ID"

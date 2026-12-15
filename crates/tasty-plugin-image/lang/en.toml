@@ -55,9 +55,6 @@ save = "Save"
 file = "File"
 file_hint = "path to image file"
 
-[image.cli.sub.open]
-description = "Convert a surface to image kind and load the given file"
-
 [image.cli.sub.save]
 description = "Save the current image surface to disk (PNG)"
 
@@ -75,15 +72,6 @@ description = "Paste a clipboard image as a floating selection"
 
 [image.cli.sub.reload]
 description = "Re-read the file from disk (deferred while an edit session is active)"
-
-[image.cli.sub.list]
-description = "List all open image surfaces"
-
-[image.cli.arg.open_args.path]
-help = "Path to the image file to open"
-
-[image.cli.arg.open_args.surface]
-help = "Target surface ID"
 
 [image.cli.arg.save_args.surface]
 help = "Target surface ID"

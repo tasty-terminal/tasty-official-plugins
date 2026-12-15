@@ -215,7 +215,7 @@ pub struct ImageDoc {
     /// 다음 프레임에 입력칸에 포커스를 주고 파일 이름의 stem 을 선택한다.
     pub save_path_select_stem: bool,
     /// 새 경로로 저장한 뒤 호스트에 아직 알리지 않은 경로.
-    /// 호스트가 탭 제목·복원 경로·감시 대상을 이 경로로 바꾸도록 `image.open`으로 보낸다.
+    /// 호스트가 탭 제목·복원 경로·감시 대상을 이 경로로 바꾸도록 `surface.file.open`으로 보낸다.
     path_for_host: Option<String>,
 
     /// 편집 중 받은 외부 변경을 기억했다가 편집이 끝날 때 다시 읽는다.

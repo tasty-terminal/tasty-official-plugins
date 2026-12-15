@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.image"
 name = "Image"
-version = "0.2.32"
+version = "0.2.33"
 description = "Image surface viewer / paint canvas"
 api_version = "1"
 lang_dir = "lang"
@@ -62,22 +62,12 @@ help_group = "files"
 description = "Image surface viewer and paint canvas"
 description_i18n_key = "image.cli.desc"
 subcommands = [
-    { name = "open",   ipc_method = "image.open",       args = "open_args",   description = "Convert a surface to image kind and load the given file", description_i18n_key = "image.cli.sub.open.description" },
     { name = "save",   ipc_method = "image.save",       args = "save_args",   description = "Save the current image surface to disk (PNG)", description_i18n_key = "image.cli.sub.save.description" },
     { name = "export", ipc_method = "image.export_png", args = "export_args", description = "Export the current image surface to the given PNG path", description_i18n_key = "image.cli.sub.export.description" },
     { name = "next",   ipc_method = "image.next",       args = "nav_args",    description = "Step to the next image in the same directory", description_i18n_key = "image.cli.sub.next.description" },
     { name = "prev",   ipc_method = "image.prev",       args = "nav_args",    description = "Step to the previous image in the same directory", description_i18n_key = "image.cli.sub.prev.description" },
     { name = "paste",  ipc_method = "image.paste",      args = "nav_args",    description = "Paste a clipboard image as a floating selection", description_i18n_key = "image.cli.sub.paste.description" },
     { name = "reload", ipc_method = "image.reload",     args = "nav_args",    description = "Re-read the file from disk (deferred while an edit session is active)", description_i18n_key = "image.cli.sub.reload.description" },
-    { name = "list",   ipc_method = "image.list",       args = "no_args",     description = "List all open image surfaces", description_i18n_key = "image.cli.sub.list.description" },
-]
-
-[contributes.cli.arg_groups.open_args]
-positional = [
-    { name = "path", type = "string", required = true, help = "Path to the image file to open", help_i18n_key = "image.cli.arg.open_args.path.help" },
-]
-flags = [
-    { name = "surface", type = "u32", flag = "--surface", required = true, help = "Target surface ID", help_i18n_key = "image.cli.arg.open_args.surface.help" },
 ]
 
 [contributes.cli.arg_groups.save_args]
@@ -98,5 +88,3 @@ flags = [
 flags = [
     { name = "surface", type = "u32", flag = "--surface", required = true, help = "Target surface ID", help_i18n_key = "image.cli.arg.nav_args.surface.help" },
 ]
-
-[contributes.cli.arg_groups.no_args]
