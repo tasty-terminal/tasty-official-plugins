@@ -190,7 +190,9 @@ impl ImagePlugin {
         })?;
         let explicit_given = explicit.is_some();
         let final_path = match explicit {
-            Some(p) => p,
+            Some(p) => {
+                doc::resolve_save_path(&p).map_err(|err| IpcMethodError::invalid_params(&err))?
+            }
             None => match doc.save_target() {
                 SaveTarget::Write(p) => p,
                 SaveTarget::NoPath => {
@@ -634,6 +636,51 @@ mod tests {
         let dir = ScratchDir::new(what);
         let path = dir.join(format!("{what}.png"));
         (dir, path)
+    }
+
+    #[test]
+    fn relative_save_writes_and_adopts_the_host_path() {
+        use tasty_utils::path_resolve::{
+            LaunchDir, pop_launch_dir_override, push_launch_dir_override,
+        };
+
+        let (dir, path) = probe_path("host-relative");
+        let mut plugin = ImagePlugin::new(Translator::default());
+        let mut doc = ImageDoc::new(None);
+        doc.ensure_loaded();
+        plugin.docs.insert(1, doc);
+        push_launch_dir_override(LaunchDir::Known(path.parent().unwrap().to_owned()));
+        let result = plugin.image_save(&json!({"surface": 1, "path": "host-relative.png"}));
+        pop_launch_dir_override();
+        let expected = path.to_str().unwrap();
+        assert_eq!(result.unwrap()["path"], expected);
+        assert!(image::open(&path).is_ok());
+        assert_eq!(
+            plugin
+                .docs
+                .get_mut(&1)
+                .unwrap()
+                .take_path_for_host()
+                .as_deref(),
+            Some(expected)
+        );
+        dir.close().unwrap();
+    }
+
+    #[test]
+    fn missing_host_directory_never_falls_back_to_the_plugin_directory() {
+        use tasty_utils::path_resolve::{
+            LaunchDir, pop_launch_dir_override, push_launch_dir_override,
+        };
+
+        let absolute = std::env::current_dir().unwrap().join("absolute.png");
+        let raw = absolute.to_str().unwrap();
+        push_launch_dir_override(LaunchDir::Unavailable("missing".into()));
+        let relative = doc::resolve_save_path("relative.png");
+        let resolved = doc::resolve_save_path(raw);
+        pop_launch_dir_override();
+        assert!(relative.is_err());
+        assert_eq!(resolved.unwrap(), raw);
     }
 
     /// 새 캔버스를 경로를 주어 저장하면 그 경로를 호스트에 한 번 알릴 경로로 남겨야 한다.

@@ -1009,6 +1009,13 @@ fn draw_save_path_popup(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, doc: 
         if !path.ends_with(".png") {
             path.push_str(".png");
         }
+        let path = match crate::doc::resolve_save_path(&path) {
+            Ok(path) => path,
+            Err(err) => {
+                tracing::warn!("failed to resolve image save path: {err}");
+                return;
+            }
+        };
         if let Err(e) = doc.save_png(&path) {
             tracing::warn!("failed to save image: {e}");
         } else {

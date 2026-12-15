@@ -7,6 +7,16 @@ use egui::{Color32, ColorImage, Pos2, Rect, Vec2};
 
 use crate::tiled::TiledTexture;
 
+/// User-entered save destinations belong to the host, even when the plugin runs
+/// from its installation directory. Keep the exact path for writes and watches.
+pub(crate) fn resolve_save_path(raw: &str) -> Result<String, String> {
+    tasty_utils::path_resolve::resolve_os_path(raw)
+        .map_err(|err| err.to_string())?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "Save path is not valid UTF-8".to_owned())
+}
+
 /// Default blank-canvas dimensions when an image surface is created without a file.
 pub const DEFAULT_BLANK_CANVAS_WIDTH: usize = 800;
 pub const DEFAULT_BLANK_CANVAS_HEIGHT: usize = 600;
