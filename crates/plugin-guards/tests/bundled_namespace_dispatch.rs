@@ -40,16 +40,16 @@ const MIN_JOINED_PREFIXES: usize = 1;
 /// The tasty commit the plugins build against, and the host methods under the plugin
 /// namespaces at that commit. When the pin moves and this set changes, compare it with
 /// the new METHOD_TABLE text and note the source next to the update. Names missing from
-/// the read change this set, which the floors alone would not show.
-const PINNED_TASTY: &str = "7ee1fd1eece154d4b74dce34c5178a66ad87ff03";
+/// the read change this set, which the floors alone would not show. tasty 2263ddbb4
+/// replaced the host methods image.open and image.list with surface.file.open and
+/// surface.file.list.
+const PINNED_TASTY: &str = "1b894098918d36b6380d38fe5d967a72c9e75c42";
 const COMPARED_AT_PIN: &[(&str, &[&str])] = &[
     (
         "image",
         &[
             "image.export_png",
-            "image.list",
             "image.next",
-            "image.open",
             "image.paste",
             "image.prev",
             "image.reload",
