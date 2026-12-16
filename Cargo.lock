@@ -2374,7 +2374,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-claude"
-version = "0.3.75"
+version = "0.3.76"
 dependencies = [
  "anyhow",
  "directories",
@@ -2424,7 +2424,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-codex"
-version = "0.3.87"
+version = "0.3.88"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",

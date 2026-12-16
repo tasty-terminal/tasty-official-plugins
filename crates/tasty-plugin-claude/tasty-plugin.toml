@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.claude"
 name = "Claude Code"
-version = "0.3.75"
+version = "0.3.76"
 description = "Claude Code CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -566,5 +566,5 @@ min = 1.0
 
 [[contributes.tool]]
 id = "accounts"
-label_i18n_key = "picker.title"
+label_i18n_key = "claude.accounts.menu_label"
 action = { kind = "open_popup", popup_id = "com.tasty.claude/accounts" }

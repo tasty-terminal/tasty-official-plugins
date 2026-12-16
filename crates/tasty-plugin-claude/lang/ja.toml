@@ -670,6 +670,7 @@ help = "保存したものとして検査する設定キーと値の JSON オブ
 help = "インストール済みの claude を実行せず、このプラグインが受け付ける値だけを検査します"
 
 [claude.accounts]
+menu_label = "Claude Code のアカウント"
 remote_unsupported = "接続したサーバーの Claude プラグインはアカウントの選択に対応していません。そのサーバーのプラグインを更新してください。何も起動していません。"
 remote_mirror = "この mirror surface はこの Tasty が起動したものではないため、サーバーはどの Claude セッションか判別できません。ここではアカウントを表示・変更できず、代わりにサーバーのアカウント一覧を表示します。"
 remote_only = "このメソッドは接続した Tasty からの呼び出しだけを受け付けます。ここでは 'claude spawn --account' を使ってください。"

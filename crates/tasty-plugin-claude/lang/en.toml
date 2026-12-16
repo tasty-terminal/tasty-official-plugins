@@ -671,6 +671,7 @@ help = "JSON object of setting keys and values to check as if saved, e.g. '{\"de
 help = "Skip running the installed claude; check only the values this plugin accepts"
 
 [claude.accounts]
+menu_label = "Claude Code accounts"
 remote_unsupported = "The Claude plugin on the attached server does not support choosing an account. Update the plugin on that server. Nothing was started."
 remote_mirror = "This mirrored surface was not started by this Tasty, so the server cannot tell which Claude session it is. Its account cannot be shown or changed from here; the server's account list is shown instead."
 remote_only = "This method only takes calls from an attached Tasty. Use 'claude spawn --account' here."

@@ -498,6 +498,7 @@ help = "account-add 或 account-reauth 返回的登录任务 ID"
 help = "账户 ID，或使用 shell 的 Codex 主目录的 system"
 
 [codex.accounts]
+menu_label = "Codex 账号"
 missing = "没有该 ID 的 Codex 账户。用 tasty codex account-list 查看。"
 bad_account = "请给出 tasty codex account-list 中的账户 ID 或 system。"
 store_failed = "无法读取或写入 Codex 账户存储：{detail}"

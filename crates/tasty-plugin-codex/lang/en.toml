@@ -498,6 +498,7 @@ help = "Login job id returned by account-add or account-reauth"
 help = "Account id, or system for the Codex home of the shell"
 
 [codex.accounts]
+menu_label = "Codex accounts"
 missing = "No Codex account has that id. List them with tasty codex account-list."
 bad_account = "Give an account id from tasty codex account-list, or system."
 store_failed = "The Codex account store could not be read or written: {detail}"

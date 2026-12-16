@@ -498,6 +498,7 @@ help = "account-add または account-reauth が返したログインジョブ I
 help = "アカウント ID、またはシェルの Codex ホームを使う system"
 
 [codex.accounts]
+menu_label = "Codex のアカウント"
 missing = "その ID の Codex アカウントはありません。tasty codex account-list で確認してください。"
 bad_account = "tasty codex account-list のアカウント ID か system を指定してください。"
 store_failed = "Codex アカウントの保存先を読み書きできませんでした: {detail}"

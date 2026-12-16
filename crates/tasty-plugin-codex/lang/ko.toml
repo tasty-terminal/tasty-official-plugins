@@ -498,6 +498,7 @@ help = "account-add나 account-reauth가 돌려준 로그인 작업 ID"
 help = "계정 ID, 또는 셸의 Codex 홈을 쓰는 system"
 
 [codex.accounts]
+menu_label = "Codex 계정"
 missing = "그 ID의 Codex 계정이 없습니다. tasty codex account-list로 확인하세요."
 bad_account = "tasty codex account-list의 계정 ID나 system을 주세요."
 store_failed = "Codex 계정 저장소를 읽거나 쓰지 못했습니다: {detail}"

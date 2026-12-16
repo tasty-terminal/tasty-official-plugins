@@ -671,6 +671,7 @@ help = "按已保存来检查的设置键和值的 JSON 对象（例如 '{\"defa
 help = "不运行已安装的 claude，只检查本插件接受的值"
 
 [claude.accounts]
+menu_label = "Claude Code 账号"
 remote_unsupported = "所连接服务器上的 Claude 插件不支持选择账户。请更新该服务器上的插件。未启动任何内容。"
 remote_mirror = "此 mirror surface 不是由此 Tasty 启动的，服务器无法确定它是哪个 Claude 会话。无法在此显示或更改其账户，改为显示服务器的账户列表。"
 remote_only = "此方法只接受来自已连接 Tasty 的调用。请在此使用 'claude spawn --account'。"
