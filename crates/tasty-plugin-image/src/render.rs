@@ -278,7 +278,7 @@ fn draw_viewer_controls(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, doc: 
     let has_dir = doc.dir_images.len() > 1;
 
     if has_dir {
-        let prev = icon_button(
+        let prev = step_button(
             ui,
             theme,
             baked_icons::CHEVRON_LEFT,
@@ -292,7 +292,7 @@ fn draw_viewer_controls(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, doc: 
         if prev.clicked() && !doc.is_editing() && doc.step_prev().is_some() {
             doc.load_after_navigation();
         }
-        let next = icon_button(
+        let next = step_button(
             ui,
             theme,
             baked_icons::CHEVRON_RIGHT,
@@ -472,7 +472,7 @@ fn draw_zoom_controls(
     zoom_pct: &str,
 ) {
     // right_to_left layout: add in reverse visual order (-, %, +, Fit).
-    let zoom_out = icon_button(
+    let zoom_out = step_button(
         ui,
         theme,
         baked_icons::MINUS,
@@ -483,7 +483,7 @@ fn draw_zoom_controls(
         doc.zoom = (doc.zoom / 1.25).max(0.1);
     }
     let _pct = zoom_label(ui, theme, zoom_pct);
-    let zoom_in = icon_button(
+    let zoom_in = step_button(
         ui,
         theme,
         baked_icons::PLUS,
@@ -1149,7 +1149,28 @@ fn icon_button(
     tooltip: &str,
     enabled: bool,
 ) -> egui::Response {
-    IconButton::new()
+    toolbar_button(ui, theme, icon, tooltip, enabled, false)
+}
+
+fn step_button(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    icon: &'static [&'static [[f32; 2]]],
+    tooltip: &str,
+    enabled: bool,
+) -> egui::Response {
+    toolbar_button(ui, theme, icon, tooltip, enabled, true)
+}
+
+fn toolbar_button(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    icon: &'static [&'static [[f32; 2]]],
+    tooltip: &str,
+    enabled: bool,
+    stepper: bool,
+) -> egui::Response {
+    let mut response = IconButton::new()
         .size(ControlSize::Sm)
         .enabled(enabled)
         .show(ui, theme, &|ui, rect, color| {
@@ -1161,7 +1182,57 @@ fn icon_button(
                 color,
             );
         })
-        .on_hover_text(tooltip)
+        .on_hover_text(tooltip);
+    // The pinned widget predates IconButton::stepper. Keep pointer clicks and
+    // filter only egui's synthetic keyboard clicks for this response.
+    let id = response.id.with("toolbar_key_owner");
+    let mut held = ui
+        .data(|d| d.get_temp::<(bool, bool)>(id))
+        .unwrap_or_default();
+    if enabled && response.has_focus() {
+        let mut saw = false;
+        let mut fire = false;
+        ui.input(|input| {
+            for e in &input.events {
+                if let egui::Event::Key {
+                    key: key @ (egui::Key::Enter | egui::Key::Space),
+                    pressed,
+                    repeat,
+                    ..
+                } = e
+                {
+                    saw = true;
+                    let down = if *key == egui::Key::Enter {
+                        &mut held.0
+                    } else {
+                        &mut held.1
+                    };
+                    if *pressed {
+                        if !repeat {
+                            *down = true;
+                        }
+                        fire |= if stepper {
+                            *key == egui::Key::Enter && *down
+                        } else {
+                            !repeat
+                        };
+                    } else {
+                        fire |= stepper && *key == egui::Key::Space && *down;
+                        *down = false;
+                    }
+                }
+            }
+        });
+        if saw {
+            response
+                .flags
+                .set(egui::response::Flags::FAKE_PRIMARY_CLICKED, fire);
+        }
+    } else {
+        held = (false, false);
+    }
+    ui.data_mut(|d| d.insert_temp(id, held));
+    response
 }
 
 /// 시험이 읽는 툴바 기록. 한 프레임의 역할별 응답 Id 와 배치 측정값을 egui 임시 데이터에 남긴다.

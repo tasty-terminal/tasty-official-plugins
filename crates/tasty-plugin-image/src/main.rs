@@ -2318,6 +2318,39 @@ mod tests {
 
             /// T6(b): `−`의 포커스는 폭이 캡션 생략 경계를 넘나들어도 유지된다.
             #[test]
+            fn zoom_repeats_enter_and_waits_for_its_own_space_release() {
+                let (dir, mut doc) = loaded_doc("tb-step");
+                doc.zoom = 1.0;
+                let mut b = Bench::new(dir, doc, 1.0, "en");
+                b.settle(800.0);
+                let id = shot(&b.ctx).probe.zoom_id("zoom_out");
+                b.ctx.memory_mut(|m| m.request_focus(id));
+                let mut press = |key, pressed, repeat| {
+                    let before = b.doc.zoom;
+                    b.run(
+                        800.0,
+                        vec![egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed,
+                            repeat,
+                            modifiers: Default::default(),
+                        }],
+                    );
+                    b.doc.zoom < before
+                };
+                use egui::Key::{Enter, Space};
+                assert!(!press(Space, false, false));
+                assert!(press(Enter, true, false));
+                assert!(press(Enter, true, true));
+                assert!(!press(Enter, false, false));
+                assert!(!press(Space, true, false));
+                assert!(!press(Space, true, true));
+                assert!(press(Space, false, false));
+                b.close().unwrap();
+            }
+
+            #[test]
             fn the_zoom_out_focus_survives_the_caption_coming_and_going() {
                 let mut c = case("tb-focus", Mode::View, Name::Long, 1.0, "en", 1.0);
                 settle(&mut c.rig, 800);
