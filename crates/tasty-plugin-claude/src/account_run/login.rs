@@ -88,7 +88,11 @@ pub(crate) fn main(args: &[OsString]) -> i32 {
         Ok(v) => match v.get("home").and_then(Value::as_str) {
             Some(home) => PathBuf::from(home),
             None => {
-                tracing::error!("unexpected response: {v}");
+                // 끝난 작업의 줄을 셸 기록에서 다시 실행한 경우다.
+                match v.get("message").and_then(Value::as_str) {
+                    Some(message) => say(message),
+                    None => tracing::error!("unexpected response: {v}"),
+                }
                 return EXIT_FAILED;
             }
         },
