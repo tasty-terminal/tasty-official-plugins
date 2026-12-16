@@ -1,4 +1,6 @@
 //! Local account selection. Only labels, stable IDs and status strings enter the UI.
+pub mod banner;
+
 use serde_json::Value;
 use std::time::{Duration, Instant};
 use tasty_plugin_sdk::{

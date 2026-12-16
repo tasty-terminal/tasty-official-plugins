@@ -2374,7 +2374,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-claude"
-version = "0.3.78"
+version = "0.3.79"
 dependencies = [
  "anyhow",
  "directories",
@@ -2387,6 +2387,7 @@ dependencies = [
  "tasty-account-picker",
  "tasty-i18n",
  "tasty-plugin-agent-common",
+ "tasty-plugin-protocol",
  "tasty-plugin-sdk",
  "tasty-reaper",
  "tasty-test-support",

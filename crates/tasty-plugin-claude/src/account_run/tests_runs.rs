@@ -1397,3 +1397,42 @@ fn restart_all_resumes_idle_sessions_of_other_accounts_without_a_notice() {
     assert_eq!(inner.sequences, [line("s-1"), line("s-4")]);
     assert_eq!(inner.notices, [false, false]);
 }
+
+/// 폴더가 달라도 이메일이 같으면 알리지 않고, 이메일이 다르거나 사용자가 정한 폴더면 그 이메일로 알린다.
+#[test]
+fn a_session_is_compared_with_the_default_account_by_email() {
+    use super::mismatch::{self, Places};
+    let rig = Rig::new();
+    let store = resolve::store(rig.data.path());
+    let login = |dir: &Path, email: &str| {
+        let text = json!({ "oauthAccount": { "emailAddress": email } }).to_string();
+        std::fs::write(dir.join(spec::CLAUDE_JSON), text).unwrap();
+    };
+    let elsewhere = tempfile::tempdir().unwrap();
+    let places = Places {
+        root: rig.root.path().to_path_buf(),
+        root_json: elsewhere.path().join("root.json"),
+    };
+    let start = |dir: &Path| {
+        let path = dir.join("projects/w/s-1.jsonl");
+        let extra = json!({ "transcript_path": path });
+        rig.hook("session-start", Some("s-1"), Some("r:"), extra);
+        rig.host
+            .inner()
+            .meta
+            .insert((SURFACE, "claude-session-id".to_owned()), "s-1".to_owned());
+        mismatch::check(&rig.host, SURFACE, rig.data.path(), &places)
+            .map(|m| (m.running, m.default))
+    };
+    let (a, b) = (store.home_path(&rig.a), store.home_path(&rig.b));
+    assert_eq!(start(&a), None, "이메일을 모르면 알리지 않는다");
+    login(&a, "Me@x.io");
+    login(&b, "me@x.io");
+    assert_eq!(start(&a), None);
+    login(&a, "work@x.io");
+    let pair = |running: &str| Some((running.to_owned(), "me@x.io".to_owned()));
+    assert_eq!(start(&a), pair("work@x.io"));
+    assert_eq!(start(&b), None);
+    login(elsewhere.path(), "mine@x.io");
+    assert_eq!(start(elsewhere.path()), pair("mine@x.io"));
+}

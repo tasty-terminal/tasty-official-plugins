@@ -91,6 +91,14 @@ Claude 계정을 여럿 등록해 두고 실행마다 고른다. 계정마다 �
 
 Claude Code(2.1.345)는 다른 계정의 대화를 열면 이을지 묻는다. 기본 선택은 종료이고, "Copy to … and continue"를 고르면 대화를 새 세션 ID로 복사한다. 원본은 앞 계정에 남는다. 플러그인은 대신 고르지 않는다. 계정을 바꾸는 재시작은 안내 프롬프트도 보내지 않는다. 안내의 Enter가 종료를 고르기 때문이다. 새 계정은 첫 실행 설정과 폴더 신뢰 확인도 따로 묻는다.
 
+### 다른 계정 배너
+
+터미널이 키 포커스를 받을 때(`surface.focused`) 그 안에서 도는 Claude의 이메일이 기본 계정의 이메일과 다르면 그 터미널에 배너를 띄운다.
+
+- 이메일은 구성 폴더의 `.claude.json`(`oauthAccount.emailAddress`)에서 읽는다. System default이고 `CLAUDE_CONFIG_DIR`이 없으면 홈의 `.claude.json`이다. 폴더가 달라도 이메일이 같으면 띄우지 않는다. 어느 쪽이든 이메일을 모르면 띄우지 않는다.
+- 세션의 구성 폴더는 SessionStart 훅의 대화 기록 경로로 정해 `claude-config-dir` meta에 세션 ID와 함께 둔다. 사용자가 따로 정한 폴더도 비교한다.
+- 10초 뒤 스스로 닫힌다. 사용자가 닫으면 두 이메일이 바뀌기 전까지 그 터미널에는 다시 띄우지 않는다.
+
 ### macOS 로그인
 
 Claude Code는 macOS에서 로그인을 Keychain의 `Claude Code-credentials-<CLAUDE_CONFIG_DIR 값의 SHA-256 앞 8자리>`에 둔다. 경로의 글자로 정해지므로 같은 폴더를 심볼릭 링크로 적거나 폴더를 옮기면 로그인이 이어지지 않는다(2.1.345에서 확인).

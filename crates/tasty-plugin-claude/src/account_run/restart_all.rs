@@ -88,7 +88,7 @@ pub(crate) fn restart_all<H: crate::reboot::RebootHost>(
 }
 
 /// 전경에서 도는 Claude의 세션 ID.
-fn running_session<H: tasty_plugin_agent_common::host_call::HostCall>(
+pub(crate) fn running_session<H: tasty_plugin_agent_common::host_call::HostCall>(
     host: &H,
     surface: u32,
 ) -> Option<String> {

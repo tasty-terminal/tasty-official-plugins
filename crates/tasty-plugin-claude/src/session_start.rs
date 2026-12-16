@@ -7,10 +7,10 @@ use serde_json::Value;
 use tasty_plugin_agent_common::host_call::HostCall as HostCallSink;
 use tasty_plugin_sdk::i18n::Translator;
 
-use crate::account_run::entry;
 use crate::account_run::line::{ClaudeArgs, RunLine, Session};
 use crate::account_run::meta::{self, RunRecord};
 use crate::account_run::spec::{self, RootView};
+use crate::account_run::{entry, mismatch};
 use crate::hook::{HostCall, RESTORE_COMMAND_META_KEY};
 use crate::profile_attach::{self, AttachRecord};
 use tasty_plugin_agent_common::accounts::AccountArg;
@@ -266,6 +266,17 @@ pub(crate) fn session_lifecycle_calls<H: HostCallSink>(
             key: crate::stop_pairing::SETTINGS_SESSION_META_KEY,
             value: session_id.to_string(),
         });
+        if let Some(dir) = params
+            .get("transcript_path")
+            .and_then(Value::as_str)
+            .and_then(|p| config_dir_of(Path::new(p)))
+        {
+            calls.push(HostCall::MetaSet {
+                surface_id,
+                key: mismatch::CONFIG_DIR_META_KEY,
+                value: serde_json::json!({ "session_id": session_id, "dir": dir }).to_string(),
+            });
+        }
         // reboot 중 session-end가 남긴 종료 표시를 새 session-start 기록으로 갱신한다.
         if let Some(record) = &plan.restamp {
             profile_attach::store(data_dir, session_id, record);

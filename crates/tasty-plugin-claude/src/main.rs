@@ -93,6 +93,8 @@ struct ClaudePlugin {
     /// 계정 명령의 로그인 작업 표와 변경 세대.
     account_picker: tasty_account_picker::Picker,
     accounts: Arc<account_run::commands::Accounts>,
+    /// 계정 불일치 배너.
+    account_mismatch: account_run::mismatch::Watch,
 }
 
 impl ClaudePlugin {
@@ -130,6 +132,7 @@ impl ClaudePlugin {
             settings_check: Arc::new(settings_check),
             account_notices: account_run::resolve::Notices::default(),
             accounts: Arc::default(),
+            account_mismatch: Default::default(),
             account_picker: tasty_account_picker::Picker::with_restart(),
         }
     }
@@ -523,12 +526,37 @@ impl Plugin for ClaudePlugin {
         self.account_picker.close(ctx.instance_id);
     }
 
-    fn on_start(&mut self, host: HostHandle, _bus: tasty_plugin_sdk::BusHandle) {
+    fn on_event(&mut self, ctx: tasty_plugin_sdk::EventDispatchCtx) {
+        if ctx.envelope.key != "surface.focused" {
+            return;
+        }
+        let surface = ctx.envelope.payload["surface_id"]
+            .as_u64()
+            .and_then(|id| u32::try_from(id).ok());
+        if let (Some(surface), Some(dir)) = (surface, self.plugin_data_dir.as_deref()) {
+            self.account_mismatch
+                .focused(surface, dir, &self.translator);
+        }
+    }
+
+    fn paint_banner(&mut self, ctx: tasty_plugin_sdk::BannerSetContextCtx) {
+        self.account_mismatch.paint(&ctx);
+    }
+
+    fn on_banner_closed(&mut self, ctx: tasty_plugin_sdk::BannerClosedCtx) {
+        self.account_mismatch.closed(ctx.instance_id, ctx.reason);
+    }
+
+    fn on_start(&mut self, host: HostHandle, bus: tasty_plugin_sdk::BusHandle) {
         // 이 플러그인의 다른 스레드를 띄우기 전에 응답을 기다려 부른다. 예산 안에 응답을 받았으면 호출 줄은
         // on_start 반환 전에 나갔다. 기다리는 범위와 예외(예산을 넘긴 뒤의 송신)는 함수 문서에 있고, 결과는 함수
         // 안에서 로그로 남긴다.
         input_default::register_input_default_within_limit(host.clone());
         tasty_account_picker::declare(&host);
+        self.account_mismatch.start(&host);
+        if let Err(e) = bus.subscribe("surface.focused") {
+            tracing::warn!("claude account banner: focus events not subscribed: {e}");
+        }
         // 재시작 전 로그인 작업을 복구한다. 로그인 터미널 조회가 호스트 응답을 기다리므로 따로 돈다.
         if let Some(data_dir) = self.plugin_data_dir.clone() {
             let (accounts, recover_host) = (self.accounts.clone(), host.clone());
