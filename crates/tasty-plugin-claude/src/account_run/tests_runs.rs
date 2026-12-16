@@ -31,6 +31,10 @@ struct Inner {
     children: Vec<(u32, u32)>,
     /// 재시작 절차에 넘어온 재개 줄.
     sequences: Vec<String>,
+    /// 맡긴 재시작마다 안내 프롬프트를 보내는가.
+    notices: Vec<bool>,
+    /// `surface.list`의 surface와 `terminal.state`의 상태.
+    states: Vec<(u32, &'static str)>,
     /// `attach.agent_target`이 surface별로 돌려줄 응답. 없으면 이 Tasty의 surface다.
     places: HashMap<u32, Value>,
     /// `attach.agent_call`의 응답. `Err`면 그 코드로 실패한다.
@@ -149,6 +153,18 @@ impl HostCall for RunHost {
             "session.issue" => json!({ "token": "mock-token" }),
             "surface.foreground_process" => json!({ "name": "claude", "pid": 9 }),
             "hook.list" => json!([]),
+            "surface.list" => json!(
+                inner
+                    .states
+                    .iter()
+                    .map(|(id, _)| json!({ "id": id }))
+                    .collect::<Vec<_>>()
+            ),
+            "terminal.state" => {
+                let of = params["surface"].as_u64().unwrap_or(0) as u32;
+                let found = inner.states.iter().find(|(id, _)| *id == of);
+                json!({ "state": found.map(|(_, state)| *state) })
+            }
             _ => json!({}),
         })
     }
@@ -156,7 +172,9 @@ impl HostCall for RunHost {
 
 impl crate::reboot::RebootHost for RunHost {
     fn run_sequence(&self, sequence: crate::reboot::Sequence) {
-        self.inner().sequences.push(sequence.command().to_owned());
+        let mut inner = self.inner();
+        inner.sequences.push(sequence.command().to_owned());
+        inner.notices.push(sequence.sends_notice());
     }
 }
 
@@ -1293,4 +1311,72 @@ fn the_server_answers_only_for_the_child_of_the_origin() {
         .is_err()
     );
     assert!(rig.host.inner().sequences.is_empty());
+}
+
+/// 직접 친 `claude`도 대화 기록 경로가 계정 홈 아래면 그 계정으로 기록하고 복원한다.
+#[test]
+fn a_directly_typed_claude_keeps_the_account_of_its_config_folder() {
+    let rig = Rig::new();
+    let path = resolve::store(rig.data.path())
+        .home_path(&rig.b)
+        .join("projects/x/s-1.jsonl");
+    rig.hook(
+        "session-start",
+        Some("s-1"),
+        Some("r:"),
+        json!({ "transcript_path": path }),
+    );
+    let account = AccountArg::Id(rig.b.clone());
+    assert_eq!(rig.session_account().unwrap()["account"], rig.b.as_str());
+    assert_eq!(rig.restore().unwrap(), resume_line(&account, "s-1"));
+    let shared = rig.root.path().join("projects/x/s-2.jsonl");
+    rig.hook(
+        "session-start",
+        Some("s-2"),
+        Some("r:"),
+        json!({ "transcript_path": shared }),
+    );
+    assert_eq!(rig.session_account().unwrap()["account"], "system");
+    assert_eq!(rig.restore().unwrap(), "claude -r s-2");
+}
+
+/// 기다리는 세션만 기본 계정으로 재개하고, 작업 중인 세션과 이미 기본 계정인 세션은 두어야 한다.
+#[test]
+fn restart_all_resumes_idle_sessions_of_other_accounts_without_a_notice() {
+    let rig = Rig::new();
+    let (a, b) = (AccountArg::Id(rig.a.clone()), AccountArg::Id(rig.b.clone()));
+    rig.host.inner().states = vec![
+        (1, "idle"),
+        (2, "active"),
+        (3, "idle"),
+        (4, "idle"),
+        (5, "idle"),
+    ];
+    for (surface, account) in [(1, Some(&a)), (2, Some(&a)), (3, Some(&b)), (4, None)] {
+        let session = format!("s-{surface}");
+        let mut inner = rig.host.inner();
+        if let Some(account) = account {
+            inner.meta.insert(
+                (surface, meta::SESSION_ACCOUNT_META_KEY.to_owned()),
+                meta::session_account_value(&session, account),
+            );
+        }
+        inner
+            .meta
+            .insert((surface, "claude-session-id".to_owned()), session);
+    }
+    let inflight = Arc::default();
+    let out = super::restart_all::restart_all(&inflight, &rig.host, rig.data(), &tr()).unwrap();
+    assert_eq!(out["restarted"], json!([1, 4]), "{out}");
+    assert_eq!(out["busy"], json!([2]), "{out}");
+    assert_eq!(out["failed"], json!([]), "{out}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while rig.host.inner().sequences.len() < 2 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let mut inner = rig.host.inner();
+    inner.sequences.sort();
+    let line = |session: &str| format!("{}\r", resume_line(&b, session));
+    assert_eq!(inner.sequences, [line("s-1"), line("s-4")]);
+    assert_eq!(inner.notices, [false, false]);
 }

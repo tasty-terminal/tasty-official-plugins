@@ -16,6 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use tasty_plugin_agent_common::accounts::AccountArg;
 use tasty_plugin_agent_common::host_call::HostCall;
 use tasty_plugin_agent_common::reboot::{
     build_notice, ensure_submitted, is_safe_session_id, parse_options, screen_contains,
@@ -75,6 +76,8 @@ pub(crate) struct Prepared {
     profile_file: Option<String>,
     command: String,
     baseline: String,
+    /// 세션에 기록된 계정과 다른 계정으로 재개하는가.
+    switches_account: bool,
 }
 
 /// 별도 스레드가 돌리는 재시작 절차의 입력.
@@ -85,7 +88,8 @@ pub(crate) struct Sequence {
     command: String,
     extra_prompt: Option<String>,
     profile_file: Option<String>,
-    notice_base: String,
+    /// 재개를 알리는 첫 프롬프트. 계정을 바꾸면 없다.
+    notice_base: Option<String>,
 }
 
 #[cfg(test)]
@@ -98,6 +102,11 @@ impl Prepared {
 
 #[cfg(test)]
 impl Sequence {
+    /// 재개 뒤 안내 프롬프트를 보내는가.
+    pub(crate) fn sends_notice(&self) -> bool {
+        self.notice_base.is_some()
+    }
+
     /// 셸에 보낼 재개 줄.
     pub(crate) fn command(&self) -> &str {
         &self.command
@@ -143,7 +152,10 @@ pub(crate) fn reboot_surface<H: RebootHost>(
     }
 
     // 스레드에 번역기를 빌려줄 수 없으므로 해석한 문자열을 넘긴다.
-    let notice_base = tr.t("claude.reboot.notice").to_string();
+    // 계정을 바꾸면 Claude Code가 다른 계정의 대화를 이을지 먼저 묻는다. 안내문의 Enter가 그 창의 기본값(종료)을
+    // 고르므로 보내지 않는다.
+    let notice_base =
+        (!prepared.switches_account).then(|| tr.t("claude.reboot.notice").to_string());
 
     let Prepared {
         delay_secs,
@@ -153,6 +165,7 @@ pub(crate) fn reboot_surface<H: RebootHost>(
         profile_file,
         command,
         baseline,
+        switches_account: _,
     } = prepared;
     // 스레드는 프로필 쓰기가 끝났다는 신호를 받은 뒤에만 종료 절차를 시작한다.
     let (start_tx, start_rx) = mpsc::channel::<()>();
@@ -246,17 +259,22 @@ pub(crate) fn prepare_reboot<H: HostCall>(
         crate::handlers::resolve_permission_mode(host, params, profile_file.as_deref(), tr)?;
 
     let options = crate::session_options::load(host, surface_id, data_dir, &session_id, tr)?;
+    let recorded = crate::account_run::meta::read_session_account(host, surface_id, &session_id);
     // 계정: 명시 값, 없으면 재개할 세션과 함께 기록된 계정(기록 없음 = System default).
     let launcher = crate::account_run::resolve::launcher(
         host,
         Some(surface_id),
         data_dir,
         crate::handlers::account_param(params),
-        crate::account_run::resolve::Fallback::Recorded(
-            crate::account_run::meta::read_session_account(host, surface_id, &session_id),
-        ),
+        crate::account_run::resolve::Fallback::Recorded(recorded.clone()),
         tr,
     )?;
+    let switches_account = match &launcher {
+        crate::account_run::resolve::Launcher::Direct => false,
+        crate::account_run::resolve::Launcher::Helper { account, .. } => {
+            recorded.unwrap_or(Ok(AccountArg::SystemDefault)).as_ref() != Ok(account)
+        }
+    };
     let command = match launcher {
         crate::account_run::resolve::Launcher::Direct => resume_with_options(
             &session_id,
@@ -290,6 +308,7 @@ pub(crate) fn prepare_reboot<H: HostCall>(
         profile_file,
         command,
         baseline,
+        switches_account,
     })
 }
 
@@ -678,13 +697,17 @@ fn run_reboot_sequence(host: &HostHandle, sequence: &Sequence) {
     if !resume_and_wait(host, surface_id, baseline, command, profile_file) {
         return;
     }
+    let Some(notice_base) = sequence.notice_base.as_deref() else {
+        tracing::info!("claude reboot s{surface_id}: account changed; no notice sent");
+        return;
+    };
     thread::sleep(TUI_READY_GRACE);
 
     if !deliver_notice(
         host,
         surface_id,
         baseline,
-        &build_notice(&sequence.notice_base, sequence.extra_prompt.as_deref()),
+        &build_notice(notice_base, sequence.extra_prompt.as_deref()),
     ) {
         tracing::warn!(
             "claude reboot s{surface_id}: notice not confirmed on screen after {NOTICE_ATTEMPTS} attempts"

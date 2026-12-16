@@ -130,7 +130,7 @@ impl ClaudePlugin {
             settings_check: Arc::new(settings_check),
             account_notices: account_run::resolve::Notices::default(),
             accounts: Arc::default(),
-            account_picker: Default::default(),
+            account_picker: tasty_account_picker::Picker::with_restart(),
         }
     }
 }
@@ -226,8 +226,17 @@ impl Plugin for ClaudePlugin {
                 self.plugin_data_dir.as_deref(),
                 &self.translator,
             ),
-            "claude.accounts_set_default" => self.accounts.set_default(
-                &ctx.params,
+            "claude.accounts_set_default" => {
+                let dir = self.plugin_data_dir.as_deref();
+                let set = self
+                    .accounts
+                    .set_default(&ctx.params, dir, &self.translator)?;
+                dir.inspect(|dir| account_run::shell_env::sync(dir));
+                Ok(set)
+            }
+            "claude.accounts_restart_all" => account_run::restart_all::restart_all(
+                &self.rebooting,
+                &ctx.host,
                 self.plugin_data_dir.as_deref(),
                 &self.translator,
             ),
@@ -490,16 +499,21 @@ impl Plugin for ClaudePlugin {
         let tr = &self.translator;
         let host = ctx.host.clone();
         let dir = self.plugin_data_dir.as_deref();
-        let accounts = &self.accounts;
+        let (accounts, rebooting) = (&self.accounts, &self.rebooting);
         self.account_picker.paint(ctx, tr, |request| match request {
             Request::List => accounts.list(&host, dir, tr),
-            Request::Select(id) => accounts.set_default(&json!({"account": id}), dir, tr),
+            Request::Select(id) => {
+                let set = accounts.set_default(&json!({"account": id}), dir, tr)?;
+                dir.inspect(|dir| account_run::shell_env::sync(dir));
+                Ok(set)
+            }
             Request::Add(name) => {
                 accounts.begin_login(&host, &json!({"name": name}), false, dir, tr)
             }
             Request::Reauth(id) => {
                 accounts.begin_login(&host, &json!({"account": id}), true, dir, tr)
             }
+            Request::Restart => account_run::restart_all::restart_all(rebooting, &host, dir, tr),
             Request::Status(job) => accounts.status(&host, &json!({"job": job}), dir, tr),
             Request::Cancel(job) => accounts.cancel(&host, &json!({"job": job}), dir, tr),
         });
@@ -522,6 +536,7 @@ impl Plugin for ClaudePlugin {
                 .name("claude-accounts-recover".into())
                 .spawn(move || {
                     accounts.recover(&recover_host, &data_dir);
+                    account_run::shell_env::sync(&data_dir);
                 })
             {
                 tracing::warn!("claude accounts: recovery thread not started: {e}");

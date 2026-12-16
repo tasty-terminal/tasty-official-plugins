@@ -569,6 +569,9 @@ help = "Claude 세션의 작업 폴더. stdin JSON 'cwd'에서 자동으로 채�
 [claude.cli.arg.hook_args.reason]
 help = "세션이 끝난 이유(clear, resume, logout, prompt_input_exit, other). SessionEnd의 stdin JSON 'reason'에서 자동으로 채웁니다. clear와 resume 외의 값은 Claude 프로세스가 끝났다는 뜻이라 그 프로세스에 기록한 settings를 지웁니다."
 
+[claude.cli.arg.hook_args.transcript_path]
+help = "세션의 대화 기록 파일. stdin JSON 'transcript_path'에서 자동으로 채웁니다. 세션이 쓰는 Claude 계정 폴더를 알려 줍니다."
+
 [claude.cli.arg.hook_args.last_assistant_message]
 help = "턴의 마지막 assistant 메시지. Stop 훅의 stdin JSON 'last_assistant_message'에서 자동으로 채웁니다. 이 surface가 Tasty agent task를 실행 중이면 그 턴의 최종 답변으로 보고합니다."
 
@@ -684,7 +687,7 @@ login_failed = "로그인이 끝나지 않았습니다: {}. 추가하거나 바�
 login_restarted = "이 로그인 중에 Tasty가 재시작되어 결과를 쓸 수 없습니다. 계정 추가나 재인증을 다시 하세요."
 login_restarted_start = "Tasty가 로그인 작업 {}을 모릅니다(Tasty가 재시작됐을 수 있습니다). 로그인을 다시 시작하세요."
 login_root_unsupported = "Tasty의 CLAUDE_CONFIG_DIR이 비었거나 상대 경로이거나 홈 폴더를 찾지 못했습니다. 계정은 절대 경로의 Claude 폴더가 필요합니다."
-login_unsupported = "macOS에서는 아직 계정 추가와 재인증을 지원하지 않습니다."
+restart_all_done = "다시 시작: {}개. 작업 중이라 건너뜀: {}개. 실패: {}개."
 login_workspace = "Claude 로그인"
 name_duplicate = "이름이 {}인 계정이 이미 있습니다."
 name_empty = "계정 이름이 비었습니다."
@@ -744,10 +747,10 @@ help = "claude에 준 --settings 값들의 JSON 문자열 배열"
 description = "등록된 Claude 계정과 상태(ready, unreadable, unknown), 기본 계정을 보입니다. 'system'은 System default, 곧 Tasty 자신이 쓰는 Claude 폴더입니다."
 
 [claude.cli.sub.account-add]
-description = "Claude 계정 추가: 새 계정 홈으로 'claude auth login'을 실행하는 터미널을 엽니다. 로그인 작업을 돌려주며, 로그인이 성공하고 인증 파일이 생긴 뒤에만 목록에 올라갑니다. macOS에서는 지원하지 않습니다."
+description = "Claude 계정 추가: 새 계정 홈으로 'claude auth login'을 실행하는 터미널을 엽니다. 로그인 작업을 돌려주며, 로그인이 성공하고 인증 파일이 생긴 뒤에만 목록에 올라갑니다."
 
 [claude.cli.sub.account-reauth]
-description = "등록 계정에 새 터미널에서 다시 로그인합니다. 새 로그인이 성공할 때까지 기존 인증은 그대로입니다. macOS에서는 지원하지 않습니다."
+description = "등록 계정에 새 터미널에서 다시 로그인합니다. 새 로그인이 성공할 때까지 기존 인증은 그대로입니다."
 
 [claude.cli.sub.account-login-status]
 description = "로그인 작업 상태를 보입니다: signing_in, done, cancelled, failed, deferred(Tasty 재시작 전 작업이며 로그인이 아직 돌 수 있음)."
@@ -756,10 +759,13 @@ description = "로그인 작업 상태를 보입니다: signing_in, done, cancel
 description = "로그인 작업 취소: 터미널을 닫고 로그인이 쓴 것을 버립니다. 추가 중인 계정은 목록에 오르지 않고, 재인증이면 기존 인증이 남습니다."
 
 [claude.cli.sub.account-default]
-description = "새 Claude 실행(launch, spawn)의 기본 계정을 정합니다. 'system'이면 System default가 기본입니다."
+description = "새 Claude 실행의 기본 계정을 정합니다. Tasty 터미널에 직접 입력한 'claude'에도 적용됩니다. 'system'이면 System default가 기본입니다."
 
 [claude.cli.sub.account-delete]
 description = "등록 계정과 그 홈을 지웁니다. 기본 계정은 지울 수 없으니 먼저 다른 기본을 정하세요."
+
+[claude.cli.sub.account-restart-all]
+description = "로컬 터미널에서 입력을 기다리는 Claude 세션을 기본 계정으로 다시 시작합니다. 작업 중인 세션은 건너뜁니다. 다른 계정의 대화를 이을지는 터미널마다 Claude Code가 묻습니다."
 
 [claude.cli.sub.account-login-report]
 description = "내부용: 로그인 helper가 시작(로그인할 홈을 받음), 'claude auth login'의 pid, 종료 코드를 보고합니다."
@@ -828,6 +834,7 @@ help = "계정 ID, 또는 System default를 뜻하는 'system'"
 help = "연결한 서버의 mirror surface: 이 Tasty 대신 그 서버의 계정 목록을 보입니다"
 
 [picker]
+restart_running = "실행 중인 Claude를 기본 계정으로 다시 시작"
 title = "Claude Code 계정"
 system_default = "시스템 기본값"
 system_default_desc = "이 컴퓨터에 이미 로그인된 계정 사용"

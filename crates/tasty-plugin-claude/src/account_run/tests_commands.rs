@@ -7,11 +7,12 @@ use tasty_plugin_agent_common::host_call::HostCall;
 use tasty_plugin_sdk::i18n::Translator;
 
 use super::commands::{self, Accounts, JobRecord};
-#[cfg(not(target_os = "macos"))]
 use super::resolve;
 use super::spec;
-#[cfg(not(target_os = "macos"))]
 use tasty_plugin_agent_common::accounts::{AccountId, JobId};
+
+/// macOS는 로그인이 Keychain에 있어 인증 파일로 판정하지 않는다. helper가 확인한 종료 코드만 본다.
+const KEYCHAIN: bool = cfg!(target_os = "macos");
 
 fn tr() -> Translator {
     Translator::load(
@@ -91,7 +92,6 @@ impl Env {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
 impl Env {
     /// 로그인 helper의 보고를 흉내 낸다.
     fn report(
@@ -146,24 +146,6 @@ impl Env {
     }
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn macos_refuses_add_and_reauth_before_opening_a_login_terminal() {
-    let env = Env::new();
-    let accounts = env.accounts();
-    let host = Host::default();
-    for reauth in [false, true] {
-        let error = accounts
-            .begin_login(&host, &json!({"name":"Work"}), reauth, env.data(), &tr())
-            .unwrap_err();
-        assert_eq!(error.message, tr().t("claude.accounts.login_unsupported"));
-    }
-    assert_eq!(host.count("workspace.create"), 0);
-    assert!(host.sent().is_empty());
-    assert!(env.rows(&accounts, &host).is_empty());
-}
-
-#[cfg(not(target_os = "macos"))]
 fn state(accounts: &Accounts, host: &Host, env: &Env, job: &str) -> String {
     accounts
         .status(host, &json!({ "job": job }), env.data(), &tr())
@@ -173,7 +155,6 @@ fn state(accounts: &Accounts, host: &Host, env: &Env, job: &str) -> String {
         .to_owned()
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
 fn adding_opens_a_login_terminal_and_lists_the_account_only_after_success() {
     let env = Env::new();
@@ -205,7 +186,10 @@ fn adding_opens_a_login_terminal_and_lists_the_account_only_after_success() {
     let rows = env.rows(&accounts, &host);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["name"], "Work");
-    assert_eq!(rows[0]["status"], "ready");
+    assert_eq!(
+        rows[0]["status"],
+        if KEYCHAIN { "unknown" } else { "ready" }
+    );
     assert_eq!(state(&accounts, &host, &env, &job), "done");
     assert!(commands::read_record(env.data.path(), &JobId::parse(&job).unwrap()).is_none());
     // 공유 설정은 링크다.
@@ -215,13 +199,15 @@ fn adding_opens_a_login_terminal_and_lists_the_account_only_after_success() {
     );
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_failed_login_or_one_without_credentials_adds_nothing() {
     let env = Env::new();
     let accounts = env.accounts();
     let host = Host::default();
     for (code, write) in [(0, false), (1, true), (1, false)] {
+        if KEYCHAIN && code == 0 {
+            continue;
+        }
         let (job, home) = env.start_add(&accounts, &host, &format!("n{code}{write}"));
         if write {
             std::fs::write(home.join(spec::CREDENTIALS), "c").unwrap();
@@ -243,7 +229,6 @@ fn a_failed_login_or_one_without_credentials_adds_nothing() {
     assert!(env.rows(&accounts, &host).is_empty());
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
 fn cancelling_closes_the_terminal_and_discards_the_login() {
     let env = Env::new();
@@ -274,9 +259,12 @@ fn cancelling_closes_the_terminal_and_discards_the_login() {
     );
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
 fn reauthentication_replaces_the_credentials_only_after_success() {
+    if KEYCHAIN {
+        // 인증 파일을 옮기지 않는다. 아래 `macos_reauthentication_logs_in_at_the_account_home`이 본다.
+        return;
+    }
     let env = Env::new();
     let accounts = env.accounts();
     let host = Host::default();
@@ -316,7 +304,33 @@ fn reauthentication_replaces_the_credentials_only_after_success() {
     assert_eq!(std::fs::read_to_string(&credentials).unwrap(), "new");
 }
 
-#[cfg(not(target_os = "macos"))]
+/// 로그인이 폴더 경로에 묶이므로 계정 홈에서 다시 로그인하고, 끝나면 빈 스테이징을 남기지 않는다.
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_reauthentication_logs_in_at_the_account_home() {
+    let env = Env::new();
+    let accounts = env.accounts();
+    let host = Host::default();
+    let id = env.add(&accounts, &host, "A");
+    let home = resolve::store(env.data.path()).home_path(&id);
+    for (code, expected) in [(1, "failed"), (0, "done")] {
+        let params = json!({ "account": id.as_str() });
+        let out = accounts
+            .begin_login(&host, &params, true, env.data(), &tr())
+            .unwrap();
+        let job = out["job"].as_str().unwrap().to_owned();
+        let record = commands::read_record(env.data.path(), &JobId::parse(&job).unwrap()).unwrap();
+        let start = env.report(&accounts, &host, &job, "start", json!({ "pid": 1 }));
+        assert_eq!(start["home"], json!(home));
+        assert_ne!(record.resource, home);
+        let end = env.report(&accounts, &host, &job, "end", json!({ "code": code }));
+        assert_eq!(end["state"], expected);
+        assert!(!record.resource.exists());
+        assert!(home.is_dir());
+        assert_eq!(env.rows(&accounts, &host).len(), 1);
+    }
+}
+
 #[test]
 fn the_default_account_cannot_be_deleted_and_others_can() {
     let env = Env::new();
@@ -374,7 +388,6 @@ fn the_default_account_cannot_be_deleted_and_others_can() {
     );
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
 fn names_are_checked_before_a_terminal_opens() {
     let env = Env::new();
@@ -396,7 +409,7 @@ fn names_are_checked_before_a_terminal_opens() {
 
 /// 재시작 뒤: 앞 프로세스의 작업은 보류되고, helper가 살아 있는 동안 자원을 지우지 않으며, 끝난 뒤에야
 /// 회수한다. 재시작 뒤 온 끝 보고는 게시하지 않는다.
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 #[test]
 fn a_login_from_before_a_restart_is_deferred_and_reclaimed_after_its_helper_ends() {
     let env = Env::new();
@@ -434,7 +447,6 @@ fn a_login_from_before_a_restart_is_deferred_and_reclaimed_after_its_helper_ends
     assert!(commands::read_record(env.data.path(), &job_id).is_none());
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
 fn cancelling_a_deferred_login_reclaims_it_once_the_terminal_is_gone() {
     let env = Env::new();
@@ -534,10 +546,12 @@ fn login_liveness_reads_the_record_of_the_same_resource() {
 fn a_zero_exit_counts_only_with_a_credentials_file() {
     use tasty_plugin_agent_common::accounts::{LoginFailure, LoginOutcome};
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(
-        commands::login_outcome(Some(0), false, dir.path()),
-        LoginOutcome::Failed(LoginFailure::Exited { code: Some(0) })
-    );
+    if !KEYCHAIN {
+        assert_eq!(
+            commands::login_outcome(Some(0), false, dir.path()),
+            LoginOutcome::Failed(LoginFailure::Exited { code: Some(0) })
+        );
+    }
     std::fs::write(dir.path().join(spec::CREDENTIALS), "c").unwrap();
     assert_eq!(
         commands::login_outcome(Some(0), false, dir.path()),

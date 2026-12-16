@@ -47,6 +47,15 @@ impl Handle {
             Handle::Reauth(job) => job.staging(),
         }
     }
+
+    /// 로그인에 `CLAUDE_CONFIG_DIR`로 줄 폴더. macOS의 로그인은 폴더 경로에 묶여 옮길 수 없으므로 재인증도 계정
+    /// 홈에서 한다. 끝내지 않은 로그인은 이전 로그인을 바꾸지 않는다.
+    fn config_dir(&self) -> &Path {
+        match self {
+            Handle::Reauth(job) if cfg!(target_os = "macos") => job.home(),
+            other => other.login_home(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -248,6 +257,8 @@ fn discard(home: &Path) -> Result<(), DiscardError> {
             Err(e) => return Err(DiscardError { kind: e.kind() }),
         }
     }
+    #[cfg(target_os = "macos")]
+    super::keychain::delete(home).map_err(|e| DiscardError { kind: e.kind() })?;
     Ok(())
 }
 
@@ -497,11 +508,6 @@ impl Accounts {
         tr: &Translator,
     ) -> Result<Value, IpcMethodError> {
         let data_dir = require_data(data_dir, tr)?;
-        if cfg!(target_os = "macos") {
-            return Err(IpcMethodError::new(
-                tr.t("claude.accounts.login_unsupported"),
-            ));
-        }
         let program = super::line::helper_program().map_err(|e| {
             IpcMethodError::new(tr.t_fmt("claude.accounts.helper_unavailable", &e.to_string()))
         })?;
@@ -814,7 +820,7 @@ impl Accounts {
                 write_record(data_dir, &record).map_err(|e| {
                     IpcMethodError::new(tr.t_fmt("claude.accounts.begin_failed", &e.to_string()))
                 })?;
-                Ok(json!({ "home": handle.login_home() }))
+                Ok(json!({ "home": handle.config_dir() }))
             }
             "child" => {
                 let pid = pid.ok_or_else(|| {
@@ -884,13 +890,16 @@ impl Accounts {
     }
 }
 
-/// 종료 코드와 인증 파일로 로그인 결과를 정한다. 종료 코드 0이어도 인증 파일이 없으면 실패다.
+/// 종료 코드와 인증 파일로 로그인 결과를 정한다. 종료 코드 0이어도 인증 파일이 없으면 실패다. macOS는 파일이
+/// 없으므로 helper가 로그인 여부를 확인해 종료 코드에 담는다.
 pub(crate) fn login_outcome(code: Option<i32>, spawn_failed: bool, home: &Path) -> LoginOutcome {
     if spawn_failed {
         return LoginOutcome::Failed(LoginFailure::SpawnFailed);
     }
     match code {
-        Some(0) if home.join(spec::CREDENTIALS).is_file() => LoginOutcome::Success,
+        Some(0) if cfg!(target_os = "macos") || home.join(spec::CREDENTIALS).is_file() => {
+            LoginOutcome::Success
+        }
         code => LoginOutcome::Failed(LoginFailure::Exited { code }),
     }
 }
@@ -936,6 +945,15 @@ fn finish_handle(
                 tracing::info!("claude account {} added", done.id);
             }
             end.state()
+        }
+        // 계정 홈에서 로그인했으므로 옮길 파일이 없다. 빈 스테이징과 표지만 치운다.
+        Handle::Reauth(job)
+            if cfg!(target_os = "macos") && matches!(outcome, LoginOutcome::Success) =>
+        {
+            match store.finish_reauth(job, LoginOutcome::Cancelled) {
+                LoginState::Cancelled => LoginState::Done,
+                other => other,
+            }
         }
         Handle::Reauth(job) => store.finish_reauth(job, outcome),
     }

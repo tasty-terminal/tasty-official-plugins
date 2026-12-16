@@ -125,6 +125,8 @@ impl Plugin for CodexPlugin {
                 Request::Select(id) => accounts.handle_set_default(&json!({"account":id}), tr),
                 Request::Add(name) => accounts.handle_login(&json!({"name":name}), tr),
                 Request::Reauth(id) => accounts.handle_login(&json!({"account":id}), tr),
+                // 이 메뉴는 재시작 버튼을 보이지 않는다.
+                Request::Restart => Err(IpcMethodError::not_found("accounts.restart")),
                 Request::Status(job) => accounts.handle_login_status(&json!({"job":job}), tr),
                 Request::Cancel(job) => accounts.handle_login_cancel(&json!({"job":job}), tr),
             }

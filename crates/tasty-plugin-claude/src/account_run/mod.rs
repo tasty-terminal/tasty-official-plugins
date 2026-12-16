@@ -10,12 +10,17 @@ pub(crate) mod commands;
 mod console;
 pub(crate) mod entry;
 pub(crate) mod helper;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+// reason: macOS에서만 부르고 이름 규칙 시험은 모든 OS에서 돈다.
+mod keychain;
 pub(crate) mod line;
 pub(crate) mod login;
 pub(crate) mod meta;
 pub(crate) mod remote;
 pub(crate) mod resolve;
+pub(crate) mod restart_all;
 pub(crate) mod resume;
+pub(crate) mod shell_env;
 pub(crate) mod spec;
 mod word;
 

@@ -250,6 +250,7 @@ pub(crate) fn session_lifecycle_calls<H: HostCallSink>(
             surface_id,
             session_id,
             owner,
+            direct_account(params, data_dir),
             plan.profile_file.as_deref(),
             options.as_ref(),
         );
@@ -306,27 +307,42 @@ pub(crate) fn session_lifecycle_calls<H: HostCallSink>(
     }
 }
 
-/// 세션의 계정을 적고, 소유 실행이면 복원 명령을 그 계정의 helper 줄로 바꾼다.
+/// 직접 친 `claude`의 등록 계정. 훅이 알린 대화 기록 경로가 그 계정 홈 아래면 그 계정이다.
+fn direct_account(params: &Value, data_dir: Option<&Path>) -> Option<AccountArg> {
+    let transcript = Path::new(params.get("transcript_path")?.as_str()?);
+    let store = crate::account_run::resolve::store(data_dir?);
+    let list = store.list(None).ok()?;
+    list.rows
+        .into_iter()
+        .find(|row| transcript.starts_with(store.home_path(&row.id)))
+        .map(|row| AccountArg::Id(row.id))
+}
+
+/// 세션의 계정을 적고, 등록 계정의 실행이거나 소유 실행이면 복원 명령을 그 계정의 helper 줄로 바꾼다.
 ///
 /// 복원 명령은 앞 단계가 기본 명령 → 프로필 → 옵션 순으로 덧붙인 `claude -r …`이다. helper 줄은 `--` 뒤
-/// 인자 위치가 정해져 있어 덧붙일 수 없으므로 세션·프로필·옵션·계정으로 처음부터 다시 만든다. 직접 실행이면
-/// 지금 줄을 두고 계정은 System default다. helper 줄을 만들 수 없으면 다른 계정으로 복원되지 않도록 이번
+/// 인자 위치가 정해져 있어 덧붙일 수 없으므로 세션·프로필·옵션·계정으로 처음부터 다시 만든다. System default로 직접
+/// 실행했으면 지금 줄을 둔다. helper 줄을 만들 수 없으면 다른 계정으로 복원되지 않도록 이번
 /// 복원 명령을 쓰지 않는다(앞 값이 남는다).
 pub(crate) fn restore_as_run(
     calls: &mut Vec<HostCall>,
     surface_id: u32,
     session_id: &str,
     owner: Option<&RunRecord>,
+    direct: Option<AccountArg>,
     profile_file: Option<&str>,
     options: Option<&crate::session_options::SessionOptions>,
 ) {
-    let account = owner.map_or(AccountArg::SystemDefault, |o| o.account.clone());
+    let account = owner
+        .map(|o| o.account.clone())
+        .or(direct)
+        .unwrap_or(AccountArg::SystemDefault);
     calls.push(HostCall::MetaSet {
         surface_id,
         key: meta::SESSION_ACCOUNT_META_KEY,
         value: meta::session_account_value(session_id, &account),
     });
-    if owner.is_none() {
+    if owner.is_none() && account == AccountArg::SystemDefault {
         return;
     }
     let line = crate::account_run::line::helper_program()

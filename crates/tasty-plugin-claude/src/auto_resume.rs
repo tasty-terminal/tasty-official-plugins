@@ -368,7 +368,7 @@ pub(crate) fn judge(f: &DueFacts) -> Verdict {
 }
 
 /// Windows의 .exe 접미사와 대소문자 차이를 무시하고 claude 프로세스 이름인지 확인한다.
-fn is_claude_process_name(name: &str) -> bool {
+pub(crate) fn is_claude_process_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.strip_suffix(".exe").unwrap_or(&lower) == "claude"
 }

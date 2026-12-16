@@ -570,6 +570,9 @@ help = "Claude 会话的工作目录。从 stdin JSON 的 'cwd' 自动填充。�
 [claude.cli.arg.hook_args.reason]
 help = "会话结束的原因（clear, resume, logout, prompt_input_exit, other）。在 SessionEnd 时从 stdin JSON 的 'reason' 自动填充。除 clear 和 resume 外的任何值都表示 Claude 进程已结束，因此会清除为其记录的设置。"
 
+[claude.cli.arg.hook_args.transcript_path]
+help = "会话的对话记录文件。从 stdin JSON 的 'transcript_path' 自动填充，用于判断会话使用的 Claude 账户文件夹。"
+
 [claude.cli.arg.hook_args.last_assistant_message]
 help = "助手在本轮的最终消息。在 Stop 钩子中从 stdin JSON 的 'last_assistant_message' 自动填充。当 Surface 运行 Tasty 智能体任务时，此消息会作为该轮的最终答案报告。"
 
@@ -685,7 +688,7 @@ login_failed = "登录未完成：{}。没有添加或更改任何内容。"
 login_restarted = "此次登录期间 Tasty 已重启，无法使用其结果。请重新添加账户或重新认证。"
 login_restarted_start = "Tasty 不知道登录任务 {}（Tasty 可能已重启）。请重新开始登录。"
 login_root_unsupported = "Tasty 的 CLAUDE_CONFIG_DIR 为空或是相对路径，或找不到主文件夹。账户需要绝对路径的 Claude 文件夹。"
-login_unsupported = "macOS 上暂不支持添加账户和重新认证。"
+restart_all_done = "重新启动：{} 个。因正在工作而跳过：{} 个。失败：{} 个。"
 login_workspace = "Claude 登录"
 name_duplicate = "已存在名为 {} 的账户。"
 name_empty = "账户名称为空。"
@@ -745,10 +748,10 @@ help = "传给 claude 的 --settings 值，JSON 字符串数组"
 description = "列出已注册的 Claude 账户及其状态（ready、unreadable、unknown）和默认账户。'system' 是 System default，即 Tasty 自身使用的 Claude 文件夹。"
 
 [claude.cli.sub.account-add]
-description = "添加 Claude 账户：打开一个终端，用新的账户主目录运行 'claude auth login'。返回登录任务；只有登录成功且生成凭据文件后账户才会出现在列表中。macOS 上不支持。"
+description = "添加 Claude 账户：打开一个终端，用新的账户主目录运行 'claude auth login'。返回登录任务；只有登录成功且生成凭据文件后账户才会出现在列表中。"
 
 [claude.cli.sub.account-reauth]
-description = "在新终端中重新登录已注册账户。新登录成功前保留原有凭据。macOS 上不支持。"
+description = "在新终端中重新登录已注册账户。新登录成功前保留原有凭据。"
 
 [claude.cli.sub.account-login-status]
 description = "显示登录任务的状态：signing_in、done、cancelled、failed 或 deferred（Tasty 重启前的任务，其登录可能仍在运行）。"
@@ -757,10 +760,13 @@ description = "显示登录任务的状态：signing_in、done、cancelled、fai
 description = "取消登录任务：关闭其终端并丢弃登录写入的内容。正在添加的账户不会列出；重新认证则保留原有凭据。"
 
 [claude.cli.sub.account-default]
-description = "设置新 Claude 运行（launch、spawn）的默认账户。'system' 表示以 System default 为默认。"
+description = "设置新 Claude 运行的默认账户，也适用于在 Tasty 终端中直接输入的 'claude'。'system' 表示以 System default 为默认。"
 
 [claude.cli.sub.account-delete]
 description = "删除已注册账户及其主目录。默认账户不能删除，请先设置其他默认账户。"
+
+[claude.cli.sub.account-restart-all]
+description = "使用默认账户重新启动本地终端中等待输入的 Claude 会话。正在工作的会话会被跳过。是否继续其他账户的对话，由 Claude Code 在每个终端中询问。"
 
 [claude.cli.sub.account-login-report]
 description = "内部：登录 helper 报告其启动（并获取要登录的主目录）、'claude auth login' 的进程 ID 及其退出码。"
@@ -829,6 +835,7 @@ help = "账户 ID，或表示 System default 的 'system'"
 help = "已连接服务器的 mirror surface：列出该服务器而非此 Tasty 的账户"
 
 [picker]
+restart_running = "使用默认账户重新启动正在运行的 Claude"
 title = "Claude Code 账号"
 system_default = "系统默认"
 system_default_desc = "使用此电脑上的现有登录状态"

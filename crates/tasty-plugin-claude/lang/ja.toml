@@ -569,6 +569,9 @@ help = "Claude セッションの作業フォルダー。stdin JSON 'cwd' から
 [claude.cli.arg.hook_args.reason]
 help = "セッションが終わった理由（clear、resume、logout、prompt_input_exit、other）。SessionEnd の stdin JSON 'reason' から自動で埋めます。clear と resume 以外の値は Claude プロセスが終わったことを意味するため、そのプロセスに記録した settings を消します。"
 
+[claude.cli.arg.hook_args.transcript_path]
+help = "セッションの会話記録ファイル。stdin JSON 'transcript_path' から自動で埋めます。セッションが使う Claude アカウントのフォルダーを示します。"
+
 [claude.cli.arg.hook_args.last_assistant_message]
 help = "ターンの最後の assistant メッセージ。Stop フックの stdin JSON 'last_assistant_message' から自動で埋めます。この surface が Tasty の agent task を実行中なら、そのターンの最終回答として報告します。"
 
@@ -684,7 +687,7 @@ login_failed = "ログインが完了しませんでした: {}。追加・変更
 login_restarted = "このログイン中に Tasty が再起動したため、結果を使えません。アカウントの追加か再認証をやり直してください。"
 login_restarted_start = "Tasty はログインジョブ {} を認識していません (Tasty が再起動した可能性があります)。ログインをやり直してください。"
 login_root_unsupported = "Tasty の CLAUDE_CONFIG_DIR が空か相対パスか、ホームフォルダーが見つかりません。アカウントには絶対パスの Claude フォルダーが必要です。"
-login_unsupported = "macOS ではアカウントの追加と再認証はまだサポートしていません。"
+restart_all_done = "再起動: {} 件。作業中のためスキップ: {} 件。失敗: {} 件。"
 login_workspace = "Claude ログイン"
 name_duplicate = "名前が {} のアカウントはすでにあります。"
 name_empty = "アカウント名が空です。"
@@ -744,10 +747,10 @@ help = "claude に渡した --settings の値の JSON 文字列配列"
 description = "登録済みの Claude アカウントと状態 (ready、unreadable、unknown)、既定のアカウントを表示します。'system' は System default、つまり Tasty 自身が使う Claude フォルダーです。"
 
 [claude.cli.sub.account-add]
-description = "Claude アカウントの追加: 新しいアカウントホームで 'claude auth login' を実行するターミナルを開きます。ログインジョブを返し、ログインが成功して認証ファイルができた後にだけ一覧に載ります。macOS ではサポートしていません。"
+description = "Claude アカウントの追加: 新しいアカウントホームで 'claude auth login' を実行するターミナルを開きます。ログインジョブを返し、ログインが成功して認証ファイルができた後にだけ一覧に載ります。"
 
 [claude.cli.sub.account-reauth]
-description = "登録済みアカウントに新しいターミナルで再ログインします。新しいログインが成功するまで既存の認証はそのままです。macOS ではサポートしていません。"
+description = "登録済みアカウントに新しいターミナルで再ログインします。新しいログインが成功するまで既存の認証はそのままです。"
 
 [claude.cli.sub.account-login-status]
 description = "ログインジョブの状態を表示します: signing_in、done、cancelled、failed、deferred (Tasty 再起動前のジョブで、ログインがまだ動いている可能性があるもの)。"
@@ -756,10 +759,13 @@ description = "ログインジョブの状態を表示します: signing_in、do
 description = "ログインジョブのキャンセル: ターミナルを閉じ、ログインが書いたものを破棄します。追加中のアカウントは一覧に載らず、再認証なら既存の認証が残ります。"
 
 [claude.cli.sub.account-default]
-description = "新しい Claude 実行 (launch、spawn) の既定アカウントを設定します。'system' なら System default が既定になります。"
+description = "新しい Claude 実行の既定アカウントを設定します。Tasty ターミナルで直接入力した 'claude' にも適用されます。'system' なら System default が既定になります。"
 
 [claude.cli.sub.account-delete]
 description = "登録済みアカウントとそのホームを削除します。既定のアカウントは削除できないので、先に別の既定を設定してください。"
+
+[claude.cli.sub.account-restart-all]
+description = "ローカルターミナルで入力を待っている Claude セッションを既定のアカウントで再起動します。作業中のセッションはスキップします。別のアカウントの会話を続けるかどうかは、ターミナルごとに Claude Code が確認します。"
 
 [claude.cli.sub.account-login-report]
 description = "内部用: ログイン helper が開始 (ログイン先のホームを受け取る)、'claude auth login' の pid、終了コードを報告します。"
@@ -828,6 +834,7 @@ help = "アカウント ID、または System default を表す 'system'"
 help = "接続したサーバーの mirror surface: この Tasty の代わりにそのサーバーのアカウント一覧を表示します"
 
 [picker]
+restart_running = "実行中の Claude を既定のアカウントで再起動"
 title = "Claude Code のアカウント"
 system_default = "システムの既定"
 system_default_desc = "このコンピューターでログイン済みのアカウントを使用"

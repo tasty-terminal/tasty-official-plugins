@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use super::auth::AUTH_ENV;
 use super::line::TRIM_FLAG;
+use super::shell_env::{ACCOUNT_DIR_ENV, BASE_DIR_ENV};
 use super::spec::{self, RootView};
 
 /// 자식 환경에 넣는 실행 ID 변수. 훅 명령이 `--run`으로 플러그인에 넘긴다.
@@ -167,7 +168,7 @@ impl Inputs {
         Inputs {
             surface_env: std::env::var("TASTY_SURFACE_ID").ok(),
             parent_home: std::env::var_os("TASTY_PARENT_HOME"),
-            config_dir: std::env::var_os("CLAUDE_CONFIG_DIR"),
+            config_dir: super::shell_env::base_config_dir_from_env(),
             home: directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()),
             cwd: std::env::current_dir(),
             pid: std::process::id(),
@@ -209,6 +210,7 @@ pub(crate) fn prepare(raw: &[OsString], inputs: Inputs) -> Result<Prepared, Refu
     let cwd = inputs
         .cwd
         .map_err(|e| refused(EXIT_REFUSED, format!("current directory: {e}")))?;
+    let base = inputs.config_dir.clone();
     let root = spec::resolve_root(inputs.config_dir, inputs.home);
     let surface = args
         .surface
@@ -250,10 +252,22 @@ pub(crate) fn prepare(raw: &[OsString], inputs: Inputs) -> Result<Prepared, Refu
         command.arg("--").arg(prompt);
     }
     command.env(RUN_ID_ENV, &run_id);
-    if let Some(home) = home {
-        command.env("CLAUDE_CONFIG_DIR", home);
-        for name in AUTH_ENV {
-            command.env_remove(name);
+    // 터미널 환경에 든 다른 계정의 홈을 물려주지 않는다.
+    match home {
+        Some(home) => {
+            command.env(BASE_DIR_ENV, base.unwrap_or_default());
+            command.env(ACCOUNT_DIR_ENV, &home);
+            command.env("CLAUDE_CONFIG_DIR", home);
+            for name in AUTH_ENV {
+                command.env_remove(name);
+            }
+        }
+        None => {
+            command.env_remove(BASE_DIR_ENV).env_remove(ACCOUNT_DIR_ENV);
+            match base {
+                Some(base) => command.env("CLAUDE_CONFIG_DIR", base),
+                None => command.env_remove("CLAUDE_CONFIG_DIR"),
+            };
         }
     }
     if let Some(agent) = &args.agent_id {

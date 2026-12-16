@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-claude"
-version = "0.3.73"
+version = "0.3.74"
 edition = "2024"
 license = "MIT"
 description = "External Tasty plugin: Claude Code CLI integration"
@@ -27,6 +27,8 @@ shell-escape = "0.1"
 uuid = { version = "1", features = ["v4"] }
 # 설정 검사 임시 폴더 이름에 쓰는 OS 난수.
 getrandom = "0.3"
+# macOS Keychain 항목 이름(구성 폴더 경로의 해시)을 만든다.
+sha2 = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 # 설정 검사의 직접 자식이 끝났는지 회수하지 않고 본다(waitid WNOWAIT). 회수는 그룹 정리가 한다.

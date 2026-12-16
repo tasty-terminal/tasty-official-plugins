@@ -110,10 +110,10 @@ pub(crate) fn resolve_root(config_dir: Option<OsString>, home: Option<PathBuf>) 
     }
 }
 
-/// 이 프로세스 환경의 구성 폴더.
+/// 이 프로세스 환경의 구성 폴더. 터미널 환경에 넣은 계정 홈([`super::shell_env`])은 공유 루트로 보지 않는다.
 pub(crate) fn root_from_env() -> RootView {
     resolve_root(
-        std::env::var_os("CLAUDE_CONFIG_DIR"),
+        super::shell_env::base_config_dir_from_env(),
         directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()),
     )
 }

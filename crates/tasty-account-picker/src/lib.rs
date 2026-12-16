@@ -35,6 +35,8 @@ pub enum Request {
     Select(String),
     Add(String),
     Reauth(String),
+    /// 실행 중인 세션을 기본 계정으로 다시 띄운다. 응답의 `message`를 보여 준다.
+    Restart,
     Status(String),
     Cancel(String),
 }
@@ -54,6 +56,10 @@ struct Model {
     error: Option<String>,
     job: Option<(String, Instant)>,
     refresh: bool,
+    /// 재시작 버튼을 보이는가.
+    restart: bool,
+    /// 마지막 재시작 결과.
+    note: Option<String>,
 }
 
 impl Model {
@@ -80,6 +86,9 @@ impl Model {
 
     fn respond(&mut self, req: &Request, response: Result<Value, IpcMethodError>, tr: &Translator) {
         self.error = None;
+        if !matches!(req, Request::List | Request::Status(_)) {
+            self.note = None;
+        }
         let data = match response {
             Ok(data) => data,
             Err(err) => {
@@ -98,6 +107,7 @@ impl Model {
         match req {
             Request::List => self.load(&data),
             Request::Select(_) => self.refresh = true,
+            Request::Restart => self.note = data["message"].as_str().map(String::from),
             Request::Add(_) | Request::Reauth(_) => {
                 if let Some(id) = data["job"].as_str().or_else(|| data["job_id"].as_str()) {
                     self.job = Some((id.to_owned(), Instant::now() + POLL));
@@ -131,6 +141,17 @@ pub struct Picker {
 }
 
 impl Picker {
+    /// 실행 중인 세션의 재시작 버튼이 있는 메뉴.
+    pub fn with_restart() -> Self {
+        Self {
+            model: Model {
+                restart: true,
+                ..Model::default()
+            },
+            ..Self::default()
+        }
+    }
+
     pub fn close(&mut self, id: u64) {
         if self
             .popup
@@ -140,6 +161,7 @@ impl Picker {
             self.popup = None;
             self.model.name = None;
             self.model.error = None;
+            self.model.note = None;
         }
     }
 
@@ -296,6 +318,14 @@ fn draw(
     } else {
         "picker.default_note"
     }));
+    if model.restart && model.job.is_none() {
+        if button(ui, theme, tr.t("picker.restart_running")) {
+            *action = Some(Request::Restart);
+        }
+        if let Some(note) = &model.note {
+            ui.label(note);
+        }
+    }
     if let Some((job, _)) = &model.job {
         ui.label(tr.t("picker.signing_in"));
         if button(ui, theme, tr.t("picker.cancel")) {

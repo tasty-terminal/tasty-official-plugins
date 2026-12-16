@@ -239,6 +239,36 @@ fn the_system_default_keeps_the_environment_and_the_prompt_bytes() {
     assert!(env.contains_key("TASTY_CLAUDE_RUN_ID"));
 }
 
+/// 터미널 환경에 든 기본 계정의 홈은 공유 루트가 아니고, System default 실행에 물려주지 않는다.
+#[test]
+fn the_account_home_of_the_terminal_is_not_taken_for_the_users_folder() {
+    for (base, root) in [("", None), ("/abs/claude", Some("/abs/claude"))] {
+        let env = [
+            ("CLAUDE_CONFIG_DIR", "/acct/b"),
+            ("TASTY_CLAUDE_ACCOUNT_DIR", "/acct/b"),
+            ("TASTY_CLAUDE_BASE_DIR", base),
+        ];
+        let fake = Fake::new();
+        let expected = root.map_or(fake.path("home/.claude"), PathBuf::from);
+        fake.run("system", &["--account", "system", "--"], &env);
+        assert_eq!(value_of(&fake.tasty_args(), "--root"), expected.to_str());
+        let seen = fake.claude_env();
+        assert_eq!(seen.get("CLAUDE_CONFIG_DIR").map(String::as_str), root);
+        assert_eq!(seen.get("TASTY_CLAUDE_ACCOUNT_DIR"), None);
+
+        let fake = Fake::new();
+        fake.run("account", &["--account", ID, "--"], &env);
+        let seen = fake.claude_env();
+        let home = fake.path("acct").to_str().map(String::from);
+        assert_eq!(seen.get("CLAUDE_CONFIG_DIR"), home.as_ref());
+        assert_eq!(seen.get("TASTY_CLAUDE_ACCOUNT_DIR"), home.as_ref());
+        assert_eq!(
+            seen.get("TASTY_CLAUDE_BASE_DIR").map(String::as_str),
+            Some(base)
+        );
+    }
+}
+
 #[test]
 fn an_unsupported_claude_folder_is_reported_to_the_plugin() {
     let fake = Fake::new();
@@ -446,7 +476,10 @@ while :; do sleep 0.05; done
 /// 코드를 보고한다. 결과 문구는 플러그인이 준 것을 쓴다.
 #[test]
 fn the_login_helper_reports_start_child_and_exit_code() {
-    for (exit, done) in [(0, true), (3, false)] {
+    // macOS는 로그인이 Keychain에 있어 helper가 `auth status`로 확인하고, 로그인이 없으면 코드를 1로 바꾼다.
+    let unsaved = if cfg!(target_os = "macos") { 1 } else { 0 };
+    for (exit, signed_in, code) in [(0, true, 0), (0, false, unsaved), (3, false, 3)] {
+        let done = code == 0;
         let fake = Fake::new();
         script(
             &fake.path("bin").join("tasty"),
@@ -463,6 +496,7 @@ esac
             &fake.path("bin").join("claude"),
             &format!(
                 r#"#!/bin/sh
+if [ "$2" = status ]; then echo "{{\"loggedIn\": {signed_in}}}"; exit; fi
 printf '%s' "$$" > "$FAKE_DIR/claude.pid"
 for a in "$@"; do printf '%s\0' "$a"; done > "$FAKE_DIR/claude.args"
 env > "$FAKE_DIR/claude.env"
@@ -512,7 +546,7 @@ exit {exit}
         );
         assert_eq!(
             reports[2],
-            format!("claude account-login-report --job {ID} --event end --code {exit}")
+            format!("claude account-login-report --job {ID} --event end --code {code}")
         );
     }
 }

@@ -56,6 +56,24 @@ fn say(text: &str) {
     drop(written);
 }
 
+/// 그 홈으로 `claude`가 로그인돼 있는가.
+fn signed_in(home: &std::path::Path) -> bool {
+    let mut command = Command::new("claude");
+    command
+        .args(["auth", "status"])
+        .env("CLAUDE_CONFIG_DIR", home)
+        .stdin(Stdio::null());
+    for name in AUTH_ENV {
+        command.env_remove(name);
+    }
+    command
+        .output()
+        .ok()
+        .and_then(|out| serde_json::from_slice::<Value>(&out.stdout).ok())
+        .and_then(|v| v.get("loggedIn").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
 /// `login` 모드 진입점.
 pub(crate) fn main(args: &[OsString]) -> i32 {
     let job = match parse(args) {
@@ -94,6 +112,10 @@ pub(crate) fn main(args: &[OsString]) -> i32 {
                 tracing::error!("{e}");
             }
             match child.wait() {
+                // macOS의 로그인은 Keychain에 있어 플러그인이 파일로 확인할 수 없다. 여기서 CLI에 묻는다.
+                Ok(status) if cfg!(target_os = "macos") && status.success() => {
+                    (Some(i32::from(!signed_in(&home))), false)
+                }
                 Ok(status) => (status.code(), false),
                 Err(e) => {
                     tracing::error!("cannot wait for claude: {e}");

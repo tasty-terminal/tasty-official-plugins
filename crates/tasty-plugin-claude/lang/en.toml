@@ -570,6 +570,9 @@ help = "Working directory of the Claude session. Auto-populated from stdin JSON 
 [claude.cli.arg.hook_args.reason]
 help = "Why the session ended (clear, resume, logout, prompt_input_exit, other). Auto-populated from stdin JSON 'reason' on SessionEnd. Any value but clear and resume means the Claude process ended, so the settings recorded for it are forgotten."
 
+[claude.cli.arg.hook_args.transcript_path]
+help = "Transcript file of the session. Auto-populated from stdin JSON 'transcript_path'. It shows which Claude account folder the session uses."
+
 [claude.cli.arg.hook_args.last_assistant_message]
 help = "The assistant's final message of the turn. Auto-populated from stdin JSON 'last_assistant_message' on the Stop hook. When the surface runs a Tasty agent task, it is reported as that turn's final answer."
 
@@ -685,7 +688,7 @@ login_failed = "The login did not finish: {}. Nothing was added or changed."
 login_restarted = "Tasty restarted while this login ran, so its result cannot be used. Add or reauthenticate the account again."
 login_restarted_start = "Login job {} is not known to Tasty (Tasty may have restarted). Start the login again."
 login_root_unsupported = "CLAUDE_CONFIG_DIR of Tasty is empty or relative, or no home folder was found. Accounts need an absolute Claude folder."
-login_unsupported = "Adding or reauthenticating an account is not supported on macOS yet."
+restart_all_done = "Restarting {}. Skipped because they are working: {}. Failed: {}."
 login_workspace = "Claude login"
 name_duplicate = "An account named {} already exists."
 name_empty = "The account name is empty."
@@ -745,10 +748,10 @@ help = "The --settings values given to claude, as a JSON array of strings"
 description = "List the registered Claude accounts with their state (ready, unreadable, unknown) and the default account. 'system' is the System default: the Claude folder Tasty itself uses."
 
 [claude.cli.sub.account-add]
-description = "Add a Claude account: opens a terminal that runs 'claude auth login' with a new account home. Returns the login job; the account is listed only after the login succeeds and its credentials file exists. Not supported on macOS."
+description = "Add a Claude account: opens a terminal that runs 'claude auth login' with a new account home. Returns the login job; the account is listed only after the login succeeds and its credentials file exists."
 
 [claude.cli.sub.account-reauth]
-description = "Log in to a registered account again in a new terminal. The old credentials stay until the new login succeeds. Not supported on macOS."
+description = "Log in to a registered account again in a new terminal. The old credentials stay until the new login succeeds."
 
 [claude.cli.sub.account-login-status]
 description = "Show the state of a login job: signing_in, done, cancelled, failed, or deferred (a job from before Tasty restarted whose login may still run)."
@@ -757,10 +760,13 @@ description = "Show the state of a login job: signing_in, done, cancelled, faile
 description = "Cancel a login job: closes its terminal and discards what the login wrote. An added account is not listed; a reauthentication keeps the old credentials."
 
 [claude.cli.sub.account-default]
-description = "Set the default account for new Claude runs (launch, spawn). 'system' makes the System default the default."
+description = "Set the default account for new Claude runs, including 'claude' typed in a Tasty terminal. 'system' makes the System default the default."
 
 [claude.cli.sub.account-delete]
 description = "Delete a registered account and its home. The default account cannot be deleted; set another default first."
+
+[claude.cli.sub.account-restart-all]
+description = "Restart the idle Claude sessions in local terminals with the default account. Working sessions are skipped. Claude Code asks in each terminal whether to continue a conversation of another account."
 
 [claude.cli.sub.account-login-report]
 description = "Internal: the login helper reports its start (and gets the home to log in to), the pid of 'claude auth login', and its exit code."
@@ -829,6 +835,7 @@ help = "Account ID, or 'system' for the System default"
 help = "A mirrored surface of an attached server: list the accounts of that server instead of this Tasty"
 
 [picker]
+restart_running = "Restart running Claude with the default account"
 title = "Claude Code accounts"
 system_default = "System default"
 system_default_desc = "Uses the sign-in already on this computer"

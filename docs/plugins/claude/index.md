@@ -42,7 +42,7 @@ Claude 계정을 여럿 등록해 두고 실행마다 고른다. 계정마다 �
 
 ### 기본 계정 선택
 
-도구 메뉴의 **Claude Code 계정**에서 시스템 기본값 또는 등록한 로컬 계정을 선택한다. 기본값 변경은 다음 실행부터 적용하며 실행 중인 세션은 그대로 둔다. 계정 이름 아래의 ID로 같은 이름을 구별할 수 있다.
+도구 메뉴의 **Claude Code 계정**에서 시스템 기본값 또는 등록한 로컬 계정을 선택한다. 기본값 변경은 다음 실행부터 적용하며 실행 중인 세션은 그대로 둔다. 터미널에 직접 친 `claude`에도 적용된다([터미널 환경](#터미널-환경)). 실행 중인 세션을 옮기려면 **실행 중인 Claude를 기본 계정으로 다시 시작**을 누른다([일괄 재시작](#일괄-재시작)). 계정 이름 아래의 ID로 같은 이름을 구별할 수 있다.
 
 계정 추가와 만료된 계정의 다시 로그인은 아래 CLI와 같은 절차로 진행한다. 로그인 창을 닫는 것과 요청을 취소하는 일은 다르다. 로그인 중에는 계정 목록에서 취소할 수 있다. 계정 삭제와 기존 대화의 다른 계정 재개는 아래 명령을 쓴다.
 
@@ -51,15 +51,16 @@ Claude 계정을 여럿 등록해 두고 실행마다 고른다. 계정마다 �
 | 명령 | 하는 일 |
 |---|---|
 | `tasty claude account-list [--remote-surface N]` | 등록 계정, 상태, 기본 계정. `--remote-surface`가 attach mirror surface면 그 서버의 목록 |
-| `tasty claude account-add --name <이름>` | 새 터미널에서 `claude auth login`을 계정 홈으로 실행한다. 로그인이 성공하고 인증 파일이 생긴 뒤에만 목록에 오른다 |
+| `tasty claude account-add --name <이름>` | 새 터미널에서 `claude auth login`을 계정 홈으로 실행한다. 로그인이 성공한 뒤에만 목록에 오른다 |
 | `tasty claude account-reauth --account <id>` | 다시 로그인한다. 새 로그인이 성공할 때까지 이전 인증을 둔다 |
 | `tasty claude account-login-status --job <id>`·`account-login-cancel --job <id>` | 로그인 작업의 상태와 취소. 취소하면 터미널을 닫고 로그인이 쓴 것을 버린다 |
-| `tasty claude account-default --account <id\|system>` | launch·spawn의 기본 계정 |
+| `tasty claude account-default --account <id\|system>` | 새 실행의 기본 계정. 직접 친 `claude`에도 적용된다 |
 | `tasty claude account-delete --account <id>` | 계정과 그 홈을 지운다. 기본 계정은 지우지 못한다 |
+| `tasty claude account-restart-all` | 입력을 기다리는 로컬 Claude를 기본 계정으로 다시 띄운다 |
 | `tasty claude account-resume-targets --surface N` | 그 surface 세션의 지금 계정과 고를 수 있는 계정 |
 | `tasty claude account-resume-with --surface N --account <id\|system>` | 그 세션을 고른 계정으로 다시 띄운다(`reboot --account`와 같다). 대화 기록은 공유 루트에 있어 옮기지 않는다 |
 
-`launch`·`spawn`·`respawn`·`reboot`는 `--account <id|system>`을 받는다. 목록의 상태는 `ready`(로그인 정보 있음, 만료는 확인하지 않음)·`unreadable`·`unknown`이다. 로그인·네트워크 없이 되살릴 수 없는 만료를 가리는 문서화된 수단이 없어 만료로 거절하지 않는다. 만료된 계정은 그 계정 홈 안에서 Claude가 로그인을 요구하고, 다른 계정의 인증으로 돌지 않는다. macOS는 인증이 Keychain에 있어 추가·재인증을 지원하지 않는다.
+`launch`·`spawn`·`respawn`·`reboot`는 `--account <id|system>`을 받는다. 목록의 상태는 `ready`(로그인 정보 있음, 만료는 확인하지 않음)·`unreadable`·`unknown`이다. 로그인·네트워크 없이 되살릴 수 없는 만료를 가리는 문서화된 수단이 없어 만료로 거절하지 않는다. 만료된 계정은 그 계정 홈 안에서 Claude가 로그인을 요구하고, 다른 계정의 인증으로 돌지 않는다. macOS는 인증이 Keychain에 있어 상태가 늘 `unknown`이다([macOS 로그인](#macos-로그인)).
 
 ### 실행 종류별 계정
 
@@ -68,11 +69,35 @@ Claude 계정을 여럿 등록해 두고 실행마다 고른다. 계정마다 �
 | launch·spawn, 인자 없음 | 기본 계정. 기본이 없으면 System default |
 | launch·spawn·respawn·reboot, `--account` | 그 계정 |
 | respawn, 인자 없음 | 그 자식 surface의 마지막 관리 실행 계정(`claude-account`). 기록이 없으면 System default |
-| reboot, 인자 없음 | 재개할 세션과 함께 기록된 계정(`claude-session-account`). 사용자가 직접 친 `claude`의 세션과 기록이 없는 세션은 System default |
-| SessionStart가 남기는 복원 줄 | 그 surface를 가진 관리 실행이면 그 계정의 helper 줄. 직접 친 `claude`면 이전 줄(`claude -r <sid>`) |
+| reboot, 인자 없음 | 재개할 세션과 함께 기록된 계정(`claude-session-account`). 기록이 없는 세션은 System default |
+| SessionStart가 남기는 복원 줄 | 그 surface를 가진 관리 실행이면 그 계정의 helper 줄. 직접 친 `claude`는 훅이 알린 대화 기록 경로가 등록 계정의 홈 아래면 그 계정의 helper 줄, 아니면 이전 줄(`claude -r <sid>`) |
 | 앱 복원·닫힌 항목 다시 열기 | 저장된 복원 줄 그대로. helper 줄이면 그 `--account`, `claude -r` 줄(계정 ID 없음)이면 System default |
 
 계정을 정하지 못하면(없는 ID, 상태를 읽지 못함, 공유 항목 이상, 로그인보다 앞서는 설정 인증) 다른 계정으로 바꾸지 않는다. 알림 1건을 내고 자식을 띄우지 않는다.
+
+### 터미널 환경
+
+기본 계정이 등록 계정이면 Tasty의 bash·zsh 터미널에 `CLAUDE_CONFIG_DIR`을 그 계정 홈으로 내보낸다. 직접 친 `claude`와 셸 스크립트 안의 `claude -p`도 기본 계정으로 실행된다.
+
+- 플러그인이 `shell-integrations/com.tasty.claude.sh`를 쓰고 셸이 프롬프트마다 읽는다. 이미 열린 터미널도 다음 프롬프트부터 바뀐 계정을 쓴다. 등록 계정을 기본으로 고른 적이 없으면 파일을 만들지 않는다.
+- 셸의 `CLAUDE_CONFIG_DIR`이 Tasty를 띄운 환경과 다르면 사용자가 정한 값으로 보고 덮어쓰지 않는다.
+- 넣은 값은 `TASTY_CLAUDE_ACCOUNT_DIR`, 넣기 전 값은 `TASTY_CLAUDE_BASE_DIR`에 남긴다. System default로 돌아가면 원래 값으로 되돌린다. helper와 플러그인은 이 값으로 넣은 홈을 걷어 내고 공유 루트를 정한다.
+- 인증 환경 변수(`ANTHROPIC_API_KEY` 등)는 지우지 않는다. 셸에 있으면 직접 친 `claude`는 로그인보다 그 값을 쓴다.
+- 플러그인을 꺼도 스크립트는 남는다. 끄기 전에 System default로 바꾸거나 파일을 지운다.
+
+### 일괄 재시작
+
+`claude.accounts_restart_all`은 세션이 있고 입력을 기다리는 로컬 Claude를 기본 계정으로 재개한다. 작업 중이거나 승인을 기다리는 세션은 건너뛰고 수를 알린다. 이미 기본 계정인 세션과 원격 터미널은 건드리지 않는다.
+
+Claude Code(2.1.345)는 다른 계정의 대화를 열면 이을지 묻는다. 기본 선택은 종료이고, "Copy to … and continue"를 고르면 대화를 새 세션 ID로 복사한다. 원본은 앞 계정에 남는다. 플러그인은 대신 고르지 않는다. 계정을 바꾸는 재시작은 안내 프롬프트도 보내지 않는다. 안내의 Enter가 종료를 고르기 때문이다. 새 계정은 첫 실행 설정과 폴더 신뢰 확인도 따로 묻는다.
+
+### macOS 로그인
+
+Claude Code는 macOS에서 로그인을 Keychain의 `Claude Code-credentials-<CLAUDE_CONFIG_DIR 값의 SHA-256 앞 8자리>`에 둔다. 경로의 글자로 정해지므로 같은 폴더를 심볼릭 링크로 적거나 폴더를 옮기면 로그인이 이어지지 않는다(2.1.345에서 확인).
+
+- 추가: 로그인 helper가 `claude auth status`로 확인해 로그인돼 있을 때만 성공으로 보고한다.
+- 다시 로그인: 스테이징에서 만든 로그인을 옮길 수 없어 계정 홈에서 바로 한다. 끝내지 않은 로그인은 이전 로그인을 바꾸지 않는다.
+- 삭제: 계정 홈을 지우기 전에 그 Keychain 항목을 지운다.
 
 ### 실행 줄과 셸
 
@@ -121,7 +146,7 @@ Claude 계정을 여럿 등록해 두고 실행마다 고른다. 계정마다 �
 ### `CLAUDE_CONFIG_DIR` 범위
 
 - 공유 루트는 Tasty를 띄운 환경의 `CLAUDE_CONFIG_DIR`(비어 있지 않은 절대 경로)이고, 없으면 `~/.claude`다. 비었거나 상대 경로면 지원하지 않는다: 등록 계정 실행·추가·재인증을 거절하고, `tasty claude install`도 오류로 멈춘다.
-- 셸 시작 설정에서만 `CLAUDE_CONFIG_DIR`을 바꾸면 helper가 본 루트와 플러그인 루트가 달라진다. 이때 등록 계정 실행은 두 경로를 담은 알림과 함께 거절한다. System default 실행은 그대로 한다.
+- 셸 시작 설정에서만 `CLAUDE_CONFIG_DIR`을 바꾸면([터미널 환경](#터미널-환경)이 넣은 값은 제외) helper가 본 루트와 플러그인 루트가 달라진다. 이때 등록 계정 실행은 두 경로를 담은 알림과 함께 거절한다. System default 실행은 그대로 한다.
 
 ### 원격 (attach mirror)
 
