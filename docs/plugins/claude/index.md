@@ -70,8 +70,8 @@ Claude 계정을 여럿 등록해 두고 실행마다 고른다. 계정마다 �
 | launch·spawn·respawn·reboot, `--account` | 그 계정 |
 | respawn, 인자 없음 | 그 자식 surface의 마지막 관리 실행 계정(`claude-account`). 기록이 없으면 System default |
 | reboot, 인자 없음 | 재개할 세션과 함께 기록된 계정(`claude-session-account`). 기록이 없는 세션은 System default |
-| SessionStart가 남기는 복원 줄 | 그 surface를 가진 관리 실행이면 그 계정의 helper 줄. 직접 친 `claude`는 훅이 알린 대화 기록 경로가 등록 계정의 홈 아래면 그 계정의 helper 줄, 아니면 이전 줄(`claude -r <sid>`) |
-| 앱 복원·닫힌 항목 다시 열기 | 저장된 복원 줄 그대로. helper 줄이면 그 `--account`, `claude -r` 줄(계정 ID 없음)이면 System default |
+| SessionStart가 남기는 복원 줄 | 그 surface를 가진 관리 실행이면 그 계정의 helper 줄. 직접 친 `claude`는 훅이 알린 대화 기록 경로가 등록 계정의 홈이나 공유 루트 아래면 그 계정(공유 루트는 `system`)의 helper 줄. 사용자가 따로 정한 폴더면 `claude -r <sid>` |
+| 앱 복원·닫힌 항목 다시 열기 | 저장된 복원 줄 그대로. helper 줄이면 그 `--account`, `claude -r` 줄(계정 ID 없음)이면 그 터미널의 환경, 곧 [터미널 환경](#터미널-환경)이 넣은 기본 계정 |
 
 계정을 정하지 못하면(없는 ID, 상태를 읽지 못함, 공유 항목 이상, 로그인보다 앞서는 설정 인증) 다른 계정으로 바꾸지 않는다. 알림 1건을 내고 자식을 띄우지 않는다.
 

@@ -1338,6 +1338,23 @@ fn a_directly_typed_claude_keeps_the_account_of_its_config_folder() {
     );
     assert_eq!(rig.session_account().unwrap()["account"], "system");
     assert_eq!(rig.restore().unwrap(), "claude -r s-2");
+
+    // 공유 루트에서 도는 세션은 복원 전에 기본 계정이 바뀌어도 System default로 돌아와야 한다.
+    let root = RootView::Path(rig.root.path().to_path_buf());
+    let extra = json!({ "transcript_path": shared });
+    let direct = crate::session_start::direct_account(&extra, rig.data(), &root);
+    assert_eq!(direct, Some(AccountArg::SystemDefault));
+    let mut calls = vec![crate::hook::HostCall::MetaSet {
+        surface_id: SURFACE,
+        key: crate::hook::RESTORE_COMMAND_META_KEY,
+        value: "claude -r s-2".into(),
+    }];
+    crate::session_start::restore_as_run(&mut calls, SURFACE, "s-2", None, direct, None, None);
+    let line = resume_line(&AccountArg::SystemDefault, "s-2");
+    assert!(
+        matches!(&calls[0], crate::hook::HostCall::MetaSet { value, .. } if *value == line),
+        "{calls:?}"
+    );
 }
 
 /// 기다리는 세션만 기본 계정으로 재개하고, 작업 중인 세션과 이미 기본 계정인 세션은 두어야 한다.

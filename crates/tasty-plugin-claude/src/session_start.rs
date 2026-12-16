@@ -10,6 +10,7 @@ use tasty_plugin_sdk::i18n::Translator;
 use crate::account_run::entry;
 use crate::account_run::line::{ClaudeArgs, RunLine, Session};
 use crate::account_run::meta::{self, RunRecord};
+use crate::account_run::spec::{self, RootView};
 use crate::hook::{HostCall, RESTORE_COMMAND_META_KEY};
 use crate::profile_attach::{self, AttachRecord};
 use tasty_plugin_agent_common::accounts::AccountArg;
@@ -250,7 +251,7 @@ pub(crate) fn session_lifecycle_calls<H: HostCallSink>(
             surface_id,
             session_id,
             owner,
-            direct_account(params, data_dir),
+            direct_account(params, data_dir, &spec::root_from_env()),
             plan.profile_file.as_deref(),
             options.as_ref(),
         );
@@ -307,22 +308,37 @@ pub(crate) fn session_lifecycle_calls<H: HostCallSink>(
     }
 }
 
-/// 직접 친 `claude`의 등록 계정. 훅이 알린 대화 기록 경로가 그 계정 홈 아래면 그 계정이다.
-fn direct_account(params: &Value, data_dir: Option<&Path>) -> Option<AccountArg> {
+/// 대화 기록 경로(`<구성 폴더>/projects/<작업 폴더>/<세션>.jsonl`)의 구성 폴더.
+fn config_dir_of(transcript: &Path) -> Option<&Path> {
+    let projects = transcript.parent()?.parent()?;
+    (projects.file_name()? == "projects").then(|| projects.parent())?
+}
+
+/// 직접 친 `claude`의 계정. 훅이 알린 대화 기록 경로의 구성 폴더로 가린다. 등록 계정 홈도 `root`도 아니면
+/// (사용자가 따로 정한 폴더) 모른다.
+pub(crate) fn direct_account(
+    params: &Value,
+    data_dir: Option<&Path>,
+    root: &RootView,
+) -> Option<AccountArg> {
     let transcript = Path::new(params.get("transcript_path")?.as_str()?);
+    let dir = config_dir_of(transcript)?;
+    if matches!(root, RootView::Path(root) if root == dir) {
+        return Some(AccountArg::SystemDefault);
+    }
     let store = crate::account_run::resolve::store(data_dir?);
     let list = store.list(None).ok()?;
     list.rows
         .into_iter()
-        .find(|row| transcript.starts_with(store.home_path(&row.id)))
+        .find(|row| dir == store.home_path(&row.id))
         .map(|row| AccountArg::Id(row.id))
 }
 
-/// 세션의 계정을 적고, 등록 계정의 실행이거나 소유 실행이면 복원 명령을 그 계정의 helper 줄로 바꾼다.
+/// 세션의 계정을 적고, 계정을 알면 복원 명령을 그 계정의 helper 줄로 바꾼다.
 ///
 /// 복원 명령은 앞 단계가 기본 명령 → 프로필 → 옵션 순으로 덧붙인 `claude -r …`이다. helper 줄은 `--` 뒤
-/// 인자 위치가 정해져 있어 덧붙일 수 없으므로 세션·프로필·옵션·계정으로 처음부터 다시 만든다. System default로 직접
-/// 실행했으면 지금 줄을 둔다. helper 줄을 만들 수 없으면 다른 계정으로 복원되지 않도록 이번
+/// 인자 위치가 정해져 있어 덧붙일 수 없으므로 세션·프로필·옵션·계정으로 처음부터 다시 만든다. 직접 친
+/// `claude`의 계정을 모르면 지금 줄을 둔다. helper 줄을 만들 수 없으면 다른 계정으로 복원되지 않도록 이번
 /// 복원 명령을 쓰지 않는다(앞 값이 남는다).
 pub(crate) fn restore_as_run(
     calls: &mut Vec<HostCall>,
@@ -333,16 +349,16 @@ pub(crate) fn restore_as_run(
     profile_file: Option<&str>,
     options: Option<&crate::session_options::SessionOptions>,
 ) {
-    let account = owner
-        .map(|o| o.account.clone())
-        .or(direct)
-        .unwrap_or(AccountArg::SystemDefault);
+    let known = owner.map(|o| o.account.clone()).or(direct);
+    let pinned = known.is_some();
+    let account = known.unwrap_or(AccountArg::SystemDefault);
     calls.push(HostCall::MetaSet {
         surface_id,
         key: meta::SESSION_ACCOUNT_META_KEY,
         value: meta::session_account_value(session_id, &account),
     });
-    if owner.is_none() && account == AccountArg::SystemDefault {
+    // System default도 적는다. `claude -r`은 복원할 때의 기본 계정으로 실행된다.
+    if !pinned {
         return;
     }
     let line = crate::account_run::line::helper_program()
@@ -383,5 +399,21 @@ pub(crate) fn restore_as_run(
                 "claude session-start s{surface_id}: cannot build the account restore line ({e}) — keeping the previous one"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_config_folder_is_above_projects() {
+        let of = |p: &'static str| config_dir_of(Path::new(p));
+        assert_eq!(
+            of("/h/config/projects/-w/s.jsonl"),
+            Some(Path::new("/h/config"))
+        );
+        assert_eq!(of("/h/elsewhere/-w/s.jsonl"), None);
+        assert_eq!(of("s.jsonl"), None);
     }
 }
