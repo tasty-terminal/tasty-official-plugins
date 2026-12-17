@@ -1,0 +1,133 @@
+[omp.namespace]
+desc = "omp 编码代理 IPC 命名空间"
+
+[omp.cli]
+desc = "omp 编码代理集成（launch、spawn、tell、children、parent、state、kill）"
+
+[omp.cli.sub.launch]
+description = "在新工作区中启动 OMP"
+
+[omp.cli.sub.spawn]
+description = "在父 Surface 下的工作区中创建子 OMP 实例。立即返回；子实例结束其开始的回合时、每次等待输入时以及其终端 shell 退出时，父 Surface 各收到一行"
+
+[omp.cli.sub.tell]
+description = "向 OMP 实例发送消息。立即返回；如有调用方 Surface，目标结束此消息开始的回合时、每次等待输入时以及其终端 shell 退出时，该 Surface 各收到一行。发给正在运行或等待输入的目标的 tell 可能再写一行回合结束"
+
+[omp.cli.sub.children]
+description = "列出父 Surface 的子实例"
+
+[omp.cli.sub.parent]
+description = "返回子 Surface 的父 Surface ID"
+
+[omp.cli.sub.state]
+description = "查询单个 Surface 的状态：idle、needs_input、active、stale（已回到 shell）、unknown（远程子实例已断开）或 exited"
+
+[omp.cli.sub.kill]
+description = "按子实例索引关闭子 Surface"
+
+[omp.cli.arg.launch_args.workspace]
+help = "要创建的工作区名称（默认为 \"omp\"）"
+
+[omp.cli.arg.launch_args.directory]
+help = "新终端的工作目录"
+
+[omp.cli.arg.launch_args.task]
+help = "传给 OMP 的第一条消息"
+
+[omp.cli.arg.spawn_args.surface]
+help = "父 Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
+
+[omp.cli.arg.spawn_args.workspace]
+help = "目标工作区（ID 或名称）"
+
+[omp.cli.arg.spawn_args.pane]
+help = "目标窗格 ID（默认为工作区中的第一个窗格）"
+
+[omp.cli.arg.spawn_args.cwd]
+help = "子 OMP 进程的工作目录"
+
+[omp.cli.arg.spawn_args.prompt]
+help = "传给子 OMP 的第一条消息"
+
+[omp.cli.arg.spawn_args.role]
+help = "附加到子实例的角色标签"
+
+[omp.cli.arg.spawn_args.nickname]
+help = "在标签页上显示的昵称"
+
+[omp.cli.sub.notify-done]
+description = "内部用：为 spawn/tell 完成钩子决定并写入调用方通知日志的一行"
+
+[omp.cli.arg.tell_args.message]
+help = "要发送的消息文本。保留换行，消息会自动提交。"
+
+[omp.cli.arg.tell_args.surface]
+help = "接收消息的目标 OMP Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
+
+[omp.cli.arg.tell_args.caller_surface]
+help = "接收完成通知的 Surface（默认为调用方的 TASTY_SURFACE_ID）"
+
+[omp.cli.arg.notify_done_args.caller_surface]
+help = "发出 spawn/tell 命令并接收通知的 Surface"
+
+[omp.cli.arg.notify_done_args.target_surface]
+help = "正在观察其 spawn/tell 的 Surface"
+
+[omp.cli.arg.notify_done_args.command]
+help = "注册钩子的命令：spawn 或 tell"
+
+[omp.cli.arg.notify_done_args.event]
+help = "运行的完成钩子：idle、idle-twice（回合结束通知两次）、input 或 exit"
+
+[omp.cli.arg.notify_done_args.done_from]
+help = "回合结束要计为完成必须达到的活动序号"
+
+[omp.cli.arg.notify_done_args.arm]
+help = "此钩子所属注册的 ID；同一调用方和目标的新注册会替换它"
+
+[omp.cli.sub.hook]
+description = "内部：将 OMP 扩展发来的状态报告应用到其终端"
+
+[omp.cli.arg.hook_args.event]
+help = "报告：session-start、pending、restore、turn-start、input-wait、input-done、settled 或 session-end"
+
+[omp.cli.arg.hook_args.surface]
+help = "omp 实例运行所在的 Surface（默认为调用方的 TASTY_SURFACE_ID）"
+
+[omp.cli.arg.hook_args.gen]
+help = "发送报告的 OMP 运行的世代"
+
+[omp.cli.arg.hook_args.ord]
+help = "报告序号；不大于上次已应用序号的报告会被忽略"
+
+[omp.cli.arg.hook_args.session]
+help = "omp 会话 ID（session-start）"
+
+[omp.cli.arg.children_args.format]
+help = "格式：table | json。默认值：table（父 ID 表）"
+
+[omp.cli.arg.children_args.surface]
+help = "父 Surface ID（默认为调用方的 TASTY_SURFACE_ID；未设置时，若恰有一个父实例则使用该实例）"
+
+[omp.cli.arg.parent_args.surface]
+help = "要查询父实例的子 Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
+
+[omp.cli.arg.state_args.surface]
+help = "要查询的 Surface ID（默认为调用方的 TASTY_SURFACE_ID）"
+
+[omp.cli.arg.kill_args.surface]
+help = "父 Surface ID（默认为调用方的 TASTY_SURFACE_ID；未设置时，若恰有一个父实例则使用该实例）"
+
+[omp.cli.arg.kill_args.child]
+help = "要关闭的子实例索引"
+
+[omp.cli.arg.launch_args.session]
+help = "按 ID 恢复已保存的会话"
+
+[omp.cli.arg.spawn_args.session]
+help = "按 ID 恢复已保存的会话"
+
+[agent.notify]
+turn_ended = "Surface {target} 已结束回合（{kind}）"
+needs_input = "Surface {target} 正在等待输入（{kind}）"
+exited = "Surface {target} 已退出（{kind}）"

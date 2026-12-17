@@ -25,6 +25,7 @@ cd "$(dirname "$0")/.."
 # tasty-plugin-* workspace members in crates/.
 PLUGINS=(
   tasty-plugin-agent-common
+  tasty-plugin-terminal-agent
   tasty-plugin-agent-stream
   tasty-plugin-claude
   tasty-plugin-clipboard-viewer
@@ -33,12 +34,15 @@ PLUGINS=(
   tasty-plugin-html
   tasty-plugin-image
   tasty-plugin-markdown
+  tasty-plugin-omp
+  tasty-plugin-opencode
   tasty-plugin-pi
 )
 # Library-only crates among PLUGINS. They build but produce no executable. A
 # pin-check test compares this list with the members that have no bin target.
 LIBS=(
   tasty-plugin-agent-common
+  tasty-plugin-terminal-agent
 )
 
 run() {

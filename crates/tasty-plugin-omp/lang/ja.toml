@@ -1,0 +1,133 @@
+[omp.namespace]
+desc = "omp コーディングエージェントの IPC 名前空間"
+
+[omp.cli]
+desc = "omp コーディングエージェント連携（launch、spawn、tell、children、parent、state、kill）"
+
+[omp.cli.sub.launch]
+description = "新しいワークスペースで OMP を起動"
+
+[omp.cli.sub.spawn]
+description = "親サーフェスの下のワークスペースに子 OMP インスタンスを作成する。すぐに返す。親サーフェスは、子が始めたターンを終えたときに一行、入力を待つたびに一行、ターミナルのシェルが終了したときに一行を受け取る"
+
+[omp.cli.sub.tell]
+description = "omp インスタンスにメッセージを送る。すぐに返す。呼び出し元サーフェスがあれば、そのサーフェスは対象がこのメッセージで始めたターンを終えたときに一行、入力を待つたびに一行、ターミナルのシェルが終了したときに一行を受け取る。実行中または入力待ちの対象に送った tell はターン終了の行をもう一度書くことがある"
+
+[omp.cli.sub.children]
+description = "親サーフェスの子を一覧表示"
+
+[omp.cli.sub.parent]
+description = "子サーフェスの親サーフェスIDを返す"
+
+[omp.cli.sub.state]
+description = "サーフェス一つの状態を照会：idle、needs_input、active、stale（シェルに戻った）、unknown（リモートの子の接続が切れた）、exited"
+
+[omp.cli.sub.kill]
+description = "子インデックスで子サーフェスを閉じる"
+
+[omp.cli.arg.launch_args.workspace]
+help = "作成するワークスペース名（既定値：\"omp\"）"
+
+[omp.cli.arg.launch_args.directory]
+help = "新しいターミナルの作業ディレクトリ"
+
+[omp.cli.arg.launch_args.task]
+help = "omp に渡す最初のメッセージ"
+
+[omp.cli.arg.spawn_args.surface]
+help = "親サーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
+
+[omp.cli.arg.spawn_args.workspace]
+help = "対象ワークスペース（ID または名前）"
+
+[omp.cli.arg.spawn_args.pane]
+help = "対象ペインID（既定値：ワークスペースの最初のペイン）"
+
+[omp.cli.arg.spawn_args.cwd]
+help = "子 OMP プロセスの作業ディレクトリ"
+
+[omp.cli.arg.spawn_args.prompt]
+help = "子 OMP に渡す最初のメッセージ"
+
+[omp.cli.arg.spawn_args.role]
+help = "子に付けるロールラベル"
+
+[omp.cli.arg.spawn_args.nickname]
+help = "タブに表示するニックネーム"
+
+[omp.cli.sub.notify-done]
+description = "内部用：spawn/tell 完了フックについて呼び出し元の通知ログに書く一行を決めて書く"
+
+[omp.cli.arg.tell_args.message]
+help = "送信するメッセージ。改行は保持され、メッセージは自動で送信される。"
+
+[omp.cli.arg.tell_args.surface]
+help = "メッセージを送る対象 OMP サーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
+
+[omp.cli.arg.tell_args.caller_surface]
+help = "完了通知を受け取るサーフェス（既定値：呼び出し元のTASTY_SURFACE_ID）"
+
+[omp.cli.arg.notify_done_args.caller_surface]
+help = "spawn/tell コマンドを出し、通知を受け取るサーフェス"
+
+[omp.cli.arg.notify_done_args.target_surface]
+help = "spawn/tell を見守る対象サーフェス"
+
+[omp.cli.arg.notify_done_args.command]
+help = "フックを登録したコマンド：spawn または tell"
+
+[omp.cli.arg.notify_done_args.event]
+help = "実行された完了フック：idle、idle-twice（ターン終了を二度通知）、input、exit"
+
+[omp.cli.arg.notify_done_args.done_from]
+help = "ターン終了が完了と数えられるために達する必要がある活動順番"
+
+[omp.cli.arg.notify_done_args.arm]
+help = "このフックが属する登録の ID。同じ呼び出し元と対象の新しい登録がこれを置き換える"
+
+[omp.cli.sub.hook]
+description = "内部用：OMP 拡張から届いた状態報告をそのターミナルに反映する"
+
+[omp.cli.arg.hook_args.event]
+help = "報告：session-start、pending、restore、turn-start、input-wait、input-done、settled、session-end"
+
+[omp.cli.arg.hook_args.surface]
+help = "omp インスタンスが動いているサーフェス（既定値：呼び出し元の TASTY_SURFACE_ID）"
+
+[omp.cli.arg.hook_args.gen]
+help = "報告を送った OMP 実行の世代"
+
+[omp.cli.arg.hook_args.ord]
+help = "報告の順番。最後に反映した順番より大きくない報告は無視する"
+
+[omp.cli.arg.hook_args.session]
+help = "omp セッション ID（session-start）"
+
+[omp.cli.arg.children_args.format]
+help = "形式: table | json。デフォルト: table（親 ID 表）"
+
+[omp.cli.arg.children_args.surface]
+help = "親サーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID、なければ親が一つだけのときその親）"
+
+[omp.cli.arg.parent_args.surface]
+help = "親を照会する子サーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
+
+[omp.cli.arg.state_args.surface]
+help = "照会するサーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
+
+[omp.cli.arg.kill_args.surface]
+help = "親サーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID、なければ親が一つだけのときその親）"
+
+[omp.cli.arg.kill_args.child]
+help = "閉じる子インデックス"
+
+[omp.cli.arg.launch_args.session]
+help = "ID で保存済みセッションを再開"
+
+[omp.cli.arg.spawn_args.session]
+help = "ID で保存済みセッションを再開"
+
+[agent.notify]
+turn_ended = "サーフェス {target} がターンを終えた（{kind}）"
+needs_input = "サーフェス {target} が入力を待っている（{kind}）"
+exited = "サーフェス {target} が終了した（{kind}）"

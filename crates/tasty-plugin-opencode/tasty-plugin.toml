@@ -1,0 +1,139 @@
+manifest_version = 1
+id = "com.tasty.opencode"
+name = "OpenCode"
+version = "0.1.0"
+description = "OpenCode coding agent integration for Tasty"
+api_version = "1"
+bundle = false
+lang_dir = "lang"
+min_tasty_version = "0.16.3"
+
+[entry]
+type = "process"
+command = "tasty-plugin-opencode"
+
+[[contributes.ipc_namespace]]
+prefix = "opencode"
+description_i18n_key = "opencode.namespace.desc"
+
+[[contributes.cli]]
+name = "opencode"
+help_group = "agents"
+description = "OpenCode coding agent integration (launch, spawn, tell, children, parent, state, kill)"
+description_i18n_key = "opencode.cli.desc"
+subcommands = [
+    { name = "launch",   ipc_method = "opencode.launch",    args = "launch_args",   description = "Launch OpenCode in a new workspace", description_i18n_key = "opencode.cli.sub.launch.description" },
+    { name = "spawn",    ipc_method = "opencode.spawn",     args = "spawn_args",    description = "Spawn a child OpenCode instance into a workspace under a parent surface. Returns immediately; the parent surface gets one line when the child finishes the turn it started, one line each time it waits for input, and one line when its terminal shell exits", description_i18n_key = "opencode.cli.sub.spawn.description" },
+    { name = "tell",     ipc_method = "opencode.tell",      args = "tell_args",     description = "Send a message to an OpenCode instance. Returns immediately; with a caller surface, that surface gets one line when the target finishes the turn this message started, one line each time it waits for input, and one line when its terminal shell exits. A tell to a target that is running or waiting for input may write a second finished-turn line", description_i18n_key = "opencode.cli.sub.tell.description" },
+    { name = "children", ipc_method = "opencode.children",  args = "children_args", output = "child_table", description = "List the children of a parent surface", description_i18n_key = "opencode.cli.sub.children.description" },
+    { name = "parent",   ipc_method = "opencode.parent_of", args = "parent_args",   description = "Return the parent surface ID of a child surface", description_i18n_key = "opencode.cli.sub.parent.description" },
+    { name = "state",    ipc_method = "opencode.state",     args = "state_args",    description = "Query the status of one surface: idle, needs_input, active, stale (back at a shell), unknown (remote child disconnected), or exited", description_i18n_key = "opencode.cli.sub.state.description" },
+    { name = "kill",     ipc_method = "opencode.kill",      args = "kill_args",     description = "Close a child surface by child index", description_i18n_key = "opencode.cli.sub.kill.description" },
+    { name = "notify-done", internal = true, ipc_method = "opencode.notify_done", args = "notify_done_args", description = "Internal: decide and write one line of the caller's notification log for a spawn/tell completion hook", description_i18n_key = "opencode.cli.sub.notify-done.description" },
+    { name = "hook",        internal = true, ipc_method = "opencode.hook",        args = "hook_args",         description = "Internal: apply a state report from the OpenCode adapter to its terminal", description_i18n_key = "opencode.cli.sub.hook.description" },
+]
+[contributes.cli.arg_groups.launch_args]
+flags = [
+    { name = "session", type = "string", flag = "--session", required = false, help = "Resume a saved session by ID", help_i18n_key = "opencode.cli.arg.launch_args.session.help" },
+    { name = "workspace", type = "string", flag = "--workspace", required = false, help = "Workspace name to create (defaults to \"opencode\")", help_i18n_key = "opencode.cli.arg.launch_args.workspace.help" },
+    { name = "directory", type = "string", flag = "--directory", required = false, path_kind = "directory", help = "Working directory of the new terminal", help_i18n_key = "opencode.cli.arg.launch_args.directory.help" },
+    { name = "task",      type = "string", flag = "--task",      required = false, allow_hyphen_values = true, help = "First message passed to OpenCode", help_i18n_key = "opencode.cli.arg.launch_args.task.help" },
+]
+
+[contributes.cli.arg_groups.spawn_args]
+flags = [
+    { name = "session", type = "string", flag = "--session", required = false, help = "Resume a saved session by ID", help_i18n_key = "opencode.cli.arg.spawn_args.session.help" },
+    { name = "surface",   type = "u32",    flag = "--surface",   required = false, help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "opencode.cli.arg.spawn_args.surface.help" },
+    { name = "workspace", type = "string", flag = "--workspace", required = true,  help = "Target workspace (ID or name)", help_i18n_key = "opencode.cli.arg.spawn_args.workspace.help" },
+    { name = "pane",      type = "u32",    flag = "--pane",      required = false, help = "Target pane ID (defaults to the first pane in the workspace)", help_i18n_key = "opencode.cli.arg.spawn_args.pane.help" },
+    { name = "cwd",       type = "string", flag = "--cwd",       required = false, path_kind = "directory", help = "Working directory for the child OpenCode process", help_i18n_key = "opencode.cli.arg.spawn_args.cwd.help" },
+    { name = "prompt",    type = "string", flag = "--prompt",    required = false, allow_hyphen_values = true, help = "First message passed to the child OpenCode", help_i18n_key = "opencode.cli.arg.spawn_args.prompt.help" },
+    { name = "role",      type = "string", flag = "--role",      required = false, help = "Role label attached to the child", help_i18n_key = "opencode.cli.arg.spawn_args.role.help" },
+    { name = "nickname",  type = "string", flag = "--nickname",  required = false, help = "Display nickname shown on the tab", help_i18n_key = "opencode.cli.arg.spawn_args.nickname.help" },
+]
+
+[contributes.cli.arg_groups.tell_args]
+positional = [
+    { name = "message", type = "string", required = true, allow_hyphen_values = true, help = "Message text to send. Newlines are preserved; the message is submitted automatically.", help_i18n_key = "opencode.cli.arg.tell_args.message.help" },
+]
+flags = [
+    { name = "surface",        type = "u32", flag = "--surface",        required = false, allow_hyphen_values = true, help = "Target OpenCode surface ID to send the message to (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "opencode.cli.arg.tell_args.surface.help" },
+    { name = "caller_surface", type = "u32", flag = "--caller-surface", required = false, allow_hyphen_values = true, help = "Surface that should receive the completion notification (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "opencode.cli.arg.tell_args.caller_surface.help" },
+]
+
+[contributes.cli.arg_groups.notify_done_args]
+flags = [
+    { name = "caller_surface", type = "u32",    flag = "--caller-surface", required = true, help = "Surface that issued the spawn/tell command and should receive the notification", help_i18n_key = "opencode.cli.arg.notify_done_args.caller_surface.help" },
+    { name = "target_surface", type = "u32",    flag = "--target-surface", required = true, help = "Surface whose spawn/tell is being watched", help_i18n_key = "opencode.cli.arg.notify_done_args.target_surface.help" },
+    { name = "command",        type = "string", flag = "--command",        required = true, help = "Which command armed the hook: spawn or tell", help_i18n_key = "opencode.cli.arg.notify_done_args.command.help" },
+    { name = "event",          type = "string", flag = "--event",          required = true, help = "Which completion hook ran: idle, idle-twice (a turn end noticed twice), input or exit", help_i18n_key = "opencode.cli.arg.notify_done_args.event.help" },
+    { name = "done_from",      type = "i64",    flag = "--done-from",      required = true, help = "Activity sequence a turn end must reach to count as finished work", help_i18n_key = "opencode.cli.arg.notify_done_args.done_from.help" },
+    { name = "arm",            type = "i64",    flag = "--arm",            required = true, help = "Id of the registration this hook belongs to; a newer registration of the same caller and target replaces it", help_i18n_key = "opencode.cli.arg.notify_done_args.arm.help" },
+]
+
+[contributes.cli.arg_groups.hook_args]
+positional = [
+    { name = "event", type = "string", required = true, help = "Report: session-start, pending, restore, turn-start, input-wait, input-done, settled or session-end", help_i18n_key = "opencode.cli.arg.hook_args.event.help" },
+]
+flags = [
+    { name = "surface", type = "u32",    flag = "--surface", required = false, help = "Surface the OpenCode instance runs in (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "opencode.cli.arg.hook_args.surface.help" },
+    { name = "gen",     type = "string", flag = "--gen",     required = false, help = "Generation of the OpenCode run that sends the report", help_i18n_key = "opencode.cli.arg.hook_args.gen.help" },
+    { name = "ord",     type = "i64",    flag = "--ord",     required = true,  help = "Report order number; a report not larger than the last applied one is ignored", help_i18n_key = "opencode.cli.arg.hook_args.ord.help" },
+    { name = "session", type = "string", flag = "--session", required = false,  help = "opencode session ID (session-start)", help_i18n_key = "opencode.cli.arg.hook_args.session.help" },
+]
+
+[contributes.cli.arg_groups.children_args]
+flags = [
+    { name = "format",  type = "string", flag = "--format",  required = false, help = "Format: table | json. Default: table (parent ID table)", help_i18n_key = "opencode.cli.arg.children_args.format.help" },
+    { name = "surface", type = "u32",    flag = "--surface", required = false, help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID; without it, the only parent when exactly one exists)", help_i18n_key = "opencode.cli.arg.children_args.surface.help" },
+]
+
+[contributes.cli.arg_groups.parent_args]
+flags = [
+    { name = "surface", type = "u32", flag = "--surface", required = false, help = "Child surface ID to look up the parent of (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "opencode.cli.arg.parent_args.surface.help" },
+]
+
+[contributes.cli.arg_groups.state_args]
+flags = [
+    { name = "surface", type = "u32", flag = "--surface", required = false, help = "Surface ID to query (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "opencode.cli.arg.state_args.surface.help" },
+]
+
+[contributes.cli.arg_groups.kill_args]
+flags = [
+    { name = "surface", type = "u32", flag = "--surface", required = false, help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID; without it, the only parent when exactly one exists)", help_i18n_key = "opencode.cli.arg.kill_args.surface.help" },
+    { name = "child",   type = "u32", flag = "--child",   required = true,  help = "Child index to close", help_i18n_key = "opencode.cli.arg.kill_args.child.help" },
+]
+
+[[contributes.hook_events]]
+key = "opencode-idle"
+description = "opencode instance finished a turn"
+
+[[contributes.hook_events]]
+key = "needs-input"
+description = "opencode instance is waiting for input"
+
+[[contributes.completion_strategy]]
+id = "spawn-wait"
+priority = 100
+default_for_methods = ["opencode.spawn"]
+
+[contributes.completion_strategy.spec]
+kind = "poll"
+poll_method = "opencode.state"
+map_from_response = { child_surface_id = "surface" }
+state_field = "state"
+terminal_states = ["idle", "needs_input"]
+failure_states = ["exited"]
+
+[[contributes.completion_strategy]]
+id = "tell-wait"
+priority = 100
+default_for_methods = ["opencode.tell"]
+
+[contributes.completion_strategy.spec]
+kind = "poll"
+poll_method = "opencode.state"
+map_from_response = { surface_id = "surface" }
+state_field = "state"
+terminal_states = ["idle", "needs_input"]
+failure_states = ["exited"]

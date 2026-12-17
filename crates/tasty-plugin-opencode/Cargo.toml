@@ -1,0 +1,14 @@
+[package]
+name = "tasty-plugin-opencode"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "OpenCode integration for Tasty"
+repository = "https://github.com/tasty-terminal/tasty-official-plugins"
+
+[dependencies]
+tasty-plugin-terminal-agent = { path = "../tasty-plugin-terminal-agent" }
+anyhow = "1"
+
+[lints]
+workspace = true

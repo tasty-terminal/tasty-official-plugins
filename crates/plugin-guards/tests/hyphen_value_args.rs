@@ -1,4 +1,4 @@
-//! The claude, codex and pi CLI arguments that take a sentence the user wrote (the first
+//! The agent CLI arguments that take a sentence the user wrote (the first
 //! task or prompt, the text added to a restart notice, a message to send) accept values
 //! that start with `-`, and no other argument of any plugin manifest does.
 //!
@@ -36,6 +36,16 @@ const EXPECTED: &[(&str, &str, &str)] = &[
     ("tasty-plugin-codex", "tell_args", "message"),
     ("tasty-plugin-codex", "tell_args", "surface"),
     ("tasty-plugin-codex", "tell_args", "caller_surface"),
+    ("tasty-plugin-omp", "launch_args", "task"),
+    ("tasty-plugin-omp", "spawn_args", "prompt"),
+    ("tasty-plugin-omp", "tell_args", "message"),
+    ("tasty-plugin-omp", "tell_args", "surface"),
+    ("tasty-plugin-omp", "tell_args", "caller_surface"),
+    ("tasty-plugin-opencode", "launch_args", "task"),
+    ("tasty-plugin-opencode", "spawn_args", "prompt"),
+    ("tasty-plugin-opencode", "tell_args", "message"),
+    ("tasty-plugin-opencode", "tell_args", "surface"),
+    ("tasty-plugin-opencode", "tell_args", "caller_surface"),
     ("tasty-plugin-pi", "launch_args", "task"),
     ("tasty-plugin-pi", "spawn_args", "prompt"),
     ("tasty-plugin-pi", "tell_args", "message"),

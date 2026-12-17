@@ -1,0 +1,133 @@
+[omp.namespace]
+desc = "OMP coding agent IPC namespace"
+
+[omp.cli]
+desc = "OMP coding agent integration (launch, spawn, tell, children, parent, state, kill)"
+
+[omp.cli.sub.launch]
+description = "Launch OMP in a new workspace"
+
+[omp.cli.sub.spawn]
+description = "Spawn a child OMP instance into a workspace under a parent surface. Returns immediately; the parent surface gets one line when the child finishes the turn it started, one line each time it waits for input, and one line when its terminal shell exits"
+
+[omp.cli.sub.tell]
+description = "Send a message to an OMP instance. Returns immediately; with a caller surface, that surface gets one line when the target finishes the turn this message started, one line each time it waits for input, and one line when its terminal shell exits. A tell to a target that is running or waiting for input may write a second finished-turn line"
+
+[omp.cli.sub.children]
+description = "List the children of a parent surface"
+
+[omp.cli.sub.parent]
+description = "Return the parent surface ID of a child surface"
+
+[omp.cli.sub.state]
+description = "Query the status of one surface: idle, needs_input, active, stale (back at a shell), unknown (remote child disconnected), or exited"
+
+[omp.cli.sub.kill]
+description = "Close a child surface by child index"
+
+[omp.cli.arg.launch_args.workspace]
+help = "Workspace name to create (defaults to \"omp\")"
+
+[omp.cli.arg.launch_args.directory]
+help = "Working directory of the new terminal"
+
+[omp.cli.arg.launch_args.task]
+help = "First message passed to OMP"
+
+[omp.cli.arg.spawn_args.surface]
+help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID)"
+
+[omp.cli.arg.spawn_args.workspace]
+help = "Target workspace (ID or name)"
+
+[omp.cli.arg.spawn_args.pane]
+help = "Target pane ID (defaults to the first pane in the workspace)"
+
+[omp.cli.arg.spawn_args.cwd]
+help = "Working directory for the child OMP process"
+
+[omp.cli.arg.spawn_args.prompt]
+help = "First message passed to the child OMP"
+
+[omp.cli.arg.spawn_args.role]
+help = "Role label attached to the child"
+
+[omp.cli.arg.spawn_args.nickname]
+help = "Display nickname shown on the tab"
+
+[omp.cli.sub.notify-done]
+description = "Internal: decide and write one line of the caller's notification log for a spawn/tell completion hook"
+
+[omp.cli.arg.tell_args.message]
+help = "Message text to send. Newlines are preserved; the message is submitted automatically."
+
+[omp.cli.arg.tell_args.surface]
+help = "Target OMP surface ID to send the message to (defaults to caller's TASTY_SURFACE_ID)"
+
+[omp.cli.arg.tell_args.caller_surface]
+help = "Surface that should receive the completion notification (defaults to caller's TASTY_SURFACE_ID)"
+
+[omp.cli.arg.notify_done_args.caller_surface]
+help = "Surface that issued the spawn/tell command and should receive the notification"
+
+[omp.cli.arg.notify_done_args.target_surface]
+help = "Surface whose spawn/tell is being watched"
+
+[omp.cli.arg.notify_done_args.command]
+help = "Which command armed the hook: spawn or tell"
+
+[omp.cli.arg.notify_done_args.event]
+help = "Which completion hook ran: idle, idle-twice (a turn end noticed twice), input or exit"
+
+[omp.cli.arg.notify_done_args.done_from]
+help = "Activity sequence a turn end must reach to count as finished work"
+
+[omp.cli.arg.notify_done_args.arm]
+help = "Id of the registration this hook belongs to; a newer registration of the same caller and target replaces it"
+
+[omp.cli.sub.hook]
+description = "Internal: apply a state report from the OMP extension to its terminal"
+
+[omp.cli.arg.hook_args.event]
+help = "Report: session-start, pending, restore, turn-start, input-wait, input-done, settled or session-end"
+
+[omp.cli.arg.hook_args.surface]
+help = "Surface the OMP instance runs in (defaults to caller's TASTY_SURFACE_ID)"
+
+[omp.cli.arg.hook_args.gen]
+help = "Generation of the OMP run that sends the report"
+
+[omp.cli.arg.hook_args.ord]
+help = "Report order number; a report not larger than the last applied one is ignored"
+
+[omp.cli.arg.hook_args.session]
+help = "omp session ID (session-start)"
+
+[omp.cli.arg.children_args.format]
+help = "Format: table | json. Default: table (parent ID table)"
+
+[omp.cli.arg.children_args.surface]
+help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID; without it, the only parent when exactly one exists)"
+
+[omp.cli.arg.parent_args.surface]
+help = "Child surface ID to look up the parent of (defaults to caller's TASTY_SURFACE_ID)"
+
+[omp.cli.arg.state_args.surface]
+help = "Surface ID to query (defaults to caller's TASTY_SURFACE_ID)"
+
+[omp.cli.arg.kill_args.surface]
+help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID; without it, the only parent when exactly one exists)"
+
+[omp.cli.arg.kill_args.child]
+help = "Child index to close"
+
+[omp.cli.arg.launch_args.session]
+help = "Resume a saved session by ID"
+
+[omp.cli.arg.spawn_args.session]
+help = "Resume a saved session by ID"
+
+[agent.notify]
+turn_ended = "surface {target} finished its turn (via {kind})"
+needs_input = "surface {target} is waiting for input (via {kind})"
+exited = "surface {target} exited (via {kind})"

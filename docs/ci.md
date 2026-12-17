@@ -934,10 +934,11 @@ execution alias rather than a Python.
 
 ### Plugins in the packages
 
-The release workflow packages all nine plugin crates with `--all`. The eight
-plugins marked for bundling include pi. Only `tasty-plugin-agent-stream` has
-`bundle = false`. All nine appear in the platform indexes. Tasty must update
-its lock file and built-in list before it can ship a newly bundled plugin.
+The release workflow packages all eleven plugins with `--all`. The eight
+plugins marked for bundling include pi. The manifests for agent-stream, OMP
+and OpenCode set `bundle = false`. All eleven appear in the platform indexes.
+Tasty must update its lock file and built-in list before it can ship a newly
+bundled plugin.
 `tasty-plugin-mesh-demo` stays in tasty as an SDK example and is not built here.
 
 ## Releases
@@ -965,7 +966,7 @@ A release has two stages:
 |---|---|---|---|
 | `create-release` | `[self-hosted, Linux, X64]` | `contents: write` | Tag runs only. Fails unless the tag commit is an ancestor of `origin/main` and the tag equals `v` + `VERSION` in the form `scripts/release-check.sh tag` accepts. Fails if a published Release with the tag exists. Reuses a draft Release only if the `Commit:` line of its marker block names the same commit, and fails otherwise. Without a Release, creates a draft pre-release whose notes end with the marker block (see [Release notes](#release-notes)) |
 | `release-meta` | `[self-hosted, Linux, X64]` | `contents: read` | First runs the ignored `pin` test `promotion_reads_the_minimum_tasty_of_each_manifest_at_release` by name, which reads each manifest's `min_tasty_version` with the reading of promotion check 8 (see [Minimum Tasty version](#minimum-tasty-version)); the job fails unless the test ran and passed. Then writes `release-meta.toml` with `scripts/release-meta.sh`. Then runs the ignored `pin` test `the_locked_epaint_is_the_tasty_fork_row_at_release` by name, which ties the locked `epaint` to the `epaint` row of tasty at the pin and reads the written file as tasty reads it (see that test in `crates/plugin-pin-check/tests/pin.rs`); the job fails unless the test ran and passed. Last, uploads that same file as the artifact `release-meta`. This is the only place the two tests run, so they run on the candidate run and on the tag run, not on pushes |
-| `package` | the five platform runners of [Platforms and runners](#platforms-and-runners): four self-hosted, and `ubuntu-24.04-arm` for `linux-arm64` | `contents: read` | Builds and packages the nine plugins and uploads the artifact `plugins-<platform>`. On `linux-arm64` it first installs Rust (see [What the runners need](#what-the-runners-need)). On the two Windows platforms it checks the static C runtime of the staged executables (see [Static C runtime on Windows](#static-c-runtime-on-windows)) |
+| `package` | the five platform runners of [Platforms and runners](#platforms-and-runners): four self-hosted, and `ubuntu-24.04-arm` for `linux-arm64` | `contents: read` | Builds and packages the eleven plugins and uploads the artifact `plugins-<platform>`. On `linux-arm64` it first installs Rust (see [What the runners need](#what-the-runners-need)). On the two Windows platforms it checks the static C runtime of the staged executables (see [Static C runtime on Windows](#static-c-runtime-on-windows)) |
 | `audit` | `[self-hosted, Linux, X64]` | `contents: read` | Candidate and tag runs; `publish` needs it. Runs the advisory check of `ci.yml` on the commit of the run (see [Advisory check](#advisory-check)) |
 | `publish` | `[self-hosted, Linux, X64]` | `contents: write` | Tag runs only. Downloads the artifacts. For each platform, reads `SHA256SUMS-<platform>.txt` with `scripts/release-check.sh sums`, the line check that check 7 of promotion also uses, checks that the list names exactly the archives of the artifact, whose file names `scripts/release-check.sh archives` reads, runs `sha256sum -c`, and checks that there are 9 archives. Checks `plugins-<platform>.tsv` against that list with `scripts/release-check.sh rows`, the row check that check 7 also uses. Then checks that `release-meta.toml` has the `tag` and `commit` lines of this run and 9 `[[plugin]]` tables, and that there are 56 files. Uploads only these checked files to the draft. Settles and checks the marker block against `release-meta.toml`, then publishes the Release as a pre-release with the checked notes. Last, checks that the Release is a published pre-release and not Latest |
 
@@ -977,7 +978,7 @@ On a tag run, `release-meta` and `package` start only after `create-release` suc
 
 | File | Count |
 |---|---|
-| `<id>-<version>-<platform>.tar.gz` | 9 plugins × 5 platforms = 45 |
+| `<id>-<version>-<platform>.tar.gz` | 11 plugins × 5 platforms = 55 |
 | `SHA256SUMS-<platform>.txt` | 5 |
 | `plugins-<platform>.tsv` | 5 |
 | `release-meta.toml` | 1 |
@@ -1172,7 +1173,7 @@ platforms (`Verified with Tasty`). A platform in `verified_on` says that both `m
 and `new_tasty` were verified on it (one host when they are the same version). Promotion
 does not check that the verification took place; the report holds it.
 
-- **Hosts.** Evidence that needs a direct install (agent-stream, which has
+- **Hosts.** Evidence that needs a direct install (agent-stream, OMP and OpenCode, which have
   `bundle = false`, and every archive put into a `min_tasty` host) comes from a GUI host:
   `plugin install` needs the GUI, and a headless host cannot install. A headless host
   gives evidence only for the plugins already bundled in its package.
@@ -1187,7 +1188,7 @@ does not check that the verification took place; the report holds it.
   (`REQUIRED_PLATFORMS` in `scripts/release-promote.sh`, changed together with this
   list). For linux-arm64 and windows-arm64, the download with SHA-256 check and
   the packaging checks of the Tasty release CI stand in, for bundled plugins only: Tasty
-  packaging downloads only plugins with `bundle = true`. For agent-stream, the
+  packaging downloads only plugins with `bundle = true`. For agent-stream, OMP and OpenCode, the
   archive check of `publish` on all five platforms covers the files, and install and run
   are verified only on the platforms where each was installed by hand. The report names those
   platforms and each platform that had the archive check only. Such a platform stays out
@@ -1202,12 +1203,12 @@ does not check that the verification took place; the report holds it.
      `plugin install`, and no minimum version refusal. `plugin install` reports a Tasty
      older than the manifest's `min_tasty_version` before it validates the manifest, as
      an error of its own that names the required and the current version, not as
-     `invalid plugin manifest`. All nine plugins carry one value for the whole Release;
-     agent-stream is absent from the bundle download (`bundle = false`), so only its
-     direct install on the published package shows that the host accepts it.
+     `invalid plugin manifest`. All eleven plugins carry one value for the whole Release;
+     agent-stream, OMP and OpenCode are not in the bundle download (`bundle = false`), so only their
+     direct install on the published package shows that the host accepts them.
   3. `plugin list` shows each bundled plugin as `connected` without `last_failure`, with
-     the version of its `[[plugin]]` entry in `release-meta.toml`. agent-stream gets
-     the same check, and the manifest check of item 2, after its direct install on a GUI
+     the version of its `[[plugin]]` entry in `release-meta.toml`. agent-stream, OMP and OpenCode get
+     the same check, and the manifest check of item 2, after their direct install on a GUI
      host.
   4. One basic action per plugin, such as opening its surface kind or running one of its
      CLI commands.
@@ -1274,13 +1275,13 @@ releases up to v0.14.0 ignore it.
 - **Value.** The supported minimum Tasty that promotion will write as `min_tasty`: by
   default the first Tasty release that will bundle the Release, or an older release
   under the exception at the end of [Promotion](#promotion), chosen before the tag. All
-  nine manifests carry the same value: a Release builds them from one tasty rev and its
+  eleven manifests carry the same value: a Release builds them from one tasty rev and its
   notes have one `Requires Tasty` line. The value changes with every Release. It goes in
   after the tasty maintainers have fixed the release number and before the tag, in the
   first step of [Promoting to release](branching.md#promoting-to-release).
   A guessed number above the version of the Tasty release that bundles the tag stops
   tasty's release build when it fetches the plugins.
-- **Format.** `crates/plugin-pin-check/tests/pin.rs` reads the nine manifests with
+- **Format.** `crates/plugin-pin-check/tests/pin.rs` reads the eleven manifests with
   tasty's parser (`Manifest::read` and `validate`), so with a pinned tasty rev that knows
   the key the format of the value is judged by the host's own code. Promotion checks only
   the version form. Promotion reads the value only from a line `min_tasty_version =
@@ -1300,7 +1301,7 @@ releases up to v0.14.0 ignore it.
   The update step before each tag is what prevents it.
 - **A different release number.** With the default value, if Tasty is released under
   another number than the manifests carry, take the new number from the tasty
-  maintainers, put it into the nine manifests, bump the nine plugins and `VERSION`, and
+  maintainers, put it into the eleven manifests, bump the eleven plugins and `VERSION`, and
   release a new tag for tasty to pin; once a published Tasty already bundles the old tag,
   the new tag takes the number of the next Tasty release. Naming an older release instead
   falls under the exception at the end of [Promotion](#promotion). Which inputs promotion
@@ -1339,7 +1340,7 @@ id = "com.tasty.claude"
 version = "0.3.0"
 bundle = true
 
-# ... one [[plugin]] entry per plugin, nine in all
+# ... one [[plugin]] entry per plugin, eleven in all
 ```
 
 | Key | Source |

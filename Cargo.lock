@@ -2555,6 +2555,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tasty-plugin-omp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "tasty-plugin-terminal-agent",
+]
+
+[[package]]
+name = "tasty-plugin-opencode"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "tasty-plugin-terminal-agent",
+]
+
+[[package]]
 name = "tasty-plugin-pi"
 version = "0.1.59"
 dependencies = [
@@ -2607,6 +2623,20 @@ dependencies = [
  "toml",
  "tracing",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "tasty-plugin-terminal-agent"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "shell-escape",
+ "tasty-plugin-agent-common",
+ "tasty-plugin-sdk",
+ "tasty-utils",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]
