@@ -515,10 +515,25 @@ impl World {
     /// The good world of a Tasty release from RESOLVED on: its Release carries a lock of
     /// the bundled plugins of the tag (those with bundle = true), the audit bundle, and a
     /// marker block that matches them, and builtin.rs at its commit lists the bundled
-    /// plugins and one plugin whose manifest says bundle = false. Another plugin with
-    /// bundle = false stays out of BUILTINS, as tasty has it.
+    /// plugins and agent-stream.
     fn resolved() -> Self {
-        let mut w = Self::good().with_new_tasty(RESOLVED);
+        Self::resolved_from(tree())
+    }
+
+    /// Model a host and release from before Pi joined the default bundle.
+    fn resolved_before_pi() -> Self {
+        let mut t = tree();
+        let pi = t
+            .plugins
+            .iter()
+            .position(|p| p.0 == "com.tasty.pi")
+            .unwrap();
+        t.bundles[pi] = false;
+        Self::resolved_from(t)
+    }
+
+    fn resolved_from(t: Tree) -> Self {
+        let mut w = Self::of(t).with_new_tasty(RESOLVED);
         let t = &w.tree;
         let builtins: Vec<String> = t
             .plugins
@@ -2055,7 +2070,7 @@ fn the_promote_workflow_runs_the_script_one_at_a_time() {
 
 // ---- A Tasty release from RESOLVED on: checks 3 and 7 read its Release ----
 
-/// The plugin of the tag that BUILTINS leaves out (pi in the real tree).
+/// The plugin of the tag that BUILTINS leaves out in the pre-Pi fixture.
 fn outside_builtins(w: &World) -> Plugin {
     let builtins = w.builtins();
     let outside: Vec<&Plugin> = w
@@ -2071,8 +2086,10 @@ fn outside_builtins(w: &World) -> Plugin {
 #[test]
 fn a_resolved_tasty_release_promotes_with_the_assets_of_its_release() {
     let w = World::resolved();
-    // The world takes both ways out of BUILTINS: an id there whose manifest says
-    // bundle = false, and a plugin of the tag outside BUILTINS.
+    assert!(w.bundled().iter().any(|p| p.0 == "com.tasty.pi"));
+    run_good(&w).assert_promoted("current bundle", false);
+
+    let w = World::resolved_before_pi();
     let builtins = w.builtins();
     let bundled = w.bundled();
     assert!(builtins.len() > bundled.len(), "{builtins:?}");
@@ -2273,7 +2290,7 @@ fn below_the_resolved_release_the_lock_file_must_still_pin_every_archive() {
 #[test]
 fn builtin_rs_is_read_as_tasty_reads_its_const() {
     // An id in a comment does not count.
-    let mut w = World::resolved();
+    let mut w = World::resolved_before_pi();
     let pi = outside_builtins(&w).0;
     let text = builtin_rs(&w.builtins()).replace(
         "= &[\n",
@@ -2356,7 +2373,7 @@ fn release_meta_decides_which_builtins_are_bundled() {
     }
 
     // A plugin outside BUILTINS stays out even with bundle = true.
-    let mut w = World::resolved();
+    let mut w = World::resolved_before_pi();
     let pi = outside_builtins(&w);
     w.bundle.insert(pi.0.clone(), Some("true".into()));
     let commit = w.commit().to_string();
@@ -2364,7 +2381,7 @@ fn release_meta_decides_which_builtins_are_bundled() {
     run_good(&w).assert_promoted("outside BUILTINS with bundle = true", false);
 
     // So a lock that pins it too is not the bundled set: no subset passes.
-    let mut w = World::resolved();
+    let mut w = World::resolved_before_pi();
     let pi = outside_builtins(&w);
     let extra = w.lock_plugins(REPO, TAG, &[pi]);
     let lock = w.resolved_lock(|p| p.extend(extra));
