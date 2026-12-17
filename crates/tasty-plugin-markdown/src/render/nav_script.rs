@@ -74,6 +74,31 @@ if(left>0&&waitRow)wait(left);
 if(g)g.addEventListener('click',go);
 var f=document.getElementById('tasty-browse');
 if(f)f.addEventListener('click',function(){{location.hash='tasty-nav:browse:'+nonce();}});
+var menu=document.getElementById('tasty-files');
+if(menu&&!remote){{
+var list=document.getElementById('tasty-list'),rows=Array.from(menu.children);
+var at=rows.findIndex(function(row){{return row.getAttribute('aria-current')==='true';}});
+function pick(n){{
+menu.hidden=true;
+if(n!==at)location.hash='tasty-nav:addr:'+nonce()+':'+encodeURIComponent(rows[n].dataset.file);
+}}
+function offset(n,d){{return (n+d+rows.length)%rows.length;}}
+document.getElementById('tasty-prev').onclick=function(){{pick(offset(at,-1));}};
+document.getElementById('tasty-next').onclick=function(){{pick(offset(at,1));}};
+list.onclick=function(){{
+menu.hidden=!menu.hidden;
+if(!menu.hidden){{rows[at].focus({{preventScroll:true}});menu.scrollTop=rows[at].offsetTop-menu.clientHeight/2;}}
+}};
+rows.forEach(function(row,n){{row.onclick=function(){{pick(n);}};}});
+document.addEventListener('pointerdown',function(e){{if(!menu.contains(e.target)&&!list.contains(e.target))menu.hidden=true;}});
+document.addEventListener('keydown',function(e){{
+if(menu.hidden)return;
+if(e.key==='Escape'){{menu.hidden=true;list.focus();}}
+else if(e.key==='ArrowUp'||e.key==='ArrowDown'){{rows[offset(rows.indexOf(document.activeElement),e.key==='ArrowUp'?-1:1)].focus();}}
+else return;
+e.preventDefault();e.stopImmediatePropagation();
+}},true);
+}}
 var r=document.getElementById('tasty-refresh');
 if(r)r.addEventListener('click',function(){{location.hash='tasty-nav:refresh:'+nonce();}});
 var o=document.querySelector('.tasty-state-action');

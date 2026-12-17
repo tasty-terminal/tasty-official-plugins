@@ -130,3 +130,8 @@ help = "目标 Surface ID"
 [markdown.tutorial]
 title = "Markdown Viewer 使用技巧"
 body = "从资源管理器打开 README.md 并选择 Markdown Viewer。通过文档链接或地址栏打开其他文档。编辑源文件后，刷新查看更改。"
+
+[folder]
+list = "文件列表"
+prev = "上一个文件"
+next = "下一个文件"

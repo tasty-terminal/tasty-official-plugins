@@ -87,3 +87,6 @@ help = "Target surface ID"
 
 [image.cli.arg.nav_args.surface]
 help = "Target surface ID"
+
+[folder]
+list = "File list"

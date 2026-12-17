@@ -195,6 +195,7 @@ pub struct ImageDoc {
     pub file_path: Option<String>,
     /// Sibling images in the same directory (sorted), used for prev/next navigation.
     pub dir_images: Vec<String>,
+    pub menu_cursor: usize,
     /// Index into `dir_images` for the currently displayed file.
     pub current_index: usize,
 
@@ -252,6 +253,7 @@ impl ImageDoc {
         Self {
             file_path: file,
             dir_images,
+            menu_cursor: 0,
             current_index,
             original_image: None,
             load_failure: None,
@@ -344,6 +346,17 @@ impl ImageDoc {
         true
     }
 
+    pub fn refresh_folder(&mut self) {
+        if let Some(path) = &self.file_path {
+            self.dir_images = scan_directory_images(path);
+            self.current_index = self
+                .dir_images
+                .iter()
+                .position(|p| p == path)
+                .unwrap_or_default();
+        }
+    }
+
     /// Step one image backward in the directory. Returns the new path on success.
     pub fn step_prev(&mut self) -> Option<String> {
         if self.dir_images.is_empty() {
@@ -391,6 +404,7 @@ impl ImageDoc {
     pub fn adopt_saved_path(&mut self, path: String) {
         self.file_path = Some(path.clone());
         self.path_for_host = Some(path);
+        self.refresh_folder();
     }
 
     /// 호스트에 알릴 경로를 꺼낸다. 한 번만 보내도록 비운다.
@@ -953,7 +967,7 @@ pub(crate) fn scan_directory_images(file_path: &str) -> Vec<String> {
         Ok(entries) => entries
             .filter_map(|e| e.ok())
             .map(|e| e.path())
-            .filter(|p| is_image_file(p))
+            .filter(|p| is_image_file(p) && p.is_file())
             .collect(),
         Err(_) => return vec![file_path.to_string()],
     };
@@ -1489,6 +1503,26 @@ mod tests {
     /// 이 시험만 쓰는 빈 폴더. 대소문자만 다른 파일명이 다른 시험과 겹치지 않게 한다.
     fn probe_dir(what: &str) -> ScratchDir {
         ScratchDir::new(what)
+    }
+
+    #[test]
+    fn refresh_updates_siblings_and_reanchors_the_open_image() {
+        let dir = probe_dir("file-menu");
+        let path = dir.join("b.png");
+        write_probe_png(&path, [1, 2, 3]);
+        let mut doc = ImageDoc::new(Some(path.to_string_lossy().into_owned()));
+        write_probe_png(&dir.join("a.PNG"), [4, 5, 6]);
+        std::fs::create_dir(dir.join("folder.png")).unwrap();
+        assert_eq!(doc.dir_images.len(), 1);
+        doc.refresh_folder();
+        assert_eq!(doc.dir_images.len(), 2);
+        assert_eq!(doc.current_index, 1);
+        assert_eq!(
+            doc.step_next(),
+            Some(dir.join("a.PNG").to_string_lossy().into_owned())
+        );
+        assert_eq!(doc.step_prev(), Some(path.to_string_lossy().into_owned()));
+        dir.close().unwrap();
     }
 
     /// 확장자가 대문자인 PNG 문서도 자기 파일에 쓰고, 소문자 사본을 만들거나 문서를 옮기지 않는다.

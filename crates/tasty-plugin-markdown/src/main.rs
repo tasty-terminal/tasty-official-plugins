@@ -220,6 +220,7 @@ fn reload_surface_param(params: &Value) -> Result<u32, IpcMethodError> {
 /// Surface별 문서 내용, 읽기 결과와 상대경로 기준 디렉터리.
 /// 다시 읽을 시점은 SDK의 파일 감시가 결정한다.
 struct MdDoc {
+    files: Vec<String>,
     file_path: Option<String>,
     base_dir: Option<PathBuf>,
     content: String,
@@ -292,6 +293,24 @@ struct MirrorContentResultWire {
     reason: Option<String>,
 }
 
+fn folder_files(dir: Option<&std::path::Path>) -> Vec<String> {
+    let mut paths: Vec<_> =
+        dir.and_then(|d| std::fs::read_dir(d).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension().and_then(|x| x.to_str()).is_some_and(|x| {
+                    x.eq_ignore_ascii_case("md") || x.eq_ignore_ascii_case("markdown")
+                }) && p.is_file()
+            })
+            .filter_map(|p| p.into_os_string().into_string().ok())
+            .collect();
+    paths.sort();
+    paths
+}
+
 impl MdDoc {
     fn new(file: Option<String>) -> Self {
         let base_dir = file
@@ -305,6 +324,7 @@ impl MdDoc {
             None => (String::new(), None),
         };
         Self {
+            files: folder_files(base_dir.as_deref()),
             file_path: file,
             base_dir,
             content,
@@ -321,6 +341,7 @@ impl MdDoc {
     /// 링크가 이 머신의 파일로 풀리면 원격 문서가 로컬 파일을 끌어다 쓰게 된다.
     fn new_remote(file: String) -> Self {
         Self {
+            files: Vec::new(),
             file_path: (!file.is_empty()).then_some(file),
             base_dir: None,
             content: String::new(),
@@ -444,6 +465,7 @@ impl MdDoc {
             .as_ref()
             .and_then(|f| PathBuf::from(f).parent().map(|p| p.to_path_buf()));
         Self {
+            files: folder_files(base_dir.as_deref()),
             file_path: file,
             base_dir,
             content: String::new(),
@@ -579,11 +601,12 @@ fn show_large_confirm(
 }
 
 /// `on_start` 에서 구독하는 이벤트. 매니페스트 `event_subscribe` 와 같은 목록이다.
-fn subscribed_events() -> [&'static str; 4] {
+fn subscribed_events() -> [&'static str; 5] {
     [
         THEME_CHANGED_EVENT,
         HOST_SHORTCUT_CHANGED_EVENT,
         REFRESH_REQUESTED_EVENT,
+        "surface.file_step_requested",
         ZOOM_REQUESTED_EVENT,
     ]
 }
@@ -796,6 +819,29 @@ impl Plugin for MarkdownPlugin {
             {
                 self.reload_all_webviews()
             }
+            "surface.file_step_requested" => {
+                let pay = &ctx.envelope.payload;
+                if pay["kind"] == "markdown"
+                    && let Some(sid) = pay["surface_id"]
+                        .as_u64()
+                        .and_then(|id| u32::try_from(id).ok())
+                    && let Some(doc) = self.docs.get(&sid)
+                    && let Some(forward) = pay["forward"].as_bool()
+                    && let Some(file) = &doc.file_path
+                    && doc.files.len() > 1
+                    && let Ok(i) = doc.files.binary_search(file)
+                {
+                    let n = doc.files.len();
+                    let index = if forward {
+                        (i + 1) % n
+                    } else {
+                        (i + n - 1) % n
+                    };
+                    if let Some(host) = &self.host {
+                        navigate(host, sid, &doc.files[index], None);
+                    }
+                }
+            }
             REFRESH_REQUESTED_EVENT => self.on_refresh_requested(&ctx.envelope.payload),
             ZOOM_REQUESTED_EVENT => self.on_zoom_requested(&ctx.envelope.payload),
             MIRROR_CONTENT_RESULT_EVENT => self.on_mirror_content_result(ctx.envelope.payload),
@@ -824,6 +870,7 @@ impl Plugin for MarkdownPlugin {
                 self.request_remote_content(sid, RemoteRequester::User, SetUrlKind::ExplicitReload)
             }
             NavAction::OpenDeferred => self.open_deferred_local(sid),
+            NavAction::ReloadLocal => self.reload_local(sid, ReloadOrigin::Explicit),
             NavAction::External(url) => dispatch_external_link(&host, sid, &url),
             NavAction::Link(dest) => {
                 let base_dir = self.docs.get(&sid).and_then(|d| d.base_dir.clone());
@@ -947,6 +994,11 @@ impl MarkdownPlugin {
 
     /// 로컬 문서를 대용량 확인을 거쳐 다시 읽고 화면을 갱신한다.
     fn reload_local(&mut self, surface_id: u32, origin: ReloadOrigin) {
+        if matches!(origin, ReloadOrigin::Explicit)
+            && let Some(doc) = self.docs.get_mut(&surface_id)
+        {
+            doc.files = folder_files(doc.base_dir.as_deref());
+        }
         let Some(doc) = self.docs.get(&surface_id) else {
             return;
         };
@@ -1203,19 +1255,22 @@ impl MarkdownPlugin {
         let find_bindings = fetch_bindings(host, FIND_ACTION, &["ctrl+f", "alt+f"]);
         let address_bindings = fetch_bindings(host, ADDRESS_ACTION, &["alt+l"]);
         let file_path = doc.file_path.as_deref().unwrap_or_default();
-        let html = render::render_document(render::DocumentInput {
-            find_bindings: &find_bindings,
-            address_bindings: &address_bindings,
-            theme: &theme,
-            tr: &self.tr,
-            file_path,
-            source: &doc.content,
-            load_error: doc.load_error.as_deref(),
-            base_dir: doc.base_dir.as_deref(),
-            recent: &recent,
-            remote: doc.remote_view(),
-            large_deferred: doc.shows_large_deferred(),
-        });
+        let html = render::render_with_files(
+            render::DocumentInput {
+                find_bindings: &find_bindings,
+                address_bindings: &address_bindings,
+                theme: &theme,
+                tr: &self.tr,
+                file_path,
+                source: &doc.content,
+                load_error: doc.load_error.as_deref(),
+                base_dir: doc.base_dir.as_deref(),
+                recent: &recent,
+                remote: doc.remote_view(),
+                large_deferred: doc.shows_large_deferred(),
+            },
+            &doc.files,
+        );
         push_html(host, surface_id, file_path, html, kind);
     }
 

@@ -91,11 +91,11 @@ pub(super) fn bar_height_px(theme: &Theme, with_error_row: bool) -> f32 {
 pub(super) fn go_hide_width_px(theme: &Theme, remote: bool) -> f32 {
     let btn = theme.icon_button_size_sm().value();
     let gap = theme.md_address_bar_gap().value();
-    // 로컬은 Folder, 원격은 Folder·Reload 다.
+    // 로컬은 폴더와 이전·목록·다음·새로고침, 원격은 폴더와 새로고침이다.
     let nav = if remote {
         btn * 2.0 + theme.md_address_bar_nav_gap().value()
     } else {
-        btn
+        btn * 5.0 + theme.md_address_bar_nav_gap().value() * 4.0
     };
     theme.md_address_bar_padding_x().value() * 2.0
         + nav
@@ -132,6 +132,13 @@ pub(super) fn addr_css(theme: &Theme) -> String {
 .tasty-addr-btn:disabled{{color:{disabled_fg};cursor:default;}}
 #tasty-refresh[data-stale="true"]:not(:disabled){{background:{stale_bg};color:{stale_fg};}}
 .tasty-addr-glyph{{display:block;width:{glyph}px;height:{glyph}px;background-color:currentColor;-webkit-mask:var(--g) center/{glyph}px {glyph}px no-repeat;mask:var(--g) center/{glyph}px {glyph}px no-repeat;}}
+.tasty-addr-g-prev{{--g:url("{g_prev}");}}
+.tasty-addr-g-next{{--g:url("{g_next}");}}
+.tasty-addr-g-list{{--g:url("{g_list}");}}
+#tasty-files{{position:absolute;top:100%;left:{pad}px;max-height:50vh;max-width:90vw;overflow:auto;padding:{space_sm}px;border:{bw}px solid {bar_border};border-radius:{btn_r}px;background:{bar_bg};}}
+#tasty-files button{{display:block;width:100%;text-align:left;white-space:nowrap;color:{btn_fg};background:transparent;border:0;padding:{space_sm}px;cursor:pointer;}}
+#tasty-files button[aria-current=true]{{color:{btn_fg_hover};background:{btn_active};font-weight:bold;}}
+#tasty-files button:hover,#tasty-files button:focus{{background:{btn_hover};outline:{bw}px solid {focus};outline-offset:-{bw}px;}}
 .tasty-addr-g-folder{{--g:url("{g_folder}");}}
 .tasty-addr-g-refresh{{--g:url("{g_refresh}");}}
 .tasty-addr-g-go{{--g:url("{g_go}");}}
@@ -186,6 +193,9 @@ pub(super) fn addr_css(theme: &Theme) -> String {
         stale_bg = theme.md_address_stale_bg().to_hex(),
         stale_fg = theme.md_address_stale_fg().to_hex(),
         glyph = theme.icon_glyph_size_md.value(),
+        g_prev = mask_uri(&tasty_icons::CHEVRON_LEFT),
+        g_next = mask_uri(&tasty_icons::CHEVRON_RIGHT),
+        g_list = mask_uri(&tasty_icons::LIST),
         g_folder = mask_uri(&tasty_icons::FOLDER_OPEN),
         g_refresh = mask_uri(&tasty_icons::REFRESH),
         g_go = mask_uri(&tasty_icons::ARROW_RIGHT),
@@ -249,6 +259,7 @@ pub(super) fn addr_bar_html(
     tr: &Translator,
     file_path: &str,
     recent: &[String],
+    files: &[String],
     remote: Option<&RemoteView>,
 ) -> String {
     let lang = ui_lang::attr(tr);
@@ -295,6 +306,46 @@ pub(super) fn addr_bar_html(
             off,
             &format!(r#" data-stale="{}""#, view.stale),
         ));
+    }
+    let mut menu = String::new();
+    if remote.is_none() {
+        let disabled = files.len() < 2 || !files.iter().any(|f| f == file_path);
+        for (id, glyph, key) in [
+            ("tasty-prev", "prev", "folder.prev"),
+            ("tasty-list", "list", "folder.list"),
+            ("tasty-next", "next", "folder.next"),
+            ("tasty-refresh", "refresh", "markdown.address.reload"),
+        ] {
+            let label = tr.t(key);
+            nav.push_str(&button(
+                id,
+                glyph,
+                label,
+                label,
+                if glyph == "refresh" {
+                    file_path.is_empty()
+                } else {
+                    disabled
+                },
+                "",
+            ));
+        }
+        if !disabled {
+            menu.push_str(r#"<div id="tasty-files" hidden>"#);
+            for path in files {
+                let name = std::path::Path::new(path)
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                menu.push_str(&format!(
+                    r#"<button type="button" data-file="{}" aria-current="{}">{}</button>"#,
+                    attr_escape(path),
+                    path == file_path,
+                    attr_escape(&name)
+                ));
+            }
+            menu.push_str("</div>");
+        }
     }
     let nav = format!(r#"<div class="tasty-addr-nav">{nav}</div>"#);
 
@@ -368,7 +419,7 @@ pub(super) fn addr_bar_html(
             format!(r#" data-wait-ms="{}""#, w.after_ms)
         });
     format!(
-        r#"<div id="tasty-addr-bar" data-kind="{kind}"{wait_attr}><div id="tasty-addr-row">{nav}{field}{go}</div>{error}{pending}</div>"#,
+        r#"<div id="tasty-addr-bar" data-kind="{kind}"{wait_attr}><div id="tasty-addr-row">{nav}{field}{go}</div>{menu}{error}{pending}</div>"#,
         kind = if remote.is_some() { "remote" } else { "local" },
     )
 }

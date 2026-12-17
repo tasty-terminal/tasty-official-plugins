@@ -112,6 +112,8 @@ pub(crate) enum NavAction {
     RefetchRemote,
     /// 대용량 대기 상태의 로컬 문서를 다시 연다.
     OpenDeferred,
+    /// 로컬 파일과 폴더 목록을 함께 읽는다.
+    ReloadLocal,
     /// mirror 문서의 외부 링크.
     External(String),
     /// 로컬 문서의 링크.
@@ -132,8 +134,10 @@ pub(crate) fn nav_action(intent: render::NavIntent, doc: Option<&MdDoc>) -> NavA
     let remote = doc.and_then(|d| d.remote.as_ref());
     match (intent, remote) {
         (render::NavIntent::Refresh, Some(_)) => NavAction::RefetchRemote,
-        // 로컬 문서에서는 대용량 대기 상태의 "Open file…" 버튼만 이 요청을 낸다.
-        (render::NavIntent::Refresh, None) => NavAction::OpenDeferred,
+        (render::NavIntent::Refresh, None) if doc.is_some_and(MdDoc::shows_large_deferred) => {
+            NavAction::OpenDeferred
+        }
+        (render::NavIntent::Refresh, None) => NavAction::ReloadLocal,
         (render::NavIntent::Link(dest), Some(_)) => match render::classify_link(&dest, None) {
             Some(render::LinkClick::External(url)) => NavAction::External(url),
             _ => NavAction::Ignore,

@@ -87,3 +87,6 @@ help = "目标 Surface ID"
 
 [image.cli.arg.nav_args.surface]
 help = "目标 Surface ID"
+
+[folder]
+list = "文件列表"

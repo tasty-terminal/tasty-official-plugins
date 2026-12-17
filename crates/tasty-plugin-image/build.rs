@@ -9,6 +9,8 @@ use usvg::{Options, TreeParsing};
 /// 도구 모음과 캔버스 상태 화면에서 사용하는 아이콘과 생성할 상수 이름.
 const ICONS: &[(&str, tasty_icons::Icon)] = &[
     ("REFRESH", tasty_icons::REFRESH),
+    ("CHECK", tasty_icons::CHECK),
+    ("LIST", tasty_icons::LIST),
     ("CHEVRON_LEFT", tasty_icons::CHEVRON_LEFT),
     ("CHEVRON_RIGHT", tasty_icons::CHEVRON_RIGHT),
     ("EDIT", tasty_icons::EDIT),

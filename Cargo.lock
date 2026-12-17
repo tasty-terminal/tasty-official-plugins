@@ -2485,7 +2485,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-image"
-version = "0.2.39"
+version = "0.2.40"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2527,7 +2527,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-markdown"
-version = "0.2.41"
+version = "0.2.42"
 dependencies = [
  "ammonia",
  "anyhow",

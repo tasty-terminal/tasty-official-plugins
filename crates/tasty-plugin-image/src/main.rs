@@ -36,6 +36,7 @@ const PLUGIN_ID: &str = "com.tasty.image";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 struct ImagePlugin {
+    host: Option<HostHandle>,
     /// 화면별 egui 렌더 상태와 공유 버퍼.
     #[cfg(any(unix, windows))]
     meshes: HashMap<u32, EguiMeshSurface>,
@@ -59,6 +60,7 @@ impl ImagePlugin {
             fonts_installed: std::collections::HashSet::new(),
             docs: HashMap::new(),
             tr,
+            host: None,
             watch_tx: None,
         }
     }
@@ -79,7 +81,13 @@ impl Plugin for ImagePlugin {
         true
     }
 
-    fn on_start(&mut self, host: HostHandle, _bus: tasty_plugin_sdk::BusHandle) {
+    fn on_start(&mut self, host: HostHandle, bus: tasty_plugin_sdk::BusHandle) {
+        self.host = Some(host.clone());
+        for event in ["surface.file_step_requested", "surface.refresh_requested"] {
+            if let Err(err) = bus.subscribe(event) {
+                tracing::warn!("{event}: {err}");
+            }
+        }
         // 입력이 없을 때도 외부 저장을 반영하도록 별도 스레드에서 감시한다.
         // 메타데이터가 바뀔 때만 내용을 비교해 불필요한 읽기·디코딩을 줄인다.
         let (tx, rx) = mpsc::channel();
@@ -93,6 +101,38 @@ impl Plugin for ImagePlugin {
     }
 
     fn on_event(&mut self, ctx: tasty_plugin_sdk::EventDispatchCtx) {
+        let Some(host) = self.host.clone() else {
+            return;
+        };
+        let payload = &ctx.envelope.payload;
+        if payload["kind"] == "image"
+            && let Some(sid) = payload["surface_id"]
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+        {
+            let params = json!({"surface":sid});
+            match ctx.envelope.key.as_str() {
+                "surface.file_step_requested" => {
+                    if let Some(forward) = payload["forward"].as_bool()
+                        && self.docs.get(&sid).is_some_and(|d| d.dir_images.len() > 1)
+                        && self.image_step(&params, forward).is_ok()
+                    {
+                        self.repaint_after_edit(&host, &params);
+                        self.announce_pending_path(&host, &params);
+                    }
+                }
+                "surface.refresh_requested" => {
+                    if let Some(doc) = self.docs.get_mut(&sid)
+                        && !doc.is_editing()
+                    {
+                        doc.refresh_folder();
+                        doc.reload_from_disk();
+                        self.repaint_after_edit(&host, &params);
+                    }
+                }
+                _ => {}
+            }
+        }
         if ctx.envelope.key == "file_picker.result" {
             for doc in self.docs.values_mut() {
                 picker::receive(doc, &ctx.envelope.payload);
@@ -2235,8 +2275,9 @@ mod tests {
             /// 그리고 하나를 되돌려 Undo·Redo 가 모두 켜진 상태다.
             #[test]
             fn tab_visits_the_left_controls_then_the_zoom_group_then_the_canvas() {
-                const VIEW: [&str; 9] = [
+                const VIEW: [&str; 10] = [
                     "prev",
+                    "list",
                     "next",
                     "refresh",
                     "edit",
@@ -2548,8 +2589,8 @@ mod tests {
                     }
                     assert!(seen, "배율 {scale}: hover 하면 전체 {full:?} 가 보인다");
 
-                    // 칸 폭 하한. 한 줄 경계 폭 W1 의 칸 폭은 0, 칸 폭이 말줄임표 폭 e 의 절반인 폭과 배율 1.0 의 298
-                    // (칸 폭 0.84375)은 0 보다 넓고 e 보다 좁아 캡션을 생략한다. 칸 폭이 e 인 폭에서는 그린다.
+                    // 칸 폭 하한. 한 줄 경계 폭 W1 의 칸 폭은 0, 칸 폭이 말줄임표 폭 e 의 절반인 폭과 배율 1.0 의 경계 직후
+                    // 은 0 보다 넓고 e 보다 좁아 캡션을 생략한다. 칸 폭이 e 인 폭에서는 그린다.
                     b.run(800.0, vec![egui::Event::PointerGone]);
                     let w1 = one_line_width(&b.theme, &s);
                     let e = ellipsis_width(&b.ctx, &b.theme);
@@ -2569,7 +2610,7 @@ mod tests {
                         (grid(caption_cell_screen(&b.theme, w1, e), true), true),
                     ];
                     if scale == 1.0 {
-                        cases.push((298.0, false));
+                        cases.push((caption_cell_screen(&b.theme, w1, 1.0), false));
                     }
                     for (w, drawn) in cases {
                         let what = format!("배율 {scale} 폭 {w}");

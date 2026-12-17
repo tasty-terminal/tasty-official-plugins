@@ -87,3 +87,6 @@ help = "対象サーフェス ID"
 
 [image.cli.arg.nav_args.surface]
 help = "対象サーフェス ID"
+
+[folder]
+list = "ファイル一覧"

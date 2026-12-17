@@ -2396,3 +2396,24 @@ fn commands_bind_the_input_surface_only_for_conversion() {
     });
     assert!(!plugin.file_open.contains_key(&4));
 }
+
+#[test]
+fn explicit_refresh_rescans_only_local_markdown_files() {
+    let dir = md_scratch("folder");
+    let path = dir.path().join("b.md");
+    std::fs::write(&path, "hello").unwrap();
+    let file = path.to_string_lossy().into_owned();
+    let mut plugin = MarkdownPlugin::new(Translator::default());
+    plugin.docs.insert(1, MdDoc::new(Some(file.clone())));
+    for name in ["a.MARKDOWN", "z.png"] {
+        std::fs::write(dir.path().join(name), "").unwrap();
+    }
+    std::fs::create_dir(dir.path().join("folder.md")).unwrap();
+    assert_eq!(plugin.docs[&1].files.len(), 1);
+    plugin.reload_local(1, ReloadOrigin::Explicit);
+    let files = &plugin.docs[&1].files;
+    assert_eq!(files.len(), 2);
+    assert!(files[0].ends_with("a.MARKDOWN"));
+    assert_eq!(files[1], file);
+    assert!(MdDoc::new_remote(file).files.is_empty());
+}

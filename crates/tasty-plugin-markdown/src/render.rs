@@ -139,7 +139,11 @@ pub struct RemoteView {
 }
 
 /// Build the complete, self-contained HTML5 document for the markdown webview surface.
+#[cfg(test)]
 pub(crate) fn render_document(input: DocumentInput) -> String {
+    render_with_files(input, &[])
+}
+pub(crate) fn render_with_files(input: DocumentInput<'_>, files: &[String]) -> String {
     let DocumentInput {
         theme,
         tr,
@@ -262,7 +266,7 @@ pub(crate) fn render_document(input: DocumentInput) -> String {
         r#"<!doctype html><html{html_style}><head><meta charset="utf-8"><style>{css}</style></head><body>{addr_bar}{find_bar}{toc_html}<div id="tasty-md-body">{body_html}</div><script>{script}</script><script>{find_script}</script>{highlight}{mermaid}{copy_buttons}{image_errors}{math}</body></html>"#,
         html_style = address::html_style_attr(theme, remote.as_ref()),
         css = theme_css(theme),
-        addr_bar = address::addr_bar_html(tr, file_path, recent, remote.as_ref()),
+        addr_bar = address::addr_bar_html(tr, file_path, recent, files, remote.as_ref()),
         find_bar = find_bar_html(tr),
         toc_html = toc_html,
         body_html = body_html,
@@ -3374,7 +3378,7 @@ mod tests {
         assert!(html.contains(r#"data-kind="local""#));
         assert!(html.contains(r#"id="tasty-addr-go""#));
         assert!(html.contains("tasty-addr-g-file"));
-        assert!(!html.contains(r#"id="tasty-refresh""#));
+        assert!(html.contains(r#"id="tasty-refresh""#));
         // 로컬은 [Folder] · field · Go 순서다.
         let browse = html.find(r#"id="tasty-browse""#).expect("folder button");
         assert!(browse < html.find(r#"id="tasty-addr-input""#).expect("field"));
@@ -3651,8 +3655,8 @@ mod tests {
         let btn = theme.icon_button_size_sm().value();
         let hide = theme.md_address_go_hide_below().value();
         let nav_gap = theme.md_address_bar_nav_gap().value();
-        // 로컬 [Folder] · field · Go, 원격 [Folder · Reload] · field · Go.
-        let local = pad * 2.0 + btn + gap + hide + gap + btn - 0.02;
+        // 로컬 [Folder · Prev · List · Next · Reload] · field · Go, 원격 [Folder · Reload] · field · Go.
+        let local = pad * 2.0 + btn * 5.0 + nav_gap * 4.0 + gap + hide + gap + btn - 0.02;
         let remote = pad * 2.0 + btn + nav_gap + btn + gap + hide + gap + btn - 0.02;
         assert!(css.contains(&format!(
             r#"@media (max-width:{local}px){{#tasty-addr-bar[data-kind="local"] #tasty-addr-go-tip{{display:none;}}}}"#

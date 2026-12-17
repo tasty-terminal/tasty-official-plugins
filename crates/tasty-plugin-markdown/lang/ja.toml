@@ -130,3 +130,8 @@ help = "対象サーフェス ID"
 [markdown.tutorial]
 title = "Markdown Viewer の使い方"
 body = "Explorer で README.md を開き、Markdown Viewer を選びます。リンクやアドレスバーで別の文書へ移動できます。元ファイルを編集したら再読み込みして変更を確認します。"
+
+[folder]
+list = "ファイル一覧"
+prev = "前のファイル"
+next = "次のファイル"

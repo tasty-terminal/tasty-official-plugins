@@ -292,6 +292,22 @@ fn draw_viewer_controls(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, doc: 
         if prev.clicked() && !doc.is_editing() && doc.step_prev().is_some() {
             doc.load_after_navigation();
         }
+        let list = icon_button(ui, theme, baked_icons::LIST, tr.t("folder.list"), true);
+        #[cfg(test)]
+        probe::left(ui.ctx(), "list", list.id);
+        if let Some(index) = file_menu(
+            ui,
+            theme,
+            &list,
+            &doc.dir_images,
+            doc.current_index,
+            &mut doc.menu_cursor,
+        ) && !doc.is_editing()
+        {
+            doc.current_index = index;
+            doc.file_path = Some(doc.dir_images[index].clone());
+            doc.load_after_navigation();
+        }
         let next = step_button(
             ui,
             theme,
@@ -320,6 +336,7 @@ fn draw_viewer_controls(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, doc: 
         probe::left(ui.ctx(), "refresh", refresh.id);
     }
     if refresh.clicked() {
+        doc.refresh_folder();
         doc.reload_from_disk();
     }
 
@@ -1304,4 +1321,102 @@ pub(crate) mod probe {
         ctx.data(|d| d.get_temp::<Toolbar>(key()))
             .unwrap_or_default()
     }
+}
+
+fn file_menu(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    response: &egui::Response,
+    files: &[impl AsRef<std::path::Path>],
+    current: usize,
+    cursor: &mut usize,
+) -> Option<usize> {
+    let id = response.id.with("folder-files");
+    let opened = response.clicked();
+    if opened {
+        *cursor = current;
+        ui.memory_mut(|m| m.toggle_popup(id));
+    }
+    if !ui.memory(|m| m.is_popup_open(id)) {
+        return None;
+    }
+    if files.len() < 2
+        || !response.enabled()
+        || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        ui.memory_mut(|m| m.close_popup());
+        return None;
+    }
+    let mut picked = None;
+    *cursor = (*cursor).min(files.len() - 1);
+    let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+    let up = key(egui::Key::ArrowUp);
+    let down = key(egui::Key::ArrowDown);
+    if up {
+        *cursor = (*cursor + files.len() - 1) % files.len();
+    }
+    if down {
+        *cursor = (*cursor + 1) % files.len();
+    }
+    if !opened && key(egui::Key::Enter) {
+        picked = Some(*cursor);
+    }
+    tasty_egui_theme::with_popover_frame(ui, theme, |ui| {
+        egui::popup_below_widget(
+            ui,
+            id,
+            response,
+            egui::PopupCloseBehavior::CloseOnClick,
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(ui.ctx().screen_rect().height() / 2.0)
+                    .show(ui, |ui| {
+                        for (index, path) in files.iter().enumerate() {
+                            let Some(name) = path.as_ref().file_name() else {
+                                continue;
+                            };
+                            // Mesh surfaces paint baked icons without a native SVG loader.
+                            let marker =
+                                |ui: &mut egui::Ui, rect: egui::Rect, color: egui::Color32| {
+                                    if index == current {
+                                        tasty_plugin_sdk::baked_icon::draw(
+                                            ui.painter(),
+                                            baked_icons::CHECK,
+                                            rect.center(),
+                                            rect.height(),
+                                            color,
+                                        );
+                                    }
+                                };
+                            let row = tasty_ui_widgets::menu_option_icon(
+                                ui,
+                                theme,
+                                Some(&marker),
+                                &name.to_string_lossy(),
+                                false,
+                            );
+                            if index == *cursor {
+                                tasty_ui_widgets::paint_inset_ring(
+                                    ui.painter(),
+                                    theme,
+                                    row.rect,
+                                    theme.border_width,
+                                    theme.border_focus().to_egui(),
+                                );
+                                if opened || up || down {
+                                    row.scroll_to_me(Some(egui::Align::Center));
+                                }
+                            }
+                            if row.clicked() {
+                                picked = Some(index);
+                            }
+                        }
+                    });
+            },
+        );
+    });
+    if picked.is_some() {
+        ui.memory_mut(|m| m.close_popup());
+    }
+    picked.filter(|&index| index != current)
 }
