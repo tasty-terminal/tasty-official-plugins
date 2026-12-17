@@ -79,7 +79,8 @@ impl Runtime {
         }
         let threshold = gate::threshold(state.as_deref(), self.agent.seq(h, id), false);
         let out = h.call("terminal.tell", json!({"surface":id,"text":message}))?;
-        if let Some(parent) = caller {
+        // A self-addressed tell must not wake the sender again on its own idle event.
+        if let Some(parent) = caller.filter(|parent| *parent != id) {
             self.agent.arm(h, parent, id, "tell", threshold);
         }
         Ok(out)

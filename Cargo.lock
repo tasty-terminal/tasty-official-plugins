@@ -2556,7 +2556,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-omp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "tasty-plugin-terminal-agent",
@@ -2564,7 +2564,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-opencode"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "tasty-plugin-terminal-agent",

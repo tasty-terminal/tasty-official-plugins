@@ -165,3 +165,15 @@ fn session_binding_order_and_restore_are_per_run() {
         assert!(rt.tell(&h, 7, &json!({"message":"hello"})).is_err());
     });
 }
+
+#[test]
+fn a_self_addressed_tell_sends_input_without_arming_a_feedback_loop() {
+    both(|rt, h, session| {
+        rt.set(&h, 7, "session-id", session).unwrap();
+        rt.tell(&h, 7, &json!({"message":"hello","caller_surface":7}))
+            .unwrap();
+        let calls = h.calls.borrow();
+        assert!(calls.iter().any(|(m, _)| m == "terminal.tell"));
+        assert!(calls.iter().all(|(m, _)| m != "hook.set"));
+    });
+}

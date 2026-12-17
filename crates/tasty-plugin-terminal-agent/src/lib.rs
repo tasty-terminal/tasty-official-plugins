@@ -49,6 +49,7 @@ impl Agent {
         // The bridge travels inside the signed binary. Replace it atomically on upgrade.
         for (path, contents) in [
             (dir.join("bridge.mjs"), include_str!("bridge.mjs")),
+            (dir.join("notify.mjs"), include_str!("notify.mjs")),
             (script.clone(), source),
         ] {
             if std::fs::read(&path).ok().as_deref() == Some(contents.as_bytes()) {

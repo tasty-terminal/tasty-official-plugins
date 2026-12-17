@@ -1,11 +1,21 @@
 // Loaded only by Tasty's omp -e. Keep the launch context out of nested agents.
+import { watchNotifications } from "./notify.mjs";
 import { connect } from "./bridge.mjs";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 
 export default function tasty(omp: ExtensionAPI) {
   const { report, prompt, start } = connect("omp");
   let first = true;
-  omp.on("session_start", (_, ctx) => {
+  let stop = () => {};
+  omp.on("session_start", async (_, ctx) => {
+    if (first) {
+      stop = await watchNotifications((content: string, seq: number) => {
+        omp.sendMessage(
+          { customType: "tasty-notify", content, display: true, details: { seq } },
+          { deliverAs: "followUp", triggerTurn: true },
+        );
+      });
+    }
     report(first ? start : "session-start", ctx.sessionManager.getSessionId());
     if (!first) return;
     first = false;
@@ -23,5 +33,8 @@ export default function tasty(omp: ExtensionAPI) {
     if (event.toolName === "ask") report("input-done");
   });
   omp.on("agent_end", () => report("settled"));
-  omp.on("session_shutdown", () => report("session-end"));
+  omp.on("session_shutdown", () => {
+    stop();
+    report("session-end");
+  });
 }

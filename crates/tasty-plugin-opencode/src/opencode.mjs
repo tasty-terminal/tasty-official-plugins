@@ -2,6 +2,7 @@
 // restore metadata and the environment of the reporting CLI.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { watchNotifications } from "./notify.mjs";
 import { connect } from "./bridge.mjs";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
@@ -32,14 +33,18 @@ async function listen() {
   throw new Error("OpenCode did not publish a loopback URL");
 }
 
+let stopNotifications = () => {};
+let busy = false;
+let pending = Boolean(prompt);
+const questions = new Set();
+
 async function watch(stream, id) {
-  let busy = false;
-  const questions = new Set();
   for await (const line of createInterface({ input: Readable.fromWeb(stream) })) {
     if (!line.startsWith("data:")) continue;
     const { type, properties: p } = JSON.parse(line.slice(5));
     if (p?.sessionID !== id) continue;
     if (type === "session.status" && p.status.type === "busy" && !busy) {
+      pending = false;
       busy = true;
       report("turn-start");
     } else if (type === "question.asked" || type === "permission.asked") {
@@ -73,13 +78,28 @@ async function main() {
   const { id } = await session.json();
   if (!/^ses_[A-Za-z0-9]+$/.test(id)) throw new Error("Invalid OpenCode session");
   const stream = await request("/event");
+  async function submit(text) {
+    await request("/session/" + id + "/prompt_async", { parts: [{ type: "text", text }] });
+  }
+  // Sending a second prompt during a running turn can interrupt it. Wait for
+  // idle, and reserve the gap between HTTP acceptance and the first busy event.
+  stopNotifications = await watchNotifications(async text => {
+    if (stop.signal.aborted || busy || pending || questions.size) return false;
+    pending = true;
+    try {
+      await submit(text);
+    } catch (err) {
+      pending = false;
+      throw err;
+    }
+  });
+  if (stop.signal.aborted) return stopNotifications();
   report(start, id);
   registered = true;
   tui = spawn("opencode", ["attach", url, "--session", id], { env, stdio: "inherit" });
   async function interact() {
     const exited = once(tui, "exit");
-    if (prompt) await request("/session/" + id + "/prompt_async",
-      { parts: [{ type: "text", text: prompt }] });
+    if (prompt) await submit(prompt);
     const [code] = await exited;
     process.exitCode = code ?? 1;
   }
@@ -89,6 +109,7 @@ async function main() {
 try {
   await Promise.race([main(), ended]);
 } finally {
+  stopNotifications();
   stop.abort();
   for (const child of [tui, server]) {
     if (!child?.pid || child.exitCode !== null || child.signalCode !== null) continue;
