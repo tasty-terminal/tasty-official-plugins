@@ -934,13 +934,10 @@ execution alias rather than a Python.
 
 ### Plugins in the packages
 
-The release workflow packages all nine plugin crates with `--all`, including
-`tasty-plugin-agent-stream` and `tasty-plugin-pi`, whose manifests say `bundle = false`.
-The `bundle` value of each plugin is recorded in `release-meta.toml`, so tasty decides
-what to bundle. The agent-stream and pi archives are published on the Release with the
-others and have rows in `plugins-<platform>.tsv`, and `release-meta.toml` records
-`bundle = false` for them, so tasty's general package does not bundle agent-stream or pi
-by default.
+The release workflow packages all nine plugin crates with `--all`. The eight
+plugins marked for bundling include pi. Only `tasty-plugin-agent-stream` has
+`bundle = false`. All nine appear in the platform indexes. Tasty must update
+its lock file and built-in list before it can ship a newly bundled plugin.
 `tasty-plugin-mesh-demo` stays in tasty as an SDK example and is not built here.
 
 ## Releases
@@ -1175,7 +1172,7 @@ platforms (`Verified with Tasty`). A platform in `verified_on` says that both `m
 and `new_tasty` were verified on it (one host when they are the same version). Promotion
 does not check that the verification took place; the report holds it.
 
-- **Hosts.** Evidence that needs a direct install (agent-stream and pi, which have
+- **Hosts.** Evidence that needs a direct install (agent-stream, which has
   `bundle = false`, and every archive put into a `min_tasty` host) comes from a GUI host:
   `plugin install` needs the GUI, and a headless host cannot install. A headless host
   gives evidence only for the plugins already bundled in its package.
@@ -1190,7 +1187,7 @@ does not check that the verification took place; the report holds it.
   (`REQUIRED_PLATFORMS` in `scripts/release-promote.sh`, changed together with this
   list). For linux-arm64 and windows-arm64, the download with SHA-256 check and
   the packaging checks of the Tasty release CI stand in, for bundled plugins only: Tasty
-  packaging downloads only plugins with `bundle = true`. For agent-stream and pi, the
+  packaging downloads only plugins with `bundle = true`. For agent-stream, the
   archive check of `publish` on all five platforms covers the files, and install and run
   are verified only on the platforms where each was installed by hand. The report names those
   platforms and each platform that had the archive check only. Such a platform stays out
@@ -1206,11 +1203,11 @@ does not check that the verification took place; the report holds it.
      older than the manifest's `min_tasty_version` before it validates the manifest, as
      an error of its own that names the required and the current version, not as
      `invalid plugin manifest`. All nine plugins carry one value for the whole Release;
-     agent-stream and pi are not in the bundle download (`bundle = false`), so only their
-     direct install on the published package shows that the host accepts them.
+     agent-stream is absent from the bundle download (`bundle = false`), so only its
+     direct install on the published package shows that the host accepts it.
   3. `plugin list` shows each bundled plugin as `connected` without `last_failure`, with
-     the version of its `[[plugin]]` entry in `release-meta.toml`. agent-stream and pi get
-     the same check, and the manifest check of item 2, after their direct install on a GUI
+     the version of its `[[plugin]]` entry in `release-meta.toml`. agent-stream gets
+     the same check, and the manifest check of item 2, after its direct install on a GUI
      host.
   4. One basic action per plugin, such as opening its surface kind or running one of its
      CLI commands.
