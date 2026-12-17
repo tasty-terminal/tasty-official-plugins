@@ -1,6 +1,6 @@
 # OpenCode (`com.tasty.opencode`)
 
-`com.tasty.opencode`를 공식 ID로 등록한 Tasty에 별도로 설치한다. POSIX 셸과 PATH의 `node`, `opencode`가 필요하다. Linux arm64에서 Node.js 22.22.1과 OpenCode 1.19.6으로 검증했다. 모델과 공급자는 OpenCode 설정을 따른다.
+Tasty 첫 실행 설정에서 플러그인을 선택할 수 있다. CLI는 별도로 설치한다. POSIX 셸과 PATH의 `node`, `opencode`가 필요하다. Linux arm64에서 Node.js 22.22.1과 OpenCode 1.19.6으로 검증했다. 모델과 공급자는 OpenCode 설정을 따른다.
 
 ```sh
 tasty opencode launch --directory "$PWD" --task "현재 프로젝트를 요약해 줘"

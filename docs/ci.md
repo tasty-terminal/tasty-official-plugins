@@ -934,9 +934,8 @@ execution alias rather than a Python.
 
 ### Plugins in the packages
 
-The release workflow packages all eleven plugins with `--all`. The eight
-plugins marked for bundling include pi. The manifests for agent-stream, OMP
-and OpenCode set `bundle = false`. All eleven appear in the platform indexes.
+The release workflow packages all eleven plugins with `--all`. The ten
+plugins marked for bundling include Pi, OMP and OpenCode. Only agent-stream sets `bundle = false`. All eleven appear in the platform indexes.
 Tasty must update its lock file and built-in list before it can ship a newly
 bundled plugin.
 `tasty-plugin-mesh-demo` stays in tasty as an SDK example and is not built here.
@@ -968,7 +967,7 @@ A release has two stages:
 | `release-meta` | `[self-hosted, Linux, X64]` | `contents: read` | First runs the ignored `pin` test `promotion_reads_the_minimum_tasty_of_each_manifest_at_release` by name, which reads each manifest's `min_tasty_version` with the reading of promotion check 8 (see [Minimum Tasty version](#minimum-tasty-version)); the job fails unless the test ran and passed. Then writes `release-meta.toml` with `scripts/release-meta.sh`. Then runs the ignored `pin` test `the_locked_epaint_is_the_tasty_fork_row_at_release` by name, which ties the locked `epaint` to the `epaint` row of tasty at the pin and reads the written file as tasty reads it (see that test in `crates/plugin-pin-check/tests/pin.rs`); the job fails unless the test ran and passed. Last, uploads that same file as the artifact `release-meta`. This is the only place the two tests run, so they run on the candidate run and on the tag run, not on pushes |
 | `package` | the five platform runners of [Platforms and runners](#platforms-and-runners): four self-hosted, and `ubuntu-24.04-arm` for `linux-arm64` | `contents: read` | Builds and packages the eleven plugins and uploads the artifact `plugins-<platform>`. On `linux-arm64` it first installs Rust (see [What the runners need](#what-the-runners-need)). On the two Windows platforms it checks the static C runtime of the staged executables (see [Static C runtime on Windows](#static-c-runtime-on-windows)) |
 | `audit` | `[self-hosted, Linux, X64]` | `contents: read` | Candidate and tag runs; `publish` needs it. Runs the advisory check of `ci.yml` on the commit of the run (see [Advisory check](#advisory-check)) |
-| `publish` | `[self-hosted, Linux, X64]` | `contents: write` | Tag runs only. Downloads the artifacts. For each platform, reads `SHA256SUMS-<platform>.txt` with `scripts/release-check.sh sums`, the line check that check 7 of promotion also uses, checks that the list names exactly the archives of the artifact, whose file names `scripts/release-check.sh archives` reads, runs `sha256sum -c`, and checks that there are 9 archives. Checks `plugins-<platform>.tsv` against that list with `scripts/release-check.sh rows`, the row check that check 7 also uses. Then checks that `release-meta.toml` has the `tag` and `commit` lines of this run and 9 `[[plugin]]` tables, and that there are 56 files. Uploads only these checked files to the draft. Settles and checks the marker block against `release-meta.toml`, then publishes the Release as a pre-release with the checked notes. Last, checks that the Release is a published pre-release and not Latest |
+| `publish` | `[self-hosted, Linux, X64]` | `contents: write` | Tag runs only. Downloads the artifacts. For each platform, reads `SHA256SUMS-<platform>.txt` with `scripts/release-check.sh sums`, the line check that check 7 of promotion also uses, checks that the list names exactly the archives of the artifact, whose file names `scripts/release-check.sh archives` reads, runs `sha256sum -c`, and checks that there are 11 archives. Checks `plugins-<platform>.tsv` against that list with `scripts/release-check.sh rows`, the row check that check 7 also uses. Then checks that `release-meta.toml` has the `tag` and `commit` lines of this run and 11 `[[plugin]]` tables, and that there are 66 files. Uploads only these checked files to the draft. Settles and checks the marker block against `release-meta.toml`, then publishes the Release as a pre-release with the checked notes. Last, checks that the Release is a published pre-release and not Latest |
 
 On a tag run, `release-meta` and `package` start only after `create-release` succeeds.
 `audit` does not wait for `create-release`.
@@ -1028,7 +1027,7 @@ before the publish request, the Release stays a draft. In both cases nothing is
 published. A rerun of the workflow for the same tag reuses the draft. `publish` does not
 overwrite an asset: an asset already on the draft is skipped if its SHA-256 equals the
 new file, and the job fails if it differs. The job also fails if the draft has an asset
-that is not one of the 56 files. In that case, delete the draft (or the asset) by hand
+that is not one of the 66 files. In that case, delete the draft (or the asset) by hand
 and rerun.
 
 A rerun uses the files of the tag commit, so it cannot fix a cause inside that commit.
@@ -1061,7 +1060,7 @@ Instead, read the state, notes, and files of the Release and decide:
 
 - **Only the state is off.** The marker block and the files match the run: one `Commit:`
   line with the peeled tag commit and the `commit` of the run's `release-meta.toml`, one
-  `tasty rev:` line and one pending line pinned to its `tasty_rev`, and the 56 published
+  `tasty rev:` line and one pending line pinned to its `tasty_rev`, and the 66 published
   files with the names and hashes of the run's checked files. If the state is also right
   (a pre-release, not Latest), the release is done; record it. If it is not a pre-release
   or is Latest, set it back to a pre-release by hand (`gh release edit <tag>

@@ -1,6 +1,6 @@
 # OMP (`com.tasty.omp`)
 
-Tasty에서 Oh My Pi를 실행하고 턴 상태를 추적한다. `com.tasty.omp`를 공식 ID로 등록한 Tasty에 별도로 설치한다. POSIX 셸과 PATH의 `omp`가 필요하다. Linux arm64에서 OMP 19.4.11로 검증했다.
+Tasty에서 Oh My Pi를 실행하고 턴 상태를 추적한다. Tasty 첫 실행 설정에서 플러그인을 선택할 수 있다. CLI는 별도로 설치한다. POSIX 셸과 PATH의 `omp`가 필요하다. Linux arm64에서 OMP 19.4.11로 검증했다.
 
 ```sh
 tasty omp launch --directory "$PWD" --task "현재 프로젝트를 요약해 줘"

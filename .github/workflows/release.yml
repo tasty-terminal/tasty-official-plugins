@@ -33,8 +33,8 @@ env:
   # Relative so Git Bash tar on Windows never sees a drive letter.
   PKG_OUT: target/package
   GH_REPO: ${{ github.repository }}
-  # The plugins and platforms of one release: 9 plugins x 5 platforms.
-  PLUGIN_COUNT: "9"
+  # The plugins and platforms of one release: 11 plugins x 5 platforms.
+  PLUGIN_COUNT: "11"
   PLATFORMS: windows-x64 windows-arm64 macos-arm64 linux-x64 linux-arm64
 
 defaults:

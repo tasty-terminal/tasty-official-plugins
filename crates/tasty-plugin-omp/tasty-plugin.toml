@@ -1,10 +1,10 @@
 manifest_version = 1
 id = "com.tasty.omp"
 name = "OMP"
-version = "0.1.0"
+version = "0.1.1"
 description = "OMP coding agent integration for Tasty"
 api_version = "1"
-bundle = false
+bundle = true
 lang_dir = "lang"
 min_tasty_version = "0.16.3"
 
