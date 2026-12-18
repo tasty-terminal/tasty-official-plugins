@@ -11,3 +11,4 @@ tasty-i18n            use    crates/tasty-font-assets/assets/D2Coding-ligature-R
 tasty-egui-theme      use    crates/tasty-font-assets/assets/D2Coding-ligature-Regular.ttf
 tasty-ui-widgets      use    assets/icons/icon_256.png
 tasty-plugin-manifest ignore crates/tasty-plugin-markdown/tasty-plugin.toml  # src/tests.rs only
+tasty-shm             use    crates/tasty-utils/src/time_api.rs
