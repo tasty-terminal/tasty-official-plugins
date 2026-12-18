@@ -319,6 +319,9 @@ help = "再開セッションのサンドボックスモード（read-only|works
 [codex.cli.arg.reboot_args.full_auto]
 help = "承認とサンドボックスを両方省略（--dangerously-bypass-approvals-and-sandbox）。--approval/--sandboxと併用不可"
 
+[codex.cli.arg.install_args.shell_integration]
+help = "Tasty の codex シェル関数をインストール（on）または削除（off）します。省略時は現状を維持します。"
+
 [codex.cli.arg.install_args.config_file]
 help = "更新するプロファイル／設定ファイルを直接指定する。--codex-home とは併用できない"
 
@@ -536,3 +539,15 @@ try_again = "再試行"
 status_expired = "ログイン期限切れ"
 status_unreadable = "アカウントを読み取れない"
 sign_in_again = "再ログイン"
+
+[setup]
+title = "Codex 連携設定"
+description = "選択したプロファイルにフックを入れます。Codex の /hooks で確認し、承認してください。"
+file = "Codex 設定ファイル"
+shell = "codex コマンドを上書き"
+help = "Tasty 端末で直接実行した codex のセッションを自動復元するには必要です。オフにすると全プロファイルのラッパーを削除します。Tasty からの起動は引き続きヘルパーを使います。"
+apply = "適用"
+written = "フックを保存しました。/hooks で確認してください。新しいシェルから反映され、既存の関数や別名が優先されます。復元は未確認です。"
+partial = "フックは保存されましたが、シェルの変更に失敗しました。{}"
+invalid_hooks = "フックを追加できません。選択したファイルの hooks とイベントの形式を確認してください。"
+present = "このファイルには Tasty のフックがあります。承認状況は /hooks で確認してください。"

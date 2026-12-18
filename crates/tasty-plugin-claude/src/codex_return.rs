@@ -1335,6 +1335,7 @@ mod tests {
             assert_eq!(
                 target,
                 ParentTarget::Codex(ResolvedParent {
+                    origin_surface: None,
                     receiver_id: RECEIVER.into(),
                     parent: expected.clone()
                 })
@@ -1440,6 +1441,7 @@ mod tests {
         };
         returns.bind_new_child(40, &external, true).unwrap();
         let target = ParentTarget::Codex(ResolvedParent {
+            origin_surface: None,
             receiver_id: RECEIVER.into(),
             parent: TerminalParent::External("codex:x".into()),
         });
@@ -2517,6 +2519,7 @@ mod tests {
         returns.bind_new_child(40, &external(), true).unwrap();
         returns.bind_new_child(41, &external(), true).unwrap();
         let target = ParentTarget::Codex(ResolvedParent {
+            origin_surface: None,
             receiver_id: RECEIVER.into(),
             parent: TerminalParent::External("codex:x".into()),
         });

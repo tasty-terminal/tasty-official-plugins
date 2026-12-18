@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-codex"
-version = "0.3.90"
+version = "0.3.91"
 edition = "2024"
 license = "MIT"
 description = "External Tasty plugin: codex CLI integration"
@@ -11,7 +11,9 @@ name = "tasty-plugin-codex"
 path = "src/main.rs"
 
 [dependencies]
+tempfile = "3"
 tasty-account-picker = { path = "../tasty-account-picker" }
+tasty-setup-panel = { path = "../tasty-setup-panel" }
 tasty-plugin-sdk.workspace = true
 tasty-plugin-agent-common.workspace = true
 tasty-utils.workspace = true
@@ -37,7 +39,6 @@ rustix = { version = "1.1", default-features = false, features = ["std", "proces
 # 언어별 시험의 대상 목록을 내장 언어 정본에서 얻는다.
 tasty-i18n.workspace = true
 tasty-test-support.workspace = true
-tempfile = "3"
 
 [lints]
 workspace = true

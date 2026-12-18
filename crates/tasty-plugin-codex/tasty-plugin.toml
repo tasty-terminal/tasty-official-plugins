@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.codex"
 name = "Codex"
-version = "0.3.90"
+version = "0.3.91"
 description = "Codex CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -78,7 +78,7 @@ subcommands = [
     { name = "respawn",       ipc_method = "codex.respawn",       args = "respawn_args",       description = "Respawn a child Codex instance", description_i18n_key = "codex.cli.sub.respawn.description" },
     { name = "reboot",        ipc_method = "codex.reboot",        args = "reboot_args",        description = "Restart the Codex instance in a surface and resume the same session (delayed kill + codex resume). Call this as the LAST action of a turn — anything after the delay is cut off.", description_i18n_key = "codex.cli.sub.reboot.description" },
     { name = "install",       ipc_method = "codex.install",       args = "install_args",            description = "Install Tasty hook into Codex CLI configuration", description_i18n_key = "codex.cli.sub.install.description" },
-    { name = "uninstall",     ipc_method = "codex.uninstall",     args = "install_args",            description = "Uninstall Tasty hook from Codex CLI configuration", description_i18n_key = "codex.cli.sub.uninstall.description" },
+    { name = "uninstall",     ipc_method = "codex.uninstall",     args = "uninstall_args",            description = "Uninstall Tasty hook from Codex CLI configuration", description_i18n_key = "codex.cli.sub.uninstall.description" },
     { name = "settings-check", ipc_method = "codex.settings_check", args = "settings_check_args", description = "Check the approval, sandbox and auto_bypass settings without changing them. Prints JSON: each item's status, whether the codex found from the plugin process accepts it, and whether saving would be allowed. --proposed checks the state after saving the given JSON object of settings.", description_i18n_key = "codex.cli.sub.settings-check.description" },
     { name = "account-list",         ipc_method = "codex.accounts_list",         args = "account_list_args",    description = "List Codex accounts: the default account, each account's status, whether its home shares the Tasty hook configuration, and whether the hooks were reviewed for that account", description_i18n_key = "codex.cli.sub.account-list.description" },
     { name = "account-add",          ipc_method = "codex.accounts_login",        args = "account_add_args",     description = "Add a Codex account: runs the official codex login in a new account home and returns a job id. The account appears in account-list only after the login succeeds", description_i18n_key = "codex.cli.sub.account-add.description" },
@@ -361,6 +361,9 @@ storage_key = "auto_bypass"
 default = false
 
 [contributes.cli.arg_groups.install_args]
+flags = [{ name = "config_file", type = "string", flag = "--config-file", required = false, path_kind = "file", help = "Exact profile/config file to update; mutually exclusive with --codex-home", help_i18n_key = "codex.cli.arg.install_args.config_file.help" }, { name = "codex_home", type = "string", flag = "--codex-home", required = false, path_kind = "directory", help = "Codex home whose hooks to install/remove; must match the intended daemon", help_i18n_key = "codex.cli.arg.install_args.codex_home.help" }, { name = "shell_integration", type = "string", flag = "--shell-integration", required = false, help = "Install or remove the Tasty codex shell function (on/off). Omit to preserve the current state.", help_i18n_key = "codex.cli.arg.install_args.shell_integration.help" }]
+
+[contributes.cli.arg_groups.uninstall_args]
 flags = [{ name = "config_file", type = "string", flag = "--config-file", required = false, path_kind = "file", help = "Exact profile/config file to update; mutually exclusive with --codex-home", help_i18n_key = "codex.cli.arg.install_args.config_file.help" }, { name = "codex_home", type = "string", flag = "--codex-home", required = false, path_kind = "directory", help = "Codex home whose hooks to install/remove; must match the intended daemon", help_i18n_key = "codex.cli.arg.install_args.codex_home.help" }]
 
 [contributes.cli.arg_groups.session_bind_args]
@@ -375,3 +378,8 @@ flags = [
 id = "accounts"
 label_i18n_key = "codex.accounts.menu_label"
 action = { kind = "open_popup", popup_id = "com.tasty.codex/accounts" }
+
+[[contributes.tool]]
+id = "setup"
+label_i18n_key = "setup.title"
+action = { kind = "open_popup", popup_id = "com.tasty.codex/setup" }

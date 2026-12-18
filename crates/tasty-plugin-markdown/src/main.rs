@@ -89,6 +89,7 @@ fn popup_decls() -> [(&'static str, PopupDeclSpec); 3] {
 /// host 가 발행하는 전역 테마 변경 이벤트 key(`event_subscribe`). webview-kind surface 는
 /// `surface.set_context` 를 받지 않아 Theme 변경이 자동으로 밀리지 않으므로, 이 이벤트를
 /// 받을 때마다 살아있는 모든 문서를 재생성한다.
+const SHOWN_EVENT: &str = "surface.shown";
 const THEME_CHANGED_EVENT: &str = "theme.changed";
 /// host 동작의 단축키가 바뀌면 발행된다. 문서에 넣은 검색 조합을 다시 만든다.
 const HOST_SHORTCUT_CHANGED_EVENT: &str = "command.host_shortcut_changed";
@@ -531,6 +532,9 @@ impl MdDoc {
 struct MarkdownPlugin {
     /// surface_id → markdown document state.
     docs: HashMap<u32, MdDoc>,
+    // Older hosts do not advertise surface.shown and still need eager refresh.
+    receives_shown: std::cell::Cell<bool>,
+    pending_style: std::cell::RefCell<std::collections::HashSet<u32>>,
     /// HostHandle을 받지 않는 surface·이벤트 콜백에서 사용할 핸들.
     host: Option<HostHandle>,
     /// popup instance_id → 대용량 확인 대상.
@@ -563,6 +567,8 @@ impl MarkdownPlugin {
     fn new(tr: Translator) -> Self {
         Self {
             docs: HashMap::new(),
+            receives_shown: Default::default(),
+            pending_style: Default::default(),
             host: None,
             confirm: HashMap::new(),
             file_open: HashMap::new(),
@@ -601,8 +607,9 @@ fn show_large_confirm(
 }
 
 /// `on_start` 에서 구독하는 이벤트. 매니페스트 `event_subscribe` 와 같은 목록이다.
-fn subscribed_events() -> [&'static str; 5] {
+fn subscribed_events() -> [&'static str; 6] {
     [
+        SHOWN_EVENT,
         THEME_CHANGED_EVENT,
         HOST_SHORTCUT_CHANGED_EVENT,
         REFRESH_REQUESTED_EVENT,
@@ -692,6 +699,7 @@ impl Plugin for MarkdownPlugin {
     }
 
     fn destroy_surface(&mut self, surface_id: u32) {
+        self.pending_style.get_mut().remove(&surface_id);
         self.docs.remove(&surface_id);
         self.pending_file_picker
             .retain(|_, owner| *owner != PickerOwner::Surface(surface_id));
@@ -813,11 +821,12 @@ impl Plugin for MarkdownPlugin {
                 }
             }
             // WebView에는 surface.set_context가 오지 않으므로 테마 변경 시 문서를 다시 만든다.
-            THEME_CHANGED_EVENT => self.reload_all_webviews(),
+            SHOWN_EVENT => self.shown(&ctx.envelope.payload),
+            THEME_CHANGED_EVENT => self.style_changed(),
             HOST_SHORTCUT_CHANGED_EVENT
                 if shortcut_change_touches_page_keys(&ctx.envelope.payload) =>
             {
-                self.reload_all_webviews()
+                self.style_changed()
             }
             "surface.file_step_requested" => {
                 let pay = &ctx.envelope.payload;
@@ -1233,6 +1242,7 @@ impl MarkdownPlugin {
     /// `PlatformWebView::load_html` 을 호출한다(`src/app/webview_sync.rs`).
     /// `kind` 가 [`SetUrlKind::ExplicitReload`] 면 명시적 새로고침 표지를 함께 보낸다.
     pub(crate) fn reload_webview(&self, surface_id: u32, kind: SetUrlKind) {
+        self.pending_style.borrow_mut().remove(&surface_id);
         #[cfg(test)]
         self.pushed.borrow_mut().push((surface_id, kind));
         let Some(host) = &self.host else {
@@ -1271,13 +1281,33 @@ impl MarkdownPlugin {
             },
             &doc.files,
         );
-        push_html(host, surface_id, file_path, html, kind);
+        if push_html(host, surface_id, file_path, html, kind) {
+            self.receives_shown.set(true);
+        }
     }
 
-    /// 살아있는 모든 markdown 문서를 재렌더한다(`theme.changed` 수신 시).
-    fn reload_all_webviews(&self) {
-        for &surface_id in self.docs.keys() {
-            self.reload_webview(surface_id, SetUrlKind::Plain);
+    fn style_changed(&mut self) {
+        if self.receives_shown.get() {
+            self.pending_style
+                .get_mut()
+                .extend(self.docs.keys().copied());
+        } else {
+            for &id in self.docs.keys() {
+                self.reload_webview(id, SetUrlKind::Plain);
+            }
+        }
+    }
+
+    fn shown(&mut self, payload: &Value) {
+        let Some(target) = refresh::surface_target(payload) else {
+            return;
+        };
+        self.receives_shown.set(true);
+        if target.kind == "markdown"
+            && self.docs.contains_key(&target.surface_id)
+            && self.pending_style.get_mut().remove(&target.surface_id)
+        {
+            self.reload_webview(target.surface_id, SetUrlKind::Plain);
         }
     }
 }
@@ -1342,17 +1372,29 @@ fn set_url_params(surface_id: u32, file_path: &str, html: String, kind: SetUrlKi
 }
 
 /// 렌더한 HTML을 호스트 WebView에 보내고 결과를 기록한다.
-fn push_html(host: &HostHandle, surface_id: u32, file_path: &str, html: String, kind: SetUrlKind) {
+/// Returns whether the host advertised deferred refresh on reveal.
+fn push_html(
+    host: &HostHandle,
+    surface_id: u32,
+    file_path: &str,
+    html: String,
+    kind: SetUrlKind,
+) -> bool {
     let html_len = html.len();
-    if let Err(e) = host.call(
+    match host.call(
         "webview.set_url",
         set_url_params(surface_id, file_path, html, kind),
     ) {
-        tracing::warn!("markdown surface {surface_id}: webview.set_url failed: {e}");
-    } else {
-        tracing::info!(
-            "markdown surface {surface_id}: loaded {html_len} bytes of HTML (file={file_path})"
-        );
+        Err(e) => {
+            tracing::warn!("markdown surface {surface_id}: webview.set_url failed: {e}");
+            false
+        }
+        Ok(reply) => {
+            tracing::info!(
+                "markdown surface {surface_id}: loaded {html_len} bytes of HTML (file={file_path})"
+            );
+            reply.get("surface_shown").and_then(Value::as_bool) == Some(true)
+        }
     }
 }
 

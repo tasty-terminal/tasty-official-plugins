@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.html"
 name = "HTML Viewer"
-version = "0.2.31"
+version = "0.2.32"
 description = "HTML viewer surface. Uses tasty's native WebView overlay toolkit."
 api_version = "1"
 lang_dir = "lang"
@@ -14,6 +14,9 @@ type = "process"
 command = "tasty-plugin-html"
 
 [[surface_kinds]]
+remote_control = true
+remote_display = true
+mirror_mesh = false
 kind = "html"
 display_name_i18n_key = "surface.kind.html"
 icon = "html"

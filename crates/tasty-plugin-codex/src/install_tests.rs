@@ -51,3 +51,16 @@ command = "echo separate-sentinel"
             .contains("tasty codex hook")
     );
 }
+
+#[test]
+fn malformed_hook_tables_are_not_reported_as_installed_or_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join("config.toml");
+    for original in ["hooks = false", "[hooks]\nSessionStart = false"] {
+        std::fs::write(&cfg, original).unwrap();
+        let tr = tasty_plugin_sdk::i18n::Translator::default();
+        let result = crate::install::handle_install(&serde_json::json!({"config_file":cfg}), &tr);
+        assert!(result.is_err());
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), original);
+    }
+}

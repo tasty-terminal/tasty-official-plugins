@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.image"
 name = "Image"
-version = "0.2.40"
+version = "0.2.41"
 description = "Image surface viewer / paint canvas"
 api_version = "1"
 event_subscribe = ["surface.file_step_requested","surface.refresh_requested"]
@@ -14,6 +14,9 @@ command = "tasty-plugin-image"
 
 # 이미지 픽셀은 텍스처로 전달하고 도구 모음과 함께 egui-mesh로 그린다.
 [[surface_kinds]]
+remote_control = true
+remote_display = true
+mirror_mesh = true
 kind = "image"
 display_name_i18n_key = "surface.kind.image"
 icon = "image"

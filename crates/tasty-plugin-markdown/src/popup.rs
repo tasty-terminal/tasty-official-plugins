@@ -99,22 +99,22 @@ pub(crate) fn resolve_confirmed_path(input: &str, start: &PickerStart) -> String
         .into_owned()
 }
 
-/// Windows 경로는 드라이브 문자나 `\\`로 시작한다. 그 밖은 Unix 경로로 본다.
-fn is_windows_style(path: &str) -> bool {
-    let b = path.as_bytes();
-    path.starts_with("\\\\") || (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+fn join_remote(dir: &str, input: &str) -> String {
+    use tasty_utils::host_path::{PathSyntax, RemotePath};
+    let syntax = PathSyntax::guess(dir);
+    // 드라이브 상대 경로는 원격 드라이브의 현재 폴더가 있어야 해석할 수 있다.
+    if input.starts_with(['/', '\\']) || has_drive(input) {
+        return input.to_owned();
+    }
+    if has_drive(dir) && dir.len() == 2 {
+        return format!("{dir}{input}");
+    }
+    RemotePath::new(syntax, dir).join(input).wire().to_owned()
 }
 
-fn join_remote(dir: &str, input: &str) -> String {
-    // 드라이브 상대경로(`C:a.md`)도 원격 OS가 해석하도록 그대로 둔다.
-    if input.starts_with('/') || input.starts_with('\\') || is_windows_style(input) {
-        return input.to_string();
-    }
-    if is_windows_style(dir) {
-        format!("{}\\{input}", dir.trim_end_matches(['\\', '/']))
-    } else {
-        format!("{}/{input}", dir.trim_end_matches('/'))
-    }
+pub(crate) fn has_drive(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_alphabetic) && bytes.get(1) == Some(&b':')
 }
 
 impl MarkdownPlugin {

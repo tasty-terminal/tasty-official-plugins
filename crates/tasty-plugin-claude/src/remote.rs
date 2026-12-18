@@ -142,7 +142,10 @@ fn parent_of(target: &ParentTarget) -> Option<Parent> {
         ParentTarget::Legacy(None) => None,
         ParentTarget::Codex(resolved) => Some(match &resolved.parent {
             TerminalParent::Surface(id) => Parent::Surface(*id),
-            TerminalParent::External(key) => Parent::External(key.clone()),
+            TerminalParent::External(key) => match resolved.origin_surface {
+                Some(surface) => Parent::Bound(key.clone(), surface),
+                None => Parent::External(key.clone()),
+            },
         }),
     }
 }

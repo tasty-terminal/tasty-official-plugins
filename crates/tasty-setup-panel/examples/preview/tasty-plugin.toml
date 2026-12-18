@@ -1,0 +1,16 @@
+manifest_version = 1
+id = "org.example.preview"
+name = "File preview"
+version = "0.1.0"
+description = "Setup panel example"
+api_version = "1"
+lang_dir = "lang"
+
+[entry]
+type = "process"
+command = "preview"
+
+[[contributes.tool]]
+id = "setup"
+label_i18n_key = "preview.title"
+action = { kind = "open_popup", popup_id = "org.example.preview/setup" }

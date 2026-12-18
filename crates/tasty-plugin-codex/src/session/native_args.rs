@@ -363,6 +363,7 @@ mod tests {
 
     #[test]
     fn current_subcommands_go_to_the_native_cli() {
+        assert_eq!(parse(&s(&["remote-control", "start"])), Ok(None));
         let handed = BASE_NAMES
             .iter()
             .chain(ALIASES.iter())

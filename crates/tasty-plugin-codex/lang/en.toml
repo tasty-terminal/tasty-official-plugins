@@ -319,6 +319,9 @@ help = "Sandbox mode for the resumed session (read-only|workspace-write|danger-f
 [codex.cli.arg.reboot_args.full_auto]
 help = "Bypass approvals and sandbox entirely (--dangerously-bypass-approvals-and-sandbox). Cannot be combined with --approval/--sandbox"
 
+[codex.cli.arg.install_args.shell_integration]
+help = "Install or remove the Tasty codex shell function (on/off). Omit to preserve the current state."
+
 [codex.cli.arg.install_args.config_file]
 help = "Exact profile/config file to update; mutually exclusive with --codex-home"
 
@@ -536,3 +539,15 @@ try_again = "Try again"
 status_expired = "Sign-in expired"
 status_unreadable = "Can't read account"
 sign_in_again = "Sign in again"
+
+[setup]
+title = "Set up Codex"
+description = "Install hooks in the selected profile. Review them in Codex with /hooks."
+file = "Codex configuration file"
+shell = "Override the codex command"
+help = "Required to restore sessions started by typing codex in a Tasty terminal. Turn it off to remove the wrapper for all profiles. Tasty launches still use the helper."
+apply = "Apply"
+written = "Hooks saved. Review /hooks. Changes affect new shells. Existing functions and aliases take precedence. Session restoration is unverified."
+partial = "Hooks saved, but the shell change failed. {}"
+invalid_hooks = "Cannot install hooks. Check the hooks and event types in the selected file."
+present = "Tasty hooks are in this file. Check their approval in /hooks."

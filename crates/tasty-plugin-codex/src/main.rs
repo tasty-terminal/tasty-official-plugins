@@ -47,6 +47,7 @@ const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Default)]
 struct CodexPlugin {
+    setup: tasty_setup_panel::Panel,
     /// reboot 시퀀스 진행 중인 surface 집합 — 같은 surface 중복 reboot 가드.
     rebooting: Arc<Mutex<HashSet<u32>>>,
     /// 이 플러그인의 lang 디렉터리에서 읽은 번역 문구.
@@ -111,9 +112,34 @@ impl Plugin for CodexPlugin {
         PLUGIN_VERSION
     }
 
+    fn open_popup(
+        &mut self,
+        ctx: tasty_plugin_sdk::PopupOpenCtx,
+    ) -> tasty_plugin_sdk::PopupOpenResult {
+        if ctx.popup_id == tasty_setup_panel::ID {
+            self.setup
+                .open(ctx.instance_id, install::setup_fields(&self.translator));
+        }
+        Default::default()
+    }
     fn paint_popup(&mut self, ctx: tasty_plugin_sdk::PopupSetContextCtx) {
         use serde_json::json;
         use tasty_account_picker::Request;
+        if self.setup.owns(ctx.params.instance_id) {
+            let tr = &self.translator;
+            let labels = tasty_setup_panel::Labels {
+                title: tr.t("setup.title"),
+                description: tr.t("setup.description"),
+                apply: tr.t("setup.apply"),
+                close: tr.t("picker.close"),
+            };
+            self.setup.paint(ctx, labels, |params| {
+                install::handle_install(params, tr)
+                    .map(|_| tr.t("setup.written").to_owned())
+                    .map_err(|e| e.message)
+            });
+            return;
+        }
         let tr = &self.translator;
         let accounts = &self.accounts;
         self.account_picker.paint(ctx, tr, |request| {
@@ -134,12 +160,14 @@ impl Plugin for CodexPlugin {
     }
 
     fn on_popup_closed(&mut self, ctx: tasty_plugin_sdk::PopupClosedCtx) {
+        self.setup.close(ctx.instance_id);
         self.account_picker.close(ctx.instance_id);
     }
 
     fn on_start(&mut self, host: HostHandle, _bus: BusHandle) {
         // 프롬프트 파일은 데이터 폴더와 무관하다. helper가 읽지 못한 채 TTL을 넘긴 파일을 지운다.
         prompt_files::sweep_at_start();
+        tasty_setup_panel::declare(&host);
         tasty_account_picker::declare(&host);
         // 사용자가 설치한 셸 통합이 이전 판이면 지금 판(셸 표지 포함)으로 바꾼다.
         install::refresh_shell_integration();

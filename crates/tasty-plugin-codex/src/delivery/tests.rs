@@ -159,6 +159,7 @@ fn an_owned_parent_receives_through_its_tasty_surface() {
         crate::ids::is_id(out["receiver_id"].as_str().unwrap()),
         "{out}"
     );
+    assert_eq!(out["origin_surface"], 5);
     // 소유 부모도 호스트에는 thread 키로 자식을 둔다. surface 5는 실행 위치일 뿐이다.
     assert_eq!(
         out["terminal_parent"],

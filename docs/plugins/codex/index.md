@@ -305,10 +305,15 @@ SessionStart의 `source`나 thread ID 순서로는 판정하지 않는다. 이�
 명령에는 기록한 실행 옵션을 쓰고 제출 문자는 넣지 않는다. 호스트는 이 명령을 복원한 터미널의 셸에서
 실행하므로 cwd는 복원된 터미널의 것을 쓰고, 새 surface ID는 그 PTY의 환경에서 받는다.
 
-`tasty codex install`은 Tasty 데이터 홈의 셸 통합 디렉터리에 `shell-integrations/com.tasty.codex.sh`도 설치한다.
+도구 → **Codex 연동 설정**에서 훅을 저장할 설정 파일을 고른다. **codex 명령 덮어쓰기**는 이 인스턴스의 셸 전체에 적용된다. 적용하기 전에는 닫아도 설정이 바뀌지 않는다. 패키지 승인과 연동은 별도이며 시작·업데이트 때 설정 창을 자동으로 열지 않는다. 이미 열린 셸에는 이전 함수가 남을 수 있다. 새 터미널에서 확인하고 Codex의 `/hooks`에서 검토한다.
+
+`tasty codex install --shell-integration on`은 선택한 Codex 프로필에 훅을 설치하고 Tasty 데이터 홈의 `shell-integrations/com.tasty.codex.sh`를 만든다.
+Tasty 터미널에서 직접 실행한 codex 세션의 자동 복원에는 이 셸 함수가 필요하다. `--shell-integration off`는 훅 설치를 유지하면서 Tasty가 만든 함수 파일만 제거한다. `tasty codex launch`로 직접 시작하는 세션에는 이 옵션이 필요 없다.
+생략하면 기존 파일 상태를 유지한다. 처음 설치할 때 생략하면 함수 파일을 새로 만들지 않는다. IPC `codex.install`의 `shell_integration`은 문자열 `on` 또는 `off`다.
+응답의 `shell_integration`은 관리 파일의 존재 여부다. `shell_scope`는 `tasty_home`이며 프로필을 바꿔도 공유한다. 기존 셸 함수나 별칭 때문에 새 함수가 적용되지 않을 수 있어 `shell_activation`은 `not_verified`다. 열린 셸을 종료하거나 재연결하지 않는다. 새 터미널에서 적용 상태를 확인할 수 있다. 이전에 읽은 함수는 파일이 사라지면 원래 codex 명령으로 넘긴다. Codex의 `/hooks` 검토는 별도로 진행한다.
 Tasty의 Bash·zsh 통합은 프롬프트 준비 때 이 디렉터리의 스크립트를 읽는다([셸 통합 확장](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/plugin-development.md#셸-통합-확장-스크립트)).
-사용자 전역 rc나 기존 `codex` 셸 함수는 덮어쓰지 않는다. 이전 이름 `codex.sh`가 남아 있으면
-install과 uninstall이 지워 같은 스크립트를 두 번 읽지 않게 한다.
+사용자 전역 rc나 기존 `codex` 셸 함수는 덮어쓰지 않는다. 이전 이름 `codex.sh`가 남아 있으면 생성 표지가 있는 파일만
+명시적 설치·제거 때 지워 같은 스크립트를 두 번 읽지 않게 한다.
 대화형 터미널에서 입력한 `codex`·`codex resume`은 플러그인의 `terminal` 모드로 연결된다. 함수는
 `terminal --tasty-shell "$@"`로 부르고, helper는 이 표지가 있는 실행을 새 실행으로 보아 기본 계정으로
 연다([세션의 계정](#세션의-계정)). helper 옵션은 표지 앞에서만 읽으므로 사용자가 친 인자(`--account`

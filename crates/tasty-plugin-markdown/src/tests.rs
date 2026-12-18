@@ -1338,6 +1338,15 @@ fn remote_document_folders_follow_the_remote_path_shape() {
         Some("\\\\srv\\share")
     );
     assert_eq!(browse::remote_parent("a.md"), None);
+    assert_eq!(browse::remote_parent("C:notes.md").as_deref(), Some("C:"));
+    assert_eq!(
+        browse::remote_parent("/srv/a\\b.md").as_deref(),
+        Some("/srv")
+    );
+    assert_eq!(
+        popup::resolve_confirmed_path("file.md", &start(Some("C:"), true)),
+        "C:file.md"
+    );
 }
 
 /// 피커가 이미 열려 있으면(-32000) 두 번째 피커를 열지 않고 요청도 기록하지 않는다.
@@ -1837,7 +1846,7 @@ fn non_explicit_redraws_push_plain() {
     p.watch_reload(&json!({ "surface": 1 })).unwrap();
     assert_eq!(take_pushed(&p), [(1, Plain)], "watch");
 
-    p.reload_all_webviews();
+    p.style_changed();
     assert_eq!(take_pushed(&p), [(1, Plain)], "theme");
 
     p.open_file_surface(2, Some(file));
@@ -2416,4 +2425,33 @@ fn explicit_refresh_rescans_only_local_markdown_files() {
     assert!(files[0].ends_with("a.MARKDOWN"));
     assert_eq!(files[1], file);
     assert!(MdDoc::new_remote(file).files.is_empty());
+}
+
+#[test]
+fn hidden_documents_consume_latest_style_once_when_revealed() {
+    let mut p = MarkdownPlugin::new(Translator::default());
+    for id in 1..=20 {
+        p.docs.insert(id, MdDoc::new(None));
+    }
+    let reveal = |id: u32| json!({"surface_id":id, "kind":"markdown"});
+    p.shown(&reveal(1));
+    for _ in 0..3 {
+        p.style_changed();
+        assert!(take_pushed(&p).is_empty());
+        p.shown(&reveal(1));
+        assert_eq!(take_pushed(&p), [(1, SetUrlKind::Plain)]);
+    }
+    p.shown(&json!({"surface_id":2,"kind":"html"}));
+    p.shown(&reveal(99));
+    assert!(take_pushed(&p).is_empty());
+    p.shown(&reveal(2));
+    p.shown(&reveal(2));
+    assert_eq!(take_pushed(&p), [(2, SetUrlKind::Plain)]);
+    p.reload_webview(3, SetUrlKind::ExplicitReload);
+    p.shown(&reveal(3));
+    assert_eq!(take_pushed(&p), [(3, SetUrlKind::ExplicitReload)]);
+    p.destroy_surface(4);
+    p.docs.insert(4, MdDoc::new(None));
+    p.shown(&reveal(4));
+    assert!(take_pushed(&p).is_empty());
 }

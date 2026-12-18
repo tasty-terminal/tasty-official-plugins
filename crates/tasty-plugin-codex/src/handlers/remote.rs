@@ -160,7 +160,10 @@ fn parent_of(parent: &Map<String, Value>) -> Option<Parent> {
             .and_then(|n| u32::try_from(n).ok())
     };
     if let Some(key) = parent.get("parent_external").and_then(Value::as_str) {
-        return Some(Parent::External(key.to_string()));
+        return Some(match surface("origin_surface") {
+            Some(id) => Parent::Bound(key.to_string(), id),
+            None => Parent::External(key.to_string()),
+        });
     }
     surface("parent")
         .or_else(|| surface("surface"))
@@ -333,7 +336,9 @@ pub(crate) fn spawn<H: HostCall>(
     );
     match parent_of(parent) {
         Some(Parent::Surface(id)) => out.insert("parent_surface_id".into(), json!(id)),
-        Some(Parent::External(key)) => out.insert("parent_external".into(), json!(key)),
+        Some(Parent::External(key) | Parent::Bound(key, _)) => {
+            out.insert("parent_external".into(), json!(key))
+        }
         None => None,
     };
     if let Some(w) = reply.result.get("warning").filter(|v| !v.is_null()) {

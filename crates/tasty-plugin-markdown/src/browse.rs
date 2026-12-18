@@ -40,21 +40,28 @@ pub(crate) fn start_dir(doc: &MdDoc) -> Option<String> {
 /// 원격 경로의 부모 폴더. 드라이브 문자나 `\\` 로 시작하면 `\`, 그 밖은 `/` 로 나눈다.
 /// 부모가 루트면 루트(`/`, `C:\`)를 돌려주고, 구분자가 없으면 None 이다.
 pub(crate) fn remote_parent(path: &str) -> Option<String> {
-    let bytes = path.as_bytes();
-    let windows = path.starts_with("\\\\")
-        || (bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic());
-    let sep = if windows { '\\' } else { '/' };
-    let trimmed = path.trim_end_matches(sep);
-    let i = trimmed.rfind(sep)?;
-    let root_len = if windows && bytes.get(1) == Some(&b':') {
-        3
-    } else {
-        1
-    };
-    if i < root_len {
-        return path.get(..root_len).map(str::to_string);
+    use tasty_utils::host_path::{PathSyntax, RemotePath};
+    let syntax = PathSyntax::guess(path);
+    if crate::popup::has_drive(path) && !path[2..].starts_with(['/', '\\']) {
+        let rest = &path[2..];
+        if rest.is_empty() {
+            return None;
+        }
+        let parent = RemotePath::new(syntax, rest).parent();
+        return Some(format!(
+            "{}{}",
+            &path[..2],
+            parent.as_ref().map_or("", RemotePath::wire)
+        ));
     }
-    Some(trimmed[..i].to_string())
+    RemotePath::new(syntax, path).parent().map(|p| {
+        let raw = p.wire();
+        if raw.starts_with(r"\\") {
+            raw.trim_end_matches('\\').to_owned()
+        } else {
+            raw.to_owned()
+        }
+    })
 }
 
 /// `file_picker.trigger` 파라미터. 팝업 밖에서 열므로 `owner_popup_instance` 는 없다.

@@ -76,6 +76,7 @@ impl TerminalParent {
 /// `codex.parent` 가 준비한 수신처와 그 대화의 터미널 부모.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedParent {
+    pub origin_surface: Option<u32>,
     pub receiver_id: String,
     pub parent: TerminalParent,
 }
@@ -114,7 +115,12 @@ pub(super) fn parse_parent(response: &Value) -> Option<ResolvedParent> {
         }
         _ => return None,
     };
+    let origin_surface = match response.get("origin_surface") {
+        None => None,
+        Some(v) => Some(u32::try_from(v.as_u64()?).ok()?),
+    };
     Some(ResolvedParent {
+        origin_surface,
         receiver_id,
         parent,
     })
@@ -134,7 +140,14 @@ impl ParentTarget {
                 map.insert(physical_key.into(), json!(id));
             }
             Self::Legacy(None) => {}
-            Self::Codex(resolved) => resolved.parent.insert(map, physical_key),
+            Self::Codex(resolved) => {
+                resolved.parent.insert(map, physical_key);
+                if physical_key == "parent"
+                    && let Some(id) = resolved.origin_surface
+                {
+                    map.insert("origin_surface".into(), json!(id));
+                }
+            }
         }
     }
 }

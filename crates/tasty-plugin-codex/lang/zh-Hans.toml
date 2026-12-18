@@ -319,6 +319,9 @@ help = "恢复会话的沙箱模式（read-only|workspace-write|danger-full-acce
 [codex.cli.arg.reboot_args.full_auto]
 help = "完全绕过批准和沙箱（--dangerously-bypass-approvals-and-sandbox）。不能与 --approval/--sandbox 同时使用"
 
+[codex.cli.arg.install_args.shell_integration]
+help = "安装（on）或移除（off）Tasty 的 codex shell 函数。省略时保留当前状态。"
+
 [codex.cli.arg.install_args.config_file]
 help = "要更新的确切配置档/配置文件；与 --codex-home 互斥"
 
@@ -536,3 +539,15 @@ try_again = "重试"
 status_expired = "登录已过期"
 status_unreadable = "无法读取账号"
 sign_in_again = "重新登录"
+
+[setup]
+title = "设置 Codex 集成"
+description = "为选定配置安装钩子。请在 Codex 的 /hooks 中检查并批准。"
+file = "Codex 配置文件"
+shell = "覆盖 codex 命令"
+help = "自动恢复在 Tasty 终端直接运行的 codex 会话需要此选项。关闭会移除所有配置的包装函数。Tasty 启动的会话仍使用助手。"
+apply = "应用"
+written = "钩子已保存。请检查 /hooks。改动在新 shell 中生效，已有函数和别名优先。会话恢复尚未验证。"
+partial = "钩子已保存，但 shell 更改失败。{}"
+invalid_hooks = "无法安装钩子。请检查所选文件中的 hooks 和事件格式。"
+present = "此文件中已有 Tasty 钩子。请在 /hooks 中检查批准状态。"

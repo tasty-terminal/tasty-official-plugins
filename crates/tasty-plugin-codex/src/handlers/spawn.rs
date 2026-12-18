@@ -45,7 +45,12 @@ pub(crate) fn handle_spawn<H: HostCall>(
             let (receiver, terminal_parent) = crate::delivery::prepare_receiver(delivery, c)?;
             // 호스트 관계와 반환 대상이 갈리지 않도록 다른 부모의 명시는 받지 않는다.
             ownership::reject_other_parent(delivery, params, c, tr)?;
-            let parent = terminal_parent.as_object().cloned().unwrap_or_default();
+            let mut parent = terminal_parent.as_object().cloned().unwrap_or_default();
+            if let Some(surface) = crate::delivery::caller_surface(delivery.root, c)
+                .map_err(|e| IpcMethodError::new(e.to_string()))?
+            {
+                parent.insert("origin_surface".into(), json!(surface));
+            }
             sp.extend(parent.clone());
             (Some(receiver), parent)
         }

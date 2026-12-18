@@ -1,0 +1,23 @@
+[package]
+name = "tasty-setup-panel"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Plugin integration setup popup"
+
+[dependencies]
+tasty-icons = { workspace = true, features = ["egui"] }
+tasty-plugin-sdk = { workspace = true, features = ["egui-mesh"] }
+tasty-egui-theme.workspace = true
+tasty-type-appearance = { workspace = true, features = ["egui-compat"] }
+tasty-ui-widgets.workspace = true
+egui = { version = "0.31", default-features = false, features = ["bytemuck", "default_fonts"] }
+serde_json = "1"
+tracing = "0.1"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tasty-themes.workspace = true
+tasty-plugin-manifest.workspace = true

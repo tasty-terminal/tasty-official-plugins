@@ -333,7 +333,12 @@ pub(crate) fn caller_surface(root: &Path, caller: &CallerContext) -> std::io::Re
 pub(crate) fn handle_parent(ctx: &Ctx<'_>, params: &Value) -> Result<Value, IpcMethodError> {
     let caller = require_caller(params, ctx.tr)?;
     let (receiver, terminal_parent) = prepare_receiver(ctx, &caller)?;
-    Ok(json!({ "receiver_id": receiver.receiver_id, "terminal_parent": terminal_parent }))
+    let mut reply =
+        json!({ "receiver_id": receiver.receiver_id, "terminal_parent": terminal_parent });
+    if let Some(surface) = caller_surface(ctx.root, &caller).map_err(io_err)? {
+        reply["origin_surface"] = json!(surface);
+    }
+    Ok(reply)
 }
 
 fn invalid(ctx: &Ctx<'_>, detail: &str) -> IpcMethodError {

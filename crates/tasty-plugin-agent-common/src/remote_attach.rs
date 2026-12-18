@@ -120,6 +120,7 @@ fn u32_of(v: &Value, key: &str) -> Option<u32> {
 pub enum Parent {
     Surface(u32),
     External(String),
+    Bound(String, u32),
 }
 
 impl Parent {
@@ -127,6 +128,7 @@ impl Parent {
         match self {
             Self::Surface(id) => json!({ "surface": id }),
             Self::External(key) => json!({ "external": key }),
+            Self::Bound(key, surface) => json!({"external":key,"origin_surface":surface}),
         }
     }
 }
