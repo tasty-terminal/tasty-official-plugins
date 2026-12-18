@@ -1101,6 +1101,8 @@ mod tests {
 
     fn entry(summary: &str, author: &str) -> LogEntry {
         LogEntry {
+            unix_secs: None,
+            offset_minutes: None,
             oid_short: "0123abc".to_string(),
             summary: summary.to_string(),
             author: author.to_string(),

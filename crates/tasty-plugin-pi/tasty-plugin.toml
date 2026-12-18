@@ -2,12 +2,12 @@
 manifest_version = 1
 id = "com.tasty.pi"
 name = "pi"
-version = "0.1.61"
+version = "0.1.62"
 description = "pi coding agent integration for Tasty"
 api_version = "1"
 bundle = true
 lang_dir = "lang"
-min_tasty_version = "0.16.3"
+min_tasty_version = "0.17.0"
 
 [entry]
 type = "process"

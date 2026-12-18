@@ -1252,77 +1252,6 @@ fn toolbar_button(
     response
 }
 
-/// 시험이 읽는 툴바 기록. 한 프레임의 역할별 응답 Id 와 배치 측정값을 egui 임시 데이터에 남긴다.
-#[cfg(test)]
-pub(crate) mod probe {
-    #[derive(Clone, Debug, Default)]
-    pub(crate) struct Toolbar {
-        /// 이 프레임의 툴바가 쓴 표시 모드(프레임 시작 값).
-        pub(crate) editing: bool,
-        /// 이 프레임의 비율 문구(프레임 시작 값).
-        pub(crate) zoom_pct: String,
-        /// 왼쪽 고정 컨트롤. 그린 순서다.
-        pub(crate) left: Vec<(&'static str, egui::Id)>,
-        pub(crate) caption: Option<egui::Id>,
-        /// 캡션을 그린 칸.
-        pub(crate) caption_cell: Option<egui::Rect>,
-        /// 줌 묶음. 그린 순서(−, 비율, +, Fit)다.
-        pub(crate) zoom: Vec<(&'static str, egui::Id)>,
-        pub(crate) canvas: Option<egui::Id>,
-        pub(crate) left_end: f32,
-        pub(crate) zoom_w: f32,
-        pub(crate) one_line_width: f32,
-        pub(crate) one_line: bool,
-        /// 첫 줄 높이.
-        pub(crate) h1: f32,
-        /// 툴바 전체 높이.
-        pub(crate) height: f32,
-        pub(crate) sep_y: f32,
-    }
-
-    impl Toolbar {
-        pub(crate) fn zoom_id(&self, role: &str) -> egui::Id {
-            self.zoom
-                .iter()
-                .find(|(r, _)| *r == role)
-                .map(|(_, id)| *id)
-                .unwrap_or_else(|| panic!("줌 묶음에 {role} 이 없다: {self:?}"))
-        }
-
-        pub(crate) fn left_id(&self, role: &str) -> Option<egui::Id> {
-            self.left
-                .iter()
-                .find(|(r, _)| *r == role)
-                .map(|(_, id)| *id)
-        }
-    }
-
-    fn key() -> egui::Id {
-        egui::Id::new("image.toolbar.probe")
-    }
-
-    pub(crate) fn reset(ctx: &egui::Context) {
-        ctx.data_mut(|d| d.insert_temp(key(), Toolbar::default()));
-    }
-
-    pub(crate) fn update(ctx: &egui::Context, f: impl FnOnce(&mut Toolbar)) {
-        ctx.data_mut(|d| f(d.get_temp_mut_or_default::<Toolbar>(key())));
-    }
-
-    pub(crate) fn left(ctx: &egui::Context, role: &'static str, id: egui::Id) {
-        update(ctx, |p| p.left.push((role, id)));
-    }
-
-    pub(crate) fn zoom(ctx: &egui::Context, role: &'static str, id: egui::Id) {
-        update(ctx, |p| p.zoom.push((role, id)));
-    }
-
-    pub(crate) fn read(ctx: &egui::Context) -> Toolbar {
-        ctx.data(|d| d.get_temp::<Toolbar>(key()))
-            .unwrap_or_default()
-    }
-}
-
 fn file_menu(
     ui: &mut egui::Ui,
     theme: &Theme,
@@ -1419,4 +1348,75 @@ fn file_menu(
         ui.memory_mut(|m| m.close_popup());
     }
     picked.filter(|&index| index != current)
+}
+
+/// 시험이 읽는 툴바 기록. 한 프레임의 역할별 응답 Id 와 배치 측정값을 egui 임시 데이터에 남긴다.
+#[cfg(test)]
+pub(crate) mod probe {
+    #[derive(Clone, Debug, Default)]
+    pub(crate) struct Toolbar {
+        /// 이 프레임의 툴바가 쓴 표시 모드(프레임 시작 값).
+        pub(crate) editing: bool,
+        /// 이 프레임의 비율 문구(프레임 시작 값).
+        pub(crate) zoom_pct: String,
+        /// 왼쪽 고정 컨트롤. 그린 순서다.
+        pub(crate) left: Vec<(&'static str, egui::Id)>,
+        pub(crate) caption: Option<egui::Id>,
+        /// 캡션을 그린 칸.
+        pub(crate) caption_cell: Option<egui::Rect>,
+        /// 줌 묶음. 그린 순서(−, 비율, +, Fit)다.
+        pub(crate) zoom: Vec<(&'static str, egui::Id)>,
+        pub(crate) canvas: Option<egui::Id>,
+        pub(crate) left_end: f32,
+        pub(crate) zoom_w: f32,
+        pub(crate) one_line_width: f32,
+        pub(crate) one_line: bool,
+        /// 첫 줄 높이.
+        pub(crate) h1: f32,
+        /// 툴바 전체 높이.
+        pub(crate) height: f32,
+        pub(crate) sep_y: f32,
+    }
+
+    impl Toolbar {
+        pub(crate) fn zoom_id(&self, role: &str) -> egui::Id {
+            self.zoom
+                .iter()
+                .find(|(r, _)| *r == role)
+                .map(|(_, id)| *id)
+                .unwrap_or_else(|| panic!("줌 묶음에 {role} 이 없다: {self:?}"))
+        }
+
+        pub(crate) fn left_id(&self, role: &str) -> Option<egui::Id> {
+            self.left
+                .iter()
+                .find(|(r, _)| *r == role)
+                .map(|(_, id)| *id)
+        }
+    }
+
+    fn key() -> egui::Id {
+        egui::Id::new("image.toolbar.probe")
+    }
+
+    pub(crate) fn reset(ctx: &egui::Context) {
+        ctx.data_mut(|d| d.insert_temp(key(), Toolbar::default()));
+    }
+
+    pub(crate) fn update(ctx: &egui::Context, f: impl FnOnce(&mut Toolbar)) {
+        ctx.data_mut(|d| f(d.get_temp_mut_or_default::<Toolbar>(key())));
+    }
+
+    pub(crate) fn left(ctx: &egui::Context, role: &'static str, id: egui::Id) {
+        update(ctx, |p| p.left.push((role, id)));
+    }
+
+    pub(crate) fn zoom(ctx: &egui::Context, role: &'static str, id: egui::Id) {
+        update(ctx, |p| p.zoom.push((role, id)));
+    }
+
+    pub(crate) fn read(ctx: &egui::Context) -> Toolbar {
+        ctx.data(|d| d.get_temp::<Toolbar>(key()))
+            .unwrap_or_default()
+    }
 }

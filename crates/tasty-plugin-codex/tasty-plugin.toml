@@ -1,11 +1,11 @@
 manifest_version = 1
 id = "com.tasty.codex"
 name = "Codex"
-version = "0.3.91"
+version = "0.3.92"
 description = "Codex CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
-min_tasty_version = "0.16.3"
+min_tasty_version = "0.17.0"
 
 [entry]
 type = "process"
