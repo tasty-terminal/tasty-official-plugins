@@ -50,6 +50,9 @@ fn html_kind_declares_the_host_capabilities_it_uses() {
     assert_eq!(
         kind.capabilities,
         SurfaceKindCapabilityDecl {
+            remote_control: Some(true),
+            remote_display: Some(true),
+            mirror_mesh: Some(false),
             address_band: Some(true),
             inset_notices: Some(true),
             script_gate: Some(true),

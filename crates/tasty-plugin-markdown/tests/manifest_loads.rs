@@ -34,6 +34,9 @@ fn markdown_kind_declares_mirror_content_and_bed_focus() {
     assert_eq!(
         kind.capabilities,
         tasty_plugin_manifest::SurfaceKindCapabilityDecl {
+            remote_control: Some(true),
+            remote_display: Some(true),
+            mirror_mesh: Some(false),
             mirror_content: Some(true),
             bed_focus: Some(true),
             ..Default::default()
