@@ -11,6 +11,7 @@
 mod addr_nav;
 mod browse;
 mod mirror_events;
+mod new_window;
 mod popup;
 mod refresh;
 mod render;
@@ -29,11 +30,11 @@ use std::sync::mpsc;
 use tasty_plugin_protocol::ThemeWire;
 use tasty_plugin_sdk::file_watch::{self, ContentDigest, WatchCmd};
 use tasty_plugin_sdk::{
-    BusHandle, EventDispatchCtx, HostHandle, IpcMethodCtx, IpcMethodError, LogicalPx, Plugin,
-    PluginEnv, PluginError, PopupClosedCtx, PopupDeclSpec, PopupInstances, PopupKeyboard,
-    PopupOpenCtx, PopupOpenResult, PopupOutsideClick, PopupScopeKind, PopupSetContextCtx,
-    PopupShowTarget, PopupSize, SurfaceCreateCtx, SurfaceRestoreCtx, SurfaceResult, Translator,
-    WebviewNavigationAttemptCtx,
+    BusHandle, CommandInvokeCtx, EventDispatchCtx, HostHandle, IpcMethodCtx, IpcMethodError,
+    LogicalPx, Plugin, PluginEnv, PluginError, PopupClosedCtx, PopupDeclSpec, PopupInstances,
+    PopupKeyboard, PopupOpenCtx, PopupOpenResult, PopupOutsideClick, PopupScopeKind,
+    PopupSetContextCtx, PopupShowTarget, PopupSize, SurfaceCreateCtx, SurfaceRestoreCtx,
+    SurfaceResult, Translator, WebviewNavigationAttemptCtx,
 };
 use tasty_type_appearance::theme::Theme;
 
@@ -649,6 +650,7 @@ impl Plugin for MarkdownPlugin {
                 tracing::warn!("markdown: popup '{popup_id}' declaration failed: {e}");
             }
         }
+        new_window::declare(&host);
         // HostHandle이 없는 콜백에서도 사용할 수 있도록 보관한다.
         self.host = Some(host.clone());
 
@@ -704,6 +706,19 @@ impl Plugin for MarkdownPlugin {
         self.pending_file_picker
             .retain(|_, owner| *owner != PickerOwner::Surface(surface_id));
         self.watch_unregister(surface_id);
+    }
+
+    /// 호스트가 실행을 맡지 않은 명령(`action` 없음)만 온다. 원래 surface는 그대로이므로 빈 결과를 돌려준다.
+    fn handle_command(&mut self, ctx: CommandInvokeCtx) -> SurfaceResult {
+        match ctx.command_id.as_str() {
+            new_window::OPEN_IN_NEW_WINDOW_COMMAND => {
+                if let (Some(host), Some(doc)) = (&self.host, self.docs.get(&ctx.surface_id)) {
+                    new_window::open(host, ctx.surface_id, doc);
+                }
+            }
+            other => tracing::warn!("markdown: unknown command '{other}'"),
+        }
+        SurfaceResult::default()
     }
 
     fn handle_ipc_method(&mut self, ctx: IpcMethodCtx) -> Result<Value, IpcMethodError> {

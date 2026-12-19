@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.markdown"
 name = "Markdown Viewer"
-version = "0.2.44"
+version = "0.2.45"
 description = "Markdown viewer surface (webview)"
 api_version = "1"
 # WebView에는 set_context가 오지 않으므로 테마·단축키 변경 이벤트로 문서를 다시 만든다.
@@ -81,6 +81,18 @@ title_i18n_key = "markdown.command.convert"
 binding_mode = "independent"
 scope = "global"
 action = { kind = "open_popup", popup_id = "com.tasty.markdown/file-convert" }
+
+# 같은 파일을 새 창에 연다. 기본 단축키는 없고 markdown surface의 우클릭 메뉴에 나온다.
+[[contributes.commands]]
+id = "open_in_new_window"
+title_i18n_key = "markdown.command.open_in_new_window"
+binding_mode = "independent"
+scope = "surface"
+
+[[contributes.menu_items]]
+menu = "surface"
+when = "kind=markdown"
+command = "open_in_new_window"
 
 # 콘텐츠는 플러그인, 외곽과 닫기는 호스트가 처리한다. 대용량 확인은 플러그인이 그 문서의
 # surface에 열고, 파일 열기는 호스트가 변환 대상 surface에 연다.

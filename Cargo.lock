@@ -2529,7 +2529,7 @@ dependencies = [
 
 [[package]]
 name = "tasty-plugin-markdown"
-version = "0.2.44"
+version = "0.2.45"
 dependencies = [
  "ammonia",
  "anyhow",
