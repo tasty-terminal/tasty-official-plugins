@@ -22,6 +22,41 @@ impl HostCall for Host {
 }
 
 #[test]
+fn token_options_require_positive_json_integers_before_spawn() {
+    let fx = Fixture::new();
+    for (key, config) in TOKEN_OPTIONS {
+        for value in [
+            json!(null),
+            json!(true),
+            json!(0),
+            json!(-1),
+            json!(1.0),
+            json!("1"),
+            json!("1 -c x=1"),
+            json!("1;id"),
+            json!([]),
+            json!({}),
+            json!(i64::MAX as u64 + 1),
+        ] {
+            let host = Host::default();
+            let mut params = json!({"surface":7,"workspace":"1"});
+            params[key] = value;
+            let err = fx.with(|d| crate::handlers::handle_spawn(&host, &params, &fx.tr, d));
+            assert_eq!(err.unwrap_err().code, -32602, "{params}");
+            assert!(host.0.borrow().is_empty(), "{params}");
+        }
+
+        for value in [1, i64::MAX] {
+            let mut params = json!({});
+            params[key] = value.into();
+            let args = parse(&params, &fx.tr).unwrap();
+            assert_eq!(args, ["-c", &format!("{config}={value}")]);
+            crate::session::command::validate_tui_args(&args).unwrap();
+        }
+    }
+}
+
+#[test]
 fn invalid_ipc_values_are_rejected_before_any_host_side_effect() {
     let _logs =
         tracing::subscriber::set_default(tracing_subscriber::fmt().with_test_writer().finish());
@@ -125,7 +160,10 @@ fn independent_children_and_omission_keep_model_arguments_local() {
 fn same_session_restore_and_reboot_keep_explicit_values() {
     let fx = Fixture::new();
     let args = parse(
-        &json!({"model":"provider/model-a","effort":"medium"}),
+        &json!({
+            "model":"provider/model-a","effort":"medium",
+            "context_window":128000,"auto_compact_tokens":64000,
+        }),
         &fx.tr,
     )
     .unwrap();
@@ -137,11 +175,17 @@ fn same_session_restore_and_reboot_keep_explicit_values() {
     assert!(line.contains("'-m' 'provider/model-a'"));
     assert!(!line.contains("hook-model"));
     assert!(line.contains("'model_reasoning_effort=medium'"));
+    assert!(line.contains("'-c' 'model_context_window=128000'"));
+    assert!(line.contains("'-c' 'model_auto_compact_token_limit=64000'"));
     assert_eq!(saved_tokens(&session), args);
     let settings = crate::session::command::ResumeSettings::from_tui_args(&session.tui_args);
     assert_eq!(
-        settings.params(thread)["config"]["model_reasoning_effort"],
-        "medium"
+        settings.params(thread)["config"],
+        json!({
+            "model_reasoning_effort":"medium",
+            "model_context_window":128000,
+            "model_auto_compact_token_limit":64000,
+        })
     );
     assert!(crate::session::command::resume_tui_args(&session.tui_args).is_empty());
 }
@@ -160,7 +204,10 @@ fn actual_shell_helper_argv_is_literal_for_each_child() {
     .unwrap();
     let fx = Fixture::new();
     for params in [
-        json!({"model":"provider/model-a","effort":"medium"}),
+        json!({
+            "model":"provider/model-a","effort":"medium",
+            "context_window":128000,"auto_compact_tokens":64000,
+        }),
         json!({"model":"provider:model-b","effort":"high"}),
         json!({}),
     ] {

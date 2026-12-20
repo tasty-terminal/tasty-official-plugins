@@ -61,6 +61,15 @@ help = "자식에 붙일 역할 라벨"
 [pi.cli.arg.spawn_args.nickname]
 help = "탭에 표시할 별명"
 
+[pi.cli.arg.spawn_args.model]
+help = "Pi 모델 ID 또는 패턴"
+
+[pi.cli.arg.spawn_args.effort]
+help = "Pi thinking 단계: off, minimal, low, medium, high, xhigh, max"
+
+[pi.cli.arg.spawn_args.context_window]
+help = "이 Pi 세션에서 선택한 모델의 컨텍스트 한도를 줄임 (Tasty Pi 확장 필요)"
+
 [pi.cli.sub.notify-done]
 description = "내부용: spawn/tell 완료 훅에 대해 호출자 알림 로그에 쓸 한 줄을 정하고 씁니다"
 
@@ -140,11 +149,18 @@ help = "닫을 자식 인덱스"
 help = "pi agent 폴더. pi에 PI_CODING_AGENT_DIR로 넘긴다(없으면 pi가 Tasty 프로세스 환경에서 평소대로 고른다)"
 
 [pi.params]
+parent_external_invalid = "'parent_external'은 'run:' 또는 'task:' 뒤에 ID가 붙은 키여야 합니다"
+parent_conflict = "'surface'와 'parent_external' 중 하나만 지정하세요"
 missing = "필수 파라미터 '{key}'가 없습니다"
 missing_target_surface = "대상 파라미터 'surface' 또는 'surface_id'가 필요합니다"
 not_a_number = "'{key}' 값 {raw}이 올바르지 않습니다. u32 범위의 정수를 입력하세요. 다른 대상을 선택하지 않도록 범위를 넘는 값은 자르지 않고 거부합니다."
 not_a_string = "'{key}' 값 {raw}이 올바르지 않습니다. 문자열을 입력하세요."
 surface_conflict = "'surface'와 'surface_id'가 서로 다른 대상을 가리킵니다(surface={surface}, surface_id={surface_id}). 하나만 지정하거나 두 값이 같도록 입력하세요."
+invalid_model = "'model'에는 비어 있지 않은 Pi 모델 ID 또는 패턴을 쓰세요. 제어 문자와 첫 글자의 '-' 또는 '@'는 허용하지 않습니다."
+invalid_effort = "'effort'에는 off, minimal, low, medium, high, xhigh, max 중 하나를 쓰세요."
+not_a_positive_integer = "'{key}'에는 양의 정수를 쓰세요."
+context_window_out_of_range = "Pi가 정확히 표현할 수 있도록 'context_window'는 9007199254740991 이하여야 합니다."
+auto_compact_tokens_unsupported = "Pi spawn에서는 'auto_compact_tokens'를 지정할 수 없습니다. Pi는 모델 컨텍스트 한도와 설정의 compaction.reserveTokens로 자동 압축 기준을 계산합니다."
 
 [pi.prompt]
 nul = "'{key}'에 NUL 문자가 있습니다. 명령줄 인자로 전달할 수 없습니다."
@@ -179,6 +195,7 @@ bad_tail = "'event', 'done_from', 'arm'이 모두 필요합니다. event는 idle
 tail_too_large = "'{key}' 값이 잘못되었습니다: {raw}. 훅 명령에 실을 수 있는 9223372036854775807 이하의 정수를 쓰세요."
 
 [pi.hook]
+bad_task_field = "훅 필드 '{key}'는 문자열이어야 합니다"
 bad_event = "'event' 값이 잘못되었습니다: {raw}. session-start, turn-start, input-wait, input-done, settled, session-end 중 하나를 쓰세요."
 bad_ord = "'ord' 값이 잘못되었습니다: {raw}. 1부터 9223372036854775807까지의 정수를 쓰세요."
 bad_reason = "'reason' 값이 잘못되었습니다: {raw}. 다음 중 하나를 쓰세요: {allowed}."
@@ -209,3 +226,12 @@ unexpected_kind = "{path}는 일반 파일이 아니라서 쓰지 않습니다."
 case_collision = "{path}는 패키지 파일 {name}과 대소문자만 달라서 쓰지 않습니다."
 inspect_failed = "{path}를 확인하지 못했습니다: {error}"
 write_failed = "{path}에 쓰지 못했습니다: {error}"
+
+[pi.cli.arg.hook_args.task_prompt]
+help = "시작 요청의 시도 표지(없으면 빈 문자열)"
+
+[pi.cli.arg.hook_args.final_answer]
+help = "완료한 턴의 최종 응답"
+
+[pi.cli.arg.hook_args.turn_error]
+help = "턴 실패 요약"

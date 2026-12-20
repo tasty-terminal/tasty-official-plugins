@@ -1207,6 +1207,44 @@ fn server_host(notice: &'static str) -> Host {
     })
 }
 
+#[test]
+fn remote_spawn_forwards_and_applies_the_context_options() {
+    let (_d, returns) = store();
+    let client = client_host(true, spawned);
+    let options =
+        json!({"model": "sonnet", "context_window": 1000000, "auto_compact_tokens": 500000});
+    let mut params = options.clone();
+    params["prompt"] = Value::Null;
+    crate::handlers::handle_spawn(
+        &scanner(),
+        &returns,
+        &client,
+        &spawn_params(params),
+        None,
+        &tr(),
+    )
+    .unwrap();
+    let call = &client.params_of("attach.agent_call")[0];
+    for (key, value) in options.as_object().unwrap() {
+        assert_eq!(call["params"][key], *value);
+    }
+    let server = server_host("pending");
+    let result = crate::handlers::handle_spawn(
+        &scanner(),
+        &returns,
+        &server,
+        &origin_params(call["params"].clone()),
+        None,
+        &tr(),
+    )
+    .unwrap();
+    assert_eq!(result["requested_session_options"], options);
+    let line = server.params_of("surface.send");
+    let command = line[0]["text"].as_str().unwrap();
+    assert!(command.contains("CLAUDE_CODE_DISABLE_1M_CONTEXT=0 claude --session-id "));
+    assert!(command.ends_with(" --model 'sonnet[1m]' --autocompact 500000\r"));
+}
+
 /// 서버: 원격 출처 부모에게는 알림 훅·Codex 부모 해석을 쓰지 않고, 턴 결과는 attach.child_notice 로 넘긴다.
 /// client 가 기록을 확인할 때까지 영속 요청을 지우지 않는다.
 #[test]

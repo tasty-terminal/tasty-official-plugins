@@ -690,7 +690,8 @@ fn apply_settings(
     let permission_config = config.is_some_and(is_permission_config);
     let model_config =
         config.is_some_and(|config| config.get("model").is_some_and(|value| !value.is_null()));
-    for (key, value) in defaults.params("").as_object().into_iter().flatten() {
+    let default_params = defaults.params("");
+    for (key, value) in default_params.as_object().into_iter().flatten() {
         if (permission_config && matches!(key.as_str(), "approvalPolicy" | "sandbox"))
             || (model_config && key == "model")
         {
@@ -704,26 +705,25 @@ fn apply_settings(
             params.insert(key.clone(), value.clone());
         }
     }
-    // Fill an omitted or null effort from this invocation, preserving explicit effort and
-    // unrelated config keys. The final request effort is verified against the server reply.
-    if let Some(effort) = &defaults.effort {
+    // Fill omitted or null session overrides, preserving explicit and unrelated config keys.
+    if let Some(default_config) = default_params["config"].as_object() {
         let config = params
             .entry("config")
             .or_insert_with(|| serde_json::json!({}));
         if config.is_null() {
             *config = serde_json::json!({});
         }
-        if let Some(config) = config.as_object_mut()
-            && config
-                .get("model_reasoning_effort")
-                .is_none_or(Value::is_null)
-        {
-            config.insert("model_reasoning_effort".into(), effort.clone().into());
+        if let Some(config) = config.as_object_mut() {
+            for (key, value) in default_config {
+                if config.get(key).is_none_or(Value::is_null) {
+                    config.insert(key.clone(), value.clone());
+                }
+            }
         }
     }
     let effort = params
         .get("config")
-        .and_then(|c| c.get("model_reasoning_effort"))
+        .and_then(|c| c.get(crate::spawn_options::EFFORT_KEY))
         .and_then(Value::as_str)
         .map(str::to_owned);
     let string = |key| params.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -732,6 +732,7 @@ fn apply_settings(
         sandbox: string("sandbox"),
         model: string("model"),
         effort,
+        ..Default::default()
     }
 }
 

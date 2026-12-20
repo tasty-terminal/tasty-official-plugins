@@ -208,6 +208,7 @@ impl HostCall for ModelHost {
             }
             "surface.fire_hook" => fault.map_or(Ok(json!({ "fired": 0 })), |f| Err(fail(f))),
             "surface.completion" => fault.map_or(Ok(json!({})), |f| Err(fail(f))),
+            "agent.task_turn_report" => fault.map_or(Ok(json!({})), |f| Err(fail(f))),
             other => panic!("unexpected host call {other} {params}"),
         }
     }

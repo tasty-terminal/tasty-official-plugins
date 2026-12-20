@@ -462,8 +462,9 @@ test("S7: with a generation the report runs the fake CLI in order while the watc
   assert.equal(g.started, 1);
   assert.equal(h.watch().armed, false);
   const first = h.runtime.session;
-  h.faux.setResponses([reply(h, "hi"), reply(h, "a"), reply(h, "b")]);
-  void first.prompt("hi");
+  h.faux.setResponses([reply(h, "hi"), reply(h, "a"), reply(h, "b"), reply(h, "follow-up answer")]);
+  const prompt = "hi\n\n[tasty-task-attempt:ab12]";
+  void first.prompt(prompt);
   await waitFor("the first run", () => h.settled() === 1);
   await g.step();
   assert.equal(h.watch().armed, true);
@@ -480,12 +481,14 @@ test("S7: with a generation the report runs the fake CLI in order while the watc
   appendFileSync(h.log, "[info] b\n");
   await g.step(0);
   await waitFor("the run for b", () => h.settled() === 3);
+  const followUp = "follow-up\n\n[tasty-task-attempt:cd34]";
+  await second.prompt(followUp);
   cleanups.pop();
   await h.runtime.dispose();
   const head = heading(undefined);
   assert.deepEqual(
     h.requests.map((r) => r.last),
-    ["hi", `${head}\n[info] a\n`, `${head}\n[info] b\n`],
+    [prompt, `${head}\n[info] a\n`, `${head}\n[info] b\n`, followUp],
   );
   const lines = readFileSync(h.calls, "utf8")
     .split("\n")
@@ -496,15 +499,17 @@ test("S7: with a generation the report runs the fake CLI in order while the watc
   const run = (event: string, ord: number, stdin: string) => ({ args: args(event, ord), stdin, home: h.home });
   assert.deepEqual(lines, [
     run("session-start", 1, JSON.stringify({ session_id: first.sessionId, reason: "startup" })),
-    run("turn-start", 2, "{}"),
-    run("settled", 3, '{"aborted":false}'),
-    run("turn-start", 4, "{}"),
-    run("settled", 5, '{"aborted":false}'),
+    run("turn-start", 2, '{"task_prompt":"[tasty-task-attempt:ab12]"}'),
+    run("settled", 3, '{"aborted":false,"final_answer":"hi"}'),
+    run("turn-start", 4, '{"task_prompt":""}'),
+    run("settled", 5, '{"aborted":false,"final_answer":"a"}'),
     run("session-end", 6, '{"reason":"new"}'),
     run("session-start", 7, JSON.stringify({ session_id: second.sessionId, reason: "new" })),
-    run("turn-start", 8, "{}"),
-    run("settled", 9, '{"aborted":false}'),
-    run("session-end", 10, '{"reason":"quit"}'),
+    run("turn-start", 8, '{"task_prompt":""}'),
+    run("settled", 9, '{"aborted":false,"final_answer":"b"}'),
+    run("turn-start", 10, '{"task_prompt":"[tasty-task-attempt:cd34]"}'),
+    run("settled", 11, '{"aborted":false,"final_answer":"follow-up answer"}'),
+    run("session-end", 12, '{"reason":"quit"}'),
   ]);
   assert.deepEqual(notices(first), [entry(h, 1, 9, "[info] a\n")]);
   assert.deepEqual(notices(second), [entry(h, 2, 18, "[info] b\n")]);

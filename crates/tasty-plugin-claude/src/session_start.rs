@@ -380,12 +380,12 @@ pub(crate) fn restore_as_run(
                 account,
                 spawn: None,
                 prompt: None,
+                disable_1m_context: options.and_then(|o| o.disable_1m_context()),
                 claude_args: ClaudeArgs {
                     session: Some(Session::Resume(session_id.to_owned())),
                     settings: profile_file.map(String::from),
                     permission_mode: None,
-                    model: options.and_then(|o| o.model.clone()),
-                    effort: options.and_then(|o| o.effort.clone()),
+                    options: options.cloned().unwrap_or_default(),
                 }
                 .to_vec(),
             }

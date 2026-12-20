@@ -185,7 +185,10 @@ impl Plugin for ClaudePlugin {
         SurfaceResult::default()
     }
 
-    fn handle_ipc_method(&mut self, ctx: IpcMethodCtx) -> Result<Value, IpcMethodError> {
+    fn handle_ipc_method(&mut self, mut ctx: IpcMethodCtx) -> Result<Value, IpcMethodError> {
+        if ctx.method == "claude.spawn" {
+            tasty_plugin_agent_common::spawn::unpack_options(&mut ctx.params, &[])?;
+        }
         if let Some(name) = ctx.method.strip_prefix("claude.") {
             remote::refuse_public(&ctx.host, name, &ctx.params, &self.translator)?;
         }

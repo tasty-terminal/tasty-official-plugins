@@ -52,6 +52,16 @@
 
 ## 실행 (launch · spawn)
 
+Pi 1.7.0에서 자식별 모델과 thinking 단계를 지정할 수 있다.
+
+```sh
+tasty pi spawn --surface 12 --workspace workers --model openai/gpt-5.4 --effort high --context-window 24000
+```
+
+- `pi.spawn`의 최상위 문자열 `model`·`effort`는 각각 Pi의 `--model`·`--thinking` 인자로 전달된다. 모델은 Pi가 ID 또는 패턴으로 해석한다. `effort`는 `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` 중 하나다. 모델 패턴에 thinking 접미사를 붙이고 `effort`도 지정하면 `effort`가 우선하며, Pi가 모델의 기능에 맞춰 실제 단계를 조정한다. 옵션을 생략하면 Pi의 기본 선택을 따른다. 대화가 세션 파일에 저장되면 Pi가 모델과 실제 thinking 단계를 기록하고, 같은 세션을 열 때 복원한다.
+- 최상위 `context_window` 또는 `--context-window`에는 양의 정수를 준다. 해당 Pi 환경에 이 플래그를 지원하는 Tasty 확장이 설치·활성화되어 있어야 한다. 확장이 선택된 실제 모델의 한도를 해당 세션에서만 낮춘다. Pi는 이 한도를 요청의 출력 예산과 자동 압축 판단에 사용한다. `spawn` 응답은 터미널 생성 결과이며, 확장 누락이나 적용할 수 없는 값은 이후 Pi 시작 과정에서 터미널에 표시된다. 적용 실패 시 확장은 시작 프롬프트의 전송을 막고 Pi를 종료한다. 모델 한도보다 큰 값, 한도를 알 수 없는 모델, 요청마다 실제 모델이 달라지는 가상 모델은 거절한다. 같은 실행에서 해당 세션을 다시 로드하면 옵션을 다시 적용한다. 모델을 바꾸거나 Pi를 종료하고 플래그 없이 세션을 열면 Pi의 모델 한도를 쓴다.
+- `auto_compact_tokens`는 거절한다. Pi는 컨텍스트 한도와 기존 `compaction.reserveTokens` 설정으로 자동 압축 기준을 계산하며, 확장에 해당 기준을 세션 단위로 지정하는 API가 없다.
+
 요청마다 세대와 pi 세션 id를 새로 만든다(`src/ids.rs`). 세대는 같은 surface의 이전 pi 실행과 지금 실행을 구분하는 값으로, surface meta와 실행 줄의 환경 변수(`src/start.rs`의 `GENERATION_META_KEY`·`GENERATION_ENV`)에 같은 값이 들어간다. 세션 id는 `pi --session-id`와 응답 `session_id`에 들어간다. 정본은 `src/start.rs`의 `handle_launch`·`handle_spawn`이다.
 
 - **실행 줄**: 새 터미널의 대화형 셸에 한 줄을 보내 pi를 띄운다. 줄은 서브셸 안에서 `exec env …`로 pi를 실행한다. `exec`해야 pi가 전경 프로세스 그룹의 대표가 되어 호스트가 pi를 셸로 읽지 않고, `env`로 값을 정해야 바깥 셸의 `readonly`·export 상태와 무관하게 pi 환경이 정해진다(`src/line.rs`의 모듈 주석과 `render`, 시험 `src/line_tests.rs`).
@@ -75,6 +85,13 @@
 - 실행 중이거나 입력 대기 중인 대상에 tell하면 턴 종료 줄이 두 번 나올 수 있다(지금 턴과 이 메시지가 연 턴). 시험 `a_tell_to_a_running_or_waiting_target_notices_this_turn_and_the_next`, 쉬고 있는 대상은 `one_finished_turn_line_per_tell`.
 - 본문의 탭 문자는 pi 편집기가 공백으로 바꾼다. 탭이 바이트 그대로 가야 하는 본문은 tell로 보내지 않는다.
 - `-`로 시작하는 메시지는 `tell -- -x`처럼 `--` 뒤에 쓰면 어느 Tasty에서든 통한다. 위 [프롬프트](#실행-launch--spawn)의 띄어 쓰는 형태와 같은 조건에서는 `tell -x`도 되지만, `tell --help`는 그때도 도움말을 보이므로 문자 그대로 보내려면 `tell -- --help`로 쓴다.
+
+## Workflow의 에이전트 작업
+
+- `kind=agent`가 새 pi 세션을 열 때 부모 surface를 지정하면 기존 자식 관계와 완료 알림을 사용한다. 부모 surface가 없으면 Workflow는 `pi.spawn`에 `parent_external`을 넘긴다. Workflow 실행의 키는 `run:<실행 ID>`, 독립 작업의 키는 `task:<작업 ID>`다. Pi는 그 키를 `terminal.spawn`에 전달하고 외부 부모를 위한 surface 알림 훅은 등록하지 않는다.
+- `spawn`의 첫 프롬프트와 기존 세션에 대한 `tell`은 실제 턴이 시작되면 같은 확장 경로로 보고된다. `before_agent_start`에서 읽은 회차 표지만 표준 입력 JSON으로 보내고, 호스트는 현재 작업의 표지와 대조한다. 표지 없는 입력과 알림으로 시작한 턴은 현재 작업의 지시로 귀속되지 않는다.
+- 확장은 `agent_end`의 마지막 assistant 메시지에서 텍스트를 읽고, 재시도까지 끝난 `agent_settled`에서 최종 답변 또는 실패를 표준 입력 JSON으로 보낸다. 중단·모델 오류·출력 한도 초과는 실패로 보고한다. 오류 보고는 고정 문구를 사용한다. 기존 세대·순번 검증을 통과한 보고만 `agent.task_turn_report`로 전달한다.
+- 이 경로는 Pi 1.7.0 확장과 턴 보고를 받는 Tasty 호스트가 필요하다. 프롬프트가 실제 턴을 열기 전에 실패하면 확장이 보고할 시작이나 답변이 없으며 호스트가 작업 기한을 적용한다.
 
 ## 자식 조회와 닫기
 
@@ -200,7 +217,7 @@ agent dir은 pi가 정한다. `--agent-dir <폴더>`를 주면 그 값이 pi에 
 
 - Rust 시험(`src/*_tests.rs`, `tests/install_entry.rs`, `tests/sdk_entry.rs`)과 가드(`crates/plugin-guards`)는 CI에서 돈다([docs/ci.md](../../ci.md)).
 - 확장 TS 시험(`tests/ext/`)은 CI에서 돌지 않는다. Node로 따로 돌린다.
-- SDK 세션 시험(`tests/ext-sdk/sdk.test.ts`)도 CI에서 돌지 않는다. pi 1.7.0 패키지 폴더를 가리키는 `TASTY_PI_SDK_DIR`이 필요하다(그 파일의 머리 주석).
+- SDK 세션 및 RPC 시험(`tests/ext-sdk/`)에는 Pi 1.7.0 패키지 폴더를 가리키는 `TASTY_PI_SDK_DIR`이 필요하다. `context.test.ts`는 루프백 모델로 실제 요청의 출력 예산, 자동 압축 판단과 세션 전환을 확인한다.
 
 ## 아직 없는 것
 

@@ -1,5 +1,6 @@
 //! Per-spawn Claude invocation options, kept with the session for hook-driven restoration.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -9,6 +10,12 @@ use tasty_plugin_sdk::{IpcMethodError, i18n::Translator};
 use crate::hook::{HostCall as PlannedCall, RESTORE_COMMAND_META_KEY};
 
 pub(crate) const META_KEY: &str = "claude-session-options";
+pub(crate) const DISABLE_1M_CONTEXT_ENV: &str = "CLAUDE_CODE_DISABLE_1M_CONTEXT";
+const MIN_AUTO_COMPACT: u64 = 100_000;
+// Claude Code parses --autocompact as a JavaScript safe integer.
+const MAX_AUTO_COMPACT: u64 = 9_007_199_254_740_991;
+const STANDARD_CONTEXT: u64 = 200_000;
+const EXTENDED_CONTEXT: u64 = 1_000_000;
 /// The CLI help omits ultracode; the official CLI reference documents it since 2.1.203.
 const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultracode"];
 
@@ -21,6 +28,43 @@ pub(crate) fn efforts() -> &'static [&'static str] {
 pub(crate) struct SessionOptions {
     pub model: Option<String>,
     pub effort: Option<String>,
+    context_window: Option<u64>,
+    auto_compact_tokens: Option<u64>,
+}
+
+fn split_1m_suffix(model: &str) -> (&str, bool) {
+    match model
+        .strip_suffix("[1m]")
+        .or_else(|| model.strip_suffix("[1M]"))
+    {
+        Some(base) => (base, true),
+        None => (model, false),
+    }
+}
+
+// Claude Code 2.1.353: these aliases and official IDs can select a 1M variant.
+fn needs_1m_suffix(model: &str) -> bool {
+    matches!(
+        model,
+        "opus" | "sonnet" | "claude-opus-4-6" | "claude-sonnet-4-6"
+    )
+}
+
+fn has_native_1m(model: &str) -> bool {
+    matches!(
+        model,
+        "fable"
+            | "claude-fable-5"
+            | "claude-fable-5-1"
+            | "claude-fable-5-2"
+            | "claude-haiku-5-5"
+            | "claude-opus-4-7"
+            | "claude-opus-4-8"
+            | "claude-opus-5"
+            | "claude-opus-5-5"
+            | "claude-sonnet-5"
+            | "claude-sonnet-5-5"
+    )
 }
 
 impl SessionOptions {
@@ -47,9 +91,53 @@ impl SessionOptions {
             }
             Ok(Some(s.to_string()))
         };
+        let model = read("model")?;
+        let effort = read("effort")?;
+        let number = |key: &str, valid: fn(u64) -> bool, error: &str| {
+            params
+                .get(key)
+                .map(|value| {
+                    value
+                        .as_u64()
+                        .filter(|&n| valid(n))
+                        .ok_or_else(|| IpcMethodError::invalid_params(tr.t(error)))
+                })
+                .transpose()
+        };
+        let context_window = number(
+            "context_window",
+            |n| matches!(n, STANDARD_CONTEXT | EXTENDED_CONTEXT),
+            "claude.params.invalid_context_window",
+        )?;
+        let auto_compact_tokens = number(
+            "auto_compact_tokens",
+            |n| (MIN_AUTO_COMPACT..=MAX_AUTO_COMPACT).contains(&n),
+            "claude.params.invalid_auto_compact_tokens",
+        )?;
+        let base_model = model.as_deref().map(split_1m_suffix);
+        let conflict = match context_window {
+            Some(STANDARD_CONTEXT) if base_model.is_some_and(|(_, has_suffix)| has_suffix) => {
+                Some("claude.params.context_window_suffix_conflict")
+            }
+            Some(EXTENDED_CONTEXT)
+                if !base_model
+                    .is_some_and(|(base, _)| needs_1m_suffix(base) || has_native_1m(base)) =>
+            {
+                Some("claude.params.context_window_requires_model")
+            }
+            Some(window) if auto_compact_tokens.is_some_and(|tokens| tokens > window) => {
+                Some("claude.params.auto_compact_exceeds_context_window")
+            }
+            _ => None,
+        };
+        if let Some(error) = conflict {
+            return Err(IpcMethodError::invalid_params(tr.t(error)));
+        }
         Ok(Self {
-            model: read("model")?,
-            effort: read("effort")?,
+            model,
+            effort,
+            context_window,
+            auto_compact_tokens,
         })
     }
 
@@ -61,16 +149,57 @@ impl SessionOptions {
         if let Some(effort) = &self.effort {
             out["effort"] = json!(effort);
         }
+        if let Some(window) = self.context_window {
+            out["context_window"] = json!(window);
+        }
+        if let Some(tokens) = self.auto_compact_tokens {
+            out["auto_compact_tokens"] = json!(tokens);
+        }
         out
+    }
+
+    pub fn disable_1m_context(&self) -> Option<bool> {
+        self.context_window.map(|window| window == STANDARD_CONTEXT)
+    }
+
+    pub fn env_prefix(&self) -> String {
+        self.disable_1m_context()
+            .map_or_else(String::new, |disabled| {
+                format!("{DISABLE_1M_CONTEXT_ENV}={} ", u8::from(disabled))
+            })
+    }
+
+    fn launch_model(&self) -> Option<Cow<'_, str>> {
+        let model = self.model.as_deref()?;
+        if self.context_window == Some(EXTENDED_CONTEXT) {
+            let (base, has_suffix) = split_1m_suffix(model);
+            if !has_suffix && needs_1m_suffix(base) {
+                return Some(Cow::Owned(format!("{base}[1m]")));
+            }
+        }
+        Some(Cow::Borrowed(model))
+    }
+
+    pub fn argv(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        if let Some(model) = self.launch_model() {
+            args.extend(["--model".into(), model.into_owned()]);
+        }
+        if let Some(effort) = &self.effort {
+            args.extend(["--effort".into(), effort.clone()]);
+        }
+        if let Some(tokens) = self.auto_compact_tokens {
+            args.extend(["--autocompact".into(), tokens.to_string()]);
+        }
+        args
     }
 
     /// Values are shell data, including provider IDs with punctuation or quotes.
     pub fn flags(&self) -> String {
         let mut out = String::new();
-        for (key, value) in [("model", &self.model), ("effort", &self.effort)] {
-            if let Some(value) = value {
-                out.push_str(&format!(" --{key} {}", posix_single_quote(value)));
-            }
+        for arg in self.argv() {
+            out.push(' ');
+            out.push_str(&posix_single_quote(&arg));
         }
         out
     }
@@ -342,6 +471,7 @@ pub(crate) fn session_start<H: HostCall>(
                 if let PlannedCall::MetaSet { key, value, .. } = call
                     && *key == RESTORE_COMMAND_META_KEY
                 {
+                    value.insert_str(0, &options.env_prefix());
                     value.push_str(&options.flags());
                 }
             }

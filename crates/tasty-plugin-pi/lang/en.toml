@@ -61,6 +61,15 @@ help = "Role label attached to the child"
 [pi.cli.arg.spawn_args.nickname]
 help = "Display nickname shown on the tab"
 
+[pi.cli.arg.spawn_args.model]
+help = "Pi model ID or pattern"
+
+[pi.cli.arg.spawn_args.effort]
+help = "Pi thinking level: off, minimal, low, medium, high, xhigh, max"
+
+[pi.cli.arg.spawn_args.context_window]
+help = "Reduce the selected model's context window for this Pi session (requires the Tasty Pi extension)"
+
 [pi.cli.sub.notify-done]
 description = "Internal: decide and write one line of the caller's notification log for a spawn/tell completion hook"
 
@@ -140,11 +149,18 @@ help = "Child index to close"
 help = "pi agent directory, passed to pi as PI_CODING_AGENT_DIR (without it, pi chooses as usual from the Tasty process environment)"
 
 [pi.params]
+parent_external_invalid = "'parent_external' must start with 'run:' or 'task:' and include an ID"
+parent_conflict = "Pass either 'surface' or 'parent_external'"
 missing = "Missing required '{key}' parameter"
 missing_target_surface = "Missing required 'surface' (or 'surface_id') parameter"
 not_a_number = "Invalid '{key}' value: {raw}. Use an unsigned integer that fits in 32 bits. Larger values are rejected to avoid selecting a different target."
 not_a_string = "Invalid '{key}' value: {raw}. Use a string."
 surface_conflict = "'surface' and 'surface_id' select different targets (surface={surface}, surface_id={surface_id}). Specify one field, or use the same value in both."
+invalid_model = "Invalid 'model': use a non-empty Pi model ID or pattern with no control characters and no leading '-' or '@'."
+invalid_effort = "Invalid 'effort': use off, minimal, low, medium, high, xhigh, or max."
+not_a_positive_integer = "Invalid '{key}': use a positive integer."
+context_window_out_of_range = "'context_window' must be at most 9007199254740991 so Pi can represent it exactly."
+auto_compact_tokens_unsupported = "'auto_compact_tokens' is unavailable for Pi spawn: Pi derives the threshold from the model context window and compaction.reserveTokens in its settings."
 
 [pi.prompt]
 nul = "'{key}' contains a NUL character, which a command-line argument cannot carry."
@@ -179,6 +195,7 @@ bad_tail = "'event', 'done_from' and 'arm' are required: event is idle, idle-twi
 tail_too_large = "Invalid '{key}' value: {raw}. Use an integer no larger than 9223372036854775807, which the hook command can carry."
 
 [pi.hook]
+bad_task_field = "Hook field '{key}' must be a string"
 bad_event = "Invalid 'event' value: {raw}. Use session-start, turn-start, input-wait, input-done, settled or session-end."
 bad_ord = "Invalid 'ord' value: {raw}. Use an integer from 1 to 9223372036854775807."
 bad_reason = "Invalid 'reason' value: {raw}. Use one of: {allowed}."
@@ -209,3 +226,12 @@ unexpected_kind = "Refusing to use {path}: it is not a regular file."
 case_collision = "Refusing to use {path}: its name differs from the package file {name} only in letter case."
 inspect_failed = "Could not inspect {path}: {error}"
 write_failed = "Could not write {path}: {error}"
+
+[pi.cli.arg.hook_args.task_prompt]
+help = "Attempt marker of the starting prompt, or an empty string for an unmarked prompt (turn-start)"
+
+[pi.cli.arg.hook_args.final_answer]
+help = "Final assistant text from stdin JSON (settled)"
+
+[pi.cli.arg.hook_args.turn_error]
+help = "Turn failure summary from stdin JSON (settled)"

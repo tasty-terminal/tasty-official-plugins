@@ -1046,12 +1046,166 @@ fn spawn_input_that_cannot_name_a_parent_and_workspace_is_refused_before_any_hos
         json!({ "surface": 4_294_967_296_u64, "workspace": "w" }),
         json!({ "surface": -1, "workspace": "w" }),
         json!({ "surface": "1", "workspace": "w" }),
+        json!({ "surface": 1, "parent_external": "run:r", "workspace": "w" }),
+        json!({ "surface_id": 1, "parent_external": "task:t", "workspace": "w" }),
+        json!({ "parent_external": "run:", "workspace": "w" }),
+        json!({ "parent_external": "attach:o3", "workspace": "w" }),
+        json!({ "parent_external": 7, "workspace": "w" }),
     ] {
         let host = spawn_host();
         let err = spawn(&host, params.clone(), &Fixed::in_dir(dir.path())).expect_err("refused");
         assert_eq!(err.code, -32602, "{params}: {}", err.message);
         assert!(host.calls().is_empty(), "{params}");
     }
+}
+
+#[test]
+fn spawn_uses_the_workflow_parent_without_registering_surface_notifications() {
+    for parent in ["run:w-1-000007", "task:t-000007"] {
+        let dir = tempfile::tempdir().unwrap();
+        let host = spawn_host();
+        let out = spawn(
+            &host,
+            json!({ "parent_external": parent, "workspace": "w", "prompt": "first task turn" }),
+            &Fixed::in_dir(dir.path()),
+        )
+        .expect("external spawn");
+        assert_eq!(out["parent_external"], parent);
+        assert_eq!(out["child_surface_id"], 9);
+        assert_eq!(out["session_id"], SID);
+        let calls = host.calls();
+        assert_eq!(
+            calls[0],
+            call(
+                "terminal.spawn",
+                json!({
+                    "parent_external": parent, "workspace": "w",
+                })
+            )
+        );
+        assert_eq!(calls[2].1["key"], "pi-launch-prompt");
+        assert_eq!(
+            calls
+                .iter()
+                .map(|(method, _)| method.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "terminal.spawn",
+                "surface.meta.set",
+                "surface.meta.set",
+                "session.issue",
+                "surface.send"
+            ],
+        );
+        assert!(
+            !calls[4].1["text"]
+                .as_str()
+                .unwrap()
+                .contains("first task turn")
+        );
+    }
+}
+
+#[test]
+fn spawn_passes_model_effort_and_context_window_only_to_pi() {
+    let dir = tempfile::tempdir().unwrap();
+    for (options, args) in [
+        (
+            json!({ "model": "openai/gpt-5.4" }),
+            " --model openai/gpt-5.4",
+        ),
+        (json!({ "effort": "off" }), " --thinking off"),
+        (
+            json!({ "model": "openai/gpt-5.4:low", "effort": "high" }),
+            " --model 'openai/gpt-5.4:low' --thinking high",
+        ),
+        (
+            json!({ "context_window": 24_000 }),
+            &format!(" --tasty-context-window '{SID}:24000'"),
+        ),
+        (
+            json!({
+                "model": null, "effort": null, "context_window": null, "auto_compact_tokens": null
+            }),
+            "",
+        ),
+    ] {
+        let host = spawn_host().reply("terminal.children", json!({ "children": [] }));
+        let mut params = json!({ "surface": 1, "workspace": "w", "prompt": "hi" });
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(options.as_object().unwrap().clone());
+        spawn(&host, params, &Fixed::in_dir(dir.path())).expect("spawn");
+        let calls = host.calls();
+        assert_eq!(
+            calls.first(),
+            Some(&call(
+                "terminal.spawn",
+                json!({ "parent": 1, "workspace": "w" })
+            )),
+            "{options}",
+        );
+        let expected = spawn_line(None, Some(&prompt_path(dir.path(), 9))).replace(
+            &format!(" --session-id {SID} -- "),
+            &format!(" --session-id {SID}{args} -- "),
+        );
+        assert!(
+            calls.contains(&call(
+                "surface.send",
+                json!({ "surface_id": 9, "text": expected })
+            )),
+            "{options}: {calls:?}",
+        );
+        std::fs::remove_file(prompt_path(dir.path(), 9)).unwrap();
+    }
+}
+
+#[test]
+fn invalid_and_unsupported_model_options_are_refused_before_any_host_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        ("model", json!(42), "Use a string."),
+        ("model", json!(""), "non-empty"),
+        ("model", json!("   "), "non-empty"),
+        ("model", json!("--offline"), "leading"),
+        ("model", json!("  --session"), "leading"),
+        ("model", json!("@file"), "leading"),
+        ("model", json!("some\0model"), "control characters"),
+        ("model", json!("some\rmodel"), "control characters"),
+        ("model", json!("some\nmodel"), "control characters"),
+        ("model", json!("some\u{1b}model"), "control characters"),
+        ("effort", json!(true), "Use a string."),
+        ("effort", json!(""), "use off"),
+        ("effort", json!("high --no-session"), "use off"),
+        ("context_window", json!(0), "positive integer"),
+        ("context_window", json!(1.5), "positive integer"),
+        (
+            "context_window",
+            json!(9_007_199_254_740_992_u64),
+            "9007199254740991",
+        ),
+        ("auto_compact_tokens", json!(-1), "positive integer"),
+        ("auto_compact_tokens", json!("1000"), "positive integer"),
+        (
+            "auto_compact_tokens",
+            json!(64_000),
+            "compaction.reserveTokens",
+        ),
+    ];
+    for (key, value, reason) in cases {
+        let mut params = json!({ "surface": 1, "workspace": "w", "prompt": "p" });
+        params[key] = value.clone();
+        let host = spawn_host();
+        let err = spawn(&host, params, &Fixed::in_dir(dir.path())).expect_err("refused");
+        assert_eq!(err.code, -32602, "{key} {value}");
+        assert!(
+            err.message.contains(key) && err.message.contains(reason),
+            "{err:?}"
+        );
+        assert!(host.calls().is_empty(), "{key} {value}");
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
 /// 호스트로 넘기는 선택 인자는 선언 타입(pane u32, 나머지 문자열)대로 생성 전에 확인한다.

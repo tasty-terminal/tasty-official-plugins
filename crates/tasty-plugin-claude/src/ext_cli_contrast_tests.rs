@@ -498,7 +498,12 @@ impl HostCall for RecordingHost {
 }
 
 fn session_options() -> SessionOptions {
-    let params = json!({ "model": "opus", "effort": crate::session_options::efforts()[0] });
+    let params = json!({
+        "model": "opus",
+        "effort": crate::session_options::efforts()[0],
+        "context_window": 1000000,
+        "auto_compact_tokens": 100000,
+    });
     match SessionOptions::parse(&params, &tr()) {
         Ok(options) => options,
         Err(e) => method_failure(format!("session options rejected the sample: {e:?}")),
@@ -610,13 +615,13 @@ fn branches(profile: &str) -> Vec<Branch> {
         });
     }
     for at in [3, 4] {
-        for option in ["--session-id", "--model", "--effort"] {
+        for option in ["--session-id", "--model", "--effort", "--autocompact"] {
             expect(at, option, true);
         }
     }
     expect(5, "-r", true);
     for at in [6, 7] {
-        for option in ["-r", "--settings", "--model", "--effort"] {
+        for option in ["-r", "--settings", "--model", "--effort", "--autocompact"] {
             expect(at, option, true);
         }
     }

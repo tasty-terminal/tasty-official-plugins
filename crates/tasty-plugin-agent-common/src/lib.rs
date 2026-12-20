@@ -27,4 +27,5 @@ pub mod reboot;
 pub mod remote_attach;
 pub mod remote_owner;
 pub mod remote_results;
+pub mod spawn;
 pub mod task_turn;

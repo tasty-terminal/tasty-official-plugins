@@ -305,12 +305,10 @@ fn resume_line(account: &AccountArg, session: &str) -> String {
         account: account.clone(),
         spawn: None,
         prompt: None,
+        disable_1m_context: None,
         claude_args: ClaudeArgs {
             session: Some(Session::Resume(session.to_owned())),
-            settings: None,
-            permission_mode: None,
-            model: None,
-            effort: None,
+            ..ClaudeArgs::default()
         }
         .to_vec(),
     }

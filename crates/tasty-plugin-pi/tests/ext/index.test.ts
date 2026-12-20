@@ -61,7 +61,7 @@ async function loadFresh(): Promise<Factory> {
   return module.default as Factory;
 }
 
-const EVENTS = ["session_start", "agent_start", "ui_prompt_start", "ui_prompt_end", "agent_settled", "session_shutdown"];
+const EVENTS = ["session_start", "before_agent_start", "agent_start", "agent_end", "ui_prompt_start", "ui_prompt_end", "agent_settled", "session_shutdown"];
 
 function start(vars: Record<string, string | undefined> = {}): void {
   restore = useEnv({ TASTY_PI_GEN: GEN, TASTY_SURFACE_ID: SURFACE, TASTY_PARENT_HOME: "/parent", ...vars });
@@ -167,10 +167,8 @@ test("pi events outside the table send nothing", async () => {
   const pi = runtime(factory, spawner);
   for (const name of [
     "input",
-    "before_agent_start",
     "turn_start",
     "turn_end",
-    "agent_end",
     "session_before_compact",
     "session_compact",
     "session_compact_failed",
@@ -181,6 +179,48 @@ test("pi events outside the table send nothing", async () => {
   await drain(slot());
   assert.equal(spawner.calls.length, 0);
   assert.equal(slot().nextOrd, 1);
+});
+
+test("task reports keep only the prompt marker and the settled answer or safe failure", async () => {
+  start();
+  const spawner = new FakeSpawner();
+  const pi = runtime(await load(), spawner);
+  const begin = (prompt: string) => {
+    pi.fire("before_agent_start", { messageType: "user", prompt });
+    pi.fire("agent_start");
+  };
+  const fail = (stopReason: string) => pi.fire("agent_end", { messages: [
+    { role: "assistant", stopReason, errorMessage: "provider secret", content: [{ type: "text", text: "partial" }] },
+  ] });
+  begin("private instructions [tasty-task-attempt:old] [tasty-task-attempt:ab12]");
+  fail("error");
+  pi.fire("agent_start"); // Pi retries the model call inside the same run.
+  pi.fire("agent_end", { messages: [
+    { role: "assistant", stopReason: "toolUse", content: [{ type: "text", text: "intermediate" }] },
+    { role: "toolResult", content: [{ type: "text", text: "tool output" }] },
+    { role: "assistant", stopReason: "stop", content: [
+      { type: "thinking", thinking: "private reasoning" },
+      { type: "text", text: "final\n" },
+      { type: "text", text: "answer" },
+    ] },
+  ] });
+  pi.fire("agent_settled", { aborted: false });
+
+  begin("other private user input");
+  fail("error");
+  pi.fire("agent_settled", { aborted: false });
+
+  await drain(slot());
+  const want = [
+    ["turn-start", { task_prompt: "[tasty-task-attempt:ab12]" }],
+    ["turn-start", {}],
+    ["settled", { aborted: false, final_answer: "final\nanswer" }],
+    ["turn-start", { task_prompt: "" }],
+    ["settled", { aborted: false, turn_error: "Pi turn failed to produce a final response" }],
+  ] as const;
+  assert.deepEqual(spawner.sent(), want.map(([event, payload], i) => ({
+    program: "tasty", args: args(event, i + 1), stdin: [JSON.stringify(payload)], home: "/parent",
+  })));
 });
 
 test("a context that throws drops only that report and keeps the order", async () => {

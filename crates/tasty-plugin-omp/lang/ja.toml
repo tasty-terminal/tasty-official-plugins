@@ -89,7 +89,7 @@ help = "このフックが属する登録の ID。同じ呼び出し元と対象
 description = "内部用：OMP 拡張から届いた状態報告をそのターミナルに反映する"
 
 [omp.cli.arg.hook_args.event]
-help = "報告：session-start、pending、restore、turn-start、input-wait、input-done、settled、session-end"
+help = "報告：session-start、pending、restore、turn-start、turn-prompt、turn-rejected、turn-failed、input-wait、input-done、settled、session-end"
 
 [omp.cli.arg.hook_args.surface]
 help = "omp インスタンスが動いているサーフェス（既定値：呼び出し元の TASTY_SURFACE_ID）"
@@ -131,3 +131,27 @@ help = "ID で保存済みセッションを再開"
 turn_ended = "サーフェス {target} がターンを終えた（{kind}）"
 needs_input = "サーフェス {target} が入力を待っている（{kind}）"
 exited = "サーフェス {target} が終了した（{kind}）"
+
+[omp.cli.arg.spawn_args.model]
+help = "モデル名（provider/model）"
+
+[omp.cli.arg.spawn_args.effort]
+help = "OMP の推論レベル"
+
+[omp.cli.arg.spawn_args.auto_compact_tokens]
+help = "自動圧縮を開始するトークン数"
+
+[omp.cli.arg.spawn_args.extended_context_cli]
+help = "拡張コンテキストの使用（true または false）"
+
+[omp.cli.arg.hook_args.spawn_options]
+help = "セッション復元用の内部オプション"
+
+[omp.cli.arg.hook_args.prompt]
+help = "Workflow の試行マーカーを含むユーザー入力"
+
+[omp.cli.arg.hook_args.final_answer]
+help = "完了したターンの最終応答"
+
+[omp.cli.arg.hook_args.turn_error]
+help = "ターンの失敗の概要"

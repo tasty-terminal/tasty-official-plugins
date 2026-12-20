@@ -6,10 +6,11 @@ import { readFileSync, unlinkSync } from "node:fs";
 
 export function connect(agent) {
   const { TASTY_SURFACE_ID: surface, TASTY_BRIDGE_CLI: cli, TASTY_BRIDGE_GEN: launch,
-    TASTY_BRIDGE_CONTEXT: file } = process.env;
+    TASTY_BRIDGE_CONTEXT: file, TASTY_BRIDGE_OPTIONS: options } = process.env;
   delete process.env.TASTY_BRIDGE_CLI;
   delete process.env.TASTY_BRIDGE_GEN;
   delete process.env.TASTY_BRIDGE_CONTEXT;
+  delete process.env.TASTY_BRIDGE_OPTIONS;
   if (!surface || !launch || !cli) throw new Error("Missing Tasty launch context");
   const restore = launch === "restore";
   const generation = restore ? randomUUID() : launch;
@@ -27,15 +28,18 @@ export function connect(agent) {
   }
 
   let order = 0;
-  function report(event, session) {
+  function report(event, session, fields = {}) {
     const args = [agent, "hook", event, "--surface", surface, "--gen", generation,
       "--ord", String(++order)];
-    if (session) args.push("--session", session);
-    const result = spawnSync(cli, args, { stdio: ["ignore", "ignore", "pipe"], timeout: 5000 });
+    const result = spawnSync(cli, args, {
+      input: JSON.stringify({ session, spawn_options: ["session-start", "pending", "restore"].includes(event) ? options : undefined, ...fields }),
+      stdio: ["pipe", "ignore", "ignore"],
+      timeout: 5000,
+    });
     if (result.status !== 0) {
-      const detail = result.error?.message ?? result.stderr?.toString().slice(0, 300);
-      throw new Error(`tasty ${agent} hook ${event}: ${detail}`);
+      throw new Error(`tasty ${agent} hook ${event} failed`);
     }
   }
-  return { prompt, report, start: restore ? "restore" : prompt ? "pending" : "session-start" };
+  return { prompt, report, options: options ? JSON.parse(options) : {},
+    start: restore ? "restore" : prompt ? "pending" : "session-start" };
 }

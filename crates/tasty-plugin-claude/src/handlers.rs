@@ -1002,6 +1002,7 @@ fn launch_text(
         helper: program.clone(),
         account: account.clone(),
         spawn: None,
+        disable_1m_context: None,
         prompt: prompt_file.as_ref().map(|(_, path)| PromptArg {
             path: path.clone(),
             trim_trailing_newlines: false,
@@ -1010,8 +1011,7 @@ fn launch_text(
             session: deferred.then(|| Session::New(session_id.to_owned())),
             settings: profile_file.map(String::from),
             permission_mode: permission_mode.map(String::from),
-            model: None,
-            effort: None,
+            options: Default::default(),
         }
         .to_vec(),
     };
@@ -1239,6 +1239,7 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
             let line = RunLine {
                 helper: program,
                 account,
+                disable_1m_context: options.disable_1m_context(),
                 spawn: Some(SpawnEnv {
                     surface_id,
                     agent_id: agent_id.clone(),
@@ -1252,8 +1253,7 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
                     session: Some(Session::New(session_id.clone())),
                     settings: profile_file.map(String::from),
                     permission_mode: permission_mode.map(String::from),
-                    model: options.model.clone(),
-                    effort: options.effort.clone(),
+                    options: options.clone(),
                 }
                 .to_vec(),
             };
@@ -1296,6 +1296,7 @@ pub(crate) fn start_claude_with_options<H: HostCall>(
                 ),
                 None => format!("TASTY_SURFACE_ID={surface_id} TASTY_AGENT_ID={agent_id} "),
             };
+            let agent_prefix = format!("{agent_prefix}{}", options.env_prefix());
             // Invocation flags go before the positional prompt (which may itself start with '-').
             let flags = format!(" --session-id {session_id}{}", options.flags());
             match &prompt_file {

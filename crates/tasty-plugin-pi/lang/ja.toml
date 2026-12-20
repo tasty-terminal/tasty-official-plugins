@@ -61,6 +61,15 @@ help = "子に付けるロールラベル"
 [pi.cli.arg.spawn_args.nickname]
 help = "タブに表示するニックネーム"
 
+[pi.cli.arg.spawn_args.model]
+help = "Pi のモデル ID またはパターン"
+
+[pi.cli.arg.spawn_args.effort]
+help = "Pi の思考レベル: off、minimal、low、medium、high、xhigh、max"
+
+[pi.cli.arg.spawn_args.context_window]
+help = "この Pi セッションで選んだモデルのコンテキスト上限を引き下げる (Tasty Pi 拡張が必要)"
+
 [pi.cli.sub.notify-done]
 description = "内部用：spawn/tell 完了フックについて呼び出し元の通知ログに書く一行を決めて書く"
 
@@ -140,11 +149,18 @@ help = "閉じる子インデックス"
 help = "pi の agent フォルダ。PI_CODING_AGENT_DIR として pi に渡す（なければ pi が Tasty プロセスの環境から通常どおり選ぶ）"
 
 [pi.params]
+parent_external_invalid = "'parent_external' は 'run:' または 'task:' で始まり、ID が続くキーでなければなりません"
+parent_conflict = "'surface' と 'parent_external' はどちらか一方だけを指定してください"
 missing = "必須パラメータ '{key}' がありません"
 missing_target_surface = "必須パラメータ 'surface'(または 'surface_id')がありません"
 not_a_number = "'{key}' の値 {raw} は無効です。符号なし32ビット整数を指定してください。別の対象を選ばないよう、大きすぎる値は切り捨てず拒否します。"
 not_a_string = "'{key}' の値 {raw} は無効です。文字列を指定してください。"
 surface_conflict = "'surface' と 'surface_id' が異なる対象を指定しています（surface={surface}, surface_id={surface_id}）。片方だけを指定するか、両方に同じ値を指定してください。"
+invalid_model = "'model' には空でない Pi のモデル ID またはパターンを指定してください。制御文字や先頭の '-' と '@' は使用できません。"
+invalid_effort = "'effort' には off、minimal、low、medium、high、xhigh、max のいずれかを指定してください。"
+not_a_positive_integer = "'{key}' には正の整数を指定してください。"
+context_window_out_of_range = "Pi が正確に扱えるように 'context_window' は 9007199254740991 以下にしてください。"
+auto_compact_tokens_unsupported = "Pi の spawn では 'auto_compact_tokens' を指定できません。Pi はモデルのコンテキスト上限と設定の compaction.reserveTokens から自動圧縮のしきい値を計算します。"
 
 [pi.prompt]
 nul = "'{key}' に NUL 文字が含まれています。コマンドライン引数では渡せません。"
@@ -179,6 +195,7 @@ bad_tail = "'event'、'done_from'、'arm' がすべて必要です。event は i
 tail_too_large = "'{key}' の値が無効です：{raw}。フックコマンドに載せられる 9223372036854775807 以下の整数を使ってください。"
 
 [pi.hook]
+bad_task_field = "フックのフィールド '{key}' は文字列でなければなりません"
 bad_event = "'event' の値が無効です：{raw}。session-start、turn-start、input-wait、input-done、settled、session-end のいずれかを使ってください。"
 bad_ord = "'ord' の値が無効です：{raw}。1 から 9223372036854775807 までの整数を使ってください。"
 bad_reason = "'reason' の値が無効です：{raw}。次のいずれかを使ってください：{allowed}。"
@@ -209,3 +226,12 @@ unexpected_kind = "{path} は通常のファイルではないため使いませ
 case_collision = "{path} はパッケージファイル {name} と大文字・小文字だけが違うため使いません。"
 inspect_failed = "{path} を確認できませんでした：{error}"
 write_failed = "{path} に書き込めませんでした：{error}"
+
+[pi.cli.arg.hook_args.task_prompt]
+help = "開始時の試行マーカー（なければ空文字列）"
+
+[pi.cli.arg.hook_args.final_answer]
+help = "完了したターンの最終応答"
+
+[pi.cli.arg.hook_args.turn_error]
+help = "ターンの失敗の概要"

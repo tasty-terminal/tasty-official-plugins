@@ -32,12 +32,13 @@ pub(crate) fn quote(value: &str) -> String {
 
 /// 실행 줄 전체. 끝의 제출 CR 하나는 이 함수만 붙인다.
 ///
-/// `env`는 (이름, 값) 순서대로 들어간다. `prompt_path`가 있으면 그 파일 내용이 `--` 뒤의 첫 위치
-/// 인자가 된다.
+/// `env`는 (이름, 값) 순서대로 들어간다. `model_args`의 플래그는 고정 문자열이며 값은 셸 인용을 한다.
+/// `prompt_path`가 있으면 그 파일 내용이 `--` 뒤의 첫 위치 인자가 된다.
 pub(crate) fn render(
     token: Token<'_>,
     env: &[(&str, &str)],
     session_id: &str,
+    model_args: &[(&'static str, String)],
     prompt_path: Option<&str>,
 ) -> String {
     let mut out = String::from("( set +a; ");
@@ -65,6 +66,12 @@ pub(crate) fn render(
     }
     out.push_str(" pi --session-id ");
     out.push_str(&quote(session_id));
+    for (flag, value) in model_args {
+        out.push(' ');
+        out.push_str(flag);
+        out.push(' ');
+        out.push_str(&quote(value));
+    }
     if prompt_path.is_some() {
         out.push_str(&format!(" -- \"${{{PROMPT_VAR}%.}}\"; }}"));
     }

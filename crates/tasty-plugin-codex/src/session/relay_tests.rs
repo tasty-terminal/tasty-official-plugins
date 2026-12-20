@@ -44,7 +44,7 @@ fn run_reply(approval: &str, reject_bind: bool) -> (Result<Value, crate::rpc::Rp
             approval: Some("never".into()),
             sandbox: Some("read-only".into()),
             model: None,
-            effort: None,
+            ..Default::default()
         },
         Arc::new(move |result| {
             assert_eq!(result["thread"]["id"], "selected-by-picker");
@@ -136,7 +136,7 @@ fn later_explicit_permission_choices_are_not_replaced_by_launch_defaults() {
             approval: Some("never".into()),
             sandbox: Some("danger-full-access".into()),
             model: Some("launch-model".into()),
-            effort: None,
+            ..Default::default()
         },
         true,
     );
@@ -159,7 +159,7 @@ fn explicit_permission_profile_config_is_not_combined_with_launch_bypass() {
             approval: Some("never".into()),
             sandbox: Some("danger-full-access".into()),
             model: Some("launch-model".into()),
-            effort: None,
+            ..Default::default()
         },
         false,
     );
@@ -498,6 +498,42 @@ fn explicit_request_config_effort_takes_precedence_and_is_verified() {
             .verify(&json!({"reasoningEffort":"medium"}))
             .is_ok()
     );
+}
+
+#[test]
+fn token_overrides_reach_start_and_resume_without_cross_session_defaults() {
+    for (window, compact) in [(128000, 64000), (96000, 48000)] {
+        let seen = backend_params(
+            ResumeSettings {
+                context_window: Some(window),
+                auto_compact_tokens: Some(compact),
+                ..Default::default()
+            },
+            &[
+                (
+                    "thread/start",
+                    json!({"config":{"model_context_window":null,"unrelated":true}}),
+                ),
+                ("thread/resume", json!({"threadId":"t","config":null})),
+                (
+                    "thread/start",
+                    json!({"config":{"model_context_window":32000,"model_auto_compact_token_limit":16000}}),
+                ),
+            ],
+        );
+        assert_eq!(seen.len(), 3);
+        for request in &seen[..2] {
+            assert_eq!(request["config"]["model_context_window"], window);
+            assert_eq!(request["config"]["model_auto_compact_token_limit"], compact);
+        }
+        assert_eq!(seen[0]["config"]["unrelated"], true);
+        assert_eq!(
+            seen[2]["config"],
+            json!({"model_context_window":32000,"model_auto_compact_token_limit":16000})
+        );
+    }
+    let seen = backend_params(ResumeSettings::default(), &[("thread/start", json!({}))]);
+    assert!(seen[0].get("config").is_none());
 }
 
 #[test]
@@ -1429,7 +1465,7 @@ fn launch_bypass() -> ResumeSettings {
         approval: Some("never".into()),
         sandbox: Some("danger-full-access".into()),
         model: None,
-        effort: None,
+        ..Default::default()
     }
 }
 

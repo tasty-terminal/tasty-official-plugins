@@ -137,6 +137,123 @@ fn aliases_full_ids_arns_and_documented_efforts_are_not_model_allowlisted() {
 }
 
 #[test]
+fn bad_context_and_auto_compact_options_are_rejected_before_spawn() {
+    let host = Host::default();
+    for (extra, key) in [
+        (json!({"context_window": "1000000"}), "context_window"),
+        (json!({"context_window": 123456}), "context_window"),
+        (json!({"context_window": 0}), "context_window"),
+        (json!({"context_window": 1000000}), "context_window"),
+        (
+            json!({"context_window": 1000000, "model": "haiku"}),
+            "context_window",
+        ),
+        (
+            json!({"context_window": 1000000, "model": "claude-opus-4-5[1m]"}),
+            "context_window",
+        ),
+        (
+            json!({"context_window": 200000, "model": "sonnet[1M]"}),
+            "context_window",
+        ),
+        (json!({"auto_compact_tokens": null}), "auto_compact_tokens"),
+        (json!({"auto_compact_tokens": -1}), "auto_compact_tokens"),
+        (json!({"auto_compact_tokens": 0}), "auto_compact_tokens"),
+        (json!({"auto_compact_tokens": 99999}), "auto_compact_tokens"),
+        (
+            json!({"auto_compact_tokens": 100000.5}),
+            "auto_compact_tokens",
+        ),
+        (
+            json!({"auto_compact_tokens": 9007199254740992u64}),
+            "auto_compact_tokens",
+        ),
+        (
+            json!({"auto_compact_tokens": "100000 --help"}),
+            "auto_compact_tokens",
+        ),
+        (
+            json!({"context_window": 200000, "auto_compact_tokens": 200001}),
+            "auto_compact_tokens",
+        ),
+    ] {
+        let err = spawn(&host, extra.clone()).unwrap_err();
+        assert!(err.message.contains(key), "{extra}: {err:?}");
+        assert!(host.calls.lock().unwrap().is_empty(), "{extra}");
+    }
+}
+
+#[test]
+fn extended_context_uses_the_variant_or_the_native_model() {
+    for (model, cli_model) in [
+        ("opus", "opus[1m]"),
+        ("sonnet[1M]", "sonnet[1M]"),
+        ("claude-sonnet-4-6", "claude-sonnet-4-6[1m]"),
+        ("claude-opus-4-8", "claude-opus-4-8"),
+        ("claude-haiku-5-5", "claude-haiku-5-5"),
+    ] {
+        let input =
+            json!({"model": model, "context_window": 1000000, "auto_compact_tokens": 1000000});
+        let options = SessionOptions::parse(&input, &tr()).unwrap();
+        assert_eq!(options.json(), input);
+        assert_eq!(options.disable_1m_context(), Some(false));
+        assert_eq!(
+            options.argv(),
+            ["--model", cli_model, "--autocompact", "1000000"]
+        );
+    }
+}
+
+#[test]
+fn standard_context_and_compaction_survive_spawn_and_both_restore_paths() {
+    let host = Host::default();
+    let dir = tempfile::tempdir().unwrap();
+    let input = json!({"context_window": 200000, "auto_compact_tokens": 100000});
+    let response = spawn(&host, input.clone()).unwrap();
+    assert_eq!(response["requested_session_options"], input);
+    let child = response["child_surface_id"].as_u64().unwrap() as u32;
+    let session = bound_session(&host, child, &tr()).unwrap();
+    let prefix = "CLAUDE_CODE_DISABLE_1M_CONTEXT=1 ";
+    assert!(host.calls.lock().unwrap().iter().any(|(method, params)| {
+        method == "surface.send"
+            && params["text"].as_str().is_some_and(|line| {
+                line.ends_with(&format!(
+                    "{prefix}claude --session-id {session} --autocompact 100000\r"
+                ))
+            })
+    }));
+    let mut calls = vec![PlannedCall::MetaSet {
+        surface_id: child,
+        key: RESTORE_COMMAND_META_KEY,
+        value: crate::reboot::resume_command_line(&session, None),
+    }];
+    let options =
+        session_start(&mut calls, &host, child, Some(dir.path()), &session, &tr()).unwrap();
+    let direct = format!("{prefix}claude -r {session} --autocompact 100000");
+    assert!(matches!(&calls[0], PlannedCall::MetaSet {value, ..} if *value == direct));
+    let reopened = load(&Host::default(), child, Some(dir.path()), &session, &tr()).unwrap();
+    assert_eq!(reopened.json(), input);
+    assert_eq!(
+        crate::reboot::resume_with_options(&session, None, None, &reopened),
+        format!("{direct}\r")
+    );
+    crate::session_start::restore_as_run(
+        &mut calls,
+        child,
+        &session,
+        None,
+        Some(tasty_plugin_agent_common::accounts::AccountArg::SystemDefault),
+        None,
+        Some(&options),
+    );
+    assert!(
+        matches!(&calls[0], PlannedCall::MetaSet {value, ..} if value.ends_with(&format!(
+            "'--disable-1m-context' '1' '--' '-r' '{session}' '--autocompact' '100000'"
+        )))
+    );
+}
+
+#[test]
 fn session_record_survives_lost_surface_metadata_and_default_clears_reused_surface() {
     let dir = tempfile::tempdir().unwrap();
     let host = Host::default();
@@ -1196,10 +1313,11 @@ fn a_helper_start_sends_the_helper_line_and_hands_the_token_and_prompt_over_as_f
 
     let host = Host::default();
     let surface = 1950;
-    let options = SessionOptions {
-        model: Some("opus".into()),
-        effort: None,
-    };
+    let options = SessionOptions::parse(
+        &json!({"model": "opus", "context_window": 1000000, "auto_compact_tokens": 500000}),
+        &tr(),
+    )
+    .unwrap();
     crate::handlers::start_claude_with_options(
         &host,
         surface,
@@ -1236,8 +1354,8 @@ fn a_helper_start_sends_the_helper_line_and_hands_the_token_and_prompt_over_as_f
         format!(
             "'/opt/t/tasty-plugin-claude' 'run' '--account' 'system' '--surface' '{surface}' \
              '--agent-id' 'claude_s{surface}' '--token-file' {} '--prompt-file' {} \
-             '--prompt-trim-trailing-newlines' '--' '--session-id' '{session}' \
-             '--permission-mode' 'plan' '--model' 'opus'\r",
+             '--prompt-trim-trailing-newlines' '--disable-1m-context' '0' '--' '--session-id' '{session}' \
+             '--permission-mode' 'plan' '--model' 'opus[1m]' '--autocompact' '500000'\r",
             crate::account_run::line::shell_word(token.to_str().unwrap()).unwrap(),
             crate::account_run::line::shell_word(prompt.to_str().unwrap()).unwrap()
         )

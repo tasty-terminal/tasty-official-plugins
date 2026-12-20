@@ -8,6 +8,45 @@ The plugin sources live in this repository under `crates/`, and their documents 
 protocol, manifest, and shared libraries) come in as git dependencies pinned to a single
 tasty commit.
 
+## Workflow session options
+
+Set `command.session.options` on a new agent session. For example, this task
+uses the Codex plugin in workspace 42. Replace the workspace ID with yours.
+
+```json
+{
+  "id": "review",
+  "command": {
+    "kind": "agent",
+    "provider": "codex",
+    "workspace_id": 42,
+    "session": {
+      "kind": "new",
+      "options": { "effort": "high", "context_window": 128000 }
+    },
+    "instruction": "Review the current changes and summarize risks."
+  }
+}
+```
+
+For a choice made by a preceding script, omit `options`, bind its JSON output
+to an input field such as `choice`, and add `"input_mapping": {"session_options": "/choice"}`
+to the task. The object can specify `model` and `effort` on all five plugins.
+Use the provider's own model names and effort levels. The plugin checks its
+options at spawn time. Options cannot supply a prompt, permissions or a workspace.
+
+| Plugin | Context and compaction options |
+| --- | --- |
+| [Claude](docs/plugins/claude/index.md) | `context_window` (200000 or 1000000 with a supported model), `auto_compact_tokens` |
+| [Codex](docs/plugins/codex/index.md) | `context_window`, `auto_compact_tokens` |
+| [Pi](docs/plugins/pi/index.md) | `context_window` up to the selected model's limit. Update the extension with `tasty pi install`. |
+| [OMP](docs/plugins/omp/index.md) | `extended_context` (boolean), `auto_compact_tokens` |
+| [OpenCode](docs/plugins/opencode/index.md) | Set `context_window` and `max_output_tokens` together with `model` (`provider/model`). Effort selects a variant. |
+
+Token counts are positive integers. Overrides affect the launched process.
+The provider still determines the actual model capacity. Use a host and plugin
+that both support session options, as older plugins may ignore them.
+
 ## Branches
 
 `develop` is the integration branch and the default branch, `release` holds release

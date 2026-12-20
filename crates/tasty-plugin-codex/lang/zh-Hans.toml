@@ -39,6 +39,7 @@ spawn_thread_failed = "创建 Reboot 线程失败：{detail}"
 no_active_session = "Surface {surface} 上没有活动的 Codex 会话（未设置 codex-session-id 元数据——Tasty 钩子是否已安装并受信任？运行 `tasty codex install`，然后在 Codex 中通过 /hooks 批准）"
 
 [codex.params]
+invalid_token_option = "{key} 无效：请输入有符号 64 位范围内的正整数"
 invalid_model_option = "{key} 无效：需要非空模型标识符或支持的推理强度（none, minimal, low, medium, high, xhigh, max, ultra）"
 missing = "缺少必需参数 '{key}'"
 missing_target_surface = "缺少必需参数 'surface'（或 'surface_id'）"
@@ -435,6 +436,12 @@ help = "仅用于此子会话的模型；由 Codex 检查可用性"
 
 [codex.cli.arg.spawn_args.effort]
 help = "此子实例的推理强度：none|minimal|low|medium|high|xhigh|max|ultra"
+
+[codex.cli.arg.spawn_args.context_window]
+help = "此子会话的模型上下文窗口（令牌数，正整数）"
+
+[codex.cli.arg.spawn_args.auto_compact_tokens]
+help = "此子会话的自动压缩阈值（令牌数，正整数）"
 
 [codex.settings_check]
 bad_proposed = "'proposed' 必须是设置键和值的 JSON 对象"

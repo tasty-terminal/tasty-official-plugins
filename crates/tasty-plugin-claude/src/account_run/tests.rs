@@ -94,6 +94,7 @@ fn spawn_line() -> RunLine {
     RunLine {
         helper: "/opt/tasty plugins/tasty-plugin-claude".to_owned(),
         account: AccountArg::Id(AccountId::parse(ID).unwrap()),
+        disable_1m_context: None,
         spawn: Some(SpawnEnv {
             surface_id: 7,
             agent_id: "claude_s7".to_owned(),
@@ -107,8 +108,11 @@ fn spawn_line() -> RunLine {
             session: Some(Session::New("sid".to_owned())),
             settings: Some("/p/it's.json".to_owned()),
             permission_mode: Some("plan".to_owned()),
-            model: Some("opus".to_owned()),
-            effort: Some("high".to_owned()),
+            options: crate::session_options::SessionOptions::parse(
+                &json!({"model": "opus", "effort": "high"}),
+                &tr(),
+            )
+            .unwrap(),
         }
         .to_vec(),
     }
@@ -136,6 +140,7 @@ fn run_line_for_the_system_default_has_no_spawn_or_prompt_words() {
         account: AccountArg::SystemDefault,
         spawn: None,
         prompt: None,
+        disable_1m_context: None,
         claude_args: ClaudeArgs {
             session: Some(Session::New("abc".to_owned())),
             ..ClaudeArgs::default()
@@ -239,6 +244,7 @@ fn helper_parse_reads_options_until_the_separator() {
             token_file: Some(PathBuf::from("/t")),
             prompt_file: Some(PathBuf::from("/p")),
             trim: true,
+            disable_1m_context: None,
             claude: os(&["--account", "x", "--"]),
         }
     );

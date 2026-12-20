@@ -37,7 +37,7 @@ attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식�
 - **IPC 전용** — `codex.parent`(Codex 호출자 thread의 수신 준비), `codex.deliver`(자식 결과 기록), `codex.delivery_outcome`·`codex.delivery_wake`·`codex.turn_outcome`·`codex.turn_wake`(내부용). CLI `parent`는 자식 surface의 부모를 조회하는 `codex.parent_of`다.
 - **ipc_namespace `codex`** — 위 동작에 대응하는 IPC API.
 
-### 자식별 모델과 추론 수준
+### 자식별 모델, 추론 수준, 토큰 설정
 
 `spawn --model <식별자> --effort <수준>`은 그 자식 세션에만 적용한다. IPC 필드는 선택 문자열
 `model`·`effort`다. 생략하면 기존 Codex 설정을 사용하며 전역·부모·형제 설정은 바꾸지 않는다.
@@ -46,15 +46,17 @@ attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식�
 Codex/provider가 판단한다. 거절은 오류로 보이고 다른 모델로 자동 대체하지 않는다. 잘못된 타입·빈값·
 옵션 형태의 값은 `terminal.spawn` 전에 거절한다.
 
-모델은 helper의 `-m`, effort는 제한된 `-c model_reasoning_effort=<수준>` 인자로 만든다.
-model 또는 effort가 있는 helper는 새 세션에 세션 전용 relay를 사용한다. relay는 thread 요청에서
-`config.model_reasoning_effort`가 생략되거나 null이면 호출 시 지정한 effort를 채운다.
-명시적인 요청 effort와 다른 config 키는 보존하며, 최종 요청의 effort를 기준으로 응답의
-`reasoningEffort`를 검증한다.
-승인·sandbox는 기존 정책 우선순위를 따른다. provider 오류 응답은 그대로 전달한다.
-등록부의 helper 인자와 복원 명령에 명시값을 보존하며 같은 세션의 탭 복원·reboot에도 적용한다.
-재개 helper는 TUI를 띄우기 전에 `thread/resume`으로 모델·effort를 서버에 적용하고 검증한다.
-그 연결의 기존 구독 유지 경로를 사용하므로 재개 TUI의 기본값이 명시값을 덮어쓰지 않는다.
+`tasty codex spawn --workspace <워크스페이스> --context-window 128000 --auto-compact-tokens 64000`처럼 토큰
+단위로 지정할 수 있다. 선택 IPC 필드 `context_window`와 `auto_compact_tokens`는 각각 Codex 0.177.3의
+`model_context_window`와 `model_auto_compact_token_limit`에 전달한다. 두 필드는
+1부터 9,223,372,036,854,775,807까지의 JSON 정수를 받는다. 생략한 필드는 Codex 기본 설정을 따른다.
+모델과 토큰 설정의 실제 적용 범위는 Codex가 정한다.
+
+helper는 모델을 `-m`으로 전달하고, 추론 수준과 토큰 옵션은 키와 값을 검증한 `-c` 인자로 만든다.
+세션 relay는 thread 요청에서 생략되거나 null인 설정을 spawn 값으로 채우고 명시값과 다른 설정 키를 보존한다.
+원격 attach에서도 동일한 옵션을 전달하고 실행하는 서버에서 다시 검증한다.
+같은 세션의 탭 복원과 reboot에서는 저장한 옵션을 `thread/resume`에 적용한다.
+helper는 응답에 포함된 모델과 `reasoningEffort`를 검증하며, 토큰 한도는 Codex 0.177.3의 시작·재개 응답에 포함되지 않는다.
 
 ### 훅 설치와 실행
 

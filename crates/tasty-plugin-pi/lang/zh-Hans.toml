@@ -61,6 +61,15 @@ help = "附加到子实例的角色标签"
 [pi.cli.arg.spawn_args.nickname]
 help = "在标签页上显示的昵称"
 
+[pi.cli.arg.spawn_args.model]
+help = "Pi 模型 ID 或匹配模式"
+
+[pi.cli.arg.spawn_args.effort]
+help = "Pi 思考级别：off、minimal、low、medium、high、xhigh、max"
+
+[pi.cli.arg.spawn_args.context_window]
+help = "缩小此 Pi 会话所选模型的上下文窗口（需要 Tasty Pi 扩展）"
+
 [pi.cli.sub.notify-done]
 description = "内部用：为 spawn/tell 完成钩子决定并写入调用方通知日志的一行"
 
@@ -140,11 +149,18 @@ help = "要关闭的子实例索引"
 help = "pi agent 目录，以 PI_CODING_AGENT_DIR 传给 pi（省略时由 pi 照常从 Tasty 进程环境中选择）"
 
 [pi.params]
+parent_external_invalid = "'parent_external' 必须以 'run:' 或 'task:' 开头，后接 ID"
+parent_conflict = "'surface' 和 'parent_external' 只能指定一个"
 missing = "缺少必需参数 '{key}'"
 missing_target_surface = "缺少必需参数 'surface'（或 'surface_id'）"
 not_a_number = "'{key}' 的值无效：{raw}。使用 32 位无符号整数。为避免选中其他目标，超出范围的值会被拒绝。"
 not_a_string = "'{key}' 的值无效：{raw}。使用字符串。"
 surface_conflict = "'surface' 和 'surface_id' 选择了不同目标（surface={surface}, surface_id={surface_id}）。指定一个字段，或为两个字段使用相同的值。"
+invalid_model = "'model' 必须是非空的 Pi 模型 ID 或匹配模式，不能含有控制字符，也不能以 '-' 或 '@' 开头。"
+invalid_effort = "'effort' 必须为 off、minimal、low、medium、high、xhigh 或 max。"
+not_a_positive_integer = "'{key}' 必须是正整数。"
+context_window_out_of_range = "'context_window' 不得超过 9007199254740991，以便 Pi 能准确表示此值。"
+auto_compact_tokens_unsupported = "Pi spawn 无法指定 'auto_compact_tokens'。Pi 根据模型上下文窗口和设置中的 compaction.reserveTokens 计算自动压缩阈值。"
 
 [pi.prompt]
 nul = "'{key}' 包含 NUL 字符，无法作为命令行参数传递。"
@@ -179,6 +195,7 @@ bad_tail = "必须提供 'event'、'done_from' 和 'arm'：event 为 idle、idle
 tail_too_large = "'{key}' 的值无效：{raw}。请使用不大于 9223372036854775807 的整数，这样钩子命令才能携带它。"
 
 [pi.hook]
+bad_task_field = "钩子字段 '{key}' 必须为字符串"
 bad_event = "'event' 的值无效：{raw}。使用 session-start、turn-start、input-wait、input-done、settled 或 session-end。"
 bad_ord = "'ord' 的值无效：{raw}。请使用 1 到 9223372036854775807 之间的整数。"
 bad_reason = "'reason' 的值无效：{raw}。请使用以下之一：{allowed}。"
@@ -209,3 +226,12 @@ unexpected_kind = "{path} 不是普通文件，因此不使用。"
 case_collision = "{path} 与包文件 {name} 仅大小写不同，因此不使用。"
 inspect_failed = "无法检查 {path}：{error}"
 write_failed = "无法写入 {path}：{error}"
+
+[pi.cli.arg.hook_args.task_prompt]
+help = "初始提示的尝试标记（没有则为空字符串）"
+
+[pi.cli.arg.hook_args.final_answer]
+help = "已结束轮次的最终回复"
+
+[pi.cli.arg.hook_args.turn_error]
+help = "本轮失败摘要"

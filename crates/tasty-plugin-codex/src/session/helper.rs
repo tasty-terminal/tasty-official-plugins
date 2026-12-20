@@ -700,8 +700,12 @@ fn tui_command_with(
     cmd.args(["--remote", url]);
     let settings = super::command::ResumeSettings::from_tui_args(&args.tui_args);
     let token = token.or_else(|| {
-        (args.resume.is_none() && (settings.model.is_some() || settings.effort.is_some()))
-            .then_some("")
+        (args.resume.is_none()
+            && (settings.model.is_some()
+                || settings.effort.is_some()
+                || settings.context_window.is_some()
+                || settings.auto_compact_tokens.is_some()))
+        .then_some("")
     });
     if let Some(token) = token {
         cmd.args(["--remote-auth-token-env", REMOTE_TOKEN_ENV]);
@@ -709,7 +713,7 @@ fn tui_command_with(
     }
     cmd.args(["-c", "check_for_update_on_startup=false"]);
     if args.resume.is_some() {
-        // 재개 TUI는 정책 재정의를 받지 않는다. 정책·모델은 prepare_resume이 서버에 적용했다.
+        // 재개 TUI 대신 prepare_resume이 정책·모델·토큰 설정을 서버에 적용한다.
         cmd.args(super::command::resume_tui_args(&args.tui_args));
     } else {
         cmd.args(&args.tui_args);
@@ -1115,7 +1119,7 @@ fn exit_code(result: Result<ExitStatus, LifecycleError>, report: &dyn Fn(&str, &
     }
 }
 
-/// 재개할 thread가 있으면 소유 서버에서 요청한 정책·모델로 다시 열고 응답으로 확인한다. 그 연결은
+/// 재개할 thread가 있으면 소유 서버에서 요청한 설정으로 다시 열고 응답을 확인한다. 그 연결은
 /// TUI가 끝날 때까지 thread를 구독한다. TUI는 재개 때 정책 없이 `thread/resume`을 보내는데, 서버는
 /// 구독자가 없는 idle thread에 다른 인자로 들어온 재개를 cold 재시작으로 처리해 helper가 적용한
 /// 정책을 버린다. 구독자가 있으면 로드된 thread에 붙는다.

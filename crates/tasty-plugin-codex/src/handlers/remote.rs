@@ -33,6 +33,8 @@ const SPAWN_KEYS: &[&str] = &[
     "prompt",
     "model",
     "effort",
+    "context_window",
+    "auto_compact_tokens",
     "approval",
     "sandbox",
     "full_auto",

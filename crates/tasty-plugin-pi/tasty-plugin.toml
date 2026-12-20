@@ -2,7 +2,7 @@
 manifest_version = 1
 id = "com.tasty.pi"
 name = "pi"
-version = "0.1.62"
+version = "0.1.63"
 description = "pi coding agent integration for Tasty"
 api_version = "1"
 bundle = true
@@ -63,6 +63,9 @@ flags = [
     { name = "prompt",    type = "string", flag = "--prompt",    required = false, allow_hyphen_values = true, help = "First message passed to the child pi", help_i18n_key = "pi.cli.arg.spawn_args.prompt.help" },
     { name = "role",      type = "string", flag = "--role",      required = false, help = "Role label attached to the child", help_i18n_key = "pi.cli.arg.spawn_args.role.help" },
     { name = "nickname",  type = "string", flag = "--nickname",  required = false, help = "Display nickname shown on the tab", help_i18n_key = "pi.cli.arg.spawn_args.nickname.help" },
+    { name = "model",     type = "string", flag = "--model",     required = false, help = "Pi model ID or pattern", help_i18n_key = "pi.cli.arg.spawn_args.model.help" },
+    { name = "effort",    type = "string", flag = "--effort",    required = false, help = "Pi thinking level: off, minimal, low, medium, high, xhigh, max", help_i18n_key = "pi.cli.arg.spawn_args.effort.help" },
+    { name = "context_window", type = "i64", flag = "--context-window", required = false, help = "Reduce the selected model's context window for this Pi session (requires the Tasty Pi extension)", help_i18n_key = "pi.cli.arg.spawn_args.context_window.help" },
 ]
 
 [contributes.cli.arg_groups.tell_args]
@@ -100,6 +103,9 @@ flags = [
     { name = "reason",  type = "string", flag = "--reason",  required = false, stdin_field = "reason",     help = "Why the session started or ended (session-start, session-end)", help_i18n_key = "pi.cli.arg.hook_args.reason.help" },
     { name = "aborted", type = "string", flag = "--aborted", required = false, stdin_field = "aborted",    help = "Whether the turn was aborted: true or false (settled)", help_i18n_key = "pi.cli.arg.hook_args.aborted.help" },
     { name = "running", type = "string", flag = "--running", required = false, stdin_field = "running",    help = "Whether pi is still working when the dialog closes: true or false (input-done)", help_i18n_key = "pi.cli.arg.hook_args.running.help" },
+    { name = "task_prompt", type = "string", flag = "--task-prompt", required = false, stdin_field = "task_prompt", help = "Attempt marker of the starting prompt, or an empty string for an unmarked prompt (turn-start)", help_i18n_key = "pi.cli.arg.hook_args.task_prompt.help" },
+    { name = "final_answer", type = "string", flag = "--final-answer", required = false, stdin_field = "final_answer", help = "Final assistant text from stdin JSON (settled)", help_i18n_key = "pi.cli.arg.hook_args.final_answer.help" },
+    { name = "turn_error", type = "string", flag = "--turn-error", required = false, stdin_field = "turn_error", help = "Turn failure summary from stdin JSON (settled)", help_i18n_key = "pi.cli.arg.hook_args.turn_error.help" },
 ]
 
 # 설치 대상 pi agent dir. 없으면 pi가 정한다. 이미 있는 폴더만 받는다.

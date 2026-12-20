@@ -23,6 +23,9 @@ export const STDIN_KEYS = {
   reason: "reason",
   aborted: "aborted",
   running: "running",
+  taskPrompt: "task_prompt",
+  finalAnswer: "final_answer",
+  turnError: "turn_error",
 };
 
 export const REPORT_TIMEOUT_MS = 5_000;

@@ -16,12 +16,12 @@ fn spawn_env() -> [(&'static str, &'static str); 3] {
 #[test]
 fn the_spawn_line_without_a_prompt_is_fixed_for_each_token_case() {
     assert_eq!(
-        render(Token::Set("tok-1"), &spawn_env(), SID, None),
+        render(Token::Set("tok-1"), &spawn_env(), SID, &[], None),
         "( set +a; exec env TASTY_SESSION_TOKEN=tok-1 TASTY_SURFACE_ID=9 TASTY_AGENT_ID=pi_s9 \
          TASTY_PI_GEN=0123456789abcdef pi --session-id 6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b )\r"
     );
     assert_eq!(
-        render(Token::Clear, &spawn_env(), SID, None),
+        render(Token::Clear, &spawn_env(), SID, &[], None),
         "( set +a; exec env -u TASTY_SESSION_TOKEN TASTY_SURFACE_ID=9 TASTY_AGENT_ID=pi_s9 \
          TASTY_PI_GEN=0123456789abcdef pi --session-id 6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b )\r"
     );
@@ -34,6 +34,7 @@ fn the_spawn_line_with_a_prompt_reads_then_removes_the_file_before_exec() {
             Token::Set("tok-1"),
             &spawn_env(),
             SID,
+            &[],
             Some("/tmp/tasty-pi-prompt-1-9.txt")
         ),
         "( set +a; unset __tasty_pi_prompt; \
@@ -49,12 +50,12 @@ fn the_spawn_line_with_a_prompt_reads_then_removes_the_file_before_exec() {
 fn the_launch_line_leaves_the_token_alone() {
     let env = [("TASTY_PI_GEN", GEN)];
     assert_eq!(
-        render(Token::Inherit, &env, SID, None),
+        render(Token::Inherit, &env, SID, &[], None),
         "( set +a; exec env TASTY_PI_GEN=0123456789abcdef \
          pi --session-id 6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b )\r"
     );
     assert_eq!(
-        render(Token::Inherit, &env, SID, Some("/tmp/p.txt")),
+        render(Token::Inherit, &env, SID, &[], Some("/tmp/p.txt")),
         "( set +a; unset __tasty_pi_prompt; \
          __tasty_pi_prompt=\"$(cat -- /tmp/p.txt && printf .)\" && \
          { rm -f -- /tmp/p.txt || :; exec env TASTY_PI_GEN=0123456789abcdef \
@@ -66,7 +67,7 @@ fn the_launch_line_leaves_the_token_alone() {
 fn every_line_ends_in_exactly_one_carriage_return() {
     for prompt in [None, Some("/tmp/p\r.txt")] {
         for token in [Token::Inherit, Token::Set("k"), Token::Clear] {
-            let line = render(token, &spawn_env(), SID, prompt);
+            let line = render(token, &spawn_env(), SID, &[], prompt);
             assert!(line.ends_with(" )\r"), "{line:?}");
             let body = &line[..line.len() - 1];
             // 경로 안의 CR은 인용 안에 있으므로 줄 끝 CR과 섞이지 않는다.
@@ -396,7 +397,7 @@ mod shell_round_trip {
                     (Token::Clear, None),
                 ] {
                     let path = prompt_file(dir.path(), prompt);
-                    let line = render(token, &spawn_env(), SID, Some(&path));
+                    let line = render(token, &spawn_env(), SID, &[], Some(&path));
                     let got = run(shell, "", &line).stand_in(shell);
                     assert_eq!(
                         got.args,
@@ -408,7 +409,13 @@ mod shell_round_trip {
                     assert!(!Path::new(&path).exists(), "{shell}: 읽은 파일이 남았다");
                 }
                 let path = prompt_file(dir.path(), prompt);
-                let launch = render(Token::Inherit, &[("TASTY_PI_GEN", GEN)], SID, Some(&path));
+                let launch = render(
+                    Token::Inherit,
+                    &[("TASTY_PI_GEN", GEN)],
+                    SID,
+                    &[],
+                    Some(&path),
+                );
                 let got = run(shell, "", &launch).stand_in(shell);
                 assert_eq!(got.args, args(&[b"--", prompt.as_bytes()]), "{shell}");
                 assert_eq!(got.env, env(&[("TASTY_PI_GEN", GEN.as_bytes())]), "{shell}");
@@ -435,7 +442,7 @@ mod shell_round_trip {
                 let dir = root.path().join(name);
                 std::fs::create_dir(&dir).unwrap();
                 let path = prompt_file(&dir, "body");
-                let line = render(Token::Clear, &spawn_env(), SID, Some(&path));
+                let line = render(Token::Clear, &spawn_env(), SID, &[], Some(&path));
                 let got = run(shell, "", &line).stand_in(shell);
                 assert_eq!(got.args, args(&[b"--", b"body"]), "{shell} {name:?}");
             }
@@ -445,10 +452,37 @@ mod shell_round_trip {
     #[test]
     fn without_a_prompt_pi_gets_only_the_session_id() {
         for shell in shells() {
-            let line = render(Token::Clear, &spawn_env(), SID, None);
+            let line = render(Token::Clear, &spawn_env(), SID, &[], None);
             let got = run(shell, "", &line).stand_in(shell);
             assert_eq!(got.args, args(&[]), "{shell}");
             assert_eq!(got.env, spawn_env_bytes(None), "{shell}");
+        }
+    }
+
+    #[test]
+    fn model_and_effort_are_individual_shell_arguments_before_the_prompt() {
+        let model = "provider/it's * here $(printf injected); --no-session !";
+        let options = [
+            ("--model", model.to_owned()),
+            ("--thinking", "high".to_owned()),
+        ];
+        for shell in shells() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = prompt_file(dir.path(), "hi\n");
+            let line = render(Token::Clear, &spawn_env(), SID, &options, Some(&path));
+            let got = run(shell, "", &line).stand_in(shell);
+            assert_eq!(
+                got.args,
+                args(&[
+                    b"--model",
+                    model.as_bytes(),
+                    b"--thinking",
+                    b"high",
+                    b"--",
+                    b"hi\n"
+                ]),
+                "{shell}"
+            );
         }
     }
 
@@ -462,6 +496,7 @@ mod shell_round_trip {
                 Token::Clear,
                 &spawn_env(),
                 SID,
+                &[],
                 Some(missing.to_str().unwrap()),
             );
             assert!(run(shell, "", &line).pi.is_none(), "{shell}");
@@ -474,7 +509,7 @@ mod shell_round_trip {
         for shell in shells() {
             let dir = tempfile::tempdir().unwrap();
             let path = prompt_file(dir.path(), "body\n");
-            let line = render(Token::Clear, &spawn_env(), SID, Some(&path));
+            let line = render(Token::Clear, &spawn_env(), SID, &[], Some(&path));
             let got = run(shell, "", &line).stand_in(shell);
             assert_eq!(got.args, args(&[b"--", b"body\n"]), "{shell}");
             assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "{shell}");
@@ -505,7 +540,7 @@ mod shell_round_trip {
                 eprintln!("skipped: this user can write into a read-only folder");
                 return;
             }
-            let line = render(Token::Clear, &spawn_env(), SID, Some(&path));
+            let line = render(Token::Clear, &spawn_env(), SID, &[], Some(&path));
             let got = run(shell, "set -e", &line).stand_in(shell);
             assert_eq!(got.args, args(&[b"--", b"body\n"]), "{shell}");
             assert!(
@@ -523,7 +558,7 @@ mod shell_round_trip {
             let prelude = format!("{PROMPT_VAR}=outer; export {PROMPT_VAR}; set -a");
             for token in [Token::Set("tok-1"), Token::Clear, Token::Inherit] {
                 let path = prompt_file(dir.path(), "--offline\n");
-                let line = render(token, &spawn_env(), SID, Some(&path));
+                let line = render(token, &spawn_env(), SID, &[], Some(&path));
                 let run = run(shell, &prelude, &line);
                 let pi = run.stand_in(shell);
                 assert_eq!(pi.args, args(&[b"--", b"--offline\n"]), "{shell}");
@@ -564,7 +599,7 @@ mod shell_round_trip {
                     let failed = run(
                         shell,
                         prelude,
-                        &render(Token::Clear, &spawn_env(), SID, prompt),
+                        &render(Token::Clear, &spawn_env(), SID, &[], prompt),
                     );
                     let pi = failed.stand_in(shell);
                     assert_eq!(pi.env, spawn_env_bytes(None), "{shell} {prelude}");
@@ -580,7 +615,7 @@ mod shell_round_trip {
                     let issued = run(
                         shell,
                         prelude,
-                        &render(Token::Set("new"), &spawn_env(), SID, prompt),
+                        &render(Token::Set("new"), &spawn_env(), SID, &[], prompt),
                     );
                     let pi = issued.stand_in(shell);
                     assert_eq!(pi.env, spawn_env_bytes(Some(b"new")), "{shell} {prelude}");
@@ -591,7 +626,7 @@ mod shell_round_trip {
                     let launched = run(
                         shell,
                         prelude,
-                        &render(Token::Inherit, &[("TASTY_PI_GEN", GEN)], SID, prompt),
+                        &render(Token::Inherit, &[("TASTY_PI_GEN", GEN)], SID, &[], prompt),
                     );
                     let pi = launched.stand_in(shell);
                     assert_eq!(
@@ -612,7 +647,7 @@ mod shell_round_trip {
     fn an_awkward_token_value_arrives_unchanged() {
         for shell in shells() {
             let token = "a b'c$d`e\"f!";
-            let line = render(Token::Set(token), &spawn_env(), SID, None);
+            let line = render(Token::Set(token), &spawn_env(), SID, &[], None);
             let pi = run(shell, "", &line).stand_in(shell);
             assert_eq!(pi.env, spawn_env_bytes(Some(token.as_bytes())), "{shell}");
         }
@@ -652,7 +687,7 @@ mod shell_round_trip {
             if !shells.contains(&shell) {
                 continue;
             }
-            let line = render(Token::Clear, &spawn_env(), SID, None);
+            let line = render(Token::Clear, &spawn_env(), SID, &[], None);
             let got = run_with_env(
                 shell,
                 &[("HOME", home.as_path()), (key, rc.as_path())],

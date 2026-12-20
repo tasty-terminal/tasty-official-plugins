@@ -89,7 +89,7 @@ help = "このフックが属する登録の ID。同じ呼び出し元と対象
 description = "内部用：OpenCode 拡張から届いた状態報告をそのターミナルに反映する"
 
 [opencode.cli.arg.hook_args.event]
-help = "報告：session-start、pending、restore、turn-start、input-wait、input-done、settled、session-end"
+help = "報告：session-start、pending、restore、turn-start、turn-prompt、turn-rejected、turn-failed、input-wait、input-done、settled、session-end"
 
 [opencode.cli.arg.hook_args.surface]
 help = "opencode インスタンスが動いているサーフェス（既定値：呼び出し元の TASTY_SURFACE_ID）"
@@ -131,3 +131,27 @@ help = "ID で保存済みセッションを再開"
 turn_ended = "サーフェス {target} がターンを終えた（{kind}）"
 needs_input = "サーフェス {target} が入力を待っている（{kind}）"
 exited = "サーフェス {target} が終了した（{kind}）"
+
+[opencode.cli.arg.spawn_args.model]
+help = "モデル名（provider/model）"
+
+[opencode.cli.arg.spawn_args.context_window]
+help = "コンテキストのトークン上限（--model と --max-output-tokens が必要）"
+
+[opencode.cli.arg.spawn_args.max_output_tokens]
+help = "--context-window と併用する出力トークン上限"
+
+[opencode.cli.arg.spawn_args.effort]
+help = "OpenCode のモデルバリアント"
+
+[opencode.cli.arg.hook_args.spawn_options]
+help = "セッション復元用の内部オプション"
+
+[opencode.cli.arg.hook_args.prompt]
+help = "Workflow の試行マーカーを含むユーザー入力"
+
+[opencode.cli.arg.hook_args.final_answer]
+help = "完了したターンの最終応答"
+
+[opencode.cli.arg.hook_args.turn_error]
+help = "ターンの失敗の概要"

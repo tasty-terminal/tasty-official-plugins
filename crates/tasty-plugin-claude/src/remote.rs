@@ -40,6 +40,8 @@ const SPAWN_KEYS: &[&str] = &[
     "permission_mode",
     "model",
     "effort",
+    "context_window",
+    "auto_compact_tokens",
 ];
 
 /// 결과불명으로 끝난 spawn 의 부모. host 가 그 call 의 늦은 결과(`late_spawn`)를 주면 이 정보로 경로를 묶는다.

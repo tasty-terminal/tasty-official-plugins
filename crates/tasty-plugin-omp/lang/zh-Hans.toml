@@ -89,7 +89,7 @@ help = "此钩子所属注册的 ID；同一调用方和目标的新注册会替
 description = "内部：将 OMP 扩展发来的状态报告应用到其终端"
 
 [omp.cli.arg.hook_args.event]
-help = "报告：session-start、pending、restore、turn-start、input-wait、input-done、settled 或 session-end"
+help = "报告：session-start、pending、restore、turn-start、turn-prompt、turn-rejected、turn-failed、input-wait、input-done、settled 或 session-end"
 
 [omp.cli.arg.hook_args.surface]
 help = "omp 实例运行所在的 Surface（默认为调用方的 TASTY_SURFACE_ID）"
@@ -131,3 +131,27 @@ help = "按 ID 恢复已保存的会话"
 turn_ended = "Surface {target} 已结束回合（{kind}）"
 needs_input = "Surface {target} 正在等待输入（{kind}）"
 exited = "Surface {target} 已退出（{kind}）"
+
+[omp.cli.arg.spawn_args.model]
+help = "模型名称（provider/model）"
+
+[omp.cli.arg.spawn_args.effort]
+help = "OMP 推理级别"
+
+[omp.cli.arg.spawn_args.auto_compact_tokens]
+help = "触发自动压缩的令牌数"
+
+[omp.cli.arg.spawn_args.extended_context_cli]
+help = "是否使用扩展上下文（true 或 false）"
+
+[omp.cli.arg.hook_args.spawn_options]
+help = "用于恢复会话的内部选项"
+
+[omp.cli.arg.hook_args.prompt]
+help = "用于提取 Workflow 尝试标记的用户输入"
+
+[omp.cli.arg.hook_args.final_answer]
+help = "已结束轮次的最终回复"
+
+[omp.cli.arg.hook_args.turn_error]
+help = "本轮失败摘要"

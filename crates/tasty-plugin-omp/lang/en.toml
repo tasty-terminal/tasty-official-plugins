@@ -89,7 +89,7 @@ help = "Id of the registration this hook belongs to; a newer registration of the
 description = "Internal: apply a state report from the OMP extension to its terminal"
 
 [omp.cli.arg.hook_args.event]
-help = "Report: session-start, pending, restore, turn-start, input-wait, input-done, settled or session-end"
+help = "Report: session-start, pending, restore, turn-start, turn-prompt, turn-rejected, turn-failed, input-wait, input-done, settled or session-end"
 
 [omp.cli.arg.hook_args.surface]
 help = "Surface the OMP instance runs in (defaults to caller's TASTY_SURFACE_ID)"
@@ -131,3 +131,27 @@ help = "Resume a saved session by ID"
 turn_ended = "surface {target} finished its turn (via {kind})"
 needs_input = "surface {target} is waiting for input (via {kind})"
 exited = "surface {target} exited (via {kind})"
+
+[omp.cli.arg.spawn_args.model]
+help = "OMP model name or provider/model"
+
+[omp.cli.arg.spawn_args.effort]
+help = "OMP thinking level"
+
+[omp.cli.arg.spawn_args.auto_compact_tokens]
+help = "Fixed auto-compaction threshold in tokens"
+
+[omp.cli.arg.spawn_args.extended_context_cli]
+help = "Enable or disable extended context (true or false)"
+
+[omp.cli.arg.hook_args.spawn_options]
+help = "Internal spawn options for session restoration"
+
+[omp.cli.arg.hook_args.prompt]
+help = "Submitted user text used for the Workflow attempt marker"
+
+[omp.cli.arg.hook_args.final_answer]
+help = "Assistant text from the settled turn"
+
+[omp.cli.arg.hook_args.turn_error]
+help = "Failure category from the settled turn"

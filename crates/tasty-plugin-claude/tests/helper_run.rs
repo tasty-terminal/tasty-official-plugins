@@ -110,6 +110,30 @@ fn script(path: &Path, body: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+#[test]
+fn helper_applies_context_to_claude_and_passes_auto_compact_as_argv() {
+    const CONTEXT_ENV: &str = "CLAUDE_CODE_DISABLE_1M_CONTEXT";
+    for (inherited, requested) in [("0", "1"), ("1", "0")] {
+        let fake = Fake::new();
+        let out = fake.run(
+            "account",
+            &[
+                "--account",
+                ID,
+                "--disable-1m-context",
+                requested,
+                "--",
+                "--autocompact",
+                "100000",
+            ],
+            &[(CONTEXT_ENV, inherited)],
+        );
+        assert_eq!(out.status.code(), Some(7), "{out:?}");
+        assert_eq!(fake.claude_env()[CONTEXT_ENV], requested);
+        assert_eq!(fake.claude_args().unwrap(), ["--autocompact", "100000"]);
+    }
+}
+
 /// `--name` 바로 뒤 값.
 fn value_of<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.iter()

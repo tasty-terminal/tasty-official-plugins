@@ -39,6 +39,7 @@ spawn_thread_failed = "reboot スレッドを起動できませんでした: {de
 no_active_session = "surface {surface} にアクティブな codex セッションがありません (codex-session-id meta 未設定 — tasty hook が導入・信頼されているか確認してください。`tasty codex install` の後 codex の /hooks で承認)"
 
 [codex.params]
+invalid_token_option = "無効な {key} です。符号付き64ビット範囲の正の整数を指定してください"
 invalid_model_option = "無効な{key}: 空でないモデル識別子または対応する推論レベル(none, minimal, low, medium, high, xhigh, max, ultra)が必要です"
 missing = "必須パラメータ '{key}' がありません"
 missing_target_surface = "必須パラメータ 'surface'(または 'surface_id')がありません"
@@ -435,6 +436,12 @@ help = "この子セッションだけに適用するモデル。利用可否は
 
 [codex.cli.arg.spawn_args.effort]
 help = "この子の推論レベル: none|minimal|low|medium|high|xhigh|max|ultra"
+
+[codex.cli.arg.spawn_args.context_window]
+help = "この子セッションのモデルのコンテキストウィンドウ（トークン数、正の整数）"
+
+[codex.cli.arg.spawn_args.auto_compact_tokens]
+help = "この子セッションの自動圧縮のしきい値（トークン数、正の整数）"
 
 [codex.settings_check]
 bad_proposed = "'proposed' は設定キーと値の JSON オブジェクトである必要があります"

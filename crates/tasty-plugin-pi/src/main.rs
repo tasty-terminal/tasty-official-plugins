@@ -96,7 +96,10 @@ impl Plugin for PiPlugin {
         SurfaceResult::default()
     }
 
-    fn handle_ipc_method(&mut self, ctx: IpcMethodCtx) -> Result<Value, IpcMethodError> {
+    fn handle_ipc_method(&mut self, mut ctx: IpcMethodCtx) -> Result<Value, IpcMethodError> {
+        if ctx.method == "pi.spawn" {
+            tasty_plugin_agent_common::spawn::unpack_options(&mut ctx.params, &[])?;
+        }
         route(
             &ctx.method,
             &ctx.params,

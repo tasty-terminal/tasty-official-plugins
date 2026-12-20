@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.omp"
 name = "OMP"
-version = "0.1.4"
+version = "0.1.5"
 description = "OMP coding agent integration for Tasty"
 api_version = "1"
 bundle = true
@@ -30,7 +30,7 @@ subcommands = [
     { name = "state",    ipc_method = "omp.state",     args = "state_args",    description = "Query the status of one surface: idle, needs_input, active, stale (back at a shell), unknown (remote child disconnected), or exited", description_i18n_key = "omp.cli.sub.state.description" },
     { name = "kill",     ipc_method = "omp.kill",      args = "kill_args",     description = "Close a child surface by child index", description_i18n_key = "omp.cli.sub.kill.description" },
     { name = "notify-done", internal = true, ipc_method = "omp.notify_done", args = "notify_done_args", description = "Internal: decide and write one line of the caller's notification log for a spawn/tell completion hook", description_i18n_key = "omp.cli.sub.notify-done.description" },
-    { name = "hook",        internal = true, ipc_method = "omp.hook",        args = "hook_args",         description = "Internal: apply a state report from the OMP extension to its terminal", description_i18n_key = "omp.cli.sub.hook.description" },
+    { name = "hook",        internal = true, ipc_method = "omp.hook",        args = "hook_args",         stdin_json = true, description = "Internal: apply a state report from the OMP extension to its terminal", description_i18n_key = "omp.cli.sub.hook.description" },
 ]
 [contributes.cli.arg_groups.launch_args]
 flags = [
@@ -42,6 +42,10 @@ flags = [
 
 [contributes.cli.arg_groups.spawn_args]
 flags = [
+    { name = "model", type = "string", flag = "--model", required = false, help = "OMP model name or provider/model", help_i18n_key = "omp.cli.arg.spawn_args.model.help" },
+    { name = "effort", type = "string", flag = "--effort", required = false, help = "OMP thinking level", help_i18n_key = "omp.cli.arg.spawn_args.effort.help" },
+    { name = "auto_compact_tokens", type = "i64", flag = "--auto-compact-tokens", required = false, help = "Fixed auto-compaction threshold in tokens", help_i18n_key = "omp.cli.arg.spawn_args.auto_compact_tokens.help" },
+    { name = "extended_context_cli", type = "string", flag = "--extended-context", required = false, help = "Enable or disable extended context (true or false)", help_i18n_key = "omp.cli.arg.spawn_args.extended_context_cli.help" },
     { name = "session", type = "string", flag = "--session", required = false, help = "Resume a saved session by ID", help_i18n_key = "omp.cli.arg.spawn_args.session.help" },
     { name = "surface",   type = "u32",    flag = "--surface",   required = false, help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "omp.cli.arg.spawn_args.surface.help" },
     { name = "workspace", type = "string", flag = "--workspace", required = true,  help = "Target workspace (ID or name)", help_i18n_key = "omp.cli.arg.spawn_args.workspace.help" },
@@ -73,13 +77,17 @@ flags = [
 
 [contributes.cli.arg_groups.hook_args]
 positional = [
-    { name = "event", type = "string", required = true, help = "Report: session-start, pending, restore, turn-start, input-wait, input-done, settled or session-end", help_i18n_key = "omp.cli.arg.hook_args.event.help" },
+    { name = "event", type = "string", required = true, help = "Report: session-start, pending, restore, turn-start, turn-prompt, turn-rejected, turn-failed, input-wait, input-done, settled or session-end", help_i18n_key = "omp.cli.arg.hook_args.event.help" },
 ]
 flags = [
     { name = "surface", type = "u32",    flag = "--surface", required = false, help = "Surface the OMP instance runs in (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "omp.cli.arg.hook_args.surface.help" },
     { name = "gen",     type = "string", flag = "--gen",     required = false, help = "Generation of the OMP run that sends the report", help_i18n_key = "omp.cli.arg.hook_args.gen.help" },
     { name = "ord",     type = "i64",    flag = "--ord",     required = true,  help = "Report order number; a report not larger than the last applied one is ignored", help_i18n_key = "omp.cli.arg.hook_args.ord.help" },
     { name = "session", type = "string", flag = "--session", required = false,  help = "omp session ID (session-start)", help_i18n_key = "omp.cli.arg.hook_args.session.help" },
+    { name = "spawn_options", type = "string", flag = "--spawn-options", required = false, stdin_field = "spawn_options", help = "Internal spawn options for session restoration", help_i18n_key = "omp.cli.arg.hook_args.spawn_options.help" },
+    { name = "prompt", type = "string", flag = "--prompt", required = false, stdin_field = "prompt", help = "Submitted user text used for the Workflow attempt marker", help_i18n_key = "omp.cli.arg.hook_args.prompt.help" },
+    { name = "final_answer", type = "string", flag = "--final-answer", required = false, stdin_field = "final_answer", help = "Assistant text from the settled turn", help_i18n_key = "omp.cli.arg.hook_args.final_answer.help" },
+    { name = "turn_error", type = "string", flag = "--turn-error", required = false, stdin_field = "turn_error", help = "Failure category from the settled turn", help_i18n_key = "omp.cli.arg.hook_args.turn_error.help" },
 ]
 
 [contributes.cli.arg_groups.children_args]

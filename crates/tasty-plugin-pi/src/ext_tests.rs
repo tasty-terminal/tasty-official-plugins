@@ -7,7 +7,7 @@ use std::path::Path;
 
 use crate::ext::EXT_FILES;
 use crate::hook;
-use crate::start::GENERATION_ENV;
+use crate::start::{CONTEXT_WINDOW_FLAG, GENERATION_ENV};
 
 fn source(name: &str) -> &'static str {
     EXT_FILES
@@ -144,6 +144,13 @@ fn the_extension_reads_the_generation_variable_the_start_line_sets() {
     let rest = &report()[start..];
     let name = &rest[..rest.find("\";").expect("end of GENERATION_ENV")];
     assert_eq!(name, GENERATION_ENV);
+}
+
+#[test]
+fn the_extension_registers_the_context_window_flag_the_spawn_line_sets() {
+    let flag = CONTEXT_WINDOW_FLAG.strip_prefix("--").unwrap();
+    assert!(source("context.ts").contains(&format!("CONTEXT_WINDOW_FLAG = \"{flag}\";")));
+    assert!(source("index.ts").contains("pi.registerFlag(CONTEXT_WINDOW_FLAG,"));
 }
 
 #[test]

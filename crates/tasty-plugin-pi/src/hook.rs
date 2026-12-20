@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 use tasty_plugin_agent_common::host_call::HostCall;
+use tasty_plugin_agent_common::task_turn::{self, TurnReport};
 use tasty_plugin_sdk::{IpcMethodError, PluginError, i18n::Translator};
 
 use crate::handlers::{require_target_surface, t_args};
@@ -74,16 +75,28 @@ pub(crate) fn event_names() -> impl Iterator<Item = &'static str> {
 }
 
 /// 이벤트마다 검사를 마친 입력.
-enum Report {
-    SessionStart { session: String, startup: bool },
-    TurnStart,
+enum Report<'a> {
+    SessionStart {
+        session: String,
+        startup: bool,
+    },
+    TurnStart {
+        task_prompt: Option<&'a str>,
+    },
     InputWait,
-    InputDone { running: bool },
-    Settled { aborted: bool },
-    SessionEnd { quit: bool },
+    InputDone {
+        running: bool,
+    },
+    Settled {
+        aborted: bool,
+        task_result: Option<TurnReport<'a>>,
+    },
+    SessionEnd {
+        quit: bool,
+    },
 }
 
-impl Report {
+impl Report<'_> {
     /// 대화 표지를 읽는 보고. quit과 startup이 아닌 시작은 표지와 무관하게 처리하므로 읽지 않는다.
     fn reads_dialog(&self) -> bool {
         match self {
@@ -97,7 +110,9 @@ impl Report {
     fn reads_launch_prompt(&self) -> bool {
         matches!(
             self,
-            Self::SessionStart { startup: true, .. } | Self::TurnStart | Self::InputDone { .. }
+            Self::SessionStart { startup: true, .. }
+                | Self::TurnStart { .. }
+                | Self::InputDone { .. }
         )
     }
 }
@@ -231,7 +246,29 @@ fn require_string(params: &Value, key: &str, tr: &Translator) -> Result<String, 
     }
 }
 
-fn read_input(event: Event, params: &Value, tr: &Translator) -> Result<Report, IpcMethodError> {
+fn task_field<'a>(
+    params: &'a Value,
+    key: &str,
+    tr: &Translator,
+) -> Result<Option<&'a str>, IpcMethodError> {
+    present(params, key)
+        .map(|value| {
+            value.as_str().ok_or_else(|| {
+                IpcMethodError::invalid_params(&tr.t_replace(
+                    "pi.hook.bad_task_field",
+                    "{key}",
+                    key,
+                ))
+            })
+        })
+        .transpose()
+}
+
+fn read_input<'a>(
+    event: Event,
+    params: &'a Value,
+    tr: &Translator,
+) -> Result<Report<'a>, IpcMethodError> {
     Ok(match event {
         Event::SessionStart => {
             let session = require_string(params, "session", tr)?;
@@ -241,14 +278,32 @@ fn read_input(event: Event, params: &Value, tr: &Translator) -> Result<Report, I
                 startup: reason == "startup",
             }
         }
-        Event::TurnStart => Report::TurnStart,
+        Event::TurnStart => Report::TurnStart {
+            task_prompt: task_field(params, "task_prompt", tr)?,
+        },
         Event::InputWait => Report::InputWait,
         Event::InputDone => Report::InputDone {
             running: require_bool(params, "running", tr)?,
         },
-        Event::Settled => Report::Settled {
-            aborted: require_bool(params, "aborted", tr)?,
-        },
+        Event::Settled => {
+            let aborted = require_bool(params, "aborted", tr)?;
+            let answer = task_field(params, "final_answer", tr)?;
+            let error = task_field(params, "turn_error", tr)?;
+            let task_result = match (answer, error) {
+                (None, None) => None,
+                _ if aborted => Some(TurnReport::Failed {
+                    error: "Pi turn was aborted",
+                }),
+                (_, Some(error)) => Some(TurnReport::Failed { error }),
+                (Some(answer), None) => Some(TurnReport::Ended {
+                    final_answer: (!answer.trim().is_empty()).then_some(answer),
+                }),
+            };
+            Report::Settled {
+                aborted,
+                task_result,
+            }
+        }
         Event::SessionEnd => Report::SessionEnd {
             quit: require_reason(params, &SESSION_END_REASONS, tr)? == "quit",
         },
@@ -465,7 +520,7 @@ pub(crate) fn handle_hook<H: HostCall>(
                 fx.set_state("idle")?;
             }
         }
-        Report::TurnStart => {
+        Report::TurnStart { task_prompt } => {
             match meta_get(host, surface, ACTIVITY_SEQ_META_KEY) {
                 Ok(value) => {
                     let next = next_activity_seq(value.as_deref(), surface);
@@ -478,15 +533,26 @@ pub(crate) fn handle_hook<H: HostCall>(
                     fx.failures += 1;
                 }
             }
-            fx.set_state(if dialog == Dialog::Closed {
+            let state = fx.set_state(if dialog == Dialog::Closed {
                 "active"
             } else {
                 "needs_input"
-            })?;
-            if launch_prompt {
+            });
+            if state.is_ok() && launch_prompt {
                 memory.update(surface, generation, |k| k.launch_prompt = Some(false));
                 fx.unset_meta(LAUNCH_PROMPT_META_KEY);
             }
+            if let Some(prompt) = task_prompt {
+                task_turn::send(
+                    host,
+                    "pi",
+                    surface,
+                    &TurnReport::Started {
+                        prompt: Some(prompt),
+                    },
+                );
+            }
+            state?;
         }
         Report::InputWait => {
             if dialog == Dialog::Settled {
@@ -514,23 +580,30 @@ pub(crate) fn handle_hook<H: HostCall>(
                 (_, false) => fx.set_state("idle")?,
             }
         }
-        Report::Settled { aborted } => {
+        Report::Settled {
+            aborted,
+            task_result,
+        } => {
             out["aborted"] = json!(aborted);
-            match dialog {
+            let state = match dialog {
                 Dialog::Open => {
                     set_dialog(Dialog::Settled);
                     fx.set_meta(DIALOG_META_KEY, &format!("{generation}:settled"));
-                    fx.set_state("needs_input")?;
+                    fx.set_state("needs_input")
                 }
                 Dialog::Settled => {
                     set_dialog(Dialog::Settled);
-                    fx.set_state("needs_input")?;
+                    fx.set_state("needs_input")
                 }
-                Dialog::Closed => {
-                    fx.set_state("idle")?;
+                Dialog::Closed => fx.set_state("idle").map(|()| {
                     fx.turn_ended();
-                }
+                }),
+            };
+            // Give the surface its usual completion before the task can close it.
+            if let Some(report) = task_result {
+                task_turn::send(host, "pi", surface, &report);
             }
+            state?;
         }
         Report::SessionEnd { quit: true } => {
             fx.set_state("idle")?;

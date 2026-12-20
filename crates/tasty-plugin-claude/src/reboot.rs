@@ -609,7 +609,8 @@ pub(crate) fn resume_with_options(
     options: &crate::session_options::SessionOptions,
 ) -> String {
     format!(
-        "{}{}\r",
+        "{}{}{}\r",
+        options.env_prefix(),
         resume_command(session_id, profile_file, permission_mode).trim_end_matches('\r'),
         options.flags(),
     )
@@ -631,12 +632,12 @@ pub(crate) fn resume_run_line(
         account,
         spawn: None,
         prompt: None,
+        disable_1m_context: options.disable_1m_context(),
         claude_args: ClaudeArgs {
             session: Some(Session::Resume(session_id.to_owned())),
             settings: profile_file.map(String::from),
             permission_mode: permission_mode.map(String::from),
-            model: options.model.clone(),
-            effort: options.effort.clone(),
+            options: options.clone(),
         }
         .to_vec(),
     };

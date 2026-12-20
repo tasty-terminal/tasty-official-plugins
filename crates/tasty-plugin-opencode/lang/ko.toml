@@ -89,7 +89,7 @@ help = "이 훅이 속한 등록의 ID. 같은 호출자와 대상의 새 등록
 description = "내부용: OpenCode 연동 모듈이 보낸 상태 보고를 그 터미널에 반영합니다"
 
 [opencode.cli.arg.hook_args.event]
-help = "보고: session-start, pending, restore, turn-start, input-wait, input-done, settled, session-end"
+help = "보고: session-start, pending, restore, turn-start, turn-prompt, turn-rejected, turn-failed, input-wait, input-done, settled, session-end"
 
 [opencode.cli.arg.hook_args.surface]
 help = "opencode 인스턴스가 실행 중인 서피스(기본값: 호출자의 TASTY_SURFACE_ID)"
@@ -131,3 +131,27 @@ help = "저장한 세션을 ID로 재개합니다"
 turn_ended = "서피스 {target}가 턴을 마쳤습니다({kind})"
 needs_input = "서피스 {target}가 입력을 기다립니다({kind})"
 exited = "서피스 {target}가 종료됐습니다({kind})"
+
+[opencode.cli.arg.spawn_args.model]
+help = "모델 이름(provider/model)"
+
+[opencode.cli.arg.spawn_args.context_window]
+help = "컨텍스트 토큰 한도(--model과 --max-output-tokens 필요)"
+
+[opencode.cli.arg.spawn_args.max_output_tokens]
+help = "--context-window와 함께 쓸 출력 토큰 한도"
+
+[opencode.cli.arg.spawn_args.effort]
+help = "OpenCode 모델 변형"
+
+[opencode.cli.arg.hook_args.spawn_options]
+help = "세션 복원용 내부 옵션"
+
+[opencode.cli.arg.hook_args.prompt]
+help = "Workflow 시도 표지를 찾을 사용자 입력"
+
+[opencode.cli.arg.hook_args.final_answer]
+help = "완료한 턴의 최종 응답"
+
+[opencode.cli.arg.hook_args.turn_error]
+help = "턴 실패 요약"

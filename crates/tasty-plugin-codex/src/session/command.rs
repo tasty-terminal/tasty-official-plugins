@@ -7,6 +7,8 @@
 
 use std::path::Path;
 
+use crate::spawn_options::{AUTO_COMPACT_KEY, CONTEXT_WINDOW_KEY, EFFORT_KEY};
+
 /// 작은따옴표로 감싼 POSIX 셸 단어.
 pub(crate) fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
@@ -64,7 +66,7 @@ pub(crate) fn policy_tokens(policy_args: &str) -> Vec<String> {
     policy_args.split_whitespace().map(str::to_string).collect()
 }
 
-/// helper가 TUI에 넘길 수 있는 인자인지 검사한다. 정책·모델 외의 옵션은 받지 않는다.
+/// helper가 TUI에 넘길 수 있는 정책·모델·토큰 옵션만 허용한다.
 pub(crate) fn validate_tui_args(args: &[String]) -> Result<(), String> {
     let value_ok = |v: &str| {
         !v.is_empty()
@@ -85,12 +87,13 @@ pub(crate) fn validate_tui_args(args: &[String]) -> Result<(), String> {
                 i += 2;
             }
             "-c" => {
-                if args
-                    .get(i + 1)
-                    .and_then(|v| crate::spawn_options::effort_config(v))
-                    .is_none()
-                {
-                    return Err("only a valid model_reasoning_effort override is supported".into());
+                if !args.get(i + 1).is_some_and(|v| {
+                    crate::spawn_options::effort_config(v).is_some()
+                        || crate::spawn_options::token_config(v).is_some()
+                }) {
+                    return Err(format!(
+                        "expected a valid {EFFORT_KEY}, {CONTEXT_WINDOW_KEY}, or {AUTO_COMPACT_KEY} override"
+                    ));
                 }
                 i += 2;
             }
@@ -113,7 +116,7 @@ pub(crate) fn with_model(mut args: Vec<String>, model: Option<&str>) -> Vec<Stri
     args
 }
 
-/// 재개할 thread에 적용할 승인·sandbox·모델.
+/// 재개할 thread에 적용할 승인·sandbox·모델·토큰 설정.
 ///
 /// Codex 0.154 TUI는 `--remote`로 기존 thread를 재개할 때 승인·sandbox 재정의(`-a`·`-s`·
 /// `--dangerously-bypass-approvals-and-sandbox`)가 있으면 "Permission overrides are not supported
@@ -126,10 +129,12 @@ pub(crate) struct ResumeSettings {
     pub sandbox: Option<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub context_window: Option<i64>,
+    pub auto_compact_tokens: Option<i64>,
 }
 
 impl ResumeSettings {
-    /// helper 인자에서 정책·모델을 읽는다. 우회 플래그는 승인 never와 danger-full-access다.
+    /// helper 인자에서 정책·모델·토큰 설정을 읽는다.
     pub(crate) fn from_tui_args(args: &[String]) -> Self {
         let mut out = Self::default();
         let mut it = args.iter();
@@ -139,10 +144,18 @@ impl ResumeSettings {
                 "-s" => out.sandbox = it.next().cloned(),
                 "-m" => out.model = it.next().cloned(),
                 "-c" => {
-                    out.effort = it
-                        .next()
-                        .and_then(|v| crate::spawn_options::effort_config(v))
-                        .map(str::to_owned)
+                    if let Some(arg) = it.next() {
+                        if let Some(effort) = crate::spawn_options::effort_config(arg) {
+                            out.effort = Some(effort.to_owned());
+                        }
+                        match crate::spawn_options::token_config(arg) {
+                            Some((CONTEXT_WINDOW_KEY, value)) => out.context_window = Some(value),
+                            Some((AUTO_COMPACT_KEY, value)) => {
+                                out.auto_compact_tokens = Some(value)
+                            }
+                            _ => {}
+                        }
+                    }
                 }
                 "--dangerously-bypass-approvals-and-sandbox" => {
                     out.approval = Some("never".into());
@@ -167,13 +180,19 @@ impl ResumeSettings {
             p["model"] = m.as_str().into();
         }
         if let Some(e) = &self.effort {
-            p["config"] = serde_json::json!({"model_reasoning_effort": e});
+            p["config"][EFFORT_KEY] = e.as_str().into();
+        }
+        if let Some(value) = self.context_window {
+            p["config"][CONTEXT_WINDOW_KEY] = value.into();
+        }
+        if let Some(value) = self.auto_compact_tokens {
+            p["config"][AUTO_COMPACT_KEY] = value.into();
         }
         p
     }
 
     /// 서버 응답이 요청한 값을 적용했는지 확인한다. 이미 로드된 thread는 다른 값을 무시하고 기존
-    /// 설정으로 응답할 수 있다.
+    /// 설정으로 응답할 수 있다. Codex 0.177.3 응답에는 토큰 설정이 없다.
     pub(crate) fn verify(&self, result: &serde_json::Value) -> Result<(), String> {
         if let Some(want) = &self.approval {
             let got = result.get("approvalPolicy");
@@ -218,7 +237,7 @@ impl ResumeSettings {
     }
 }
 
-/// 재개하는 TUI에 넘길 인자. 정책·모델은 helper가 서버에 적용하므로 뺀다.
+/// 재개하는 TUI에 넘길 인자. 정책·모델·토큰 설정은 helper가 서버에 적용하므로 뺀다.
 pub(crate) fn resume_tui_args(args: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut it = args.iter();

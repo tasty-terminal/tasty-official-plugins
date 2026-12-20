@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 use serde_json::Value;
 
 use super::auth::AUTH_ENV;
-use super::line::TRIM_FLAG;
+use super::line::{CONTEXT_FLAG, TRIM_FLAG};
 use super::shell_env::{ACCOUNT_DIR_ENV, BASE_DIR_ENV};
 use super::spec::{self, RootView};
 
@@ -40,6 +40,7 @@ pub(crate) struct Args {
     pub token_file: Option<PathBuf>,
     pub prompt_file: Option<PathBuf>,
     pub trim: bool,
+    pub disable_1m_context: Option<bool>,
     pub claude: Vec<OsString>,
 }
 
@@ -70,6 +71,13 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Args, String> {
             "--token-file" => out.token_file = Some(PathBuf::from(value(flag)?)),
             "--prompt-file" => out.prompt_file = Some(PathBuf::from(value(flag)?)),
             TRIM_FLAG => out.trim = true,
+            CONTEXT_FLAG => {
+                out.disable_1m_context = Some(match value(flag)?.to_str() {
+                    Some("1") => true,
+                    Some("0") => false,
+                    _ => return Err(format!("{CONTEXT_FLAG} needs 0 or 1")),
+                });
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -252,6 +260,12 @@ pub(crate) fn prepare(raw: &[OsString], inputs: Inputs) -> Result<Prepared, Refu
         command.arg("--").arg(prompt);
     }
     command.env(RUN_ID_ENV, &run_id);
+    if let Some(disabled) = args.disable_1m_context {
+        command.env(
+            crate::session_options::DISABLE_1M_CONTEXT_ENV,
+            if disabled { "1" } else { "0" },
+        );
+    }
     // 터미널 환경에 든 다른 계정의 홈을 물려주지 않는다.
     match home {
         Some(home) => {

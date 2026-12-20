@@ -408,6 +408,9 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
                 ("prompt", flag("string", "--prompt", false)),
                 ("role", flag("string", "--role", false)),
                 ("nickname", flag("string", "--nickname", false)),
+                ("model", flag("string", "--model", false)),
+                ("effort", flag("string", "--effort", false)),
+                ("context_window", flag("i64", "--context-window", false)),
             ],
         },
         Expected {
@@ -458,6 +461,9 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
                 ("reason", stdin_flag("--reason", "reason")),
                 ("aborted", stdin_flag("--aborted", "aborted")),
                 ("running", stdin_flag("--running", "running")),
+                ("task_prompt", stdin_flag("--task-prompt", "task_prompt")),
+                ("final_answer", stdin_flag("--final-answer", "final_answer")),
+                ("turn_error", stdin_flag("--turn-error", "turn_error")),
             ],
         },
         Expected {
@@ -822,6 +828,102 @@ fn a_hook_report_built_from_the_declared_arguments_and_stdin_reaches_the_handler
         cli_request(&manifest, "hook_args", &["turn-start"], &over, &json!({})),
         Err("--ord".to_owned())
     );
+}
+
+#[test]
+fn task_turn_reports_from_stdin_pass_hook_validation_and_preserve_completion() {
+    use crate::hook_tests::{G, ModelHost, S};
+    let manifest = manifest();
+    let host = ModelHost::new();
+    let surface = S.to_string();
+    let report = |event, generation, order, stdin| {
+        let params = cli_request(
+            &manifest,
+            "hook_args",
+            &[event],
+            &[
+                ("--surface", &surface),
+                ("--gen", generation),
+                ("--ord", order),
+            ],
+            &stdin,
+        )
+        .expect("stdin request");
+        hook_dispatch(&host, &params)
+    };
+
+    report(
+        "turn-start",
+        G,
+        "1",
+        json!({ "task_prompt": "[tasty-task-attempt:a1]" }),
+    )
+    .unwrap();
+    let settled = json!({ "aborted": false, "final_answer": "actual\nanswer" });
+    assert_eq!(
+        report("settled", "ffffffffffffffff", "2", settled.clone()).unwrap()["ignored"],
+        "stale_generation"
+    );
+    report("settled", G, "2", settled.clone()).unwrap();
+    assert_eq!(
+        report("settled", G, "2", settled).unwrap()["ignored"],
+        "stale_order"
+    );
+    report("turn-start", G, "3", json!({ "task_prompt": "" })).unwrap();
+    report(
+        "settled",
+        G,
+        "4",
+        json!({ "aborted": false, "turn_error": "Pi turn failed" }),
+    )
+    .unwrap();
+    report(
+        "settled",
+        G,
+        "5",
+        json!({ "aborted": true, "final_answer": "partial" }),
+    )
+    .unwrap();
+
+    let calls = host.calls();
+    let turns: Vec<_> = calls
+        .iter()
+        .filter(|(method, _)| method == "agent.task_turn_report")
+        .map(|(_, params)| params.clone())
+        .collect();
+    assert_eq!(
+        turns,
+        [
+            json!({ "provider": "pi", "surface_id": S, "event": "turn_started", "prompt_seen": true, "attempt_marker": "a1" }),
+            json!({ "provider": "pi", "surface_id": S, "event": "turn_ended", "final_answer": "actual\nanswer" }),
+            json!({ "provider": "pi", "surface_id": S, "event": "turn_started", "prompt_seen": true, "attempt_marker": null }),
+            json!({ "provider": "pi", "surface_id": S, "event": "turn_ended", "error": "Pi turn failed" }),
+            json!({ "provider": "pi", "surface_id": S, "event": "turn_ended", "error": "Pi turn was aborted" }),
+        ]
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(method, _)| method == "surface.completion")
+            .count(),
+        3
+    );
+
+    assert!(calls.windows(2).any(|pair| {
+        pair[0].0 == "surface.completion" && pair[1].1["final_answer"] == "actual\nanswer"
+    }));
+
+    let err = report(
+        "settled",
+        G,
+        "6",
+        json!({
+            "aborted": false, "final_answer": { "private": "must not be in the error" },
+        }),
+    )
+    .unwrap_err();
+    assert!(!err.message.contains("private"));
+    assert_eq!(host.calls(), calls);
 }
 
 /// `--surface`의 세 경계: 호스트 surface id 공간, u32 최댓값(엔진이 거절), u32 밖(CLI가 거절).

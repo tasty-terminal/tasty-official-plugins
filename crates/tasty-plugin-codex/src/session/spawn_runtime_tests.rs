@@ -36,12 +36,53 @@ fn actual_tui_argv_and_resumed_settings_preserve_child_overrides() {
     ] {
         assert!(validate_tui_args(&["-c".into(), bad.into()]).is_err());
     }
+    for key in ["model_context_window", "model_auto_compact_token_limit"] {
+        for bad in [
+            "",
+            "0",
+            "-1",
+            "+1",
+            "01",
+            "1.0",
+            "9223372036854775808",
+            "1\n",
+            "1 -c x=1",
+            "1;id",
+        ] {
+            assert!(validate_tui_args(&["-c".into(), format!("{key}={bad}")]).is_err());
+        }
+    }
     let default = ResumeSettings::from_tui_args(&[]);
     assert_eq!(
         default.params("t"),
         json!({"threadId":"t","excludeTurns":true})
     );
     assert_eq!(default.verify(&Value::Null), Ok(()));
+}
+
+#[test]
+fn token_overrides_reach_fresh_tui_and_move_to_resume_rpc_on_reopen() {
+    let mut args = Args {
+        tui_args: policy_tokens(
+            "-c model_context_window=128000 -c model_auto_compact_token_limit=64000",
+        ),
+        ..Default::default()
+    };
+    let tui = |args: &Args| {
+        tui_command("ws://127.0.0.1:32100", None, args, None)
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+    };
+    assert!(tui(&args).ends_with(&args.tui_args));
+    args.resume = Some("019f55e7-3dfa-7a00-8000-0000000000aa".into());
+    for value in args.tui_args.iter().skip(1).step_by(2) {
+        assert!(!tui(&args).contains(value));
+    }
+    assert_eq!(
+        ResumeSettings::from_tui_args(&args.tui_args).params(args.resume.as_deref().unwrap())["config"],
+        json!({"model_context_window":128000,"model_auto_compact_token_limit":64000})
+    );
 }
 
 fn assert_mock_tui_overrides(model: &str, effort: &str, args: &[String], resume: Option<String>) {

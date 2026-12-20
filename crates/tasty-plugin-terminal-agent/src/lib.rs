@@ -51,7 +51,14 @@ impl Agent {
             (dir.join("bridge.mjs"), include_str!("bridge.mjs")),
             (dir.join("notify.mjs"), include_str!("notify.mjs")),
             (script.clone(), source),
-        ] {
+        ]
+        .into_iter()
+        .chain((self == Self::OpenCode).then(|| {
+            (
+                dir.join("opencode-options.mjs"),
+                include_str!("opencode-options.mjs"),
+            )
+        })) {
             if std::fs::read(&path).ok().as_deref() == Some(contents.as_bytes()) {
                 continue;
             }
@@ -90,7 +97,14 @@ impl Plugin for Runtime {
     fn create_surface(&mut self, _: SurfaceCreateCtx) -> SurfaceResult {
         SurfaceResult::default()
     }
-    fn handle_ipc_method(&mut self, ctx: IpcMethodCtx) -> Result<Value> {
+    fn handle_ipc_method(&mut self, mut ctx: IpcMethodCtx) -> Result<Value> {
+        if ctx.method == format!("{}.spawn", self.agent.name()) {
+            let extra: &[&str] = match self.agent {
+                Agent::Omp => &["extended_context"],
+                Agent::OpenCode => &["max_output_tokens"],
+            };
+            tasty_plugin_agent_common::spawn::unpack_options(&mut ctx.params, extra)?;
+        }
         self.dispatch(&ctx.host, &ctx.method, &ctx.params)
     }
 }
@@ -126,14 +140,30 @@ impl Runtime {
             return Ok(h.call(&format!("terminal.{op}"), args)?);
         }
         if op == "launch" {
-            return self.start(h, p, None);
+            return self.start(h, p, None, None);
         }
         if op == "notify_done" {
             return self.notify(h, p);
         }
+        if op == "spawn" {
+            let external = string(p, "parent_external")?;
+            if let Some(key) = external {
+                if !["task:", "run:"].iter().any(|prefix| {
+                    key.strip_prefix(prefix)
+                        .is_some_and(|suffix| !suffix.is_empty())
+                }) {
+                    return Err(Error::invalid_params("parent_external"));
+                }
+                if target.is_some() {
+                    return Err(Error::invalid_params("surface, parent_external"));
+                }
+            } else if target.is_none() {
+                return Err(Error::invalid_params("surface"));
+            }
+            return self.start(h, p, target, external);
+        }
         let id = target.ok_or_else(|| Error::invalid_params("surface"))?;
         match op {
-            "spawn" => self.start(h, p, Some(id)),
             "parent_of" => Ok(h.call("terminal.parent", json!({"surface":id}))?),
             "state" => {
                 let mut out = h.call("terminal.state", json!({"surface":id}))?;

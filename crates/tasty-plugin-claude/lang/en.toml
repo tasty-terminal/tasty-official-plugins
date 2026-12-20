@@ -37,6 +37,11 @@ io_error = "checklist marker I/O failed: {}"
 unowned_session_options = "Cannot restore legacy Claude model/effort options without a matching session owner or saved session record. Existing restore information was preserved."
 invalid_session_option = "Invalid session option: {}. Use a nonempty string token that does not start with a hyphen or contain whitespace/control characters."
 invalid_effort = "Invalid effort. Expected one of: {}."
+invalid_context_window = "context_window must be the integer 200000 or 1000000."
+invalid_auto_compact_tokens = "auto_compact_tokens must be an integer from 100000 through 9007199254740991."
+context_window_suffix_conflict = "context_window=200000 conflicts with a model ending in [1m]."
+context_window_requires_model = "context_window=1000000 requires an explicit Claude model that supports 1M context, such as sonnet or claude-opus-4-8."
+auto_compact_exceeds_context_window = "auto_compact_tokens cannot exceed the requested context_window."
 missing_surface_id = "Missing required 'surface' (or 'surface_id') parameter"
 missing_surface_no_env = "Missing required 'surface' (or 'surface_id') parameter (and TASTY_SURFACE_ID is not set in the environment)"
 target_surface_not_a_number = "Invalid target surface value: {}. Use an unsigned integer that fits in 32 bits. Larger values are rejected to avoid selecting a different surface."
@@ -632,6 +637,12 @@ help = "Model for this child session only (alias, full ID or provider identifier
 
 [claude.cli.arg.spawn_args.effort]
 help = "Effort for this child session only: low|medium|high|xhigh|max|ultracode. Overrides profile effort without editing it; retained on same-session restore. Availability depends on Claude CLI and model."
+
+[claude.cli.arg.spawn_args.context_window]
+help = "Claude context window for this child: 200000 or 1000000. Use --model with a supported Claude model for 1000000."
+
+[claude.cli.arg.spawn_args.auto_compact_tokens]
+help = "Claude auto-compact window for this child in tokens (at least 100000)."
 
 [claude.idle_check]
 state_failed = "could not read the state of surface {0}: {1}"

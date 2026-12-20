@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.claude"
 name = "Claude Code"
-version = "0.3.83"
+version = "0.3.84"
 description = "Claude Code CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -182,6 +182,8 @@ flags = [
     { name = "permission_mode", type = "string", flag = "--permission-mode", required = false, help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An unknown saved value stops the call with an error instead of being ignored. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode.", help_i18n_key = "claude.cli.arg.spawn_args.permission_mode.help" },
     { name = "model", type = "string", flag = "--model", required = false, help = "Model for this child session only (alias, full ID or provider identifier). Overrides profile model without editing it; retained on same-session restore. Omit to use Claude defaults.", help_i18n_key = "claude.cli.arg.spawn_args.model.help" },
     { name = "effort", type = "string", flag = "--effort", required = false, help = "Effort for this child session only: low|medium|high|xhigh|max|ultracode. Overrides profile effort without editing it; retained on same-session restore. Availability depends on Claude CLI and model.", help_i18n_key = "claude.cli.arg.spawn_args.effort.help" },
+    { name = "context_window", type = "u32", flag = "--context-window", required = false, help = "Claude context window for this child: 200000 or 1000000. Use --model with a supported Claude model for 1000000.", help_i18n_key = "claude.cli.arg.spawn_args.context_window.help" },
+    { name = "auto_compact_tokens", type = "i64", flag = "--auto-compact-tokens", required = false, help = "Claude auto-compact window for this child in tokens (at least 100000).", help_i18n_key = "claude.cli.arg.spawn_args.auto_compact_tokens.help" },
     { name = "account", type = "string", flag = "--account", required = false, help = "Account to run the child with: an account ID (see 'claude account-list') or 'system' for the System default. Defaults to the default account", help_i18n_key = "claude.cli.arg.spawn_args.account.help" },
 ]
 

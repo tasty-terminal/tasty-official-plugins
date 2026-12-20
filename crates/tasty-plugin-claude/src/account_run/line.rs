@@ -9,6 +9,8 @@ use std::path::PathBuf;
 
 use tasty_plugin_agent_common::accounts::AccountArg;
 
+use crate::session_options::SessionOptions;
+
 pub(crate) use super::word::shell_word;
 
 /// 설치 폴더 안의 플러그인 실행 파일 이름.
@@ -109,6 +111,7 @@ pub(crate) struct RunLine {
     pub account: AccountArg,
     pub spawn: Option<SpawnEnv>,
     pub prompt: Option<PromptArg>,
+    pub disable_1m_context: Option<bool>,
     /// 자식 `claude`에 그대로 넘길 인자. 첫 프롬프트는 넣지 않는다.
     pub claude_args: Vec<String>,
 }
@@ -144,6 +147,10 @@ impl RunLine {
                 push(TRIM_FLAG, TRIM_FLAG)?;
             }
         }
+        if let Some(disabled) = self.disable_1m_context {
+            push(CONTEXT_FLAG, CONTEXT_FLAG)?;
+            push(CONTEXT_FLAG, if disabled { "1" } else { "0" })?;
+        }
         push("--", "--")?;
         for (i, arg) in self.claude_args.iter().enumerate() {
             // 오류 문구에는 값 대신 바로 앞 옵션 이름을 쓴다.
@@ -159,6 +166,7 @@ impl RunLine {
 
 /// spawn 갈래의 끝 줄바꿈 지우기 플래그.
 pub(crate) const TRIM_FLAG: &str = "--prompt-trim-trailing-newlines";
+pub(crate) const CONTEXT_FLAG: &str = "--disable-1m-context";
 
 /// 자식 `claude`의 실행 인자. 세션은 새 세션(`--session-id`)이거나 재개(`-r`)다.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -166,8 +174,7 @@ pub(crate) struct ClaudeArgs {
     pub session: Option<Session>,
     pub settings: Option<String>,
     pub permission_mode: Option<String>,
-    pub model: Option<String>,
-    pub effort: Option<String>,
+    pub options: SessionOptions,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,12 +197,7 @@ impl ClaudeArgs {
         if let Some(mode) = &self.permission_mode {
             out.extend(["--permission-mode".to_owned(), mode.clone()]);
         }
-        if let Some(model) = &self.model {
-            out.extend(["--model".to_owned(), model.clone()]);
-        }
-        if let Some(effort) = &self.effort {
-            out.extend(["--effort".to_owned(), effort.clone()]);
-        }
+        out.extend(self.options.argv());
         out
     }
 }

@@ -38,6 +38,11 @@ io_error = "检查清单标记 I/O 失败：{}"
 unowned_session_options = "缺少匹配的会话所有者或已保存的会话记录，无法恢复旧版 Claude 模型/推理强度选项。已保留现有恢复信息。"
 invalid_session_option = "会话选项无效：{}。使用非空字符串令牌，且不得以连字符开头或包含空白字符/控制字符。"
 invalid_effort = "effort 无效。允许的值：{}。"
+invalid_context_window = "context_window 必须是整数 200000 或 1000000。"
+invalid_auto_compact_tokens = "auto_compact_tokens 必须是 100000 至 9007199254740991 之间的整数。"
+context_window_suffix_conflict = "context_window=200000 不能与以 [1m] 结尾的模型一起使用。"
+context_window_requires_model = "context_window=1000000 需要明确指定支持 1M 上下文的 Claude 模型，例如 sonnet 或 claude-opus-4-8。"
+auto_compact_exceeds_context_window = "auto_compact_tokens 不得超过指定的 context_window。"
 missing_surface_id = "缺少必需参数 'surface'（或 'surface_id'）"
 missing_surface_no_env = "缺少必需参数 'surface'（或 'surface_id'）（环境中也未设置 TASTY_SURFACE_ID）"
 target_surface_not_a_number = "目标 Surface 值无效：{}。使用 32 位无符号整数。超出范围的值会被拒绝，以免选中其他 Surface。"
@@ -632,6 +637,12 @@ help = "仅用于此子会话的模型（别名、完整 ID 或提供商标识�
 
 [claude.cli.arg.spawn_args.effort]
 help = "仅用于此子会话的推理强度：low|medium|high|xhigh|max|ultracode。覆盖配置档的推理强度设置而不修改配置档；恢复同一会话时保留。可用性取决于 Claude CLI 和模型。"
+
+[claude.cli.arg.spawn_args.context_window]
+help = "此子会话的 Claude 上下文窗口（200000 或 1000000）。使用 1000000 时，请用 --model 指定支持的 Claude 模型。"
+
+[claude.cli.arg.spawn_args.auto_compact_tokens]
+help = "此子会话的 Claude 自动压缩窗口大小（至少 100000 个词元）。"
 
 [claude.idle_check]
 state_failed = "无法读取 Surface {0} 的状态：{1}"

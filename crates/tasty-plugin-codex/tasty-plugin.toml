@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.codex"
 name = "Codex"
-version = "0.3.92"
+version = "0.3.93"
 description = "Codex CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -184,6 +184,8 @@ flags = [
 flags = [
     { name = "model", type = "string", flag = "--model", required = false, help = "Model for this child session only; availability is checked by Codex", help_i18n_key = "codex.cli.arg.spawn_args.model.help" },
     { name = "effort", type = "string", flag = "--effort", required = false, help = "Reasoning effort for this child: none|minimal|low|medium|high|xhigh|max|ultra", help_i18n_key = "codex.cli.arg.spawn_args.effort.help" },
+    { name = "context_window", type = "i64", flag = "--context-window", required = false, help = "Model context window for this child, in tokens (positive integer)", help_i18n_key = "codex.cli.arg.spawn_args.context_window.help" },
+    { name = "auto_compact_tokens", type = "i64", flag = "--auto-compact-tokens", required = false, help = "Auto-compaction threshold for this child, in tokens (positive integer)", help_i18n_key = "codex.cli.arg.spawn_args.auto_compact_tokens.help" },
     { name = "surface",   type = "u32",    flag = "--surface",   required = false, help = "Parent surface ID (defaults to caller's TASTY_SURFACE_ID)", help_i18n_key = "codex.cli.arg.spawn_args.surface.help" },
     { name = "workspace", type = "string", flag = "--workspace", required = true,  help = "Target workspace (ID or name)", help_i18n_key = "codex.cli.arg.spawn_args.workspace.help" },
     { name = "pane",      type = "u32",    flag = "--pane",      required = false, help = "Target pane ID (defaults to the first pane in the workspace)", help_i18n_key = "codex.cli.arg.spawn_args.pane.help" },

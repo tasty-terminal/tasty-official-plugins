@@ -57,7 +57,10 @@ pub(crate) fn optional_u32(
 }
 
 /// surface와 surface_id를 한 대상으로 읽는다. 둘이 다르거나 값이 틀리면 거절한다.
-fn optional_target_surface(params: &Value, tr: &Translator) -> Result<Option<u32>, IpcMethodError> {
+pub(crate) fn optional_target_surface(
+    params: &Value,
+    tr: &Translator,
+) -> Result<Option<u32>, IpcMethodError> {
     target_surface(params).map_err(|e| match e {
         TargetSurfaceError::Malformed { key, raw } => IpcMethodError::invalid_params(&t_args(
             tr,

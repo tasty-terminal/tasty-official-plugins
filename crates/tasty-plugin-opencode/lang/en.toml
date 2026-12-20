@@ -89,7 +89,7 @@ help = "Id of the registration this hook belongs to; a newer registration of the
 description = "Internal: apply a state report from the OpenCode adapter to its terminal"
 
 [opencode.cli.arg.hook_args.event]
-help = "Report: session-start, pending, restore, turn-start, input-wait, input-done, settled or session-end"
+help = "Report: session-start, pending, restore, turn-start, turn-prompt, turn-rejected, turn-failed, input-wait, input-done, settled or session-end"
 
 [opencode.cli.arg.hook_args.surface]
 help = "Surface the OpenCode instance runs in (defaults to caller's TASTY_SURFACE_ID)"
@@ -131,3 +131,27 @@ help = "Resume a saved session by ID"
 turn_ended = "surface {target} finished its turn (via {kind})"
 needs_input = "surface {target} is waiting for input (via {kind})"
 exited = "surface {target} exited (via {kind})"
+
+[opencode.cli.arg.spawn_args.model]
+help = "OpenCode model in provider/model format"
+
+[opencode.cli.arg.spawn_args.context_window]
+help = "Context limit in tokens. Requires --model and --max-output-tokens"
+
+[opencode.cli.arg.spawn_args.max_output_tokens]
+help = "Output limit in tokens for --context-window"
+
+[opencode.cli.arg.spawn_args.effort]
+help = "OpenCode model variant"
+
+[opencode.cli.arg.hook_args.spawn_options]
+help = "Internal spawn options for session restoration"
+
+[opencode.cli.arg.hook_args.prompt]
+help = "Submitted user text used for the Workflow attempt marker"
+
+[opencode.cli.arg.hook_args.final_answer]
+help = "Assistant text from the settled turn"
+
+[opencode.cli.arg.hook_args.turn_error]
+help = "Failure category from the settled turn"

@@ -191,6 +191,10 @@ export class FakePi {
   sent: Sent[] = [];
   attempts = 0;
   refuse: Error | undefined = undefined;
+  registerFlag(): void {}
+  getFlag(): undefined {
+    return undefined;
+  }
   sendMessage(message: unknown, options: unknown): void {
     this.attempts += 1;
     if (this.refuse !== undefined) throw this.refuse;

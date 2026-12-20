@@ -37,6 +37,11 @@ io_error = "checklist marker ファイルの入出力に失敗しました: {}"
 unowned_session_options = "一致するセッション所有者または保存済みセッション記録がないため、旧形式のClaudeモデル・effort設定を復元できません。既存の復元情報は保持しました。"
 invalid_session_option = "無効なセッションオプション: {}。空でなく、ハイフンで始まらず、空白・制御文字を含まない文字列を指定してください。"
 invalid_effort = "無効なeffortです。指定可能な値: {}。"
+invalid_context_window = "context_window には整数の 200000 または 1000000 を指定してください。"
+invalid_auto_compact_tokens = "auto_compact_tokens には 100000 以上 9007199254740991 以下の整数を指定してください。"
+context_window_suffix_conflict = "context_window=200000 は [1m] で終わるモデルと併用できません。"
+context_window_requires_model = "context_window=1000000 には sonnet や claude-opus-4-8 など、1M 対応の Claude モデルを明示してください。"
+auto_compact_exceeds_context_window = "auto_compact_tokens は指定した context_window を超えることができません。"
 missing_surface_id = "必須パラメータ 'surface'(または 'surface_id')がありません"
 missing_surface_no_env = "必須パラメータ 'surface'(または 'surface_id')がありません(環境変数 TASTY_SURFACE_ID も未設定です)"
 target_surface_not_a_number = "対象 surface の値 {} は無効です。符号なし32ビット整数を指定してください。別の対象に変わらないよう、大きすぎる値は切り捨てずに拒否します。"
@@ -631,6 +636,12 @@ help = "この子セッションのモデル（エイリアス、完全なID、�
 
 [claude.cli.arg.spawn_args.effort]
 help = "この子セッションのeffort: low|medium|high|xhigh|max|ultracode。プロファイルを変更せずeffort設定より優先し、同じセッションの復元でも保持します。対応状況はClaude CLIとモデルによって異なります。"
+
+[claude.cli.arg.spawn_args.context_window]
+help = "この子の Claude コンテキストサイズ（200000 または 1000000）。1000000 の場合は --model で対応する Claude モデルを指定してください。"
+
+[claude.cli.arg.spawn_args.auto_compact_tokens]
+help = "この子の Claude 自動圧縮ウィンドウのトークン数（最小 100000）。"
 
 [claude.idle_check]
 state_failed = "サーフェス {0} の状態を読み取れませんでした: {1}"

@@ -39,6 +39,7 @@ spawn_thread_failed = "failed to spawn the reboot thread: {detail}"
 no_active_session = "no active codex session on surface {surface} (codex-session-id meta not set — are tasty hooks installed and trusted? run `tasty codex install`, then approve via /hooks in codex)"
 
 [codex.params]
+invalid_token_option = "Invalid {key}: expected a positive integer within the signed 64-bit range"
 invalid_model_option = "Invalid {key}: expected a nonempty model identifier or a supported reasoning effort (none, minimal, low, medium, high, xhigh, max, ultra)"
 missing = "Missing required '{key}' parameter"
 missing_target_surface = "Missing required 'surface' (or 'surface_id') parameter"
@@ -435,6 +436,12 @@ help = "Model for this child session only; availability is checked by Codex"
 
 [codex.cli.arg.spawn_args.effort]
 help = "Reasoning effort for this child: none|minimal|low|medium|high|xhigh|max|ultra"
+
+[codex.cli.arg.spawn_args.context_window]
+help = "Model context window for this child, in tokens (positive integer)"
+
+[codex.cli.arg.spawn_args.auto_compact_tokens]
+help = "Auto-compaction threshold for this child, in tokens (positive integer)"
 
 [codex.settings_check]
 bad_proposed = "'proposed' must be a JSON object of setting keys and values"

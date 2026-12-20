@@ -736,6 +736,43 @@ fn the_server_runs_the_child_and_routes_its_turns_to_the_attach_parent() {
     );
 }
 
+#[test]
+fn attach_spawn_forwards_and_validates_token_options_on_both_sides() {
+    let fx = Fixture::new();
+    let mirror = Host::new(&fx, client);
+    spawn(
+        &fx,
+        &mirror,
+        json!({"workspace":"3","surface":5,"context_window":128000,"auto_compact_tokens":64000}),
+    )
+    .unwrap();
+    let calls = mirror.params_of("attach.agent_call");
+    let forwarded = &calls[0]["params"];
+    assert_eq!(forwarded["context_window"], 128000);
+    assert_eq!(forwarded["auto_compact_tokens"], 64000);
+
+    let remote = Host::new(&fx, server);
+    spawn(&fx, &remote, origin(forwarded.clone())).unwrap();
+    let sent = remote.params_of("surface.send");
+    let line = sent[0]["text"].as_str().unwrap();
+    assert!(line.contains("'-c' 'model_context_window=128000'"));
+    assert!(line.contains("'-c' 'model_auto_compact_token_limit=64000'"));
+
+    let invalid = json!({"context_window":0,"auto_compact_tokens":64000});
+    let mirror = Host::new(&fx, client);
+    let mut params = invalid.clone();
+    params["workspace"] = "3".into();
+    params["surface"] = 5.into();
+    assert_eq!(spawn(&fx, &mirror, params).unwrap_err().code, -32602);
+    assert!(mirror.methods().is_empty());
+    let remote = Host::new(&fx, server);
+    assert_eq!(
+        spawn(&fx, &remote, origin(invalid)).unwrap_err().code,
+        -32602
+    );
+    assert!(remote.methods().is_empty());
+}
+
 /// 서버: 진행 중이거나 승인을 기다리는 자식에 보낸 tell 은 응답에 "턴 종료 두 번 알림"을 싣고, idle 자식은 싣지 않는다.
 #[test]
 fn the_server_asks_for_a_second_turn_end_only_for_a_busy_child() {

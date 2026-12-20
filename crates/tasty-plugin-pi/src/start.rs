@@ -13,7 +13,9 @@ use tasty_plugin_agent_common::params::forward;
 use tasty_plugin_agent_common::prompt_file::{self, PathRefusal, PromptFile};
 use tasty_plugin_sdk::{IpcMethodError, i18n::Translator};
 
-use crate::handlers::{host_call, optional_u32, require_target_surface, t_args};
+use crate::handlers::{
+    host_call, optional_target_surface, optional_u32, require_target_surface, t_args,
+};
 use crate::hook;
 use crate::ids;
 use crate::line::{self, Token};
@@ -27,6 +29,10 @@ pub(crate) const GENERATION_META_KEY: &str = "pi-gen";
 
 /// 실행 줄이 세대를 넣는 환경 변수. pi 확장이 이 값을 읽어 보고에 싣는다.
 pub(crate) const GENERATION_ENV: &str = "TASTY_PI_GEN";
+
+/// Pi 확장이 현재 세션에만 적용하는 컨텍스트 한도.
+pub(crate) const CONTEXT_WINDOW_FLAG: &str = "--tasty-context-window";
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 /// launch에서 workspace를 생략했을 때의 이름. 매니페스트 기본값으로 두지 않는다.
 const DEFAULT_WORKSPACE: &str = "pi";
@@ -90,6 +96,57 @@ fn optional_string(
             "pi.params.not_a_string",
             &[("{key}", key), ("{raw}", &other.to_string())],
         ))),
+    }
+}
+
+/// Pi가 이해하는 모델 인자만 만든다. 공유 설정이 필요한 값은 터미널 생성 전에 거절한다.
+fn spawn_model_args(
+    params: &Value,
+    tr: &Translator,
+) -> Result<Vec<(&'static str, String)>, IpcMethodError> {
+    let mut args = Vec::new();
+    if let Some(model) = optional_string(params, "model", tr)? {
+        let trimmed = model.trim_start();
+        // 셸 인용과 별도로 터미널 제어 문자와 Pi 플래그처럼 보이는 값을 거절한다.
+        // Pi는 인자 파싱 전에 argv 전체에서 --offline도 찾는다.
+        if trimmed.is_empty()
+            || trimmed.starts_with(['-', '@'])
+            || model.chars().any(char::is_control)
+        {
+            return Err(IpcMethodError::invalid_params(
+                tr.t("pi.params.invalid_model"),
+            ));
+        }
+        args.push(("--model", model));
+    }
+    if let Some(effort) = optional_string(params, "effort", tr)? {
+        if !matches!(
+            effort.as_str(),
+            "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+        ) {
+            return Err(IpcMethodError::invalid_params(
+                tr.t("pi.params.invalid_effort"),
+            ));
+        }
+        args.push(("--thinking", effort));
+    }
+    Ok(args)
+}
+
+fn optional_positive_integer(
+    params: &Value,
+    key: &str,
+    tr: &Translator,
+) -> Result<Option<u64>, IpcMethodError> {
+    match params.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value.as_u64().filter(|&n| n > 0).map(Some).ok_or_else(|| {
+            IpcMethodError::invalid_params(&tr.t_replace(
+                "pi.params.not_a_positive_integer",
+                "{key}",
+                key,
+            ))
+        }),
     }
 }
 
@@ -366,6 +423,7 @@ pub(crate) fn handle_launch<H: HostCall, F: Fresh>(
         Token::Inherit,
         &[(GENERATION_ENV, &plan.generation)],
         &plan.session_id,
+        &[],
         prompt.as_ref().map(|(path, _)| path.as_str()),
     );
     let sent = send_line(host, surface, text, tr);
@@ -406,7 +464,31 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
     fresh: &F,
     memory: &hook::Memory,
 ) -> Result<Value, IpcMethodError> {
-    let parent = require_target_surface(params, tr)?;
+    let external = match params.get("parent_external") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(key))
+            if ["run:", "task:"]
+                .iter()
+                .any(|prefix| key.strip_prefix(prefix).is_some_and(|id| !id.is_empty())) =>
+        {
+            Some(key)
+        }
+        Some(_) => {
+            return Err(IpcMethodError::invalid_params(
+                tr.t("pi.params.parent_external_invalid"),
+            ));
+        }
+    };
+    let parent = if external.is_some() {
+        if optional_target_surface(params, tr)?.is_some() {
+            return Err(IpcMethodError::invalid_params(
+                tr.t("pi.params.parent_conflict"),
+            ));
+        }
+        None
+    } else {
+        Some(require_target_surface(params, tr)?)
+    };
     if optional_string(params, "workspace", tr)?.is_none() {
         return Err(IpcMethodError::invalid_params(&tr.t_replace(
             "pi.params.missing",
@@ -419,11 +501,30 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
     for key in ["cwd", "role", "nickname"] {
         optional_string(params, key, tr)?;
     }
+    let mut model_args = spawn_model_args(params, tr)?;
+    let context_window = optional_positive_integer(params, "context_window", tr)?;
+    if context_window.is_some_and(|n| n > MAX_SAFE_INTEGER) {
+        return Err(IpcMethodError::invalid_params(
+            tr.t("pi.params.context_window_out_of_range"),
+        ));
+    }
+    if optional_positive_integer(params, "auto_compact_tokens", tr)?.is_some() {
+        return Err(IpcMethodError::invalid_params(
+            tr.t("pi.params.auto_compact_tokens_unsupported"),
+        ));
+    }
     let prompt = prompt_text(params, "prompt", tr)?;
     let plan = Plan::new(fresh, prompt, tr)?;
+    if let Some(window) = context_window {
+        model_args.push((CONTEXT_WINDOW_FLAG, format!("{}:{window}", plan.session_id)));
+    }
 
     let mut sp = forward(params, &["workspace", "pane", "cwd", "role", "nickname"]);
-    sp.insert("parent".into(), json!(parent));
+    if let Some(parent) = parent {
+        sp.insert("parent".into(), json!(parent));
+    } else if let Some(key) = external {
+        sp.insert("parent_external".into(), json!(key));
+    }
     let resp = host_call(host, "terminal.spawn", Value::Object(sp))?;
     let child = resp
         .get("child_surface_id")
@@ -453,18 +554,21 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
             (GENERATION_ENV, &plan.generation),
         ],
         &plan.session_id,
+        &model_args,
         prompt.as_ref().map(|(path, _)| path.as_str()),
     );
     // 무장은 줄을 보내기 전에 한다. 줄이 간 순간부터 셸이 끝날 수 있고, 호스트는 훅을 걸기 전의 사건을 다시
     // 내지 않는다. 호스트가 보내기를 거절했을 때만 이번 무장을 치운다. 결과를 모르면 이미 뜬 pi가 알릴 길을
     // 남겨 둔다.
-    let (prefix, arm) = notify::arm_spawn(host, parent, child);
+    let registration = parent.map(|parent| notify::arm_spawn(host, parent, child));
     let sent = send_line(host, child, text, tr);
     settle_prompt(prompt, &sent);
     match sent {
         Ok(()) => {}
         Err(SendFailure::Refused(e)) => {
-            notify::reclaim(host, child, &prefix, arm);
+            if let Some((prefix, arm)) = registration {
+                notify::reclaim(host, child, &prefix, arm);
+            }
             return Err(e);
         }
         Err(SendFailure::Undetermined(e)) => return Err(e),
@@ -474,7 +578,10 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
     let mut out = resp;
     if let Some(obj) = out.as_object_mut() {
         obj.insert("session_id".into(), json!(plan.session_id));
-        if let Some(warning) = spawn_warning(host, parent, tr) {
+        if let Some(key) = external {
+            obj.insert("parent_external".into(), json!(key));
+        }
+        if let Some(warning) = parent.and_then(|parent| spawn_warning(host, parent, tr)) {
             obj.insert("warning".into(), json!(warning));
         }
     }
