@@ -227,9 +227,14 @@ impl Picker {
                             );
                         });
                         ui.separator();
-                        egui::ScrollArea::vertical().show(ui, |ui| {
-                            draw(ui, &theme, tr, model, &mut action);
-                        });
+                        egui::ScrollArea::vertical()
+                            .scroll_source(egui::scroll_area::ScrollSource {
+                                drag: egui::scroll_area::DragScroll::Always,
+                                ..Default::default()
+                            })
+                            .show(ui, |ui| {
+                                draw(ui, &theme, tr, model, &mut action);
+                            });
                     })
             });
             if model.job.is_some() {

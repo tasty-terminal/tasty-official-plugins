@@ -1302,6 +1302,10 @@ fn file_menu(
             egui::PopupCloseBehavior::CloseOnClick,
             |ui| {
                 egui::ScrollArea::vertical()
+                    .scroll_source(egui::scroll_area::ScrollSource {
+                        drag: egui::scroll_area::DragScroll::Always,
+                        ..Default::default()
+                    })
                     .max_height(ui.ctx().viewport_rect().height() / 2.0)
                     .show(ui, |ui| {
                         for (index, path) in files.iter().enumerate() {

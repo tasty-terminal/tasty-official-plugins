@@ -126,6 +126,10 @@ impl Panel {
                             }
                             + ControlSize::Sm.height(&theme);
                         egui::ScrollArea::vertical()
+                            .scroll_source(egui::scroll_area::ScrollSource {
+                                drag: egui::scroll_area::DragScroll::Always,
+                                ..Default::default()
+                            })
                             .max_height((ui.available_height() - footer).max(0.))
                             .show(ui, |ui| {
                                 ui.colored_label(
@@ -201,6 +205,10 @@ impl Panel {
                                 ),
                             };
                             egui::ScrollArea::vertical()
+                                .scroll_source(egui::scroll_area::ScrollSource {
+                                    drag: egui::scroll_area::DragScroll::Always,
+                                    ..Default::default()
+                                })
                                 .id_salt("setup-result")
                                 .show(ui, |ui| {
                                     ui.horizontal_top(|ui| {
