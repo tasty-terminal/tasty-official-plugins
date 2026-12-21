@@ -1,5 +1,7 @@
 use super::*;
-use std::{cell::RefCell, collections::HashMap, os::unix::fs::PermissionsExt, process::Command};
+use std::{cell::RefCell, collections::HashMap};
+#[cfg(unix)]
+use std::{os::unix::fs::PermissionsExt, process::Command};
 use tasty_plugin_sdk::PluginError;
 
 #[derive(Default)]
@@ -164,6 +166,8 @@ fn spawn_rejects_unsupported_or_malformed_options_before_creating_a_surface() {
     });
 }
 
+// Runs the built command lines with sh and stand-in executables.
+#[cfg(unix)]
 #[test]
 fn spawn_and_successive_restores_forward_options_without_shell_expansion() {
     both(|rt, h, session| {
