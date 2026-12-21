@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-clipboard-viewer"
-version = "0.2.30"
+version = "0.2.31"
 edition = "2024"
 license = "MIT"
 description = "External Tasty plugin: read-only viewer of the current system clipboard"
@@ -26,7 +26,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
 
 # SDK와 같은 egui 타입을 사용한다.
-egui = { version = "0.31", default-features = false, features = [
+egui = { version = "0.37", default-features = false, features = [
     "bytemuck",
     "default_fonts",
 ] }

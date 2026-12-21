@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-image"
-version = "0.2.42"
+version = "0.2.43"
 edition = "2024"
 license = "MIT"
 description = "Image surface viewer / paint canvas plugin (egui-mesh + bitmap texture)"
@@ -29,7 +29,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
 
 # SDK와 같은 egui 타입을 사용한다.
-egui = { version = "0.31", default-features = false, features = [
+egui = { version = "0.37", default-features = false, features = [
     "bytemuck",
     "default_fonts",
 ] }

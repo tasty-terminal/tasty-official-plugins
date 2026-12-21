@@ -1322,12 +1322,12 @@ schema = 1
 repository = "tasty-terminal/tasty-official-plugins"
 tag = "v0.1.0"
 commit = "<40-hex commit of this repository>"
-tasty_rev = "550a5f58e059a5b88e9c57a7f8ba74726023855c"
-host_api_version = "1"
-protocol_version = "0.2.16"
+tasty_rev = "3a1c2ffd82a21200788577ad372393d016058028"
+host_api_version = "1.1"
+protocol_version = "0.3.0"
 manifest_version = 1
-epaint_version = "0.31.1"
-epaint_patch_tree = "06bada4c7459a837904e9a5d99edb816c18d1739"
+epaint_version = "0.37.0"
+epaint_patch_tree = "efff144026f9c6be4b0c541fb56ab02d970ac58d"
 
 [[plugin]]
 id = "com.tasty.agent-stream"

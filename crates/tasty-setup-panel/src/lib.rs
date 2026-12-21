@@ -96,112 +96,128 @@ impl Panel {
                     theme.account_pad_x().value() as i8,
                     theme.account_header_pad_y().value() as i8,
                 ));
-            egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.y = theme.account_gap().value();
-                ui.horizontal(|ui| {
-                    ui.heading(labels.title);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close |= IconButton::new()
-                            .size(ControlSize::Sm)
-                            .show(ui, &theme, &|ui, r, c| {
-                                tasty_icons::CLOSE.image(r.width(), c).paint_at(ui, r);
-                            })
-                            .on_hover_text(labels.close)
-                            .clicked();
-                    });
-                });
-                ui.separator();
-                let footer = theme.account_footer_pad_y().value() * 2.
-                    + theme.account_gap().value()
-                    + if self.result.is_some() {
-                        ui.text_style_height(&egui::TextStyle::Body) * 5.
-                    } else {
-                        0.
-                    }
-                    + ControlSize::Sm.height(&theme);
-                egui::ScrollArea::vertical()
-                    .max_height((ui.available_height() - footer).max(0.))
-                    .show(ui, |ui| {
-                        ui.colored_label(theme.text_secondary().to_egui(), labels.description);
-                        for field in &mut self.fields {
-                            ui.push_id(field.key, |ui| {
-                                let changed = match &mut field.value {
-                                    Value::Toggle(v) => {
-                                        checkbox(ui, &theme, v, &field.label, !busy, Ground::Panel)
-                                            .changed()
-                                    }
-                                    Value::Text(v) => {
-                                        ui.small(&field.label);
-                                        Input::new()
-                                            .mono(true)
-                                            .enabled(!busy)
-                                            .width(ui.available_width())
-                                            .show(ui, &theme, v)
-                                            .changed()
-                                    }
-                                };
-                                if changed {
-                                    field.initial_status = None;
-                                    self.result = None;
-                                }
-                                if let Some(status) = &field.initial_status {
-                                    ui.small(status);
-                                }
-                                if !field.help.is_empty() {
-                                    ui.horizontal(|ui| {
-                                        if matches!(field.value, Value::Toggle(_)) {
-                                            ui.add_space(theme.checkbox_size().value());
+            ctx.root_ui(|root_ui| {
+                egui::CentralPanel::default()
+                    .frame(frame)
+                    .show(root_ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = theme.account_gap().value();
+                        ui.horizontal(|ui| {
+                            ui.heading(labels.title);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    close |= IconButton::new()
+                                        .size(ControlSize::Sm)
+                                        .show(ui, &theme, &|ui, r, c| {
+                                            tasty_icons::CLOSE.image(r.width(), c).paint_at(ui, r);
+                                        })
+                                        .on_hover_text(labels.close)
+                                        .clicked();
+                                },
+                            );
+                        });
+                        ui.separator();
+                        let footer = theme.account_footer_pad_y().value() * 2.
+                            + theme.account_gap().value()
+                            + if self.result.is_some() {
+                                ui.text_style_height(&egui::TextStyle::Body) * 5.
+                            } else {
+                                0.
+                            }
+                            + ControlSize::Sm.height(&theme);
+                        egui::ScrollArea::vertical()
+                            .max_height((ui.available_height() - footer).max(0.))
+                            .show(ui, |ui| {
+                                ui.colored_label(
+                                    theme.text_secondary().to_egui(),
+                                    labels.description,
+                                );
+                                for field in &mut self.fields {
+                                    ui.push_id(field.key, |ui| {
+                                        let changed = match &mut field.value {
+                                            Value::Toggle(v) => checkbox(
+                                                ui,
+                                                &theme,
+                                                v,
+                                                &field.label,
+                                                !busy,
+                                                Ground::Panel,
+                                            )
+                                            .changed(),
+                                            Value::Text(v) => {
+                                                ui.small(&field.label);
+                                                Input::new()
+                                                    .mono(true)
+                                                    .enabled(!busy)
+                                                    .width(ui.available_width())
+                                                    .show(ui, &theme, v)
+                                                    .changed()
+                                            }
+                                        };
+                                        if changed {
+                                            field.initial_status = None;
+                                            self.result = None;
                                         }
+                                        if let Some(status) = &field.initial_status {
+                                            ui.small(status);
+                                        }
+                                        if !field.help.is_empty() {
+                                            ui.horizontal(|ui| {
+                                                if matches!(field.value, Value::Toggle(_)) {
+                                                    ui.add_space(theme.checkbox_size().value());
+                                                }
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(&field.help).small(),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                            });
+                                        }
+                                    });
+                                }
+                            });
+                        ui.separator();
+                        if self.loaded && !matches!(self.result, Some(Ok(_))) {
+                            ui.horizontal(|ui| {
+                                if busy {
+                                    Spinner::new().show(ui, &theme);
+                                }
+                                submit |= Button::new(labels.apply)
+                                    .size(ControlSize::Sm)
+                                    .variant(ButtonVariant::Primary)
+                                    .enabled(!busy)
+                                    .show(ui, &theme)
+                                    .clicked();
+                            });
+                        }
+                        if let Some(outcome) = &self.result {
+                            let (icon, color, note) = match outcome {
+                                Ok(note) => (tasty_icons::INFO, theme.text_secondary(), note),
+                                Err(reason) => (
+                                    tasty_icons::ALERT_CIRCLE,
+                                    theme.accent_danger_raised(),
+                                    reason,
+                                ),
+                            };
+                            egui::ScrollArea::vertical()
+                                .id_salt("setup-result")
+                                .show(ui, |ui| {
+                                    ui.horizontal_top(|ui| {
+                                        ui.add(icon.image(
+                                            theme.icon_glyph_size_sm.value(),
+                                            color.to_egui(),
+                                        ));
                                         ui.add(
                                             egui::Label::new(
-                                                egui::RichText::new(&field.help).small(),
+                                                egui::RichText::new(note).color(color.to_egui()),
                                             )
                                             .wrap(),
                                         );
                                     });
-                                }
-                            });
+                                });
                         }
-                    });
-                ui.separator();
-                if self.loaded && !matches!(self.result, Some(Ok(_))) {
-                    ui.horizontal(|ui| {
-                        if busy {
-                            Spinner::new().show(ui, &theme);
-                        }
-                        submit |= Button::new(labels.apply)
-                            .size(ControlSize::Sm)
-                            .variant(ButtonVariant::Primary)
-                            .enabled(!busy)
-                            .show(ui, &theme)
-                            .clicked();
-                    });
-                }
-                if let Some(outcome) = &self.result {
-                    let (icon, color, note) = match outcome {
-                        Ok(note) => (tasty_icons::INFO, theme.text_secondary(), note),
-                        Err(reason) => (
-                            tasty_icons::ALERT_CIRCLE,
-                            theme.accent_danger_raised(),
-                            reason,
-                        ),
-                    };
-                    egui::ScrollArea::vertical()
-                        .id_salt("setup-result")
-                        .show(ui, |ui| {
-                            ui.horizontal_top(|ui| {
-                                ui.add(
-                                    icon.image(theme.icon_glyph_size_sm.value(), color.to_egui()),
-                                );
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(note).color(color.to_egui()),
-                                    )
-                                    .wrap(),
-                                );
-                            });
-                        });
-                }
+                    })
             });
             if submit || busy {
                 ctx.request_repaint();

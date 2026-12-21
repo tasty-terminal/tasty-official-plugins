@@ -22,17 +22,17 @@ use crate::tiled::TiledTexture;
 
 /// 새 이미지 너비 입력칸의 id.
 pub(crate) fn new_width_id() -> egui::Id {
-    egui::Id::new("image.new_width")
+    egui::Id::unique("image.new_width")
 }
 
 /// 새 이미지 높이 입력칸의 id.
 pub(crate) fn new_height_id() -> egui::Id {
-    egui::Id::new("image.new_height")
+    egui::Id::unique("image.new_height")
 }
 
 /// Save As 저장 경로 입력칸의 id.
 pub(crate) fn save_path_id() -> egui::Id {
-    egui::Id::new("image.save_path")
+    egui::Id::unique("image.save_path")
 }
 
 /// 지금 그려지는 팝업의 입력칸이 포커스를 가졌는지. [`draw`]는 새 이미지 팝업과 Save As 중 하나만 그리므로
@@ -69,53 +69,57 @@ pub(crate) fn draw(ctx: &egui::Context, theme: &Theme, tr: &Translator, doc: &mu
     if doc.new_image_popup || doc.save_path_popup {
         frame = frame.fill(theme.bg_panel().to_egui());
     }
-    egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-        #[cfg(test)]
-        {
-            probe::reset(ui.ctx());
-        }
-        if doc.new_image_popup {
-            draw_new_image_popup(ui, theme, tr, doc);
-            return;
-        }
-        if doc.save_path_popup {
-            draw_save_path_popup(ui, theme, tr, doc);
-            return;
-        }
+    ctx.root_ui(|root_ui| {
+        egui::CentralPanel::default()
+            .frame(frame)
+            .show(root_ui, |ui| {
+                #[cfg(test)]
+                {
+                    probe::reset(ui.ctx());
+                }
+                if doc.new_image_popup {
+                    draw_new_image_popup(ui, theme, tr, doc);
+                    return;
+                }
+                if doc.save_path_popup {
+                    draw_save_path_popup(ui, theme, tr, doc);
+                    return;
+                }
 
-        let toolbar = ui.painter().add(egui::Shape::Noop);
-        let pad = theme.spacing_sm.value();
-        // 표시 모드와 비율 문구는 프레임 시작 값으로 고정한다. Edit·Cancel 과 줌 버튼은 그리는 도중 문서를
-        // 바꾸므로, 고정하지 않으면 툴바의 측정과 그리기가 다른 값을 본다. 바뀐 값은 다음 프레임에 그려진다.
-        let editing = doc.is_editing();
-        let zoom_pct = zoom_text(doc.zoom);
+                let toolbar = ui.painter().add(egui::Shape::Noop);
+                let pad = theme.spacing_sm.value();
+                // 표시 모드와 비율 문구는 프레임 시작 값으로 고정한다. Edit·Cancel 과 줌 버튼은 그리는 도중 문서를
+                // 바꾸므로, 고정하지 않으면 툴바의 측정과 그리기가 다른 값을 본다. 바뀐 값은 다음 프레임에 그려진다.
+                let editing = doc.is_editing();
+                let zoom_pct = zoom_text(doc.zoom);
 
-        ui.add_space(pad);
-        draw_toolbar(ui, theme, tr, doc, editing, &zoom_pct);
-        ui.add_space(pad);
+                ui.add_space(pad);
+                draw_toolbar(ui, theme, tr, doc, editing, &zoom_pct);
+                ui.add_space(pad);
 
-        // 구분선은 툴바 아래(캔버스 top)에 긋는다. 캔버스 바탕이 획을 덮지 않도록 캔버스 다음에 그린다.
-        let sep_y = ui.available_rect_before_wrap().top();
-        let mut bar = ui.max_rect();
-        bar.max.y = sep_y;
-        ui.painter().set(
-            toolbar,
-            egui::Shape::rect_filled(bar, 0.0, theme.bg_panel().to_egui()),
-        );
-        let sep_x = ui.max_rect().x_range();
-        draw_canvas(ui, theme, tr, doc);
-        ui.painter().hline(
-            sep_x,
-            sep_y,
-            egui::Stroke::new(
-                theme.border_width.value(),
-                theme.separator.to_egui_premultiplied(),
-            ),
-        );
-        #[cfg(test)]
-        {
-            probe::update(ui.ctx(), |p| p.sep_y = sep_y);
-        }
+                // 구분선은 툴바 아래(캔버스 top)에 긋는다. 캔버스 바탕이 획을 덮지 않도록 캔버스 다음에 그린다.
+                let sep_y = ui.available_rect_before_wrap().top();
+                let mut bar = ui.max_rect();
+                bar.max.y = sep_y;
+                ui.painter().set(
+                    toolbar,
+                    egui::Shape::rect_filled(bar, 0.0, theme.bg_panel().to_egui()),
+                );
+                let sep_x = ui.max_rect().x_range();
+                draw_canvas(ui, theme, tr, doc);
+                ui.painter().hline(
+                    sep_x,
+                    sep_y,
+                    egui::Stroke::new(
+                        theme.border_width.value(),
+                        theme.separator.to_egui_premultiplied(),
+                    ),
+                );
+                #[cfg(test)]
+                {
+                    probe::update(ui.ctx(), |p| p.sep_y = sep_y);
+                }
+            })
     });
 }
 
@@ -1264,16 +1268,16 @@ fn file_menu(
     let opened = response.clicked();
     if opened {
         *cursor = current;
-        ui.memory_mut(|m| m.toggle_popup(id));
+        egui::Popup::toggle_id(ui.ctx(), id);
     }
-    if !ui.memory(|m| m.is_popup_open(id)) {
+    if !egui::Popup::is_id_open(ui.ctx(), id) {
         return None;
     }
     if files.len() < 2
         || !response.enabled()
         || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
-        ui.memory_mut(|m| m.close_popup());
+        egui::Popup::close_id(ui.ctx(), id);
         return None;
     }
     let mut picked = None;
@@ -1291,14 +1295,14 @@ fn file_menu(
         picked = Some(*cursor);
     }
     tasty_egui_theme::with_popover_frame(ui, theme, |ui| {
-        egui::popup_below_widget(
+        tasty_egui_theme::popup_below_widget(
             ui,
             id,
             response,
             egui::PopupCloseBehavior::CloseOnClick,
             |ui| {
                 egui::ScrollArea::vertical()
-                    .max_height(ui.ctx().screen_rect().height() / 2.0)
+                    .max_height(ui.ctx().viewport_rect().height() / 2.0)
                     .show(ui, |ui| {
                         for (index, path) in files.iter().enumerate() {
                             let Some(name) = path.as_ref().file_name() else {
@@ -1345,7 +1349,7 @@ fn file_menu(
         );
     });
     if picked.is_some() {
-        ui.memory_mut(|m| m.close_popup());
+        egui::Popup::close_id(ui.ctx(), id);
     }
     picked.filter(|&index| index != current)
 }
@@ -1396,7 +1400,7 @@ pub(crate) mod probe {
     }
 
     fn key() -> egui::Id {
-        egui::Id::new("image.toolbar.probe")
+        egui::Id::unique("image.toolbar.probe")
     }
 
     pub(crate) fn reset(ctx: &egui::Context) {

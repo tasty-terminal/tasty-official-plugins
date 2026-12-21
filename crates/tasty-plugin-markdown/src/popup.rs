@@ -295,60 +295,70 @@ fn draw_confirm(
         .fill(theme.bg_panel().to_egui())
         .inner_margin(margin_all(theme.spacing_md));
     let mut choice = None;
-    egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-        ui.spacing_mut().item_spacing.y = theme.spacing_sm.value();
+    ctx.root_ui(|root_ui| {
+        egui::CentralPanel::default()
+            .frame(frame)
+            .show(root_ui, |ui| {
+                ui.spacing_mut().item_spacing.y = theme.spacing_sm.value();
 
-        // 제목.
-        ui.label(
-            egui::RichText::new(tr.t("markdown.large_file.title"))
-                .size(theme.font_size_body.value())
-                .strong()
-                .color(theme.text_primary().to_egui()),
-        );
+                // 제목.
+                ui.label(
+                    egui::RichText::new(tr.t("markdown.large_file.title"))
+                        .size(theme.font_size_body.value())
+                        .strong()
+                        .color(theme.text_primary().to_egui()),
+                );
 
-        // 파일명 (mono, muted).
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(&confirm.file_name)
-                    .size(theme.font_size_caption.value())
-                    .family(egui::FontFamily::Monospace)
-                    .color(theme.text_muted().to_egui()),
-            )
-            .truncate(),
-        );
+                // 파일명 (mono, muted).
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&confirm.file_name)
+                            .size(theme.font_size_caption.value())
+                            .family(egui::FontFamily::Monospace)
+                            .color(theme.text_muted().to_egui()),
+                    )
+                    .truncate(),
+                );
 
-        // 경고 태그(크기) + 안내문.
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = theme.spacing_sm.value();
-            tasty_ui_widgets::tag_mono(ui, theme, &confirm.size_label, TagVariant::Warning, false);
-            ui.label(
-                egui::RichText::new(tr.t("markdown.large_file.body"))
-                    .size(theme.font_size_caption.value())
-                    .color(theme.text_secondary().to_egui()),
-            );
-        });
+                // 경고 태그(크기) + 안내문.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme.spacing_sm.value();
+                    tasty_ui_widgets::tag_mono(
+                        ui,
+                        theme,
+                        &confirm.size_label,
+                        TagVariant::Warning,
+                        false,
+                    );
+                    ui.label(
+                        egui::RichText::new(tr.t("markdown.large_file.body"))
+                            .size(theme.font_size_caption.value())
+                            .color(theme.text_secondary().to_egui()),
+                    );
+                });
 
-        vspace(ui, theme.spacing_xs);
+                vspace(ui, theme.spacing_xs);
 
-        // 푸터: 취소(ghost) / 열기(primary), 우측 정렬.
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if Button::new(tr.t("markdown.large_file.open"))
-                    .variant(ButtonVariant::Primary)
-                    .show(ui, theme)
-                    .clicked()
-                {
-                    choice = Some(ConfirmChoice::Open);
-                }
-                if Button::new(tr.t("markdown.large_file.cancel"))
-                    .variant(ButtonVariant::Ghost)
-                    .show(ui, theme)
-                    .clicked()
-                {
-                    choice = Some(ConfirmChoice::Cancel);
-                }
-            });
-        });
+                // 푸터: 취소(ghost) / 열기(primary), 우측 정렬.
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if Button::new(tr.t("markdown.large_file.open"))
+                            .variant(ButtonVariant::Primary)
+                            .show(ui, theme)
+                            .clicked()
+                        {
+                            choice = Some(ConfirmChoice::Open);
+                        }
+                        if Button::new(tr.t("markdown.large_file.cancel"))
+                            .variant(ButtonVariant::Ghost)
+                            .show(ui, theme)
+                            .clicked()
+                        {
+                            choice = Some(ConfirmChoice::Cancel);
+                        }
+                    });
+                });
+            })
     });
     choice
 }
@@ -454,91 +464,97 @@ fn draw_file_open(
         .fill(theme.bg_panel().to_egui())
         .inner_margin(margin_all(theme.spacing_md));
     let mut action = FileOpenAction::None;
-    egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-        ui.spacing_mut().item_spacing.y = theme.spacing_sm.value();
+    ctx.root_ui(|root_ui| {
+        egui::CentralPanel::default()
+            .frame(frame)
+            .show(root_ui, |ui| {
+                ui.spacing_mut().item_spacing.y = theme.spacing_sm.value();
 
-        // Esc → 닫기(host 셸도 처리하나 forward 된 입력에서 즉시 반응).
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            action = FileOpenAction::Cancel;
-        }
-
-        // 제목.
-        ui.label(
-            egui::RichText::new(tr.t("markdown.file_open.title"))
-                .size(theme.font_size_body.value())
-                .strong()
-                .color(theme.text_primary().to_egui()),
-        );
-
-        // 경로 라벨.
-        ui.label(
-            egui::RichText::new(tr.t("markdown.file_open.path_label"))
-                .size(theme.font_size_caption.value())
-                .color(theme.text_secondary().to_egui()),
-        );
-
-        // 찾아보기 버튼을 오른쪽에 먼저 놓고 남은 너비를 경로 입력에 쓴다.
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = theme.spacing_sm.value();
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let browse_clicked = Button::new(tr.t("markdown.file_open.browse"))
-                    .variant(ButtonVariant::Secondary)
-                    .size(ControlSize::Sm)
-                    .leading_icon(&|ui, rect, c| {
-                        tasty_plugin_sdk::baked_icon::draw(
-                            ui.painter(),
-                            baked_icons::FOLDER,
-                            rect.center(),
-                            rect.width(),
-                            c,
-                        );
-                    })
-                    .show(ui, theme)
-                    .clicked();
-
-                let field_w = ui.available_width();
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut st.path_input)
-                        .desired_width(field_w)
-                        .hint_text(tasty_egui_theme::hint_text(
-                            theme,
-                            tr.t("markdown.file_open.path_label"),
-                        ))
-                        .font(egui::FontId::new(
-                            theme.font_size_body.value(),
-                            egui::FontFamily::Monospace,
-                        )),
-                );
-                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    action = FileOpenAction::Open;
-                }
-                if browse_clicked {
-                    action = FileOpenAction::Browse;
-                }
-            });
-        });
-
-        vspace(ui, theme.spacing_xs);
-
-        // 푸터: 취소(ghost) / 열기(primary), 우측 정렬.
-        ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if Button::new(tr.t("markdown.file_open.open"))
-                    .variant(ButtonVariant::Primary)
-                    .show(ui, theme)
-                    .clicked()
-                {
-                    action = FileOpenAction::Open;
-                }
-                if Button::new(tr.t("markdown.file_open.cancel"))
-                    .variant(ButtonVariant::Ghost)
-                    .show(ui, theme)
-                    .clicked()
-                {
+                // Esc → 닫기(host 셸도 처리하나 forward 된 입력에서 즉시 반응).
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     action = FileOpenAction::Cancel;
                 }
-            });
-        });
+
+                // 제목.
+                ui.label(
+                    egui::RichText::new(tr.t("markdown.file_open.title"))
+                        .size(theme.font_size_body.value())
+                        .strong()
+                        .color(theme.text_primary().to_egui()),
+                );
+
+                // 경로 라벨.
+                ui.label(
+                    egui::RichText::new(tr.t("markdown.file_open.path_label"))
+                        .size(theme.font_size_caption.value())
+                        .color(theme.text_secondary().to_egui()),
+                );
+
+                // 찾아보기 버튼을 오른쪽에 먼저 놓고 남은 너비를 경로 입력에 쓴다.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme.spacing_sm.value();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let browse_clicked = Button::new(tr.t("markdown.file_open.browse"))
+                            .variant(ButtonVariant::Secondary)
+                            .size(ControlSize::Sm)
+                            .leading_icon(&|ui, rect, c| {
+                                tasty_plugin_sdk::baked_icon::draw(
+                                    ui.painter(),
+                                    baked_icons::FOLDER,
+                                    rect.center(),
+                                    rect.width(),
+                                    c,
+                                );
+                            })
+                            .show(ui, theme)
+                            .clicked();
+
+                        let field_w = ui.available_width();
+                        let resp = ui.add(
+                            tasty_egui_theme::TextField::new(
+                                egui::TextEdit::singleline(&mut st.path_input)
+                                    .hint_text(tasty_egui_theme::hint_text(
+                                        theme,
+                                        tr.t("markdown.file_open.path_label"),
+                                    ))
+                                    .font(egui::FontId::new(
+                                        theme.font_size_body.value(),
+                                        egui::FontFamily::Monospace,
+                                    )),
+                            )
+                            .desired_width(field_w),
+                        );
+                        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            action = FileOpenAction::Open;
+                        }
+                        if browse_clicked {
+                            action = FileOpenAction::Browse;
+                        }
+                    });
+                });
+
+                vspace(ui, theme.spacing_xs);
+
+                // 푸터: 취소(ghost) / 열기(primary), 우측 정렬.
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if Button::new(tr.t("markdown.file_open.open"))
+                            .variant(ButtonVariant::Primary)
+                            .show(ui, theme)
+                            .clicked()
+                        {
+                            action = FileOpenAction::Open;
+                        }
+                        if Button::new(tr.t("markdown.file_open.cancel"))
+                            .variant(ButtonVariant::Ghost)
+                            .show(ui, theme)
+                            .clicked()
+                        {
+                            action = FileOpenAction::Cancel;
+                        }
+                    });
+                });
+            })
     });
     action
 }

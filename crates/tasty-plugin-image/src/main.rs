@@ -523,10 +523,7 @@ fn read_clipboard_image() -> Result<egui::ColorImage, IpcMethodError> {
         .chunks_exact(4)
         .map(|c| egui::Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]))
         .collect();
-    Ok(egui::ColorImage {
-        size: [image.width, image.height],
-        pixels,
-    })
+    Ok(egui::ColorImage::new([image.width, image.height], pixels))
 }
 
 /// surface.create envelope 에서 `file` 을 꺼낸다 (nested `params.file`, flat fallback).
@@ -1037,7 +1034,7 @@ mod tests {
         }
 
         fn image() -> Result<egui::ColorImage, String> {
-            Ok(egui::ColorImage::new([2, 2], egui::Color32::YELLOW))
+            Ok(egui::ColorImage::filled([2, 2], egui::Color32::YELLOW))
         }
 
         fn request(edit_id: u64, edit: EditRequestWire) -> RawInputEventWire {
@@ -1366,7 +1363,7 @@ mod tests {
                 "오른쪽 끝은 정사각 줌 아웃 버튼이어야 한다: {control:?}"
             );
             let ring = control.expand(outer);
-            let surface = rig.ctx().screen_rect();
+            let surface = rig.ctx().viewport_rect();
             assert!(
                 surface.contains_rect(ring),
                 "포커스 링 {ring:?}이 표면 {surface:?} 밖으로 나간다"
@@ -1405,7 +1402,7 @@ mod tests {
             rig.frame(Vec::new(), &mut no_read);
             rig.frame(Vec::new(), &mut no_read);
             assert!(!rig.doc.is_editing());
-            let surface = rig.ctx().screen_rect();
+            let surface = rig.ctx().viewport_rect();
             let wide: Vec<egui::WidgetRect> = rig.ctx().viewport(|v| {
                 v.prev_pass
                     .widgets
@@ -1506,7 +1503,7 @@ mod tests {
                         .read_response(fit)
                         .expect("Fit 을 그린 프레임이어야 한다")
                         .rect;
-                    let decoded = tasty_plugin_protocol::mesh_wire::decode_paint(&bytes)
+                    let mut decoded = tasty_plugin_protocol::mesh_wire::decode_paint(&bytes)
                         .expect("보낸 mesh 를 풀 수 있어야 한다");
                     self.shown = decoded.primitives.iter().any(|p| match &p.primitive {
                         egui::epaint::Primitive::Mesh(m) => m
@@ -1515,6 +1512,7 @@ mod tests {
                             .any(|v| v.color == self.overlay && self.rect.contains(v.pos)),
                         egui::epaint::Primitive::Callback(_) => false,
                     });
+                    decoded.textures_delta.clear();
                 }
                 self.shown
             }
@@ -1755,7 +1753,7 @@ mod tests {
                 let canvas = widget(ctx, probe.canvas.expect("캔버스가 그려져야 한다"));
                 Shot {
                     probe,
-                    surface: ctx.screen_rect(),
+                    surface: ctx.viewport_rect(),
                     items,
                     canvas,
                 }
@@ -1776,7 +1774,7 @@ mod tests {
                 let mut px = ((w1 * rig.ppp).floor() as u32).saturating_sub(2);
                 loop {
                     settle(rig, px);
-                    if rig.ctx().screen_rect().width() >= w1 {
+                    if rig.ctx().viewport_rect().width() >= w1 {
                         return px;
                     }
                     px += 1;
@@ -1785,7 +1783,7 @@ mod tests {
 
             /// 캡션 글꼴의 말줄임표 폭.
             fn ellipsis_width(ctx: &egui::Context, theme: &Theme) -> f32 {
-                ctx.fonts(|f| {
+                ctx.fonts_mut(|f| {
                     f.layout_no_wrap(
                         "…".to_owned(),
                         egui::FontId::proportional(theme.font_size_caption.value()),
@@ -1927,10 +1925,10 @@ mod tests {
             fn expected_h1(ctx: &egui::Context, theme: &Theme, editing: bool) -> f32 {
                 let sm = tasty_ui_widgets::ControlSize::Sm.height(theme);
                 if editing {
-                    sm.max(ctx.style().spacing.interact_size.y)
+                    sm.max(ctx.global_style().spacing.interact_size.y)
                 } else {
                     let font = egui::FontId::proportional(theme.font_size_caption.value());
-                    sm.max(ctx.fonts(|f| f.row_height(&font)))
+                    sm.max(ctx.fonts_mut(|f| f.row_height(&font)))
                 }
             }
 
@@ -1945,7 +1943,7 @@ mod tests {
                 editing: bool,
                 one_line: bool,
             ) {
-                let row_gap = ctx.style().spacing.item_spacing.y;
+                let row_gap = ctx.global_style().spacing.item_spacing.y;
                 let sm = tasty_ui_widgets::ControlSize::Sm.height(theme);
                 let pad = theme.spacing_sm.value();
                 let h1 = expected_h1(ctx, theme, editing);
@@ -2033,7 +2031,7 @@ mod tests {
 
             impl Bench {
                 fn new(dir: ScratchDir, doc: ImageDoc, scale: f32, lang: &str) -> Self {
-                    let ctx = egui::Context::default();
+                    let ctx = tasty_egui_theme::new_context();
                     install_fonts(&ctx);
                     Self {
                         ctx,
@@ -2066,7 +2064,11 @@ mod tests {
                         doc,
                         ..
                     } = self;
-                    ctx.run(raw, |ctx| render::draw(ctx, theme, tr, doc))
+                    {
+                        let mut output = ctx.run_pass(raw, |ctx| render::draw(ctx, theme, tr, doc));
+                        output.textures_delta.clear();
+                        output
+                    }
                 }
 
                 fn settle(&mut self, width: f32) -> egui::FullOutput {
@@ -2156,7 +2158,7 @@ mod tests {
 
             /// 비율 문구 `text`로 구한 비율 칸 폭. 글자 폭과 최소 폭 중 큰 값을 1/32 로 반올림한다.
             fn pct_width(b: &Bench, text: &str) -> f32 {
-                let galley = b.ctx.fonts(|f| {
+                let galley = b.ctx.fonts_mut(|f| {
                     f.layout_no_wrap(
                         text.to_owned(),
                         egui::FontId::monospace(b.theme.image_zoom_font_size().value()),

@@ -65,52 +65,60 @@ pub(crate) fn draw(ctx: &egui::Context, theme: &Theme, state: &mut ViewerState, 
     let frame = egui::Frame::new()
         .fill(theme.bg_panel().to_egui())
         .inner_margin(egui::Margin::ZERO);
-    egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        header(ui, theme, state, tr);
-        context_strip(ui, theme, state, tr);
-        if let Some(err) = state.error.clone() {
-            error_line(ui, theme, &err);
-        }
-        if state.repo_path.is_none() {
-            if state.loading {
-                loading(ui, theme, tr);
-            } else {
-                nonrepo(ui, theme, tr);
-            }
-            return;
-        }
-        body(ui, theme, state, tr);
+    ctx.root_ui(|root_ui| {
+        egui::CentralPanel::default()
+            .frame(frame)
+            .show(root_ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                header(ui, theme, state, tr);
+                context_strip(ui, theme, state, tr);
+                if let Some(err) = state.error.clone() {
+                    error_line(ui, theme, &err);
+                }
+                if state.repo_path.is_none() {
+                    if state.loading {
+                        loading(ui, theme, tr);
+                    } else {
+                        nonrepo(ui, theme, tr);
+                    }
+                    return;
+                }
+                body(ui, theme, state, tr);
+            })
     });
 }
 
 /// 추가 인스턴스에 이미 열려 있다는 안내를 표시한다.
 pub(crate) fn draw_busy(ctx: &egui::Context, theme: &Theme, tr: &Translator) {
     let frame = egui::Frame::new().fill(theme.bg_panel().to_egui());
-    egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-        // `draw`와 같이 기본 간격을 없애고 두 줄 사이는 키트 간격만 둔다.
-        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        let h = ui.available_height().max(1.0);
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), h),
-            Layout::centered_and_justified(egui::Direction::TopDown),
-            |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new(tr.t("git_viewer.already_open"))
-                            .size(theme.font_size_body.value())
-                            .strong()
-                            .color(theme.text_secondary().to_egui()),
-                    );
-                    ui.add_space(theme.spacing_sm.value());
-                    ui.label(
-                        egui::RichText::new(tr.t("git_viewer.already_open_hint"))
-                            .size(zoomed(theme, NOTE_TEXT_SIZE))
-                            .color(theme.text_muted().to_egui()),
-                    );
-                });
-            },
-        );
+    ctx.root_ui(|root_ui| {
+        egui::CentralPanel::default()
+            .frame(frame)
+            .show(root_ui, |ui| {
+                // `draw`와 같이 기본 간격을 없애고 두 줄 사이는 키트 간격만 둔다.
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                let h = ui.available_height().max(1.0);
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), h),
+                    Layout::centered_and_justified(egui::Direction::TopDown),
+                    |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new(tr.t("git_viewer.already_open"))
+                                    .size(theme.font_size_body.value())
+                                    .strong()
+                                    .color(theme.text_secondary().to_egui()),
+                            );
+                            ui.add_space(theme.spacing_sm.value());
+                            ui.label(
+                                egui::RichText::new(tr.t("git_viewer.already_open_hint"))
+                                    .size(zoomed(theme, NOTE_TEXT_SIZE))
+                                    .color(theme.text_muted().to_egui()),
+                            );
+                        });
+                    },
+                );
+            })
     });
 }
 
@@ -470,15 +478,16 @@ fn nonrepo(ui: &mut egui::Ui, theme: &Theme, tr: &Translator) {
 
 /// 가운데 정렬 label과 같은 배치(폭 `width`에서 줄바꿈, 가운데 맞춤)로 글자를 미리 잰다.
 fn centered_galley(ui: &egui::Ui, text: egui::RichText, width: f32) -> std::sync::Arc<Galley> {
-    let mut job = egui::WidgetText::from(text).into_layout_job(
+    let job = egui::WidgetText::from(text).into_layout_job(
         ui.style(),
         egui::FontSelection::Default,
         ui.text_valign(),
     );
+    let mut job = std::sync::Arc::unwrap_or_clone(job);
     job.wrap.max_width = width;
     job.halign = Align::Center;
     job.justify = false;
-    ui.fonts(|f| f.layout_job(job))
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 /// 키트 아이콘 `opacity: 0.5`를 잉크 `ink`에 적용한 색. CSS는 아이콘 묶음을 한 번에 합성하므로
@@ -545,7 +554,10 @@ fn draw_rail(
     egui::ScrollArea::vertical()
         .id_salt("gv_rail")
         .auto_shrink([false, false])
-        .drag_to_scroll(false)
+        .scroll_source(egui::scroll_area::ScrollSource {
+            drag: egui::scroll_area::DragScroll::Never,
+            ..Default::default()
+        })
         .show_rows(
             &mut pane,
             wt_row_h(theme),
@@ -747,7 +759,10 @@ fn draw_changes(
     egui::ScrollArea::vertical()
         .id_salt("gv_changes")
         .auto_shrink([false, false])
-        .drag_to_scroll(false)
+        .scroll_source(egui::scroll_area::ScrollSource {
+            drag: egui::scroll_area::DragScroll::Never,
+            ..Default::default()
+        })
         .show_rows(
             &mut pane,
             CH_ROW_H,
@@ -887,7 +902,10 @@ fn draw_commits(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, log: &[LogEnt
     egui::ScrollArea::vertical()
         .id_salt("gv_commits")
         .auto_shrink([false, false])
-        .drag_to_scroll(false)
+        .scroll_source(egui::scroll_area::ScrollSource {
+            drag: egui::scroll_area::DragScroll::Never,
+            ..Default::default()
+        })
         .show_rows(&mut pane, CM_ROW_H, log.len(), |ui, row_range| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             for idx in row_range {
@@ -1194,15 +1212,20 @@ mod tests {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 600.0))),
                 ..Default::default()
             };
-            let out = ctx.run(input, |ctx| {
+            let mut out = ctx.run_pass(input, |ctx| {
                 let frame = egui::Frame::new()
                     .fill(panel)
                     .inner_margin(egui::Margin::ZERO);
-                egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    error_line(ui, &theme, ERR);
+                ctx.root_ui(|root_ui| {
+                    egui::CentralPanel::default()
+                        .frame(frame)
+                        .show(root_ui, |ui| {
+                            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                            error_line(ui, &theme, ERR);
+                        })
                 });
             });
+            out.textures_delta.clear();
             let painted = paint_probe::collect(&ctx, &out);
             let text = painted.text(name, ERR);
             let msg = format!("{name}: 오류 띠");
@@ -1381,7 +1404,11 @@ mod tests {
         tr: &Translator,
         width: f32,
     ) -> egui::FullOutput {
-        ctx.run(screen_input(width), |ctx| draw(ctx, theme, state, tr))
+        {
+            let mut output = ctx.run_pass(screen_input(width), |ctx| draw(ctx, theme, state, tr));
+            output.textures_delta.clear();
+            output
+        }
     }
 
     /// [`draw_busy`]를 한 프레임 돈다.
@@ -1391,7 +1418,11 @@ mod tests {
         tr: &Translator,
         width: f32,
     ) -> egui::FullOutput {
-        ctx.run(screen_input(width), |ctx| draw_busy(ctx, theme, tr))
+        {
+            let mut output = ctx.run_pass(screen_input(width), |ctx| draw_busy(ctx, theme, tr));
+            output.textures_delta.clear();
+            output
+        }
     }
 
     /// worktree 하나와 오류가 있는 저장소 상태.
@@ -2048,7 +2079,11 @@ mod tests {
     ) -> egui::FullOutput {
         let mut input = screen_input(width);
         input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(width, height)));
-        ctx.run(input, |ctx| draw(ctx, theme, state, tr))
+        {
+            let mut output = ctx.run_pass(input, |ctx| draw(ctx, theme, state, tr));
+            output.textures_delta.clear();
+            output
+        }
     }
 
     /// 키트 `opacity: 0.5`를 불투명 바탕 위에 합성한 색(채널별, sRGB 값 공간).
@@ -2146,7 +2181,7 @@ mod tests {
                 }
 
                 // 정점 색: feathering을 켠 Context에서 아이콘 선만 테셀레이트한다.
-                let ctx = egui::Context::default();
+                let ctx = tasty_egui_theme::new_context();
                 let mut state = ViewerState::default();
                 let out = popup_frame(&ctx, &theme, &mut state, &tr, SCREEN_W);
                 let body = Rect::from_min_max(
@@ -2240,6 +2275,7 @@ mod tests {
                 out.push(ClippedShape {
                     clip_rect: clip,
                     shape: shape.clone(),
+                    transform_after_tessellation: Default::default(),
                 });
             }
             _ => {}
@@ -2604,17 +2640,21 @@ mod tests {
         let mut next_top = f32::NAN;
         let mut panel_clip = Rect::NOTHING;
         let mut tooltip = Vec::new();
-        let out = ctx.run(input, |ctx| {
+        let mut out = ctx.run_pass(input, |ctx| {
             let frame = egui::Frame::new()
                 .fill(panel)
                 .inner_margin(egui::Margin::ZERO);
-            egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                panel_clip = ui.clip_rect();
-                error_line(ui, theme, err);
-                let (probe, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                next_top = probe.top();
+            ctx.root_ui(|root_ui| {
+                egui::CentralPanel::default()
+                    .frame(frame)
+                    .show(root_ui, |ui| {
+                        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                        panel_clip = ui.clip_rect();
+                        error_line(ui, theme, err);
+                        let (probe, _) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                        next_top = probe.top();
+                    })
             });
             let layers: Vec<LayerId> = ctx.memory(|m| {
                 m.layer_ids()
@@ -2629,6 +2669,7 @@ mod tests {
                     .collect()
             });
         });
+        out.textures_delta.clear();
         BandFrame {
             out,
             next_top,
@@ -2648,7 +2689,7 @@ mod tests {
     fn hover_shows_tooltip_at(theme: &Theme, err: &str, width: f32, ppp: f32) -> bool {
         const FRAMES: u32 = 10;
         let ctx = paint_probe::probe_context();
-        ctx.style_mut(|s| s.interaction.tooltip_delay = 0.0);
+        ctx.global_style_mut(|s| s.interaction.tooltip_delay = 0.0);
         let _ = band_frame_at(&ctx, theme, err, width, ppp, Vec::new(), 0.0);
         let at = egui::pos2(width * 0.5, 10.0);
         let mut shown = false;
@@ -2739,14 +2780,25 @@ mod tests {
                     ..Default::default()
                 };
                 let panel = theme.bg_panel().to_egui();
-                let reference_out = ctx.run(input, |ctx| {
+                let mut reference_out = ctx.run_pass(input, |ctx| {
                     let frame = egui::Frame::new()
                         .fill(panel)
                         .inner_margin(egui::Margin::ZERO);
-                    egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-                        baked_icon::draw(ui.painter(), &[icon[0], icon[1]], center, zz.icon, ink);
+                    ctx.root_ui(|root_ui| {
+                        egui::CentralPanel::default()
+                            .frame(frame)
+                            .show(root_ui, |ui| {
+                                baked_icon::draw(
+                                    ui.painter(),
+                                    &[icon[0], icon[1]],
+                                    center,
+                                    zz.icon,
+                                    ink,
+                                );
+                            })
                     });
                 });
+                reference_out.textures_delta.clear();
                 let reference = paint_probe::collect(&ctx, &reference_out);
                 assert_eq!(reference.paths.len(), 2, "{msg}: 기준 프레임 경로 수");
                 assert_eq!(
@@ -2883,8 +2935,9 @@ mod tests {
                         "{msg}: 글자 영역이 없으면 오류 글자를 그리지 않는다"
                     );
                     assert!(!painted.paths.is_empty(), "{msg}: 아이콘은 그린다");
-                    let galley =
-                        ctx.fonts(|fonts| fonts.layout_no_wrap(err.to_owned(), prop(zz.text), ink));
+                    let galley = ctx.fonts_mut(|fonts| {
+                        fonts.layout_no_wrap(err.to_owned(), prop(zz.text), ink)
+                    });
                     let pos = egui::pos2(clip.left(), band.top());
                     assert!(
                         !error_text_fits(&ctx, &galley, pos, clip),

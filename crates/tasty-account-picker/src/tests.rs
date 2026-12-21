@@ -66,17 +66,20 @@ fn frame(
         events,
         ..Default::default()
     };
-    let result = ctx.run(input, |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            draw(ui, &theme, &Translator::default(), model, &mut action);
+    let mut result = ctx.run_pass(input, |ctx| {
+        ctx.root_ui(|root_ui| {
+            egui::CentralPanel::default().show(root_ui, |ui| {
+                draw(ui, &theme, &Translator::default(), model, &mut action);
+            })
         });
     });
+    result.textures_delta.clear();
     (result, action)
 }
 
 #[test]
 fn a_click_picks_the_stable_id_and_a_broken_row_has_no_action() {
-    let ctx = egui::Context::default();
+    let ctx = tasty_egui_theme::new_context();
     let mut model = Model::default();
     model.load(&json!({"default":"system","rows":[
         {"name":"same","id":"broken","status":"unreadable"},

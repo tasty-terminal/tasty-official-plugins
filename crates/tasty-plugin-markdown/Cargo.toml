@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-markdown"
-version = "0.2.45"
+version = "0.2.46"
 edition = "2024"
 license = "MIT"
 description = "Markdown viewer surface plugin (webview)"
@@ -34,7 +34,7 @@ anyhow = "1"
 base64 = "0.22"
 
 # 팝업 mesh의 Vertex 형식을 호스트·SDK와 맞춘다.
-egui = { version = "0.31", default-features = false, features = [
+egui = { version = "0.37", default-features = false, features = [
     "bytemuck",
     "default_fonts",
 ] }

@@ -12,7 +12,7 @@ use egui::{Color32, FontId, Galley, Pos2, Rect, Shape, TextureId, vec2};
 /// 시험용 Context. feathering과 미리 래스터한 원을 꺼서 단색 채움이 글꼴 텍스처의
 /// `WHITE_UV` 단색 삼각형으로만 나오게 한다. 글자 테셀레이션은 feathering과 무관하다.
 pub(super) fn probe_context() -> egui::Context {
-    let ctx = egui::Context::default();
+    let ctx = tasty_egui_theme::new_context();
     ctx.tessellation_options_mut(|o| {
         o.feathering = false;
         o.prerasterized_discs = false;
@@ -92,6 +92,7 @@ pub(super) fn collect(ctx: &egui::Context, out: &egui::FullOutput) -> Painted {
             vec![ClippedShape {
                 clip_rect,
                 shape: shape.clone(),
+                transform_after_tessellation: Default::default(),
             }],
             ppp,
         );
@@ -349,10 +350,12 @@ impl Painted {
             .map(|(clip, p)| ClippedShape {
                 clip_rect: *clip,
                 shape: Shape::Path(p.clone()),
+                transform_after_tessellation: Default::default(),
             })
             .chain(self.circles.iter().map(|(clip, c)| ClippedShape {
                 clip_rect: *clip,
                 shape: Shape::Circle(*c),
+                transform_after_tessellation: Default::default(),
             }))
             .collect();
         let prims = ctx.tessellate(shapes, self.ppp);
@@ -577,7 +580,14 @@ pub(super) fn text_visible(
         if t.galley.text() != text {
             return false;
         }
-        let prims = ctx.tessellate(vec![ClippedShape { clip_rect, shape }], ppp);
+        let prims = ctx.tessellate(
+            vec![ClippedShape {
+                clip_rect,
+                shape,
+                transform_after_tessellation: Default::default(),
+            }],
+            ppp,
+        );
         prims.iter().any(|prim| {
             let Primitive::Mesh(mesh) = &prim.primitive else {
                 return false;

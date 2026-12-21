@@ -88,9 +88,13 @@ fn panel(ctx: &egui::Context, theme: &Theme, add: impl FnOnce(&mut egui::Ui)) {
     let frame = egui::Frame::new()
         .fill(theme.bg_panel().to_egui())
         .inner_margin(egui::Margin::ZERO);
-    egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-        add(ui);
+    ctx.root_ui(|root_ui| {
+        egui::CentralPanel::default()
+            .frame(frame)
+            .show(root_ui, |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                add(ui);
+            })
     });
 }
 
@@ -559,7 +563,7 @@ fn truncated_galley(
 ) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(max_width);
-    ui.fonts(|f| f.layout_job(job))
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 /// 스크롤·중앙 정렬 영역이 함께 사용하는 배경·테두리·모서리 스타일.
@@ -585,7 +589,10 @@ fn well(ui: &mut egui::Ui, theme: &Theme, add: impl FnOnce(&mut egui::Ui)) {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .id_salt("clip_body")
-            .drag_to_scroll(false)
+            .scroll_source(egui::scroll_area::ScrollSource {
+                drag: egui::scroll_area::DragScroll::Never,
+                ..Default::default()
+            })
             .show(ui, add);
     });
 }

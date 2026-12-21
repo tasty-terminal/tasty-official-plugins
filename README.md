@@ -77,7 +77,7 @@ archive and needs a patch bump of every plugin, once per release. A change of
 
 ## Pinned tasty commit
 
-`550a5f58e059a5b88e9c57a7f8ba74726023855c`
+`3a1c2ffd82a21200788577ad372393d016058028`
 
 The plugin crates are workspace members (`members = ["crates/*"]`) and are not pinned.
 The tasty crates that stay in tasty come from this one commit: the plugin SDK, protocol,
@@ -202,7 +202,7 @@ The build matches tasty's own plugin build:
   patch does not reach this repository, which sets the same one.
 - `egui` and `epaint` are patched to the commit of the egui fork
   (`https://github.com/tasty-terminal/egui-fix`) that the tasty `Cargo.lock` locks at the
-  pin. A glyph too big for the font atlas is left blank instead of panicking, and the
+  pin. A glyph over the glyph size limit is left blank before it is drawn, and the
   atlas image stops growing at its width. `egui` comes from the same commit because the
   fork's `epaint` adds a `FontTweak` field that the crates.io `egui` does not compile
   against. The fork's `emath`, `ecolor`, and
@@ -343,15 +343,16 @@ RUSTSEC-2026-0192: `ttf-parser` 0.25.1 is unmaintained. It has no known vulnerab
 the advisory names no fixed version.
 
 - It parses fonts at run time; it is not a build tool. It reaches the plugins through
-  `ab_glyph`, which `epaint` and `tasty-i18n` use, and `tasty-i18n` also uses it directly.
+  `tasty-i18n`, which uses it directly and through `ab_glyph` to judge fonts. `epaint`
+  0.37.0 reads fonts with `skrifa` and does not use it.
 - Its inputs are the fonts built into egui, the system CJK fonts (one on Linux, up to two
   on Windows and macOS), and the language pack font the host passes in
   `TASTY_LOCALE_FONT`. A language pack font can be a file made by a third party.
 - Version 0.25.1 is `forbid(unsafe_code)`, so the risk of a memory error inside this crate
   is low.
-- A file that fails to parse, or has a line height of zero or less, panics in `epaint`
-  0.31.1 (`text/fonts.rs:210`, `text/font.rs:94`). The system CJK fonts and the language
-  pack font go through `tasty_i18n::font` validation first.
+- A file that `epaint` cannot read panics there, and a file with a line height of zero
+  or less has no row height. The system CJK fonts and the language pack font go through
+  `tasty_i18n::font` validation first.
 - Damaged files that pass validation (damaged glyf, no cmap, truncated) did not panic in
   tasty's measurements.
 - A font with glyphs bigger than the font atlas passes validation, but the patched

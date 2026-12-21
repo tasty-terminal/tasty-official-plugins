@@ -211,21 +211,27 @@ impl Picker {
                     theme.account_pad_x().value() as i8,
                     theme.account_header_pad_y().value() as i8,
                 ));
-            egui::CentralPanel::default()
-                .frame(panel)
-                .show(egui_ctx, |ui| {
-                    ui.spacing_mut().item_spacing = egui::Vec2::splat(theme.account_gap().value());
-                    ui.horizontal(|ui| {
-                        ui.heading(tr.t("picker.title"));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            close |= button(ui, &theme, tr.t("picker.close"));
+            egui_ctx.root_ui(|root_ui| {
+                egui::CentralPanel::default()
+                    .frame(panel)
+                    .show(root_ui, |ui| {
+                        ui.spacing_mut().item_spacing =
+                            egui::Vec2::splat(theme.account_gap().value());
+                        ui.horizontal(|ui| {
+                            ui.heading(tr.t("picker.title"));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    close |= button(ui, &theme, tr.t("picker.close"));
+                                },
+                            );
                         });
-                    });
-                    ui.separator();
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        draw(ui, &theme, tr, model, &mut action);
-                    });
-                });
+                        ui.separator();
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            draw(ui, &theme, tr, model, &mut action);
+                        });
+                    })
+            });
             if model.job.is_some() {
                 egui_ctx.request_repaint_after(POLL);
             }

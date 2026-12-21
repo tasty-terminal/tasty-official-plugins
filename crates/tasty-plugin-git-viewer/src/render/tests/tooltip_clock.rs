@@ -177,7 +177,7 @@ fn error_band_tooltip_waits_for_the_delay_in_real_time_without_host_time() {
         start: Instant::now(),
         frames: Vec::new(),
     };
-    let delay = f64::from(rig.popup.context().style().interaction.tooltip_delay);
+    let delay = f64::from(rig.popup.context().global_style().interaction.tooltip_delay);
     assert!(delay > 0.0, "전제 — tooltip_delay {delay}가 양수");
 
     // 위젯 등록.

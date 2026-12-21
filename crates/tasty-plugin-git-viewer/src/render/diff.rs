@@ -91,7 +91,10 @@ pub(super) fn draw_diff(
 
     egui::ScrollArea::both()
         .id_salt("gv_diff")
-        .drag_to_scroll(false)
+        .scroll_source(egui::scroll_area::ScrollSource {
+            drag: egui::scroll_area::DragScroll::Never,
+            ..Default::default()
+        })
         .auto_shrink([false, false])
         .show_rows(&mut pane, diff_row_h(theme), total_rows, |ui, row_range| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -425,14 +428,17 @@ mod tests {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 600.0))),
             ..Default::default()
         };
-        let out = ctx.run(input, |ctx| {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE)
-                .show(ctx, |ui| {
-                    let area = ui.max_rect();
-                    draw_diff(ui, theme, &tr, diff, width_cache, area);
-                });
+        let mut out = ctx.run_pass(input, |ctx| {
+            ctx.root_ui(|root_ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(root_ui, |ui| {
+                        let area = ui.max_rect();
+                        draw_diff(ui, theme, &tr, diff, width_cache, area);
+                    })
+            });
         });
+        out.textures_delta.clear();
         paint_probe::collect(ctx, &out)
     }
 

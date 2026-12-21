@@ -141,10 +141,7 @@ fn crop(image: &ColorImage, x: Span, y: Span) -> ColorImage {
         let at = row * w + x.tex_start;
         pixels.extend_from_slice(&image.pixels[at..at + x.tex_len]);
     }
-    ColorImage {
-        size: [x.tex_len, y.tex_len],
-        pixels,
-    }
+    ColorImage::new([x.tex_len, y.tex_len], pixels)
 }
 
 #[cfg(test)]
@@ -152,12 +149,12 @@ mod tests {
     use super::*;
 
     fn ctx_with_side(side: usize) -> egui::Context {
-        let ctx = egui::Context::default();
+        let ctx = tasty_egui_theme::new_context();
         let input = egui::RawInput {
             max_texture_side: Some(side),
             ..Default::default()
         };
-        let _output = ctx.run(input, |_| {});
+        ctx.run_pass(input, |_| {}).textures_delta.clear();
         ctx
     }
 

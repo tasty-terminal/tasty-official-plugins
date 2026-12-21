@@ -369,9 +369,14 @@ fn epaint_comes_from_the_fork_commit_tasty_locks_at_the_pin() {
             .contains("while required_height >= image.height() && image.height() < image.width()"),
         "the atlas height limit is gone from the fork"
     );
+    // epaint 0.37 draws glyphs in text/glyph_atlas.rs; the fork leaves one over the glyph
+    // size limit blank there, before it is drawn.
+    let glyphs = atlas.with_file_name("text").join("glyph_atlas.rs");
+    let source = std::fs::read_to_string(&glyphs)
+        .unwrap_or_else(|e| panic!("read {}: {e}", glyphs.display()));
     assert!(
-        source.contains("pub fn can_always_allocate"),
-        "the atlas size check is gone from the fork"
+        source.contains("if face.is_oversized_glyph(metrics, glyph_id, bin) {"),
+        "the glyph size check is gone from the fork"
     );
 }
 

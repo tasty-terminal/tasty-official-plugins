@@ -43,7 +43,7 @@ const MIN_JOINED_PREFIXES: usize = 1;
 /// the read change this set, which the floors alone would not show. tasty 2263ddbb4
 /// replaced the host methods image.open and image.list with surface.file.open and
 /// surface.file.list.
-const PINNED_TASTY: &str = "550a5f58e059a5b88e9c57a7f8ba74726023855c";
+const PINNED_TASTY: &str = "3a1c2ffd82a21200788577ad372393d016058028";
 const COMPARED_AT_PIN: &[(&str, &[&str])] = &[
     (
         "image",

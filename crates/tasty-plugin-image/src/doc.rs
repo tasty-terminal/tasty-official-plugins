@@ -77,7 +77,7 @@ impl ActionHistory {
 
     /// Replay all actions onto a fresh transparent layer.
     pub fn replay(&self, base_size: [usize; 2]) -> ColorImage {
-        let mut layer = ColorImage::new(base_size, Color32::TRANSPARENT);
+        let mut layer = ColorImage::filled(base_size, Color32::TRANSPARENT);
         let [w, h] = base_size;
         for action in &self.actions {
             match action {
@@ -306,7 +306,7 @@ impl ImageDoc {
             self.load_from(&p);
         } else {
             // Blank canvas — start in edit mode so the user/agent can draw immediately.
-            self.original_image = Some(ColorImage::new(
+            self.original_image = Some(ColorImage::filled(
                 [DEFAULT_BLANK_CANVAS_WIDTH, DEFAULT_BLANK_CANVAS_HEIGHT],
                 Color32::WHITE,
             ));
@@ -512,7 +512,7 @@ impl ImageDoc {
     pub fn enter_edit_mode(&mut self) {
         if let Some(ref img) = self.original_image {
             let [w, h] = img.size;
-            self.draw_layer = Some(ColorImage::new([w, h], Color32::TRANSPARENT));
+            self.draw_layer = Some(ColorImage::filled([w, h], Color32::TRANSPARENT));
             self.draw_texture = None;
             self.edit_state = EditState::Drawing {
                 history: ActionHistory::new(),
@@ -544,7 +544,7 @@ impl ImageDoc {
         self.dir_images.clear();
         self.current_index = 0;
         self.pending_external_reload = false;
-        self.original_image = Some(ColorImage::new([width, height], Color32::WHITE));
+        self.original_image = Some(ColorImage::filled([width, height], Color32::WHITE));
         self.load_failure = None;
         self.texture = None;
         self.zoom = 1.0;
@@ -587,7 +587,7 @@ impl ImageDoc {
             EditState::Inactive => {
                 if let Some(ref orig) = self.original_image {
                     let [w, h] = orig.size;
-                    self.draw_layer = Some(ColorImage::new([w, h], Color32::TRANSPARENT));
+                    self.draw_layer = Some(ColorImage::filled([w, h], Color32::TRANSPARENT));
                     self.draw_texture = None;
                     self.draw_texture_dirty = true;
                 }
@@ -935,10 +935,7 @@ pub(crate) fn load_image_from_path(path: &str) -> Result<ColorImage, LoadFailure
         .map(|p| Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3]))
         .collect();
 
-    Ok(ColorImage {
-        size: [w as usize, h as usize],
-        pixels,
-    })
+    Ok(ColorImage::new([w as usize, h as usize], pixels))
 }
 
 /// 픽셀을 펼치지 않고 헤더에서 그림 크기를 읽는다. 상한에 걸린 그림의 실제 크기를 보이는 데 쓴다.
@@ -1537,7 +1534,7 @@ mod tests {
         doc.ensure_loaded();
         assert_eq!(doc.save_target(), SaveTarget::Write(file.clone()));
 
-        doc.paste_image(ColorImage::new([2, 2], Color32::BLUE));
+        doc.paste_image(ColorImage::filled([2, 2], Color32::BLUE));
         doc.save_from_toolbar();
         assert!(!doc.save_path_popup);
         assert_eq!(doc.file_path.as_deref(), Some(file.as_str()));
@@ -1615,7 +1612,7 @@ mod tests {
             "이미지가 아니면 문서를 바꾸지 않아야 한다"
         );
 
-        let clip = ColorImage::new([2, 3], Color32::YELLOW);
+        let clip = ColorImage::filled([2, 3], Color32::YELLOW);
         assert!(doc.paste_from_clipboard(|| Ok(clip)));
         match &doc.edit_state {
             EditState::FloatingSelection { selection, .. } => {

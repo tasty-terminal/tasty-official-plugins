@@ -45,16 +45,18 @@ impl Banners {
         let (title, body) = (&shown.title, &shown.body);
         let painted = shown.mesh.paint(&ctx.host, &ctx.params, |egui_ctx| {
             tasty_egui_theme::apply_theme_to_egui(&theme, egui_ctx);
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new())
-                .show(egui_ctx, |ui| {
-                    ui.spacing_mut().item_spacing.y = theme.banner_text_gap().value();
-                    let title = egui::RichText::new(title)
-                        .size(theme.banner_title_font_size().value())
-                        .color(theme.banner_fg().to_egui());
-                    ui.add(egui::Label::new(title).truncate());
-                    tasty_ui_widgets::plugin_banner_body(ui, &theme, body);
-                });
+            egui_ctx.root_ui(|root_ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new())
+                    .show(root_ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = theme.banner_text_gap().value();
+                        let title = egui::RichText::new(title)
+                            .size(theme.banner_title_font_size().value())
+                            .color(theme.banner_fg().to_egui());
+                        ui.add(egui::Label::new(title).truncate());
+                        tasty_ui_widgets::plugin_banner_body(ui, &theme, body);
+                    })
+            });
         });
         if let Err(error) = painted {
             tracing::warn!("Account banner paint failed: {error}");
