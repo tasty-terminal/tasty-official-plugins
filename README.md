@@ -345,9 +345,9 @@ the advisory names no fixed version.
 - It parses fonts at run time; it is not a build tool. It reaches the plugins through
   `tasty-i18n`, which uses it directly and through `ab_glyph` to judge fonts. `epaint`
   0.37.0 reads fonts with `skrifa` and does not use it.
-- Its inputs are the fonts built into egui, the system CJK fonts (one on Linux, up to two
-  on Windows and macOS), and the language pack font the host passes in
-  `TASTY_LOCALE_FONT`. A language pack font can be a file made by a third party.
+- Its inputs are the system CJK fonts (one on Linux, up to two on Windows and macOS) and
+  the language pack font the host passes in `TASTY_LOCALE_FONT`. A language pack font can
+  be a file made by a third party.
 - Version 0.25.1 is `forbid(unsafe_code)`, so the risk of a memory error inside this crate
   is low.
 - A file that `epaint` cannot read panics there, and a file with a line height of zero
