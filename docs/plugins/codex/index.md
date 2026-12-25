@@ -309,6 +309,12 @@ SessionStart의 `source`나 thread ID 순서로는 판정하지 않는다. 이�
 
 도구 → **Codex 연동 설정**에서 훅을 저장할 설정 파일을 고른다. **codex 명령 덮어쓰기**는 이 인스턴스의 셸 전체에 적용된다. 적용하기 전에는 닫아도 설정이 바뀌지 않는다. 패키지 승인과 연동은 별도이며 시작·업데이트 때 설정 창을 자동으로 열지 않는다. 이미 열린 셸에는 이전 함수가 남을 수 있다. 새 터미널에서 확인하고 Codex의 `/hooks`에서 검토한다.
 
+대화형 터미널에서 `tasty codex install`을 실행하면 선택한 설정 파일의 샌드박스와 승인 확인을 기본으로 끌지 묻는다. 이미 두 값이 설정되어 있으면 질문을 생략한다. 기본 답은 아니오다. 응답을 취소하거나 질문을 지원하지 않는 호스트·비대화형 호출에서는 기존 값을 유지한다.
+
+- `--skip-permissions on`은 해당 파일의 최상위 `sandbox_mode`와 `approval_policy`를 각각 `danger-full-access`와 `never`로 덮어쓴다. 이 파일을 쓰는 새 Codex 세션에 적용되며 실행 인자와 관리 정책이 우선한다.
+- `--skip-permissions off`는 두 값이 모두 이 조합일 때만 두 키를 제거한다. 이전에 덮어쓴 값을 복원하지 않는다. 설치 응답의 `skip_permissions`는 선택한 파일에 이 조합이 있는지를 표시한다.
+- 설정 창에서도 현재 값을 확인하고 바꿀 수 있다. 파일 경로를 바꾸면 첫 적용은 그 파일의 값을 불러오고, 다음 적용에서 선택을 저장한다.
+
 `tasty codex install --shell-integration on`은 선택한 Codex 프로필에 훅을 설치하고 Tasty 데이터 홈의 `shell-integrations/com.tasty.codex.sh`를 만든다.
 Tasty 터미널에서 직접 실행한 codex 세션의 자동 복원에는 이 셸 함수가 필요하다. `--shell-integration off`는 훅 설치를 유지하면서 Tasty가 만든 함수 파일만 제거한다. `tasty codex launch`로 직접 시작하는 세션에는 이 옵션이 필요 없다.
 생략하면 기존 파일 상태를 유지한다. 처음 설치할 때 생략하면 함수 파일을 새로 만들지 않는다. IPC `codex.install`의 `shell_integration`은 문자열 `on` 또는 `off`다.

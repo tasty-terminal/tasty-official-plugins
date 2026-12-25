@@ -48,10 +48,11 @@ const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Default)]
 struct CodexPlugin {
     setup: tasty_setup_panel::Panel,
+    setup_path: Option<std::path::PathBuf>,
     /// reboot 시퀀스 진행 중인 surface 집합 — 같은 surface 중복 reboot 가드.
     rebooting: Arc<Mutex<HashSet<u32>>>,
     /// 이 플러그인의 lang 디렉터리에서 읽은 번역 문구.
-    translator: Translator,
+    translator: Arc<Translator>,
     /// 세션 세대와 결과 원장을 두는 플러그인 데이터 폴더. 없으면 반환 기능을 쓰지 않는다.
     state_root: Option<PathBuf>,
     /// 이 프로세스의 백그라운드 송신 결과만 받기 위한 난수.
@@ -117,8 +118,12 @@ impl Plugin for CodexPlugin {
         ctx: tasty_plugin_sdk::PopupOpenCtx,
     ) -> tasty_plugin_sdk::PopupOpenResult {
         if ctx.popup_id == tasty_setup_panel::ID {
-            self.setup
-                .open(ctx.instance_id, install::setup_fields(&self.translator));
+            let path = install::selected_path(&serde_json::json!({}), &self.translator);
+            self.setup_path = path.as_ref().ok().cloned();
+            let fields = path
+                .map_err(|e| e.message)
+                .and_then(|p| install::setup_fields(&p, &self.translator));
+            self.setup.open(ctx.instance_id, fields);
         }
         Default::default()
     }
@@ -133,11 +138,23 @@ impl Plugin for CodexPlugin {
                 apply: tr.t("setup.apply"),
                 close: tr.t("picker.close"),
             };
+            let id = ctx.params.instance_id;
+            let mut selected = None;
             self.setup.paint(ctx, labels, |params| {
+                let path = install::selected_path(params, tr).map_err(|e| e.message)?;
+                if self.setup_path.as_ref() != Some(&path) {
+                    let fields = install::setup_fields(&path, tr)?;
+                    selected = Some((path, fields));
+                    return Ok(String::new());
+                }
                 install::handle_install(params, tr)
                     .map(|_| tr.t("setup.written").to_owned())
                     .map_err(|e| e.message)
             });
+            if let Some((path, fields)) = selected {
+                self.setup_path = Some(path);
+                self.setup.open(id, Ok(fields));
+            }
             return;
         }
         let tr = &self.translator;
@@ -197,6 +214,26 @@ impl Plugin for CodexPlugin {
         if ctx.method == "codex.spawn" {
             tasty_plugin_agent_common::spawn::unpack_options(&mut ctx.params, &[])?;
         }
+        if let Some(name) = ctx.method.strip_prefix("codex.") {
+            handlers::remote::refuse_public(&ctx.host, name, &ctx.params, &self.translator)?;
+        }
+        if ctx.method == "codex.install" {
+            if let Some((channel, question)) =
+                install::install_question(&ctx.params, &self.translator)
+                && let Some(reply) = ctx.defer()
+            {
+                install::ask_then_install(
+                    ctx.host,
+                    channel,
+                    question,
+                    ctx.params,
+                    Arc::clone(&self.translator),
+                    reply,
+                );
+                return Ok(Value::Null);
+            }
+            return install::handle_install(&ctx.params, &self.translator);
+        }
         let IpcMethodCtx {
             method,
             params,
@@ -204,9 +241,6 @@ impl Plugin for CodexPlugin {
             ..
         } = ctx;
         let tr = &self.translator;
-        if let Some(name) = method.strip_prefix("codex.") {
-            handlers::remote::refuse_public(&host, name, &params, tr)?;
-        }
         match method.as_str() {
             "codex.launch" => handlers::handle_launch(&host, self.accounts.as_deref(), &params, tr),
             "codex.spawn" => {
@@ -270,7 +304,6 @@ impl Plugin for CodexPlugin {
                 self.with_delivery(&host, |d| handlers::handle_respawn(&host, &params, tr, d))
             }
             "codex.settings_check" => settings_check::handle_settings_check(&host, &params, tr),
-            "codex.install" => install::handle_install(&params, tr),
             "codex.uninstall" => install::handle_uninstall(&params, tr),
             "codex.hook" => {
                 self.with_delivery(&host, |d| handlers::handle_hook(&host, &params, tr, d))
@@ -411,7 +444,7 @@ fn main() -> anyhow::Result<()> {
         store::private_dir(root)?;
     }
     tasty_plugin_sdk::run(CodexPlugin {
-        translator,
+        translator: Arc::new(translator),
         state_root,
         outcome_token: ids::new_id()?,
         accounts,

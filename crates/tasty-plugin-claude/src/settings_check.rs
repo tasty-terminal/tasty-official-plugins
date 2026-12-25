@@ -897,6 +897,11 @@ impl Checker {
     pub(crate) fn new(tr: Translator) -> Self {
         Self { tr }
     }
+
+    /// 다른 스레드에서 쓸 번역기. 번역기는 복제할 수 없어 이 검사기의 것을 함께 쓴다.
+    pub(crate) fn translator(&self) -> &Translator {
+        &self.tr
+    }
 }
 
 /// 설치판을 새로 만드는 함수. 검사 스레드 안에서 부른다.

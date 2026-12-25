@@ -171,6 +171,11 @@ hooks_not_object = "~/.claude/settings.json 的 'hooks' 键值不是 JSON 对象
 hooks_event_not_array = "~/.claude/settings.json 的 'hooks.{}' 不是 JSON 数组"
 install_failed = "安装失败：{}"
 uninstall_failed = "卸载失败：{}"
+permissions_not_object = "~/.claude/settings.json 的 'permissions' 键值不是 JSON 对象"
+skip_invalid = "skip_permissions 必须是 on 或 off"
+skip_on_note = "Claude Code 启动时跳过权限确认（Claude 设置中的 permissions.defaultMode = bypassPermissions）。要移除它，请运行 'tasty claude install --skip-permissions off'。"
+skip_off_note = "Claude Code 按其自身设置确认权限。要默认跳过权限确认启动，请运行 'tasty claude install --skip-permissions on'。"
+skip_question = "默认不经权限确认启动 Claude Code 吗？这会在 Claude 设置中写入 permissions.defaultMode = bypassPermissions。"
 
 [claude.profile]
 no_data_dir = "插件数据目录不可用（宿主未注入 TASTY_PLUGIN_DATA_DIR）——无法注册或附加配置档"
@@ -258,7 +263,7 @@ description = "重新启动 Surface 中的 Claude 实例并恢复同一会话（
 description = "将持久化 Claude 会话配置档附加到子实例（将 --child 解析为其 Surface，然后在其上执行与 'claude reboot --profile' 相同的操作序列）。与 Reboot 不同，此操作不会中断调用方的当前轮次——仅重新启动子实例。重启本身不写行；子实例下次结束其开始的轮次时写一行，每次等待输入时写一行，退出时写一行到调用方 Surface。"
 
 [claude.cli.sub.install]
-description = "安装或更新 Tasty 钩子和受管理的 Claude 通知模组；保留现有用户钩子和插件路径。响应包含 installed 和 updated 钩子事件以及 mod_updated。"
+description = "安装或更新 Tasty 钩子和受管理的 Claude 通知模组；保留现有用户钩子和插件路径。--skip-permissions on|off 还会设置 Claude Code 是否在启动时跳过权限确认。响应包含 installed 和 updated 钩子事件、mod_updated、skip_permissions（Claude 设置中的当前状态）以及说明如何更改的 note。"
 
 [claude.cli.sub.uninstall]
 description = "移除 Tasty 钩子以及受管理的通知模组路径和资源，保留其他用户设置。"
@@ -848,6 +853,9 @@ help = "账户 ID，或表示 System default 的 'system'"
 [claude.cli.arg.account_list_args.remote_surface]
 help = "已连接服务器的 mirror surface：列出该服务器而非此 Tasty 的账户"
 
+[claude.cli.arg.install_args.skip_permissions]
+help = "默认让 Claude Code 启动时跳过权限确认（on/off）：在 Claude 设置中写入或移除 permissions.defaultMode = bypassPermissions，与 --dangerously-skip-permissions 是同一模式。它适用于使用此配置文件夹的所有 Claude Code。省略则保留当前值。"
+
 [picker]
 restart_running = "使用默认账户重新启动正在运行的 Claude"
 title = "Claude Code 账号"
@@ -868,3 +876,12 @@ try_again = "重试"
 status_expired = "登录已过期"
 status_unreadable = "无法读取账号"
 sign_in_again = "重新登录"
+
+[setup]
+title = "Claude Code 集成设置"
+description = "在 Claude 设置中安装 Tasty 钩子和通知模组。"
+skip = "跳过权限确认（bypassPermissions）"
+help = "显示 Claude 设置中的当前值。开启后写入 permissions.defaultMode = bypassPermissions，与 --dangerously-skip-permissions 是同一模式，适用于使用此配置文件夹的所有 Claude Code。关闭只移除该值。"
+apply = "应用"
+written = "已保存。新的 Claude 会话将使用它。"
+present = "Claude 设置中已有 Tasty 钩子。"

@@ -329,6 +329,9 @@ help = "要更新的确切配置档/配置文件；与 --codex-home 互斥"
 [codex.cli.arg.install_args.codex_home]
 help = "要安装或移除钩子的 Codex 主目录；必须与目标守护进程匹配"
 
+[codex.cli.arg.install_args.skip_permissions]
+help = "在所选的 Codex 配置中设置无需批准确认的完全访问（on/off）。"
+
 [codex.cli.arg.hook_args.event]
 help = "钩子事件名称：stop, prompt-submit, session-start, permission-request, post-tool-use, interrupt, session-end"
 
@@ -548,6 +551,9 @@ status_unreadable = "无法读取账号"
 sign_in_again = "重新登录"
 
 [setup]
+skip = "关闭沙箱和审批提示"
+skip_help = "开启后会在此文件中设置 danger-full-access 和 never。关闭会移除这组设置。修改路径后，请先点击应用以加载该文件的设置。"
+question = "要为使用 {} 的所有 Codex 会话关闭沙箱和审批提示吗？"
 title = "设置 Codex 集成"
 description = "为选定配置安装钩子。请在 Codex 的 /hooks 中检查并批准。"
 file = "Codex 配置文件"

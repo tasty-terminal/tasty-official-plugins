@@ -2,8 +2,90 @@
 use serde_json::{Value, json};
 use tasty_plugin_sdk::{IpcMethodError, i18n::Translator};
 
+static INSTALL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+const FULL_ACCESS: [(&str, &str); 2] = [
+    ("sandbox_mode", "danger-full-access"),
+    ("approval_policy", "never"),
+];
+
+fn skips_permissions(config: &toml::Value) -> bool {
+    FULL_ACCESS
+        .iter()
+        .all(|&(key, value)| config.get(key).and_then(toml::Value::as_str) == Some(value))
+}
+
+fn apply_skip(config: &mut toml::Value, choice: Option<bool>) {
+    let enabled = skips_permissions(config);
+    let Some(table) = config.as_table_mut() else {
+        return;
+    };
+    for (key, value) in FULL_ACCESS {
+        match choice {
+            Some(true) => {
+                table.insert(key.into(), toml::Value::String(value.into()));
+            }
+            Some(false) if enabled => {
+                table.remove(key);
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(crate) fn install_question(params: &Value, tr: &Translator) -> Option<(String, String)> {
+    if params.get("skip_permissions").is_some() {
+        return None;
+    }
+    let channel = params.get("_tasty_cli_prompt")?.as_str()?;
+    let path = selected_path(params, tr).ok()?;
+    let config = read_config(&path, tr).ok()?;
+    (!skips_permissions(&config)).then(|| {
+        (
+            channel.to_owned(),
+            tr.t_fmt("setup.question", &path.display().to_string()),
+        )
+    })
+}
+
+pub(crate) fn ask_then_install(
+    host: tasty_plugin_sdk::HostHandle,
+    channel: String,
+    question: String,
+    mut params: Value,
+    tr: std::sync::Arc<Translator>,
+    reply: tasty_plugin_sdk::deferred::DeferredReply,
+) {
+    use tasty_plugin_agent_common::host_call::HostCall;
+    let worker = std::thread::Builder::new().name("codex-install-ask".into());
+    let spawned = worker.spawn(move || {
+        let answer = host.call_within(
+            "cli_prompt.ask",
+            json!({
+                "channel": channel,
+                "kind": "confirm",
+                "message": question,
+                "default": false,
+                "timeout_ms": 30_000,
+            }),
+            std::time::Duration::from_secs(45),
+        );
+        if answer.is_ok_and(|v| v["answered"] == true && v["value"] == true) {
+            params["skip_permissions"] = json!("on");
+        }
+        if !reply.send(handle_install(&params, &tr)) {
+            tracing::warn!("Codex install reply did not reach the host");
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::warn!("Could not start Codex install question thread: {e}");
+    }
+}
+
 pub(crate) fn handle_install(params: &Value, tr: &Translator) -> Result<Value, IpcMethodError> {
+    let _guard = INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let requested = shell_option(params)?;
+    let skip = on_off_option(params, "skip_permissions")?;
     let path = selected_path(params, tr)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| {
@@ -15,7 +97,8 @@ pub(crate) fn handle_install(params: &Value, tr: &Translator) -> Result<Value, I
         })?;
     }
     let existing = read_config(&path, tr)?;
-    let merged = merge_install(existing.clone());
+    let mut merged = merge_install(existing.clone());
+    apply_skip(&mut merged, skip);
     if !hooks_installed_in(&merged) {
         return Err(IpcMethodError::new(tr.t("setup.invalid_hooks")));
     }
@@ -27,6 +110,7 @@ pub(crate) fn handle_install(params: &Value, tr: &Translator) -> Result<Value, I
     let trusted = codex_hooks_all_trusted_in(&merged, &path.to_string_lossy());
     let mut resp = json!({
         "installed": true,
+        "skip_permissions": skips_permissions(&merged),
         "shell_integration":shell,
         "shell_scope":"tasty_home",
         "shell_activation":"not_verified",
@@ -46,6 +130,7 @@ approve hooks or prove that a remote daemon loaded this configuration."
 }
 
 pub(crate) fn handle_uninstall(params: &Value, tr: &Translator) -> Result<Value, IpcMethodError> {
+    let _guard = INSTALL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = selected_path(params, tr)?;
     if let Some(dir) = shell_integration_dir() {
         remove_shell_integration_in(&dir)
@@ -112,7 +197,7 @@ fn read_config(path: &Path, tr: &Translator) -> Result<toml::Value, IpcMethodErr
         ))),
     }
 }
-fn selected_path(params: &Value, tr: &Translator) -> Result<PathBuf, IpcMethodError> {
+pub(crate) fn selected_path(params: &Value, tr: &Translator) -> Result<PathBuf, IpcMethodError> {
     let file = params.get("config_file").filter(|v| !v.is_null());
     let home = params.get("codex_home").filter(|v| !v.is_null());
     if file.is_some() && home.is_some() {
@@ -325,12 +410,18 @@ const SHELL_INTEGRATION_FILE: &str = "com.tasty.codex.sh";
 const LEGACY_SHELL_INTEGRATION_FILE: &str = "codex.sh";
 
 fn shell_option(params: &Value) -> Result<Option<bool>, IpcMethodError> {
-    match params.get("shell_integration") {
+    on_off_option(params, "shell_integration")
+}
+
+fn on_off_option(params: &Value, key: &str) -> Result<Option<bool>, IpcMethodError> {
+    match params.get(key) {
         None => Ok(None),
         Some(value) => match value.as_str() {
             Some("on") => Ok(Some(true)),
             Some("off") => Ok(Some(false)),
-            _ => Err(IpcMethodError::new("shell_integration must be on or off")),
+            _ => Err(IpcMethodError::invalid_params(&format!(
+                "{key} must be on or off"
+            ))),
         },
     }
 }
@@ -579,13 +670,13 @@ fn unrelated_scripts_are_not_updated_or_removed() {
     assert_eq!(std::fs::read_to_string(&legacy).unwrap(), "my old code");
 }
 
-pub(crate) fn setup_fields(tr: &Translator) -> Result<Vec<tasty_setup_panel::Field>, String> {
+pub(crate) fn setup_fields(
+    path: &Path,
+    tr: &Translator,
+) -> Result<Vec<tasty_setup_panel::Field>, String> {
     use tasty_setup_panel::{Field, Value};
-    let path = selected_path(&json!({}), tr).map_err(|e| e.message)?;
-    let status = read_config(&path, tr)
-        .ok()
-        .filter(hooks_installed_in)
-        .map(|_| tr.t("setup.present").to_owned());
+    let config = read_config(path, tr).map_err(|e| e.message)?;
+    let status = hooks_installed_in(&config).then(|| tr.t("setup.present").to_owned());
     let current = apply_shell_option(None).map_err(|e| e.to_string())?;
     Ok(vec![
         Field {
@@ -600,6 +691,13 @@ pub(crate) fn setup_fields(tr: &Translator) -> Result<Vec<tasty_setup_panel::Fie
             ),
         },
         Field {
+            key: "skip_permissions",
+            label: tr.t("setup.skip").into(),
+            help: tr.t("setup.skip_help").into(),
+            initial_status: None,
+            value: Value::Toggle(skips_permissions(&config)),
+        },
+        Field {
             key: "shell_integration",
             label: tr.t("setup.shell").into(),
             help: tr.t("setup.help").into(),
@@ -607,4 +705,49 @@ pub(crate) fn setup_fields(tr: &Translator) -> Result<Vec<tasty_setup_panel::Fie
             value: Value::Toggle(current),
         },
     ])
+}
+
+#[test]
+fn permission_choice_preserves_partial_and_unrelated_settings() {
+    let mut config: toml::Value =
+        toml::from_str("approval_policy = 'never'\nmodel = 'custom'").unwrap();
+    let original = config.clone();
+    for choice in [None, Some(false)] {
+        apply_skip(&mut config, choice);
+        assert_eq!(config, original);
+    }
+    apply_skip(&mut config, Some(true));
+    assert!(skips_permissions(&config));
+    apply_skip(&mut config, None);
+    assert!(skips_permissions(&config));
+    apply_skip(&mut config, Some(false));
+    assert_eq!(
+        config,
+        toml::from_str::<toml::Value>("model = 'custom'").unwrap()
+    );
+}
+
+#[test]
+fn install_question_respects_target_config_and_explicit_choices() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.toml");
+    let tr = Translator::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("lang"), "en");
+    let mut params = json!({"config_file": path});
+    assert!(install_question(&params, &tr).is_none());
+    params["_tasty_cli_prompt"] = json!("channel");
+    assert!(
+        install_question(&params, &tr)
+            .unwrap()
+            .1
+            .contains(path.to_str().unwrap())
+    );
+    params["skip_permissions"] = json!("off");
+    assert!(install_question(&params, &tr).is_none());
+    params.as_object_mut().unwrap().remove("skip_permissions");
+    std::fs::write(
+        &path,
+        "approval_policy='never'\nsandbox_mode='danger-full-access'",
+    )
+    .unwrap();
+    assert!(install_question(&params, &tr).is_none());
 }

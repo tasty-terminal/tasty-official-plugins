@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.codex"
 name = "Codex"
-version = "0.3.94"
+version = "0.3.95"
 description = "Codex CLI integration for Tasty"
 api_version = "1"
 lang_dir = "lang"
@@ -363,7 +363,7 @@ storage_key = "auto_bypass"
 default = false
 
 [contributes.cli.arg_groups.install_args]
-flags = [{ name = "config_file", type = "string", flag = "--config-file", required = false, path_kind = "file", help = "Exact profile/config file to update; mutually exclusive with --codex-home", help_i18n_key = "codex.cli.arg.install_args.config_file.help" }, { name = "codex_home", type = "string", flag = "--codex-home", required = false, path_kind = "directory", help = "Codex home whose hooks to install/remove; must match the intended daemon", help_i18n_key = "codex.cli.arg.install_args.codex_home.help" }, { name = "shell_integration", type = "string", flag = "--shell-integration", required = false, help = "Install or remove the Tasty codex shell function (on/off). Omit to preserve the current state.", help_i18n_key = "codex.cli.arg.install_args.shell_integration.help" }]
+flags = [{ name = "config_file", type = "string", flag = "--config-file", required = false, path_kind = "file", help = "Exact profile/config file to update; mutually exclusive with --codex-home", help_i18n_key = "codex.cli.arg.install_args.config_file.help" }, { name = "codex_home", type = "string", flag = "--codex-home", required = false, path_kind = "directory", help = "Codex home whose hooks to install/remove; must match the intended daemon", help_i18n_key = "codex.cli.arg.install_args.codex_home.help" }, { name = "shell_integration", type = "string", flag = "--shell-integration", required = false, help = "Install or remove the Tasty codex shell function (on/off). Omit to preserve the current state.", help_i18n_key = "codex.cli.arg.install_args.shell_integration.help" }, { name = "skip_permissions", type = "string", flag = "--skip-permissions", required = false, help = "Set full access without approval prompts in the selected Codex configuration (on/off).", help_i18n_key = "codex.cli.arg.install_args.skip_permissions.help" }]
 
 [contributes.cli.arg_groups.uninstall_args]
 flags = [{ name = "config_file", type = "string", flag = "--config-file", required = false, path_kind = "file", help = "Exact profile/config file to update; mutually exclusive with --codex-home", help_i18n_key = "codex.cli.arg.install_args.config_file.help" }, { name = "codex_home", type = "string", flag = "--codex-home", required = false, path_kind = "directory", help = "Codex home whose hooks to install/remove; must match the intended daemon", help_i18n_key = "codex.cli.arg.install_args.codex_home.help" }]

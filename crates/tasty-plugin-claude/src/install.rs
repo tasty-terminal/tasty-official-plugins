@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use serde_json::{Value, json};
+use tasty_plugin_agent_common::host_call::HostCall;
+use tasty_plugin_sdk::IpcMethodError;
 use tasty_plugin_sdk::i18n::Translator;
 
 /// 자동 등록할 (Claude 이벤트, Tasty 훅 이름, matcher) 목록.
@@ -298,11 +300,18 @@ pub(crate) struct InstallChanges {
     pub added: Vec<&'static str>,
     pub updated: Vec<&'static str>,
     pub mod_updated: bool,
+    /// `permissions.defaultMode`를 이번에 바꿨는가.
+    pub permissions_updated: bool,
+    /// 설치 뒤 설정이 권한 확인을 건너뛰는 모드인가. 상태이며 변경 여부가 아니다.
+    pub skip_permissions: bool,
 }
 
 impl InstallChanges {
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.updated.is_empty() && !self.mod_updated
+        self.added.is_empty()
+            && self.updated.is_empty()
+            && !self.mod_updated
+            && !self.permissions_updated
     }
 }
 
@@ -431,13 +440,211 @@ pub(crate) fn uninstall_hooks_from_value(root: &mut Value) -> Vec<&'static str> 
     removed
 }
 
-/// `claude.install` IPC 핸들러. 공유 루트의 settings.json을 idempotent하게 갱신.
-pub(crate) fn run_install(tr: &Translator) -> Result<InstallChanges> {
-    install_into_file(&shared_settings_path(tr)?, tr)
+/// install이 켜는 Claude Code 권한 모드. `--dangerously-skip-permissions`로 시작한 것과 같은 모드다.
+const BYPASS_MODE: &str = "bypassPermissions";
+
+/// `skip_permissions` 인자. 없으면 `None`(지금 상태 유지)이고 `on`·`off` 밖의 값은 생략으로 보지 않고 오류로 끝낸다.
+fn skip_option(params: &Value, tr: &Translator) -> Result<Option<bool>> {
+    match params.get("skip_permissions") {
+        None => Ok(None),
+        Some(value) => match value.as_str() {
+            Some("on") => Ok(Some(true)),
+            Some("off") => Ok(Some(false)),
+            _ => Err(anyhow::anyhow!(
+                tr.t("claude.install.skip_invalid").to_string()
+            )),
+        },
+    }
+}
+
+/// 설정의 `permissions.defaultMode`가 권한 확인을 건너뛰는 모드인가.
+fn skips_permissions(root: &Value) -> bool {
+    root.pointer("/permissions/defaultMode")
+        .and_then(Value::as_str)
+        == Some(BYPASS_MODE)
+}
+
+/// 요청대로 `permissions.defaultMode`를 바꾸고, 바꿨는지 돌려준다. 끄기는 값이 이 모드일 때만 키를 지워
+/// 사용자가 정한 다른 모드(`plan` 등)를 보존한다. 켜기는 다른 모드를 덮어쓴다.
+fn apply_skip_option(root: &mut Value, requested: Option<bool>, tr: &Translator) -> Result<bool> {
+    let Some(on) = requested else {
+        return Ok(false);
+    };
+    if on == skips_permissions(root) {
+        return Ok(false);
+    }
+    let root_obj = root.as_object_mut().ok_or_else(|| {
+        anyhow::anyhow!(tr.t("claude.install.settings_root_not_object").to_string())
+    })?;
+    if on {
+        root_obj
+            .entry("permissions")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or_else(|| {
+                anyhow::anyhow!(tr.t("claude.install.permissions_not_object").to_string())
+            })?
+            .insert("defaultMode".to_string(), json!(BYPASS_MODE));
+        return Ok(true);
+    }
+    let emptied = root_obj
+        .get_mut("permissions")
+        .and_then(Value::as_object_mut)
+        .is_some_and(|permissions| {
+            permissions.remove("defaultMode");
+            permissions.is_empty()
+        });
+    if emptied {
+        root_obj.remove("permissions");
+    }
+    Ok(true)
+}
+
+/// 설정에 Tasty 훅 명령이 하나라도 있는가. 설정 창이 지금 상태를 보일 때 쓴다.
+fn has_tasty_hooks(root: &Value) -> bool {
+    root.get("hooks")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|events| events.values())
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|entry| entry.get("hooks").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|hook| hook.get("command").and_then(Value::as_str))
+        .any(|command| command.contains("tasty claude hook "))
+}
+
+/// 설정 창의 항목. 공유 루트의 settings.json에서 지금 상태를 읽는다.
+pub(crate) fn setup_fields(tr: &Translator) -> Result<Vec<tasty_setup_panel::Field>, String> {
+    use tasty_setup_panel::{Field, Value as FieldValue};
+    let path = shared_settings_path(tr).map_err(|e| e.to_string())?;
+    let root: Value = if path.exists() {
+        let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        serde_json::from_str(&content).map_err(|e| e.to_string())?
+    } else {
+        json!({})
+    };
+    Ok(vec![Field {
+        key: "skip_permissions",
+        label: tr.t("setup.skip").into(),
+        help: tr.t("setup.help").into(),
+        initial_status: has_tasty_hooks(&root).then(|| tr.t("setup.present").to_owned()),
+        value: FieldValue::Toggle(skips_permissions(&root)),
+    }])
+}
+
+/// `claude.install` IPC 핸들러이자 설정 창의 적용 동작. 응답의 `skip_permissions`는 설치 뒤 설정의 상태다.
+pub(crate) fn handle_install(params: &Value, tr: &Translator) -> Result<Value, IpcMethodError> {
+    let changes = run_install(params, tr).map_err(|e| {
+        IpcMethodError::new(tr.t_fmt("claude.install.install_failed", &e.to_string()))
+    })?;
+    let note = if changes.skip_permissions {
+        "claude.install.skip_on_note"
+    } else {
+        "claude.install.skip_off_note"
+    };
+    Ok(json!({
+        "installed": changes.added,
+        "updated": changes.updated,
+        "mod_updated": changes.mod_updated,
+        "permissions_updated": changes.permissions_updated,
+        "skip_permissions": changes.skip_permissions,
+        "note": tr.t(note),
+    }))
+}
+
+/// 공유 루트의 settings.json을 idempotent하게 갱신.
+/// 터미널에서 실행한 CLI가 요청에 싣는 질문 채널. 호스트의 `cli_prompt.ask`가 이 채널로 묻는다.
+const PROMPT_KEY: &str = "_tasty_cli_prompt";
+const PROMPT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+/// 호스트는 기한을 메인 루프 회차에 확인하므로 응답을 기한보다 더 기다린다.
+const PROMPT_REPLY_MARGIN: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// 권한 확인 건너뛰기를 물을 채널. `--skip-permissions`를 명시했거나, 물어볼 터미널이 없거나,
+/// Claude 설정에 이미 값이 있거나, 설정을 읽지 못하면 묻지 않는다.
+pub(crate) fn prompt_channel(params: &Value, tr: &Translator) -> Option<String> {
+    if params.get("skip_permissions").is_some() {
+        return None;
+    }
+    let channel = params.get(PROMPT_KEY)?.as_str()?.to_owned();
+    let path = shared_settings_path(tr).ok()?;
+    let root: Value = if path.exists() {
+        serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?
+    } else {
+        json!({})
+    };
+    (!skips_permissions(&root)).then_some(channel)
+}
+
+/// 사용자에게 묻고, 예라고 답했을 때만 `skip_permissions = "on"`을 더한 인자를 돌려준다.
+/// 아니오·기한 만료·취소와 이 메서드를 모르는 호스트는 모두 현재 값을 그대로 둔다.
+pub(crate) fn params_after_asking<H: HostCall>(
+    host: &H,
+    channel: &str,
+    params: &Value,
+    tr: &Translator,
+) -> Value {
+    let reply = host.call_within(
+        "cli_prompt.ask",
+        json!({
+            "channel": channel,
+            "kind": "confirm",
+            "message": tr.t("claude.install.skip_question"),
+            "default": false,
+            "timeout_ms": PROMPT_WAIT.as_millis() as u64,
+        }),
+        PROMPT_WAIT + PROMPT_REPLY_MARGIN,
+    );
+    let mut params = params.clone();
+    match reply {
+        Ok(reply) => {
+            if reply.get("answered") == Some(&json!(true))
+                && reply.get("value") == Some(&json!(true))
+            {
+                params["skip_permissions"] = json!("on");
+            }
+        }
+        Err(e) => tracing::debug!("the install question was not asked: {e}"),
+    }
+    params
+}
+
+/// 답을 미루고 다른 스레드에서 물은 뒤 설치한다. 묻는 동안 worker가 다른 요청을 받는다.
+pub(crate) fn ask_then_install<H>(
+    host: H,
+    channel: String,
+    params: Value,
+    checker: std::sync::Arc<crate::settings_check::Checker>,
+    reply: tasty_plugin_sdk::deferred::DeferredReply,
+) where
+    H: HostCall + Send + 'static,
+{
+    let spawned = std::thread::Builder::new()
+        .name("claude-install-ask".to_owned())
+        .spawn(move || {
+            let tr = checker.translator();
+            let params = params_after_asking(&host, &channel, &params, tr);
+            if !reply.send(handle_install(&params, tr)) {
+                tracing::warn!("the claude install reply did not reach the host");
+            }
+        });
+    // 스레드를 만들지 못하면 넘긴 답이 버려지고, SDK가 미룬 답을 오류로 보낸다.
+    if let Err(e) = spawned {
+        tracing::warn!("could not start the claude install question thread: {e}");
+    }
+}
+
+fn run_install(params: &Value, tr: &Translator) -> Result<InstallChanges> {
+    let requested = skip_option(params, tr)?;
+    install_into_file(&shared_settings_path(tr)?, requested, tr)
 }
 
 /// 설정 파일에 hook 을 넣거나 기존 Tasty 항목을 현재 형식으로 바꾼다. 바뀐 것이 없으면 파일을 쓰지 않는다.
-fn install_into_file(path: &std::path::Path, tr: &Translator) -> Result<InstallChanges> {
+fn install_into_file(
+    path: &std::path::Path,
+    skip_permissions: Option<bool>,
+    tr: &Translator,
+) -> Result<InstallChanges> {
     let mut root: Value = if path.exists() {
         let content = std::fs::read_to_string(path)?;
         serde_json::from_str(&content)?
@@ -449,6 +656,8 @@ fn install_into_file(path: &std::path::Path, tr: &Translator) -> Result<InstallC
     let mut changes = install_hooks_in_value(&mut root, tr)?;
     changes.mod_updated = crate::notify_mod::install(&mut root, path)
         .map_err(|e| anyhow::anyhow!(tr.t_fmt("claude.install.mod_failed", &e.to_string())))?;
+    changes.permissions_updated = apply_skip_option(&mut root, skip_permissions, tr)?;
+    changes.skip_permissions = skips_permissions(&root);
     if changes.is_empty() || root == original {
         return Ok(changes);
     }
@@ -495,17 +704,175 @@ mod tests {
         Translator::load(&lang_dir, "en")
     }
 
+    /// 생략은 지금 값을 유지하고, 켜기는 모드를 쓰며, 끄기는 이 모드일 때만 지운다.
+    #[test]
+    fn skip_permissions_writes_only_the_default_mode_and_keeps_the_rest() {
+        let tr = test_translator();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let read =
+            || -> Value { serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap() };
+        std::fs::write(&path, r#"{"permissions":{"deny":["Bash(rm:*)"]}}"#).unwrap();
+
+        let first = install_into_file(&path, None, &tr).unwrap();
+        assert!(!first.permissions_updated && !first.skip_permissions);
+        assert_eq!(read()["permissions"], json!({"deny":["Bash(rm:*)"]}));
+
+        let on = install_into_file(&path, Some(true), &tr).unwrap();
+        assert!(on.permissions_updated && on.skip_permissions);
+        assert_eq!(
+            read()["permissions"],
+            json!({"deny":["Bash(rm:*)"],"defaultMode":"bypassPermissions"})
+        );
+        let kept = install_into_file(&path, None, &tr).unwrap();
+        assert!(kept.is_empty() && kept.skip_permissions);
+        assert!(
+            install_into_file(&path, Some(true), &tr)
+                .unwrap()
+                .is_empty()
+        );
+
+        let off = install_into_file(&path, Some(false), &tr).unwrap();
+        assert!(off.permissions_updated && !off.skip_permissions);
+        assert_eq!(read()["permissions"], json!({"deny":["Bash(rm:*)"]}));
+    }
+
+    #[test]
+    fn turning_skip_permissions_off_keeps_another_mode_and_drops_an_emptied_table() {
+        let tr = test_translator();
+        let mut plan = json!({"permissions":{"defaultMode":"plan"}});
+        assert!(!apply_skip_option(&mut plan, Some(false), &tr).unwrap());
+        assert_eq!(plan, json!({"permissions":{"defaultMode":"plan"}}));
+        assert!(apply_skip_option(&mut plan, Some(true), &tr).unwrap());
+        assert!(skips_permissions(&plan));
+
+        let mut only = json!({"env":{},"permissions":{"defaultMode":"bypassPermissions"}});
+        assert!(apply_skip_option(&mut only, Some(false), &tr).unwrap());
+        assert_eq!(only, json!({"env":{}}));
+
+        let mut broken = json!({"permissions":[]});
+        assert!(apply_skip_option(&mut broken, Some(true), &tr).is_err());
+        assert_eq!(broken, json!({"permissions":[]}));
+    }
+
+    #[test]
+    fn the_skip_choice_is_explicit_and_invalid_input_is_not_omission() {
+        let tr = test_translator();
+        assert_eq!(skip_option(&json!({}), &tr).unwrap(), None);
+        for (choice, expected) in [("on", true), ("off", false)] {
+            assert_eq!(
+                skip_option(&json!({"skip_permissions":choice}), &tr).unwrap(),
+                Some(expected)
+            );
+        }
+        for value in [json!(null), json!(""), json!("auto"), json!(false)] {
+            assert!(skip_option(&json!({"skip_permissions":value}), &tr).is_err());
+        }
+    }
+
+    /// 질문에 정해 둔 응답을 돌려주고 받은 호출을 기록하는 시험용 호스트.
+    struct AskHost {
+        reply: Result<Value, ()>,
+        calls: std::cell::RefCell<Vec<(String, Value)>>,
+    }
+
+    impl AskHost {
+        fn new(reply: Result<Value, ()>) -> Self {
+            Self {
+                reply,
+                calls: Default::default(),
+            }
+        }
+    }
+
+    impl HostCall for AskHost {
+        fn call(
+            &self,
+            method: &str,
+            params: Value,
+        ) -> Result<Value, tasty_plugin_sdk::PluginError> {
+            self.calls.borrow_mut().push((method.to_owned(), params));
+            self.reply
+                .clone()
+                .map_err(|()| tasty_plugin_sdk::PluginError::HostCall {
+                    method: method.to_owned(),
+                    message: "Method not found".to_owned(),
+                    code: Some(-32601),
+                })
+        }
+    }
+
+    #[test]
+    fn the_question_is_asked_only_from_a_terminal_without_a_choice_or_a_value() {
+        let tr = test_translator();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        test_settings::set(Some(path.clone()));
+        let asked = json!({"_tasty_cli_prompt": "abc"});
+        // 파일이 없으면 값도 없다.
+        assert_eq!(prompt_channel(&asked, &tr).as_deref(), Some("abc"));
+        assert_eq!(prompt_channel(&json!({}), &tr), None);
+        assert_eq!(
+            prompt_channel(
+                &json!({"_tasty_cli_prompt": "abc", "skip_permissions": "off"}),
+                &tr
+            ),
+            None
+        );
+        std::fs::write(&path, r#"{"permissions":{"defaultMode":"plan"}}"#).unwrap();
+        assert_eq!(prompt_channel(&asked, &tr).as_deref(), Some("abc"));
+        std::fs::write(
+            &path,
+            r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#,
+        )
+        .unwrap();
+        assert_eq!(prompt_channel(&asked, &tr), None);
+        // 읽지 못하는 설정에는 묻지 않는다. 설치가 그 오류를 보고한다.
+        std::fs::write(&path, "{").unwrap();
+        assert_eq!(prompt_channel(&asked, &tr), None);
+        test_settings::set(None);
+    }
+
+    #[test]
+    fn only_a_yes_adds_the_choice_and_the_question_is_a_confirm_defaulting_to_no() {
+        let tr = test_translator();
+        let params = json!({"_tasty_cli_prompt": "abc"});
+        let yes = AskHost::new(Ok(json!({"answered": true, "value": true})));
+        let after = params_after_asking(&yes, "abc", &params, &tr);
+        assert_eq!(after["skip_permissions"], json!("on"));
+        let calls = yes.calls.borrow();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "cli_prompt.ask");
+        assert_eq!(calls[0].1["channel"], json!("abc"));
+        assert_eq!(calls[0].1["kind"], json!("confirm"));
+        assert_eq!(calls[0].1["default"], json!(false));
+        assert_eq!(calls[0].1["timeout_ms"], json!(30_000));
+        assert_eq!(
+            calls[0].1["message"],
+            json!(tr.t("claude.install.skip_question"))
+        );
+        for reply in [
+            Ok(json!({"answered": true, "value": false})),
+            Ok(json!({"answered": false, "reason": "timeout"})),
+            Ok(json!({"answered": false, "reason": "cancelled"})),
+            Err(()),
+        ] {
+            let host = AskHost::new(reply);
+            assert_eq!(params_after_asking(&host, "abc", &params, &tr), params);
+        }
+    }
+
     #[test]
     fn full_file_install_and_uninstall_preserve_user_hooks_and_environment() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         let user = json!({"env":{"OTHER":"keep"},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"user-stop"}]}]}});
         std::fs::write(&path, serde_json::to_string(&user).unwrap()).unwrap();
-        let changes = install_into_file(&path, &test_translator()).unwrap();
+        let changes = install_into_file(&path, None, &test_translator()).unwrap();
         assert!(changes.mod_updated);
         assert!(!changes.added.is_empty());
         assert!(
-            install_into_file(&path, &test_translator())
+            install_into_file(&path, None, &test_translator())
                 .unwrap()
                 .is_empty()
         );
@@ -522,14 +889,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         let tr = test_translator();
-        install_into_file(&path, &tr).unwrap();
+        install_into_file(&path, None, &tr).unwrap();
         let content = format!("{}\n\n", std::fs::read_to_string(&path).unwrap());
         std::fs::write(&path, &content).unwrap();
         let asset = crate::notify_mod::directory(&path)
             .unwrap()
             .join("hooks/reader.ts");
         std::fs::write(&asset, "old asset").unwrap();
-        assert!(install_into_file(&path, &tr).unwrap().mod_updated);
+        assert!(install_into_file(&path, None, &tr).unwrap().mod_updated);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
         assert_ne!(std::fs::read_to_string(asset).unwrap(), "old asset");
     }
@@ -538,7 +905,7 @@ mod tests {
     fn uninstall_cleans_assets_without_recreating_missing_settings() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        install_into_file(&path, &test_translator()).unwrap();
+        install_into_file(&path, None, &test_translator()).unwrap();
         let asset_dir = crate::notify_mod::directory(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(uninstall_from_file(&path).unwrap(), vec!["notify-mod"]);
@@ -670,12 +1037,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("settings.json");
         let tr = test_translator();
-        assert!(!install_into_file(&path, &tr).unwrap().added.is_empty());
+        assert!(
+            !install_into_file(&path, None, &tr)
+                .unwrap()
+                .added
+                .is_empty()
+        );
         let installed = std::fs::read_to_string(&path).unwrap();
         // 사용자가 손댄 공백은 아무것도 바뀌지 않으면 그대로 남는다.
         let hand_edited = format!("{installed}\n\n");
         std::fs::write(&path, &hand_edited).unwrap();
-        assert!(install_into_file(&path, &tr).unwrap().is_empty());
+        assert!(install_into_file(&path, None, &tr).unwrap().is_empty());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), hand_edited);
         let old =
             r#"if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook background-start || true; fi"#;
@@ -685,7 +1057,7 @@ mod tests {
             installed.replace(&current, &serde_json::to_string(old).unwrap()),
         )
         .unwrap();
-        let changes = install_into_file(&path, &tr).unwrap();
+        let changes = install_into_file(&path, None, &tr).unwrap();
         assert_eq!(changes.updated, vec!["PostToolUse"]);
         assert!(std::fs::read_to_string(&path).unwrap().contains(&current));
     }
@@ -1135,8 +1507,8 @@ mod tests {
                 .is_symlink()
         );
 
-        install_into_file(&settings, &tr).unwrap();
-        install_into_file(&settings, &tr).unwrap();
+        install_into_file(&settings, None, &tr).unwrap();
+        install_into_file(&settings, None, &tr).unwrap();
         let text = std::fs::read_to_string(&settings).unwrap();
         assert_eq!(
             text.matches(&tasty_hook_marker("stop ")).count(),

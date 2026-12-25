@@ -518,6 +518,21 @@ SessionEnd는 모든 게이트에서 해당 세션의 반복 파일을 지우고
 
 `tasty claude install`은 기존 훅과 함께 Claude Code `tasty-notify` mod와 중복 제출을 막는 `tasty-notify-gate` 플러그인을 고정 관리 경로에 나란히 설치한다. 지원되는 Claude에서는 세션 시작부터 자기 완료 로그를 감시하고 플러그인 출처의 새 턴으로 전달한다. 동작 확인 표식이 있는 세션은 Monitor를 함께 켜지 않는다. 설정 부모 경로의 별칭은 같은 관리 위치로 해석하며, 완전히 소비한 로그의 불필요한 본문 재읽기를 생략한다. 같은 등록의 중복 시작은 진행 중인 제출·체크포인트 소유자를 유지하고, 재로딩 중 대기 중이던 알림은 gate가 한 번만 들여보낸다. 경로 선택, 재개·보존 한계, 버전과 검증 범위는 [완료 알림 mod](notify-mod.md)에 있다. 기존 사용자는 install을 다시 실행한 뒤 새 Claude 프로세스를 시작한다. 설치·로컬 시험만으로 실제 모델 턴 수신이나 작업 성공이 입증되지는 않는다.
 
+### 권한 확인 건너뛰기 (`install --skip-permissions`)
+
+`tasty claude install --skip-permissions on|off`는 훅 설치와 함께 공유 루트 `settings.json`의 `permissions.defaultMode`를 바꾼다. 플러그인은 이 선택을 따로 저장하지 않고 매번 그 파일을 읽고 쓴다.
+
+- `on`은 `permissions.defaultMode`를 `bypassPermissions`로 쓴다. Claude Code를 `--dangerously-skip-permissions`로 시작한 것과 같은 모드이며, 그 구성 폴더를 쓰는 모든 Claude Code(Tasty 밖에서 띄운 것 포함)에 적용된다. 이미 있던 다른 모드는 덮어쓴다.
+- `off`는 값이 `bypassPermissions`일 때만 그 키를 지우고, 비게 된 `permissions`도 지운다. 다른 모드(`plan` 등)와 `allow`·`deny`는 그대로 둔다.
+- 생략하면 값을 바꾸지 않는다. `on`·`off` 밖의 값은 오류다. IPC `claude.install`의 `skip_permissions`는 문자열 `on` 또는 `off`다.
+- 생략하고 터미널에서 실행했는데 그 파일의 값이 `bypassPermissions`가 아니면 `[y/N]`으로 묻는다. `y`는 `on`과 같고, 그 밖의 답·30초 안에 답이 없음·입력 닫힘은 값을 바꾸지 않는다. 훅 설치는 답과 무관하게 진행한다. 스크립트·파이프·에이전트·IPC 직접 호출처럼 터미널이 없는 실행과, 질문 기능이 없는 Tasty 본체에서는 묻지 않는다.
+- 응답의 `skip_permissions`는 설치 뒤 그 파일의 상태(불리언)이고 `permissions_updated`는 이번에 바꿨는지다. `note`는 지금 상태와 바꾸는 명령을 적는다.
+- `uninstall`은 이 값을 지우지 않는다.
+
+도구 → **Claude Code 연동 설정** 창은 같은 파일에서 지금 값을 읽어 **권한 확인 건너뛰기** 체크 상자로 보이고, 적용하면 위 install과 같은 처리를 한다. 적용하기 전에 닫으면 아무것도 바뀌지 않는다. 설치·업데이트 때 창을 자동으로 열지 않는다.
+
+이 값은 Claude Code 자체 설정이므로 [승인 정책](#승인-정책---permission-mode)의 우선순위에서 "플래그 미부착"일 때만 적용된다. 호출별 `--permission-mode`나 `default_permission_mode` 설정이 있으면 그쪽이 우선한다. 관리 설정이 우회 모드를 막아 둔 환경에서 Claude Code가 이 값을 받는지는 검사하지 않는다.
+
 ### Claude Code 훅 통합
 
 훅은 호스트 호출에 실패해도 뒤의 로컬 정리를 계속한다. 응답의 `host_call_failures`에 실패한 호출 수를 넣고, 0이 아니면 `<tasty_home>/hook-failures.log`에도 기록을 시도한다. 따라서 응답의 `ok`만으로 모든 호출이 성공했다고 판단하지 않는다. [오류 처리](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/error-handling.md)와 [훅 실행 설계](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/hooks/index.md)를 참고한다.

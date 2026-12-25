@@ -329,6 +329,9 @@ help = "갱신할 프로필/설정 파일을 직접 지정합니다. --codex-hom
 [codex.cli.arg.install_args.codex_home]
 help = "훅을 설치·제거할 Codex home. 대상 데몬의 경로와 같아야 합니다."
 
+[codex.cli.arg.install_args.skip_permissions]
+help = "선택한 Codex 설정에 승인 확인 없는 전체 접근을 설정합니다(on/off)."
+
 [codex.cli.arg.hook_args.event]
 help = "훅 이벤트 이름: stop, prompt-submit, session-start, permission-request, post-tool-use, interrupt, session-end"
 
@@ -548,6 +551,9 @@ status_unreadable = "계정을 읽을 수 없음"
 sign_in_again = "다시 로그인"
 
 [setup]
+skip = "샌드박스와 승인 확인 끄기"
+skip_help = "켜면 이 파일을 쓰는 세션에 danger-full-access와 never를 설정합니다. 끄면 이 조합을 제거합니다. 파일 경로를 바꾼 뒤 적용을 한 번 눌러 해당 설정을 불러오세요."
+question = "{} 파일을 쓰는 모든 Codex 세션에서 샌드박스와 승인 확인을 끌까요?"
 title = "Codex 연동 설정"
 description = "선택한 프로필에 훅을 설치합니다. Codex의 /hooks에서 검토하고 승인하세요."
 file = "Codex 설정 파일"

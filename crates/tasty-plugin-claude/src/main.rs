@@ -92,6 +92,8 @@ struct ClaudePlugin {
     account_notices: account_run::resolve::Notices,
     /// 계정 명령의 로그인 작업 표와 변경 세대.
     account_picker: tasty_account_picker::Picker,
+    /// 연동 설정 창.
+    setup: tasty_setup_panel::Panel,
     accounts: Arc<account_run::commands::Accounts>,
     /// 계정 불일치 배너.
     account_mismatch: account_run::mismatch::Watch,
@@ -134,6 +136,7 @@ impl ClaudePlugin {
             accounts: Arc::default(),
             account_mismatch: Default::default(),
             account_picker: tasty_account_picker::Picker::with_restart(),
+            setup: Default::default(),
         }
     }
 }
@@ -322,14 +325,22 @@ impl Plugin for ClaudePlugin {
                 &ctx.params,
                 &self.translator,
             ),
-            "claude.install" => match install::run_install(&self.translator) {
-                Ok(changes) => Ok(
-                    json!({ "installed": changes.added, "updated": changes.updated, "mod_updated": changes.mod_updated }),
-                ),
-                Err(e) => Err(IpcMethodError::new(
-                    self.translator
-                        .t_fmt("claude.install.install_failed", &e.to_string()),
-                )),
+            // 터미널에서 실행했고 Claude 설정에 값이 없으면 답을 미루고 사용자에게 묻는다.
+            // 채널이 없으면 답을 미루지 않는다. 미룬 답은 반드시 보내야 한다.
+            "claude.install" => match install::prompt_channel(&ctx.params, &self.translator)
+                .map(|channel| (channel, ctx.defer()))
+            {
+                Some((channel, Some(reply))) => {
+                    install::ask_then_install(
+                        ctx.host.clone(),
+                        channel,
+                        ctx.params.clone(),
+                        std::sync::Arc::clone(&self.settings_check),
+                        reply,
+                    );
+                    Ok(Value::Null)
+                }
+                _ => install::handle_install(&ctx.params, &self.translator),
             },
             "claude.uninstall" => match install::run_uninstall(&self.translator) {
                 Ok(removed) => Ok(json!({ "uninstalled": removed })),
@@ -499,10 +510,36 @@ impl Plugin for ClaudePlugin {
         }
     }
 
+    fn open_popup(
+        &mut self,
+        ctx: tasty_plugin_sdk::PopupOpenCtx,
+    ) -> tasty_plugin_sdk::PopupOpenResult {
+        if ctx.popup_id == tasty_setup_panel::ID {
+            self.setup
+                .open(ctx.instance_id, install::setup_fields(&self.translator));
+        }
+        Default::default()
+    }
+
     fn paint_popup(&mut self, ctx: tasty_plugin_sdk::PopupSetContextCtx) {
         use serde_json::json;
         use tasty_account_picker::Request;
         let tr = &self.translator;
+        if self.setup.owns(ctx.params.instance_id) {
+            let labels = tasty_setup_panel::Labels {
+                title: tr.t("setup.title"),
+                description: tr.t("setup.description"),
+                apply: tr.t("setup.apply"),
+                close: tr.t("picker.close"),
+            };
+            // CLI의 install과 같은 처리를 쓴다.
+            self.setup.paint(ctx, labels, |params| {
+                install::handle_install(params, tr)
+                    .map(|_| tr.t("setup.written").to_owned())
+                    .map_err(|e| e.message)
+            });
+            return;
+        }
         let host = ctx.host.clone();
         let dir = self.plugin_data_dir.as_deref();
         let (accounts, rebooting) = (&self.accounts, &self.rebooting);
@@ -526,6 +563,7 @@ impl Plugin for ClaudePlugin {
     }
 
     fn on_popup_closed(&mut self, ctx: tasty_plugin_sdk::PopupClosedCtx) {
+        self.setup.close(ctx.instance_id);
         self.account_picker.close(ctx.instance_id);
     }
 
@@ -555,6 +593,7 @@ impl Plugin for ClaudePlugin {
         // on_start 반환 전에 나갔다. 기다리는 범위와 예외(예산을 넘긴 뒤의 송신)는 함수 문서에 있고, 결과는 함수
         // 안에서 로그로 남긴다.
         input_default::register_input_default_within_limit(host.clone());
+        tasty_setup_panel::declare(&host);
         tasty_account_picker::declare(&host);
         self.account_mismatch.start(&host);
         if let Err(e) = bus.subscribe("surface.focused") {

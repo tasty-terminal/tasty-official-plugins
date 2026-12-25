@@ -329,6 +329,9 @@ help = "更新するプロファイル／設定ファイルを直接指定する
 [codex.cli.arg.install_args.codex_home]
 help = "フックを設置／削除する Codex home。対象のデーモンと一致している必要がある"
 
+[codex.cli.arg.install_args.skip_permissions]
+help = "選択した Codex 設定に、承認確認なしのフルアクセスを設定します（on/off）。"
+
 [codex.cli.arg.hook_args.event]
 help = "フックイベント名：stop、prompt-submit、session-start、permission-request、post-tool-use、interrupt、session-end"
 
@@ -548,6 +551,9 @@ status_unreadable = "アカウントを読み取れない"
 sign_in_again = "再ログイン"
 
 [setup]
+skip = "サンドボックスと承認確認を無効にする"
+skip_help = "オンにするとこのファイルに danger-full-access と never を設定します。オフにするとこの組み合わせを削除します。パス変更後は適用を一度押して設定を読み込みます。"
+question = "{} を使うすべての Codex セッションのサンドボックスと承認確認を無効にしますか？"
 title = "Codex 連携設定"
 description = "選択したプロファイルにフックを入れます。Codex の /hooks で確認し、承認してください。"
 file = "Codex 設定ファイル"
