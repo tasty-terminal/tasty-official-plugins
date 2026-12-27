@@ -10,7 +10,7 @@ first, and `release` and `main` move only by fast-forward to a commit that is al
 
 | Branch | Meaning | How it moves |
 |---|---|---|
-| `develop` | Version under development. The integration branch and the GitHub default branch | Work branches that pass CI, fast-forwarded. Features, fixes, release fixes, and the version commit all land here first |
+| `develop` | Version under development. The integration branch and the GitHub default branch | Work branches that pass the local checks (the hooks and `scripts/check.sh`), fast-forwarded. Features, fixes, release fixes, and the version commit all land here first |
 | `release` | Release candidate | Fast-forwarded to a commit chosen from `develop`. Nothing is committed on it directly |
 | `main` | Released version. Release tags (`v*`) go only on `main` commits | Fast-forwarded to the `release` commit to release. Nothing is committed on it directly |
 
@@ -85,6 +85,9 @@ stops without changing it (a full rerun in `create-release`, a rerun of the fail
 in the upload step of `publish`); check the Release by hand as
 [Failures and reruns](ci.md#failures-and-reruns) describes.
 
+The tag push also starts `ci.yml` and `plugin-version-check.yml`. They do not hold back the
+pre-release, so check that both passed before promoting it.
+
 4. After a published Tasty release bundles the tag and the release is verified with it,
    promote it to Latest with `promote.yml` run from `main`
    ([Promotion](ci.md#promotion)). Until then it stays a pre-release.
@@ -114,7 +117,7 @@ the next Release of `develop`.
 
 ## Release run of the candidate
 
-The push and pull request workflows do not build Windows ARM64 or Linux ARM64
+`ci.yml` does not build Windows ARM64 or Linux ARM64
 ([Platforms and runners](ci.md#platforms-and-runners)). A manual run of `release.yml`
 on the candidate builds them before the tag. It runs `release-meta`, `audit`, and the
 five `package` jobs and skips `create-release` and `publish`, so it checks the packaging,
@@ -201,7 +204,8 @@ without the hooks can push a merge commit, so `scripts/check.sh` warns when
 
 The delegation guards against accidental bypasses: a check that did not run, a check of
 another tree, file state or baseline, a failed check that passed, and a failed delegation
-read as a pass. A success faked on purpose is out of scope; CI runs the same checks again.
+read as a pass. A success faked on purpose is out of scope; CI runs the same checks again
+only on a `v*` tag push.
 
 The hooks run cargo, rustfmt and the judge on the machine that commits. A clone can hand
 these checks to another machine instead: the local setting `tasty.hookDelegate` of the
@@ -240,9 +244,9 @@ file). Without the setting the hooks run every check where they are, as above.
   `git rev-parse --git-path hook-logs`.
 - `scripts/dev-setup.sh` skips `cargo fetch --locked` when a usable delegate is set.
 
-CI does not use the delegate. It checks formatting and plugin versions of what is pushed
-to the branches its workflows watch; staged commits, pushes to other branches and merge
-commits are only checked by the hooks.
+CI does not use the delegate. It does not run on branch pushes, so commits and branch
+pushes are only checked by the hooks. On a `v*` tag push it checks formatting and the
+plugin versions since the previous tag; it never checks merge commits.
 
 ## What differs from tasty
 
@@ -259,8 +263,8 @@ commits are only checked by the hooks.
   or a build setting does (a profile in the chain of the release profile `dist`,
   `rust-toolchain.toml`, the repository cargo config). A `[patch]` entry is judged by
   what it changes in `Cargo.lock`;
-  the `pre-commit` hook and the Plugin version check workflow check this. Lane worktrees
-  may defer it with `git config --worktree tasty.pluginBump deferred`; the merge step runs
+  the `pre-commit` hook and the Plugin version check workflow (on a `v*` tag push) check
+  this. Lane worktrees may defer it with `git config --worktree tasty.pluginBump deferred`; the merge step runs
   `scripts/plugin-bump-fixup.sh` per commit and checks each commit again. The loop stops
   at the first commit that fails:
 
@@ -281,5 +285,9 @@ GitHub rulesets block deleting `main` and `release` and block force pushes to `m
 
 ## CI
 
-The `CI` workflow runs the same jobs on pushes to `develop`, `release`, and `main` and on
-pull requests that target them. See [CI and release workflows](ci.md).
+The `CI` and `Plugin version check` workflows run on a `v*` tag push and by hand. Branch
+pushes and pull requests start no workflow, so during development the local hooks and
+`scripts/check.sh`, with the debug profile, are the only checks (decided 2026-12-27).
+Before the tag, the release steps add the
+[release run of the candidate](#release-run-of-the-candidate). See
+[CI and release workflows](ci.md#workflows).

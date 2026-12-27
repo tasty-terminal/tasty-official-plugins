@@ -1180,6 +1180,8 @@ fn install_judge_takes_the_pin_of_the_checkout_named_with_for() {
         )),
         "{c}"
     );
+    // Builds during development use the debug profile.
+    assert!(c.split_whitespace().any(|w| w == "--debug"), "{c}");
     assert!(
         r.output
             .contains(&format!("{}/abcdef01/bin/strip-cfg-test", cache.display())),
@@ -1197,11 +1199,9 @@ fn install_judge_takes_the_pin_of_the_checkout_named_with_for() {
         .and_then(|p| p.split('#').nth(1))
         .and_then(|s| s.split('"').next())
         .expect("own pin");
-    assert!(
-        read_or_empty(&calls).contains(&format!("--rev {own} ")),
-        "{}",
-        read_or_empty(&calls)
-    );
+    let c = read_or_empty(&calls);
+    assert!(c.contains(&format!("--rev {own} ")), "{c}");
+    assert!(c.split_whitespace().any(|w| w == "--debug"), "{c}");
 
     let r = install_judge(&["--for"], &cache, &calls);
     assert_eq!(r.code, 1, "{r:?}");

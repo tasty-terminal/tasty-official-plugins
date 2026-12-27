@@ -1,5 +1,5 @@
-//! Checks that the release and promotion jobs still ask for the x64 Linux runner. The push
-//! and pull request checks ask for a separate check label, which a runner may carry without
+//! Checks that the release and promotion jobs still ask for the x64 Linux runner. The tag
+//! push and manual checks ask for a separate check label, which a runner may carry without
 //! any other label; a release or promotion job that loses `X64` could then run on such a
 //! runner, and the Linux release binaries would be built on a machine they do not target.
 //!

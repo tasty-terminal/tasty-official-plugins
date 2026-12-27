@@ -7,6 +7,8 @@
 # --for <dir> takes the tasty commit from <dir>/Cargo.lock and checks the judge against
 # <dir>, for a checkout other than the one this script is in. A hook delegate uses it to
 # get the judge that the target commit pins.
+# It is installed with the debug profile (--debug): builds during development use debug,
+# because it compiles faster.
 # The binary goes to a cache directory, never to ~/.cargo/bin:
 #   $TASTY_JUDGE_CACHE, else $RUNNER_TOOL_CACHE/strip-cfg-test, else
 #   ${XDG_CACHE_HOME:-~/.cache}/tasty-official-plugins/strip-cfg-test,
@@ -56,7 +58,7 @@ fi
 target=$(mktemp -d)
 trap 'rm -rf "${target:?}"' EXIT
 echo "[install-judge] building strip-cfg-test from $url at ${sha:0:8} into $dir" >&2
-CARGO_TARGET_DIR="$target" cargo install --quiet --git "$url" --rev "$sha" --locked \
+CARGO_TARGET_DIR="$target" cargo install --quiet --debug --git "$url" --rev "$sha" --locked \
     --root "$dir" tasty-doc-guards --bin strip-cfg-test >&2
 runs "$bin" || {
     echo "[install-judge] $bin does not run after the install" >&2

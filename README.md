@@ -238,14 +238,18 @@ scripts/dev-bundle.sh --out DIR  # plugins for a tasty checkout (below)
 target offline. The version check exits 0 on pass, 1 when a plugin needs a bump, and 2
 when it cannot decide; see [docs/ci.md](docs/ci.md#plugin-version-check).
 
+CI does not run on branch pushes or pull requests, only on a `v*` tag push and by hand, so
+turn the hooks on with `dev-setup.sh` and run `scripts/check.sh` before you push.
+
 `scripts/check.sh` warns when the hooks are not set: `fmt`, `lint`, `test`, `build`, and
 `all` print a warning on stderr when `core.hooksPath` of the clone is unset, points to a
 missing folder, or points to another tree. The warning does not change the exit code, and
 CI runs stay quiet.
 
 `build` and `test` pass their arguments to cargo unchanged, for example
-`scripts/check.sh build --profile dist --target aarch64-pc-windows-msvc`. With `all`
-(the default), extra arguments go to the build step. Build and check commands use
+`scripts/check.sh build --target aarch64-pc-windows-msvc`. With `all` (the default), extra
+arguments go to the build step. During development, use the default debug profile; the
+release and dist profiles are only for the release steps. Build and check commands use
 `--locked` and `audit` only reads `Cargo.lock`, so a check never changes it. The script
 is bash and runs under Git Bash on Windows.
 
@@ -266,8 +270,9 @@ scripts/dev-bundle.sh --out DIR [--profile debug|release|dist] [--tasty DIR] [--
 `bundle = false`, and puts each one in `DIR/<id>/` with its executable,
 `tasty-plugin.toml`, and `lang/`, the layout of tasty's `builtin-plugins` folder. It
 replaces only those `<id>` folders and leaves anything else in `DIR` alone. `debug`, the
-default, is cargo's dev profile. Relative paths in `--out`, `--tasty`, and
-`CARGO_TARGET_DIR` are taken from the directory the script is run from.
+default, is cargo's dev profile. Use it during development; `release` and `dist` are for
+checking a release. Relative paths in `--out`, `--tasty`, and `CARGO_TARGET_DIR` are taken
+from the directory the script is run from.
 
 One run at a time replaces the plugins in `DIR`. After building, a run takes the lock
 `DIR/.dev-bundle.lock`, a folder with the file `owner` in it. When it ends, it moves the
@@ -313,11 +318,12 @@ manifests with the key it was built with, for example with
   `tasty-plugin-markdown` dev-dependencies (`libwebkit2gtk-4.1-dev` on Debian and
   Ubuntu). `build` does not.
 - Two `tasty-plugin-markdown` tests open a real WebKitGTK view and are `#[ignore]`. CI runs
-  them under `xvfb-run`; see [docs/ci.md](docs/ci.md).
+  them under `xvfb-run` on a `v*` tag push and on manual runs; see [docs/ci.md](docs/ci.md).
 
 ## Advisory decisions
 
-The `audit` CI job runs `cargo audit` on `Cargo.lock`. It reads the lock file directly, so
+The `audit` job runs `cargo audit` on `Cargo.lock`, in `release.yml` on a `v*` tag push and
+on manual runs, and in `ci.yml` on manual runs only. It reads the lock file directly, so
 it also checks the crates.io dependencies that only the plugin crates use. It matches
 advisories only against crates.io packages, so the tasty crates and the `tiny_http` copy,
 which come from the tasty repository, and `epaint`, which comes from the egui fork, are

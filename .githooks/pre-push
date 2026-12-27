@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compares the plugin versions of the commits to push with what the remote already has.
 # Install: bash scripts/dev-setup.sh. The checks: docs/branching.md.
-# Ported from tasty .githooks/pre-push (B.9 only; CI runs the builds).
+# Ported from tasty .githooks/pre-push (B.9 only; CI runs only on v* tag pushes).
 # With the local setting tasty.hookDelegate, B.9 runs through the delegate command it names,
 # once per ref (scripts/lib/hook-delegate.sh).
 set -e -o pipefail

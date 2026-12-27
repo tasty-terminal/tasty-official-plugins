@@ -11,22 +11,33 @@ workflow.
 
 | File | Trigger | What it does |
 |---|---|---|
-| `.github/workflows/ci.yml` | push to `develop`, `release`, or `main`, pull request to one of them, manual | `check` job: fmt, clippy, test on Linux, then the WebKitGTK tests, then a check that the tests left nothing in their temp folder. `test` job: clippy, unit tests, and the `plugin-guards` source checks on Windows x64 and macOS arm64, and on macOS also the `repo-gates` integration tests. `lint` job: shellcheck on every shell script and actionlint on every workflow. `audit` job: runs `cargo audit` on `Cargo.lock`. `licenses` job: checks the dependency licenses against `deny.toml` with cargo-deny. `build` job: builds the plugin crates for Windows x64, macOS arm64, and Linux x64. On Windows it also checks that the binaries link the C runtime statically. Windows ARM64 and Linux ARM64 are built and checked only by `release.yml` |
+| `.github/workflows/ci.yml` | push of a `v*` tag; manual (`workflow_dispatch`) | `check` job: fmt, clippy, test on Linux, then the WebKitGTK tests, then a check that the tests left nothing in their temp folder. `test` job: clippy, unit tests, and the `plugin-guards` source checks on Windows x64 and macOS arm64, and on macOS also the `repo-gates` integration tests. `lint` job: shellcheck on every shell script and actionlint on every workflow. `audit` job: runs `cargo audit` on `Cargo.lock`, on manual runs only. `licenses` job: checks the dependency licenses against `deny.toml` with cargo-deny. `build` job: builds the plugin crates for Windows x64, macOS arm64, and Linux x64. On Windows it also checks that the binaries link the C runtime statically. Windows ARM64 and Linux ARM64 are built and checked only by `release.yml` |
 | `.github/workflows/release.yml` | push of a `v*` tag; manual (`workflow_dispatch`) | On a tag, publishes the plugins as a pre-release on a GitHub Release of this repository, never as Latest (see [Releases](#releases)). A manual run builds the same release files as workflow artifacts and creates no Release. Both runs check `Cargo.lock` as the `audit` job of `ci.yml` does, and a tag run publishes only after that check passes (see [Advisory check](#advisory-check)). It is the only workflow that builds all five platforms, and the only one that builds Windows ARM64 and Linux ARM64 |
 | `.github/workflows/promote.yml` | manual (`workflow_dispatch`) from `main` | Marks a published pre-release as Latest after a published Tasty release bundles it (see [Promotion](#promotion)) |
-| `.github/workflows/plugin-version-check.yml` | push to `develop`, `release`, or `main`, pull request to one of them, for changes outside Markdown and `docs/` (the notice files `THIRD_PARTY_LICENSES.md` and `LICENSES/` count); manual | Checks that each plugin whose build output changed raised its version (see [Plugin version check](#plugin-version-check)), then runs the `repo-gates` tests |
+| `.github/workflows/plugin-version-check.yml` | push of a `v*` tag; manual (`workflow_dispatch`) | Checks that each plugin whose build output changed raised its version since the previous `v*` tag (see [Plugin version check](#plugin-version-check)), then runs the `repo-gates` tests |
 
 The workflows use `permissions: contents: read` by default. In `release.yml`, only the
 `create-release` and `publish` jobs get `contents: write`; in `promote.yml`, only the
-`promote` job. In `ci.yml`, a new run waits
-for the older run on the same ref instead of cancelling it, as in tasty: on the
-self-hosted runners a run can take longer than the time between pushes, and a waiting run
-is replaced by the newer push. Pull request runs cancel the older run. A run never waits
-for a run on another ref. Every job has `timeout-minutes`.
+`promote` job. In `ci.yml` and `plugin-version-check.yml`, a new run waits for the older
+run on the same ref instead of cancelling it, and never waits for a run on another ref.
+Every job has `timeout-minutes`.
 
-The same jobs run on `develop`, `release`, and `main`. A commit fast-forwarded from
-`develop` to `release` and `main` is checked again on each branch. A manual run without
-`--ref` uses the default branch, `develop`. The branch rules are in
+Builds and checks during development use the debug profile. Release and `dist` builds and
+the check workflows run only for a release, when a `v*` tag is pushed (decided
+2026-12-27, for the speed of the work). This has these effects:
+
+- A branch push or a pull request starts no workflow. The local hooks
+  (`bash scripts/dev-setup.sh` turns them on) and `scripts/check.sh` are the only checks
+  during development. The hooks check formatting and plugin versions; clippy and the tests run
+  only when someone runs `scripts/check.sh`.
+- A tag push starts `ci.yml`, `plugin-version-check.yml`, and `release.yml` together.
+  `release.yml` does not wait for the other two, so a failure there does not stop the
+  pre-release. Look at both runs before [promoting](#promotion) it.
+- Any of the three can also be started by hand. The one manual run that the release steps
+  ask for is `release.yml` on the
+  [release candidate](branching.md#release-run-of-the-candidate).
+
+A manual run without `--ref` uses the default branch, `develop`. The branch rules are in
 [branching.md](branching.md).
 
 ## Platforms and runners
@@ -46,12 +57,11 @@ runner that carries only the check label `X64-check` (see the Linux jobs below).
 | `linux-x64` | `x86_64-unknown-linux-gnu` | `[X64-check]` in `ci.yml`, `[self-hosted, Linux, X64]` in `release.yml` | `ci.yml` and `release.yml` |
 | `linux-arm64` | `aarch64-unknown-linux-gnu` | `[ubuntu-24.04-arm]`, a GitHub-hosted runner | `release.yml` only |
 
-The push and pull request workflows run no Windows ARM64 or Linux ARM64 job and no step
-for an `aarch64` Windows or Linux target: checks for these two platforms run only in
-`release.yml`. The macOS arm64 jobs stay in `ci.yml`.
+The check workflows run no Windows ARM64 or Linux ARM64 job and no step for an `aarch64`
+Windows or Linux target: checks for these two platforms run only in `release.yml`. The macOS arm64 jobs stay in `ci.yml`.
 
 The `test` job runs on the Windows x64 and macOS runners. The Linux jobs fall into two
-groups. The push and pull request checks ask only for the check label `X64-check`, which
+groups. The check workflows ask only for the check label `X64-check`, which
 two x64 Linux runners carry: the x64 Linux runner that also takes the release jobs, and a
 second x64 Linux runner that carries only the check label. GitHub gives each check job to
 a free one of them. The second runner's C library is newer than the one the release
@@ -470,13 +480,17 @@ dependency closure holds it ([Plugin version check](#plugin-version-check)). A c
 the egui family and a tasty crate are fixed in tasty and arrive with a pin move. If the
 log shows that fetching the database failed, rerun the job.
 
+The job runs only on manual runs of `ci.yml`. A tag push starts `ci.yml` and `release.yml`
+together, and there the `audit` job of `release.yml` does the check.
+
 `release.yml` runs the same check in its own `audit` job, on the tag run and on the
 manual run of a candidate, and `publish` needs it, so no release is published with a
 vulnerable dependency. This matters because `release.yml` does not wait for `ci.yml`.
 The job uses the same
 `CARGO_AUDIT_VERSION`, the same install step, and `scripts/check.sh audit` on the commit
-of the run; when updating the tool, change both workflows. The `audit` job of `ci.yml`
-stays to report a new advisory early on `develop`. The tests
+of the run; when updating the tool, change both workflows. No run reports a new
+advisory on `develop` by itself; start `ci.yml` by hand or run `scripts/check.sh audit` to
+look for one before a release. The tests
 `release_workflow_runs_the_advisory_check_of_ci_before_publish` and
 `the_release_audit_check_catches_each_way_to_drop_it` in
 `crates/repo-gates/tests/release_check.rs` keep the two jobs the same and `publish`
@@ -524,24 +538,24 @@ each archive. Run the check locally with
 
 ## Plugin version check
 
-`plugin-version-check.yml` runs `scripts/check-plugin-version-bump.sh --range` on the two
-commits of the event: the pull request base and head, or the push before and after
-(`HEAD^` and `HEAD` for a manual run). It runs for every change except Markdown outside
-`src`, `lang`, `assets`, `THIRD_PARTY_LICENSES.md`, and `LICENSES/`, and `docs/`. A newer
-pull request run cancels the older one on the same ref. Push runs and manual runs are
-neither cancelled nor replaced: each run has a concurrency group of its own (its run id),
-because each one checks only its own before..after range and a cancelled or replaced run
-would leave that range unchecked.
+`plugin-version-check.yml` runs `scripts/check-plugin-version-bump.sh --range` from the
+previous `v*` tag to the commit of the run. The previous tag is the nearest one reachable
+from the parent of that commit, so on a tag push the range is everything since the previous
+release, and on a manual run everything since the last release before the checked commit.
+The range depends only on the commit, so a newer run on the same ref covers a pending one
+that it replaces. Between releases the `pre-commit` and `pre-push` hooks run the same
+script on each commit and push.
 
 - `cargo fetch --locked` comes first, so `cargo tree --offline` works on a runner without
   a warm cache. The release build resolve below fetches the crates of the before side once
   more when that side's lock holds crates the cache does not have.
-- `scripts/install-judge.sh` installs `strip-cfg-test` from the pinned tasty commit into
+- `scripts/install-judge.sh` installs `strip-cfg-test` from the pinned tasty commit with
+  the debug profile into
   `$RUNNER_TOOL_CACHE/strip-cfg-test/<first 8 characters of the tasty sha>`, never into
   `~/.cargo/bin`. It leaves test-only Rust code out of the comparison. The step fails if
   the install gives no runnable file.
-- The first push of a ref has nothing to compare and is skipped with a message. A range
-  start that is missing from the clone (after a force push) fails the job.
+- When no `v*` tag comes before the commit, the range is unknown and the job fails with
+  exit code 2. It is not skipped.
 - Exit codes: 0 pass or nothing to judge, 1 a plugin needs a version bump, 2 undecidable.
   Only 0 passes.
 - Path names are read as they are, also outside ASCII. A name that git still prints
@@ -740,7 +754,8 @@ would leave that range unchecked.
   reject the same: `no_path_patch_in_the_committed_cargo_config` reads the declarations,
   and `no_path_sources_outside_the_repository` fails on any package without a source whose
   manifest is not a tracked file of this repository. They run in the `check` job of
-  `ci.yml` (`scripts/check.sh test`) on every push and pull request.
+  `ci.yml` (`scripts/check.sh test`) on a `v*` tag push and on manual runs, and in a
+  local `scripts/check.sh test`.
 - A plugin's dependency closure is its normal and build dependencies for all targets
   (`cargo tree --target all`), so a crate that only Windows or macOS links counts on the
   Linux runner too. Every judgement that reads a closure (a change in a path dependency

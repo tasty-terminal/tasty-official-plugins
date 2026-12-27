@@ -5,24 +5,23 @@ name: CI
 # package job of release.yml. In the check job, the fmt, clippy, and test steps
 # go through scripts/check.sh, so CI and local checks run the same steps. Runners
 # and action pins are described in docs/ci.md.
+#
+# Runs only on a v* tag push and by hand. Branch pushes and pull requests start no
+# checks: during development the local hooks and scripts/check.sh are the only ones.
 
 on:
   push:
-    branches: [develop, release, main]
-  pull_request:
-    branches: [develop, release, main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A push to a branch does not cancel the run in progress, as in tasty: on the
-# self-hosted runners a run can take longer than the time between pushes, and a
-# waiting run is replaced by the newer push anyway. Pull requests only need the
-# latest commit. The group only covers runs of this repository; see docs/ci.md.
+# Tag runs and manual runs are not cancelled by a newer run on the same ref. The group
+# only covers runs of this repository; see docs/ci.md.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -293,12 +292,14 @@ jobs:
       - name: shellcheck, actionlint
         run: bash scripts/lint-scripts.sh
 
+  # Manual runs only: on a tag push the audit job of release.yml runs the same check.
   # Separate job: a new advisory fails this job without touching check and build.
   # Any x64 Linux runner with the check label (X64-check) takes it; release and
   # promotion jobs keep their own labels, which the check-only runner does not carry.
   # Checks for ARM64 run only in release.yml.
   audit:
     name: cargo audit
+    if: github.event_name == 'workflow_dispatch'
     runs-on: [X64-check]
     timeout-minutes: 15
     env:

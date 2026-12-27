@@ -460,8 +460,7 @@ git_quotes() {
 QUOTED_NOTE="git prints its name quoted (it holds a double quote, a backslash, or a control character), and the path lists of this check do not read quoted names; rename it or judge the plugin versions by hand"
 
 # src/lang/assets are compared whatever the extension, and a .gitattributes in a crate
-# decides how the files it ships are checked out. When this scope or the archive input list
-# changes, compare it with the CI path filter (plugin-version-check.yml) as well.
+# decides how the files it ships are checked out.
 build_affecting() {
     case "$1" in
         */src/*|*/lang/*|*/assets/*|*/Cargo.toml|*/tasty-plugin.toml|*/build.rs|*/.gitattributes) return 0 ;;

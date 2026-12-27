@@ -1,51 +1,24 @@
 name: Plugin version check
 
 # Checks that a change to a plugin's build output comes with a plugin version bump. It runs
-# the same script as the git hooks (scripts/check-plugin-version-bump.sh) on the two commits
-# of the event. See docs/ci.md#plugin-version-check.
+# the same script as the git hooks (scripts/check-plugin-version-bump.sh) on the range from
+# the previous v* tag to the commit of the run. On a tag push that is everything since the
+# previous release. Branch pushes and pull requests do not start it; the hooks check those
+# commits. See docs/ci.md#plugin-version-check.
 
 on:
-  # Path dependencies and root build inputs count too, so the paths are not listed narrowly.
-  # The patterns apply in order: everything, minus Markdown, plus the build input directories
-  # and the notice files that every plugin archive carries (THIRD_PARTY_LICENSES.md and
-  # LICENSES/, whatever the extension) again, minus docs. Markdown under src, lang and assets
-  # is checked.
   push:
-    branches: [develop, release, main]
-    paths:
-      - '**'
-      - '!**/*.md'
-      - '**/src/**'
-      - '**/lang/**'
-      - '**/assets/**'
-      - 'THIRD_PARTY_LICENSES.md'
-      - 'LICENSES/**'
-      - '!docs/**'
-  pull_request:
-    branches: [develop, release, main]
-    paths:
-      - '**'
-      - '!**/*.md'
-      - '**/src/**'
-      - '**/lang/**'
-      - '**/assets/**'
-      - 'THIRD_PARTY_LICENSES.md'
-      - 'LICENSES/**'
-      - '!docs/**'
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer pull request run cancels the older one: each pull request run checks the whole pull
-# request, from its base commit to its current head, so the newer run covers the older range.
-# Every other run (push, manual) is a group of its own, keyed by the run id: each one checks
-# only its own range, and in a shared group GitHub would replace a run that is still
-# pending when a newer one arrives, leaving that range unchecked. A commit sha is not
-# enough, since the same commit can be pushed to two branches or run by hand.
+# The range follows from the commit of the ref, not from the event, so a newer run on the
+# same ref also covers what a replaced pending run would have checked.
 concurrency:
-  group: plugin-version-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: plugin-version-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -63,7 +36,9 @@ jobs:
   check:
     name: plugin version check
     runs-on: [X64-check]
-    timeout-minutes: 20
+    # The range covers a whole release: v0.2.0..v0.3.0 took 22 minutes on a busy build
+    # machine, and the gate tests follow it.
+    timeout-minutes: 60
     steps:
       # Both commits of the range must be readable.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,29 +73,17 @@ jobs:
           echo "TASTY_STRIP_CFG_TEST_BIN=$bin" >> "$GITHUB_ENV"
 
       - name: Check plugin versions
-        env:
-          EVENT: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-          PUSH_AFTER: ${{ github.sha }}
         run: |
-          case "$EVENT" in
-            pull_request) BEFORE="$PR_BASE"; AFTER="$PR_HEAD" ;;
-            push) BEFORE="$PUSH_BEFORE"; AFTER="$PUSH_AFTER" ;;
-            *) BEFORE="$(git rev-parse HEAD^)"; AFTER="$(git rev-parse HEAD)" ;;
-          esac
-          case "$BEFORE" in
-            0000000000000000000000000000000000000000|'')
-              echo "first push of this ref; nothing to compare (skipped)"
-              exit 0 ;;
-          esac
-          # A force push can leave the old tip unreachable. That is not a pass.
-          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            echo "::error::The range start $BEFORE is not in the clone (force push?); the versions cannot be judged."
+          AFTER=$(git rev-parse 'HEAD^{commit}')
+          git fetch --no-tags origin '+refs/tags/v*:refs/tags/v*'
+          # The search starts at the parent, so the tag being released is not its own start.
+          # No previous tag means the range is unknown. That is not a pass.
+          if ! BEFORE_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$AFTER^"); then
+            echo "::error::No v* tag before $AFTER; the versions cannot be judged."
             exit 2
           fi
-          echo "range: $BEFORE..$AFTER"
+          BEFORE=$(git rev-parse "$BEFORE_TAG^{commit}")
+          echo "range: $BEFORE_TAG ($BEFORE)..$AFTER"
           bash scripts/check-plugin-version-bump.sh --range "$BEFORE" "$AFTER"
 
       - name: Gate tests
