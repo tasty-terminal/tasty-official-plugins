@@ -30,8 +30,8 @@ defaults:
     shell: bash
 
 jobs:
-  # Any x64 Linux runner with the check label (X64-check) takes it; release and
-  # promotion jobs keep their own labels, which the check-only runner does not carry.
+  # Any x64 Linux runner with the check label (X64-check) takes it; the
+  # release jobs keep their own labels, which the check-only runner does not carry.
   # Checks for ARM64 run only in release.yml; see docs/ci.md.
   check:
     name: plugin version check

@@ -1,9 +1,8 @@
-//! scripts/release-check.sh holds the release checks that release.yml and
-//! scripts/release-promote.sh share: the SemVer form of a tag, the marker block at the
-//! end of the Release notes, and the lines of a SHA256SUMS list. These tests run the
-//! script on notes, release-meta.toml files, and lists in a temporary folder, and check
-//! that release.yml calls it where a tag release settles and checks its notes. They also
-//! run the step of the publish job that checks the release files, and check that the
+//! scripts/release-check.sh holds the release checks of release.yml: the SemVer form of a
+//! tag, whether it may become Latest, the marker block at the end of the Release notes,
+//! and the lines of a SHA256SUMS list. These tests run the script on notes,
+//! release-meta.toml files, and lists in a temporary folder, and check that release.yml
+//! calls it where a tag release checks its tag and notes. They also run the step of the publish job that checks the release files, and check that the
 //! release-meta job runs the epaint release test of crates/plugin-pin-check/tests/pin.rs
 //! and that the audit job runs the advisory check of ci.yml before publish.
 
@@ -19,10 +18,6 @@ const COMMIT: &str = "1111111111111111111111111111111111111111";
 const OTHER_COMMIT: &str = "2222222222222222222222222222222222222222";
 const TASTY_REV: &str = "3333333333333333333333333333333333333333";
 const OTHER_REV: &str = "4444444444444444444444444444444444444444";
-
-fn pending(rev: &str) -> String {
-    format!("Requires Tasty: pending (a Tasty release that includes tasty commit {rev})")
-}
 
 /// Free text above the block, with marker-like lines that must never be read.
 const BODY: &str = "Changes since v0.1.0:\n- fixes\nCommit: 9999999999999999999999999999999999999999\n\
@@ -79,7 +74,6 @@ fn base_block() -> Vec<String> {
     vec![
         format!("Commit: {COMMIT}"),
         format!("tasty rev: {TASTY_REV}"),
-        pending(TASTY_REV),
     ]
 }
 
@@ -169,49 +163,6 @@ fn marker_reads_only_the_last_paragraph() {
 }
 
 #[test]
-fn prepare_settles_exactly_one_pending_line_and_keeps_the_body() {
-    let f = Files::new();
-    let meta = f.meta(COMMIT, TASTY_REV);
-    let expected = format!("{BODY}\n{}\n", base_block().join("\n"));
-
-    // Missing: added. A notes file from before this change has only Commit and tasty rev.
-    let r = run(&["prepare", p(&f.notes(&base_block()[..2])), p(&meta)]);
-    assert_eq!(r, 0);
-    assert_eq!(r.output, expected);
-
-    // Already there: unchanged.
-    let r = run(&["prepare", p(&f.notes(&base_block())), p(&meta)]);
-    assert_eq!(r.output, expected);
-
-    // Identical copies: one is kept.
-    let mut twice = base_block();
-    twice.insert(1, pending(TASTY_REV));
-    let r = run(&["prepare", p(&f.notes(&twice)), p(&meta)]);
-    assert_eq!(r, 0);
-    assert_eq!(r.output, expected);
-}
-
-#[test]
-fn prepare_refuses_lines_it_cannot_settle() {
-    let f = Files::new();
-    let meta = f.meta(COMMIT, TASTY_REV);
-    for extra in [
-        pending(OTHER_REV),
-        "Requires Tasty: 0.14.0 or later".to_string(),
-        "Requires Tasty: pending".to_string(),
-        "Verified with Tasty: 0.14.0 (minimum), 0.14.0 (bundled) on linux-x64".to_string(),
-    ] {
-        let mut block = base_block();
-        block.push(extra.clone());
-        let r = run(&["prepare", p(&f.notes(&block)), p(&meta)]);
-        assert_eq!(r, 1, "{extra}");
-    }
-    // Notes without a marker block cannot be settled either.
-    let free = f.write("free.md", "Only text\n");
-    assert_eq!(run(&["prepare", p(&free), p(&meta)]), 1);
-}
-
-#[test]
 fn verify_takes_a_block_that_matches_release_meta() {
     let f = Files::new();
     let meta = f.meta(COMMIT, TASTY_REV);
@@ -228,7 +179,6 @@ fn verify_refuses_each_marker_that_differs_from_release_meta() {
             vec![
                 format!("Commit: {OTHER_COMMIT}"),
                 format!("tasty rev: {TASTY_REV}"),
-                pending(TASTY_REV),
             ],
         ),
         ("no Commit", base_block()[1..].to_vec()),
@@ -242,38 +192,20 @@ fn verify_refuses_each_marker_that_differs_from_release_meta() {
             vec![
                 format!("Commit: {COMMIT}"),
                 format!("tasty rev: {OTHER_REV}"),
-                pending(TASTY_REV),
             ],
         ),
-        (
-            "no tasty rev",
-            vec![format!("Commit: {COMMIT}"), pending(TASTY_REV)],
-        ),
+        ("no tasty rev", base_block()[..1].to_vec()),
         ("two tasty rev", {
             let mut b = base_block();
             b.push(format!("tasty rev: {TASTY_REV}"));
             b
         }),
-        (
-            "pending pin differs",
-            vec![
-                format!("Commit: {COMMIT}"),
-                format!("tasty rev: {TASTY_REV}"),
-                pending(OTHER_REV),
-            ],
-        ),
-        ("no pending", base_block()[..2].to_vec()),
-        ("two pending", {
-            let mut b = base_block();
-            b.push(pending(TASTY_REV));
-            b
-        }),
-        ("a settled Requires line", {
+        ("a Requires Tasty line", {
             let mut b = base_block();
             b.push("Requires Tasty: 0.14.0 or later".into());
             b
         }),
-        ("a Verified line", {
+        ("a Verified with Tasty line", {
             let mut b = base_block();
             b.push("Verified with Tasty: 0.14.0 (minimum), 0.14.0 (bundled) on x".into());
             b
@@ -294,19 +226,6 @@ fn verify_refuses_each_marker_that_differs_from_release_meta() {
         run(&["verify", p(&f.notes(&base_block())), p(&other_meta)]),
         1
     );
-}
-
-#[test]
-fn pending_line_takes_only_one_tasty_commit() {
-    let r = run(&["pending-line", TASTY_REV]);
-    assert_eq!(r, 0);
-    assert_eq!(r.output, format!("{}\n", pending(TASTY_REV)));
-    // Two pins in Cargo.toml give two lines from sort -u.
-    assert_eq!(
-        run(&["pending-line", &format!("{TASTY_REV}\n{OTHER_REV}")]),
-        1
-    );
-    assert_eq!(run(&["pending-line", ""]), 1);
 }
 
 const SUM_A: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -863,27 +782,32 @@ fn job(workflow: &str, name: &str) -> String {
 }
 
 #[test]
-fn release_workflow_settles_and_checks_the_notes_with_the_shared_script() {
+fn release_workflow_checks_the_tag_and_the_notes_with_the_shared_script() {
     let wf = std::fs::read_to_string(support::repo_file(".github/workflows/release.yml"))
         .expect("read release.yml");
     let create = job(&wf, "create-release");
     for needle in [
         "scripts/release-check.sh tag ",
         "scripts/release-check.sh marker ",
-        "scripts/release-check.sh pending-line ",
-        "gh release create \"$TAG\" --draft --prerelease ",
+        "scripts/release-check.sh supersedes \"$TAG\"",
+        "gh release create \"$TAG\" --draft --verify-tag ",
     ] {
         assert!(create.contains(needle), "create-release lacks {needle}");
     }
+    // The draft is no pre-release, and a tag that cannot become Latest makes no draft.
+    assert!(!create.contains("--prerelease"), "{create}");
+    let supersedes = create.find("release-check.sh supersedes").expect("check");
+    let draft = create.find("gh release create").expect("draft");
+    assert!(supersedes < draft, "the draft is made before the check");
     let publish = job(&wf, "publish");
     for needle in [
         "uses: actions/checkout@",
         "scripts/release-check.sh sums ",
         "scripts/release-check.sh rows ",
         "scripts/release-check.sh archives ",
-        "scripts/release-check.sh prepare ",
         "scripts/release-check.sh verify ",
-        "gh release edit \"$TAG\" --draft=false --prerelease --notes-file ",
+        "scripts/release-check.sh supersedes \"$TAG\"",
+        "gh release edit \"$TAG\" --draft=false --prerelease=false --latest --notes-file ",
         "scripts/release-check.sh latest",
     ] {
         assert!(publish.contains(needle), "publish lacks {needle}");
@@ -892,8 +816,23 @@ fn release_workflow_settles_and_checks_the_notes_with_the_shared_script() {
     let verify = publish.find("release-check.sh verify").expect("verify");
     let edit = publish.find("--draft=false").expect("publish request");
     assert!(verify < edit, "publish checks the notes after publishing");
-    // Publishing without --prerelease would let GitHub make the Release Latest.
+    // The one publish request is the one with --latest above.
     assert_eq!(wf.matches("--draft=false").count(), 1, "{wf}");
+}
+
+/// Two tags that publish at the same time could read the same Latest and both pass, and the
+/// lower one could then take Latest last. The group name is fixed, with no tag or ref in
+/// it, so the publish jobs of all tags run one at a time.
+#[test]
+fn publish_runs_one_at_a_time_across_tags() {
+    let wf = std::fs::read_to_string(support::repo_file(".github/workflows/release.yml"))
+        .expect("read release.yml");
+    let publish = job(&wf, "publish");
+    assert_eq!(
+        block(job_head(&publish), "concurrency:", 4).as_deref(),
+        Some("      group: release-publish\n      cancel-in-progress: false\n"),
+        "{publish}"
+    );
 }
 
 const TAG: &str = "v1.2.3";
@@ -926,8 +865,9 @@ fn run_block(workflow: &str, step: &str) -> String {
     script
 }
 
-/// Runs a step of the publish job as GitHub runs a bash step (`bash --noprofile --norc -eo
-/// pipefail`), from the repository root, with the fake gh answering `entries`.
+/// Runs a step of the create-release or publish job as GitHub runs a bash step (`bash
+/// --noprofile --norc -eo pipefail`), from the repository root, with the fake gh answering
+/// `entries`.
 fn run_publish_step(
     step: &str,
     entries: &[support::fake_gh::Entry],
@@ -935,7 +875,7 @@ fn run_publish_step(
 ) -> (GateRun, support::fake_gh::Fake) {
     let wf = std::fs::read_to_string(support::repo_file(".github/workflows/release.yml"))
         .expect("read release.yml");
-    let fake = support::fake_gh::Fake::new(entries, &Default::default());
+    let fake = support::fake_gh::Fake::new(entries);
     let script = fake.dir().join("step.sh");
     std::fs::write(&script, run_block(&wf, step)).expect("write step");
     let temp = fake.dir().join("runner-temp");
@@ -954,7 +894,7 @@ fn run_publish_step(
     (GateRun::from_output(&out), fake)
 }
 
-fn publish_entries(notes: &str) -> Vec<support::fake_gh::Entry> {
+fn publish_entries(notes: &str, latest: support::fake_gh::Reply) -> Vec<support::fake_gh::Entry> {
     use support::fake_gh::{entry, ok};
     vec![
         entry(
@@ -965,18 +905,27 @@ fn publish_entries(notes: &str) -> Vec<support::fake_gh::Entry> {
             format!("release view {TAG} --json body --jq .body"),
             ok(notes.to_string()),
         ),
+        entry(
+            format!("api repos/{REPO}/releases/latest --jq .tag_name"),
+            latest,
+        ),
+        entry(
+            format!("api repos/{REPO} --jq .full_name"),
+            ok(format!("{REPO}\n")),
+        ),
     ]
 }
 
+const PUBLISH_STEP: &str = "Publish the Release";
+
 #[test]
-fn the_publish_step_publishes_the_settled_notes_as_a_prerelease() {
+fn the_publish_step_publishes_the_draft_notes_as_the_latest_release() {
     let f = Files::new();
     let meta = f.meta(COMMIT, TASTY_REV);
-    // A draft from before the pending line: publish adds it.
-    let notes = std::fs::read_to_string(f.notes(&base_block()[..2])).expect("notes");
+    let notes = std::fs::read_to_string(f.notes(&base_block())).expect("notes");
     let (r, fake) = run_publish_step(
-        "Publish the Release as a pre-release",
-        &publish_entries(&notes),
+        PUBLISH_STEP,
+        &publish_entries(&notes, support::fake_gh::ok("v1.2.2\n")),
         Some(&meta),
     );
     assert_eq!(r, 0);
@@ -984,7 +933,7 @@ fn the_publish_step_publishes_the_settled_notes_as_a_prerelease() {
     assert_eq!(edits.len(), 1, "{}", fake.calls());
     assert!(
         edits[0].starts_with(&format!(
-            "release edit {TAG} --draft=false --prerelease --notes-file "
+            "release edit {TAG} --draft=false --prerelease=false --latest --notes-file "
         )),
         "{}",
         edits[0]
@@ -992,7 +941,58 @@ fn the_publish_step_publishes_the_settled_notes_as_a_prerelease() {
     let sent = fake
         .edited_notes()
         .expect("notes sent with the publish request");
-    assert_eq!(sent, format!("{BODY}\n{}\n", base_block().join("\n")));
+    assert_eq!(sent, notes);
+}
+
+/// A rerun of the failed jobs can come after a newer release, past the check of
+/// create-release.
+#[test]
+fn the_publish_step_does_not_take_latest_from_a_higher_tag() {
+    use support::fake_gh::{ok, server_error};
+    let f = Files::new();
+    let meta = f.meta(COMMIT, TASTY_REV);
+    let notes = std::fs::read_to_string(f.notes(&base_block())).expect("notes");
+    for (what, latest) in [
+        ("higher Latest", ok("v1.3.0\n")),
+        ("Latest lookup failed", server_error()),
+    ] {
+        let (r, fake) =
+            run_publish_step(PUBLISH_STEP, &publish_entries(&notes, latest), Some(&meta));
+        assert_ne!(r, 0, "{what}");
+        assert!(fake.edits().is_empty(), "{what}: {}", fake.calls());
+        assert!(!r.output.contains("fake gh: no reply"), "{what}: {r:?}");
+    }
+}
+
+#[test]
+fn the_latest_check_step_refuses_a_tag_lower_than_latest() {
+    use support::fake_gh::{not_found, ok, server_error};
+    for (what, latest, want_ok) in [
+        ("lower Latest", ok("v1.2.2\n"), true),
+        ("lower by number, not by text", ok("v0.10.0\n"), true),
+        ("no Latest", not_found(), true),
+        ("a rerun: the tag is Latest", ok(format!("{TAG}\n")), true),
+        ("higher Latest", ok("v1.2.10\n"), false),
+        ("Latest is no release tag", ok("vnext\n"), false),
+        ("Latest lookup failed", server_error(), false),
+    ] {
+        let (r, fake) = run_publish_step(
+            "Check the tag against the Latest Release",
+            &publish_entries("", latest),
+            None,
+        );
+        assert_eq!(r.code == 0, want_ok, "{what}: {r:?}");
+        assert!(!r.output.contains("fake gh: no reply"), "{what}: {r:?}");
+        assert!(fake.edits().is_empty(), "{what}: {}", fake.calls());
+    }
+}
+
+#[test]
+fn supersedes_takes_one_release_tag() {
+    for bad in ["1.2.3", "v1.2", "v01.2.3", ""] {
+        assert_eq!(run(&["supersedes", bad]), 2, "{bad:?}");
+    }
+    assert_eq!(run(&["supersedes"]), 2);
 }
 
 #[test]
@@ -1015,17 +1015,17 @@ fn the_publish_step_does_not_publish_notes_that_do_not_match_release_meta() {
             b.push(format!("Commit: {COMMIT}"));
             b
         }),
-        ("other pending pin", {
+        ("a Requires Tasty line", {
             let mut b = base_block();
-            b[2] = pending(OTHER_REV);
+            b.push("Requires Tasty: 0.14.0 or later".into());
             b
         }),
     ];
     for (what, block) in cases {
         let notes = std::fs::read_to_string(f.notes(&block)).expect("notes");
         let (r, fake) = run_publish_step(
-            "Publish the Release as a pre-release",
-            &publish_entries(&notes),
+            PUBLISH_STEP,
+            &publish_entries(&notes, support::fake_gh::ok("v1.2.2\n")),
             Some(&meta),
         );
         assert_ne!(r, 0, "{what}");
@@ -1059,21 +1059,21 @@ fn state_entries(state: &str, latest: support::fake_gh::Reply) -> Vec<support::f
 }
 
 #[test]
-fn the_published_state_step_fails_when_the_tag_became_latest() {
+fn the_published_state_step_takes_only_a_full_release_that_is_latest() {
     use support::fake_gh::{not_found, ok, server_error};
     let step = "Check the published state";
     for (what, state, latest, want_ok) in [
-        ("older Latest", "false true", ok("v1.2.2\n"), true),
-        ("no Latest", "false true", not_found(), true),
         (
             "the tag is Latest",
-            "false true",
+            "false false",
             ok(format!("{TAG}\n")),
-            false,
+            true,
         ),
-        ("Latest lookup failed", "false true", server_error(), false),
-        ("not a pre-release", "false false", ok("v1.2.2\n"), false),
-        ("still a draft", "true true", ok("v1.2.2\n"), false),
+        ("another Latest", "false false", ok("v1.2.2\n"), false),
+        ("no Latest", "false false", not_found(), false),
+        ("Latest lookup failed", "false false", server_error(), false),
+        ("a pre-release", "false true", ok(format!("{TAG}\n")), false),
+        ("still a draft", "true false", ok(format!("{TAG}\n")), false),
     ] {
         let (r, fake) = run_publish_step(step, &state_entries(state, latest), None);
         assert_eq!(r.code == 0, want_ok, "{what}: {r:?}");
@@ -1300,7 +1300,7 @@ mod release_files {
     }
 
     #[test]
-    fn the_verify_step_refuses_a_list_that_promotion_refuses() {
+    fn the_verify_step_refuses_a_list_that_release_check_refuses() {
         let probe = Artifacts::new();
         let l = probe.lines();
         let hash_of = |line: &str| line[..64].to_string();
@@ -1412,7 +1412,7 @@ mod release_files {
     }
 
     #[test]
-    fn the_verify_step_refuses_a_tsv_that_promotion_refuses() {
+    fn the_verify_step_refuses_a_tsv_that_release_check_refuses() {
         let probe = Artifacts::new();
         let l = probe.tsv_lines();
         let with = |i: usize, row: String| {
@@ -1654,10 +1654,10 @@ mod release_files {
 const TIE_STEP: &str = "Tie the locked epaint to the tasty fork row";
 const TIE_TEST: &str = "the_locked_epaint_is_the_tasty_fork_row_at_release";
 
-/// The step of the release-meta job that reads each manifest's min_tasty_version as
-/// promotion check 8 does, and the release test it runs.
-const MIN_TASTY_STEP: &str = "Read the minimum Tasty of each manifest as promotion does";
-const MIN_TASTY_TEST: &str = "promotion_reads_the_minimum_tasty_of_each_manifest_at_release";
+/// The step of the release-meta job that reads each manifest's min_tasty_version in its
+/// one-line form, and the release test it runs.
+const MIN_TASTY_STEP: &str = "Read the minimum Tasty of each manifest in its one-line form";
+const MIN_TASTY_TEST: &str = "each_manifest_names_its_minimum_tasty_on_one_plain_line_at_release";
 
 /// The condition of the release-meta job: a manual candidate run, and a tag run once
 /// create-release made the draft.
@@ -2006,8 +2006,8 @@ fn the_epaint_release_tie_check_catches_each_way_to_drop_it() {
     }
 }
 
-/// Why the release-meta job of `wf` might not read each manifest's min_tasty_version as
-/// promotion check 8 does, with the release test of `pin`, before publish.
+/// Why the release-meta job of `wf` might not read each manifest's min_tasty_version in its
+/// one-line form, with the release test of `pin`, before publish.
 fn min_tasty_release_problems(wf: &str, pin: &str) -> Vec<String> {
     let meta_job = job(wf, "release-meta");
     let mut out = release_meta_head_problems(&meta_job);
@@ -2027,10 +2027,10 @@ fn min_tasty_release_problems(wf: &str, pin: &str) -> Vec<String> {
     out
 }
 
-/// The reading of each manifest's min_tasty_version as promotion reads it runs only at
+/// The reading of each manifest's min_tasty_version in its one-line form runs only at
 /// release, so the release-meta job must run it on every release run, before publish.
 #[test]
-fn release_meta_job_reads_the_minimum_tasty_as_promotion_does() {
+fn release_meta_job_reads_the_minimum_tasty_in_its_one_line_form() {
     let (wf, pin, _) = release_files();
     let p = min_tasty_release_problems(&wf, &pin);
     assert!(p.is_empty(), "{p:#?}");

@@ -35,8 +35,8 @@ defaults:
     shell: bash
 
 jobs:
-  # Any x64 Linux runner with the check label (X64-check) takes it; release and
-  # promotion jobs keep their own labels, which the check-only runner does not carry.
+  # Any x64 Linux runner with the check label (X64-check) takes it; the
+  # release jobs keep their own labels, which the check-only runner does not carry.
   # Checks for ARM64 run only in release.yml; see docs/ci.md.
   check:
     name: fmt, clippy, test
@@ -269,8 +269,8 @@ jobs:
   # shellcheck on every shell script and actionlint on every workflow. Both tools are
   # downloaded from their release pages, checked against pinned SHA-256 sums, and kept
   # in the runner tool cache, so the runner needs nothing but network access.
-  # Any x64 Linux runner with the check label (X64-check) takes it; release and
-  # promotion jobs keep their own labels, which the check-only runner does not carry.
+  # Any x64 Linux runner with the check label (X64-check) takes it; the
+  # release jobs keep their own labels, which the check-only runner does not carry.
   # Checks for ARM64 run only in release.yml.
   lint:
     name: shellcheck, actionlint
@@ -294,8 +294,8 @@ jobs:
 
   # Manual runs only: on a tag push the audit job of release.yml runs the same check.
   # Separate job: a new advisory fails this job without touching check and build.
-  # Any x64 Linux runner with the check label (X64-check) takes it; release and
-  # promotion jobs keep their own labels, which the check-only runner does not carry.
+  # Any x64 Linux runner with the check label (X64-check) takes it; the
+  # release jobs keep their own labels, which the check-only runner does not carry.
   # Checks for ARM64 run only in release.yml.
   audit:
     name: cargo audit
@@ -336,8 +336,8 @@ jobs:
 
   # Separate job: the license result depends only on the commit, while audit can fail on a
   # new advisory. Only the license policy in deny.toml is checked; see docs/ci.md.
-  # Any x64 Linux runner with the check label (X64-check) takes it; release and
-  # promotion jobs keep their own labels, which the check-only runner does not carry.
+  # Any x64 Linux runner with the check label (X64-check) takes it; the
+  # release jobs keep their own labels, which the check-only runner does not carry.
   # Checks for ARM64 run only in release.yml. deny.toml checks every target,
   # whatever the host.
   licenses:

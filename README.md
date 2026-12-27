@@ -55,15 +55,13 @@ and pull requests target `develop`. See [docs/branching.md](docs/branching.md).
 
 ## Releases
 
-A `v*` tag on `main` publishes the eleven plugins for five platforms as a pre-release on a
-GitHub Release of this repository: one archive per plugin and platform, a SHA-256 list
-and a TSV list per platform, and `release-meta.toml`. The tag is `v` + the version in
-`VERSION`. The packages are not signed. A Release becomes Latest only after a published
-Tasty release bundles it; then its notes say which Tasty it needs (`Requires Tasty`).
-Until then the notes say `Requires Tasty: pending`, and installing its files by hand
-into a released Tasty may fail. The plugin manifests name the same Tasty release as
-`min_tasty_version`, and a Tasty release that knows this key refuses a plugin that needs
-a newer Tasty. See [docs/ci.md](docs/ci.md#releases).
+A `v*` tag on `main` publishes the eleven plugins for five platforms as a full
+GitHub Release of this repository, marked Latest: one archive per plugin and platform, a
+SHA-256 list and a TSV list per platform, and `release-meta.toml`. The tag is `v` + the version in
+`VERSION`. The packages are not signed. The plugins are released on their own
+schedule, not with Tasty. The plugin manifests name the oldest Tasty release that accepts
+them as `min_tasty_version`, and a Tasty release that knows this key refuses a plugin that
+needs a newer Tasty. See [docs/ci.md](docs/ci.md#releases).
 
 ## License
 
@@ -129,8 +127,8 @@ Feather notice to tasty at the pin and to the plugins that link `tasty-icons`; s
 Whether `epaint` matches the `epaint` row of tasty at the pin matters only for the
 `epaint_patch_tree` of a release, so an ignored `pin` test checks it, and the `release-meta`
 job of `release.yml` runs it by name (see the [CI guide](docs/ci.md#jobs)). The same job runs
-the ignored `pin` test that reads each manifest's `min_tasty_version` as promotion reads it,
-since that line shape matters only when a Release is promoted.
+the ignored `pin` test that reads each manifest's `min_tasty_version` in its one-line
+form (see the [CI guide](docs/ci.md#minimum-tasty-version)).
 
 ### Cargo.lock
 

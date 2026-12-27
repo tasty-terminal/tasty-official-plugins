@@ -1,6 +1,6 @@
-//! Checks that the release and promotion jobs still ask for the x64 Linux runner. The tag
+//! Checks that the release jobs still ask for the x64 Linux runner. The tag
 //! push and manual checks ask for a separate check label, which a runner may carry without
-//! any other label; a release or promotion job that loses `X64` could then run on such a
+//! any other label; a release job that loses `X64` could then run on such a
 //! runner, and the Linux release binaries would be built on a machine they do not target.
 //!
 //! The jobs are found by name and the `package` matrix row by its platform, not by their
@@ -11,11 +11,10 @@ use plugin_guards::repo_root;
 use tasty_doc_guards::workflow_triggers::{JobSpan, job_spans};
 
 /// Jobs that name their runner directly: (workflow file, job name).
-const DIRECT_JOBS: [(&str, &str); 4] = [
+const DIRECT_JOBS: [(&str, &str); 3] = [
     ("release.yml", "create-release"),
     ("release.yml", "release-meta"),
     ("release.yml", "publish"),
-    ("promote.yml", "promote"),
 ];
 
 /// The labels every one of these jobs must ask for.
@@ -245,26 +244,18 @@ fn check_other_linux_labels(file: &str, text: &str, errors: &mut Vec<String>) {
 }
 
 #[test]
-fn release_and_promotion_jobs_ask_for_the_x64_linux_runner() {
+fn release_jobs_ask_for_the_x64_linux_runner() {
     let mut errors = Vec::new();
     let release = read_workflow("release.yml");
-    let promote = read_workflow("promote.yml");
     let release_spans = spans("release.yml", &release);
-    let promote_spans = spans("promote.yml", &promote);
     for (file, job) in DIRECT_JOBS {
-        let spans = if file == "release.yml" {
-            &release_spans
-        } else {
-            &promote_spans
-        };
-        check_direct_job(file, job, spans, &mut errors);
+        check_direct_job(file, job, &release_spans, &mut errors);
     }
     check_package(&release_spans, &mut errors);
     check_other_linux_labels("release.yml", &release, &mut errors);
-    check_other_linux_labels("promote.yml", &promote, &mut errors);
     assert!(
         errors.is_empty(),
-        "release and promotion jobs must keep asking for {X64_LINUX:?} (see docs/ci.md#platforms-and-runners):\n{}",
+        "release jobs must keep asking for {X64_LINUX:?} (see docs/ci.md#platforms-and-runners):\n{}",
         errors.join("\n")
     );
 }

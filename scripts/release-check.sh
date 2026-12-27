@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
-# Release checks that both release stages share. release.yml (create-release and publish)
-# and scripts/release-promote.sh call this script, so a tag release and a promotion judge
-# the tag and read the Release notes the same way. See docs/ci.md#releases.
+# Release checks of release.yml: create-release and publish call this script, so both jobs
+# judge the tag and read the Release notes the same way. See docs/ci.md#releases.
 #
 # Release notes end with a marker block: the last paragraph of the notes, after the last
 # blank line. Every line of it starts with one of these prefixes:
 #   Commit: <sha>              the commit of this repository that the tag points at
 #   tasty rev: <sha>           the tasty commit the plugins were built from
-#   Requires Tasty: ...        "pending (...)" until promotion, then "<version> or later"
-#   Verified with Tasty: ...   written by promotion
 # The text above the block is free text, such as the tag commit body, and is never read.
 #
 #   scripts/release-check.sh semver VERSION
@@ -17,29 +14,18 @@
 #       VERSION is a SemVer core version and TAG is v<VERSION>.
 #   scripts/release-check.sh semver-lt A B
 #       A is lower than B. Both must be SemVer core versions (exit 2 otherwise).
-#   scripts/release-check.sh pending-line TASTY_REV
-#       Prints the pending Requires Tasty line for a build from TASTY_REV.
 #   scripts/release-check.sh marker NOTES PREFIX
 #       Prints the value of the one PREFIX line of the marker block, such as Commit.
-#   scripts/release-check.sh prepare NOTES META
-#       Prints NOTES with exactly one pending line for the tasty_rev of META
-#       (release-meta.toml): adds it when missing, keeps one of identical copies. Fails
-#       when the block holds another Requires Tasty line or a Verified with Tasty line.
 #   scripts/release-check.sh verify NOTES META
-#       The marker block of a pre-release matches META: one Commit line with its commit,
-#       one tasty rev line with its tasty_rev, one pending line pinned to that tasty_rev,
-#       and no other Requires Tasty or Verified with Tasty line.
-#   scripts/release-check.sh promote NOTES MIN NEW VERIFIED_ON
-#       Prints NOTES with the pending line replaced by the promoted lines.
-#   scripts/release-check.sh promoted NOTES MIN NEW VERIFIED_ON
-#       The marker block already holds exactly the promoted lines for these inputs.
+#       The marker block matches META (release-meta.toml): one Commit line with its commit,
+#       one tasty rev line with its tasty_rev, and no other line.
 #   scripts/release-check.sh sums LIST CONTEXT
 #       Prints "<file> <sha256>" for each line of the SHA256SUMS list LIST, in its order.
 #       Every line, a last line without a final newline too, must be "<sha256>  <file>":
 #       64 lowercase hex digits, two spaces, and a file name without spaces or slashes
 #       (SUMS_RE below). A list that is missing, not a regular file, or not readable, a list
 #       with a NUL byte, and a list with any other line fail with one message that starts
-#       with CONTEXT and names the list. Promotion (check 7) and the publish job call it.
+#       with CONTEXT and names the list. The publish job calls it.
 #   scripts/release-check.sh rows TSV PAIRS PLATFORM CONTEXT
 #       Prints "<id> <version>" for each row of the plugins-PLATFORM.tsv list TSV, in its
 #       order. PAIRS is the output of sums for SHA256SUMS-PLATFORM.txt and must not be
@@ -49,7 +35,7 @@
 #       <id>-<version>-PLATFORM.tar.gz, and its sha256. There is at least one row, and the
 #       (file, sha256) pairs of the rows are those of PAIRS, each as many times. TSV is
 #       read as sums reads a list. Any other TSV fails with one message that starts with
-#       CONTEXT and names TSV. Promotion (check 7) and the publish job call it.
+#       CONTEXT and names TSV. The publish job calls it.
 #   scripts/release-check.sh archives DIR PLATFORM CONTEXT
 #       Prints the name of each regular file *-PLATFORM.tar.gz in the folder DIR, one per
 #       line. Every entry of DIR, a name that starts with a dot too, must have a name that
@@ -59,10 +45,13 @@
 #   scripts/release-check.sh latest
 #       Prints the tag of the Latest Release of GH_REPO, or nothing when the repository
 #       reads and has no Latest Release. Any other failure to read fails.
+#   scripts/release-check.sh supersedes TAG
+#       TAG (v<SemVer core version>) may become Latest: the Latest Release that latest reads
+#       is TAG itself or lower, or there is none. A failure to read it fails.
 #
 # Exit codes: 0 yes or done, 1 no or check failed, 2 usage error.
-# Needs bash 3.2 or later (the macOS /bin/bash): no bash 4 syntax. latest also needs gh, and
-# GH_REPO and GH_TOKEN in the environment.
+# Needs bash 3.2 or later (the macOS /bin/bash): no bash 4 syntax. latest and supersedes also
+# need gh, and GH_REPO and GH_TOKEN in the environment.
 set -euo pipefail
 
 # Messages show as annotations in a workflow log.
@@ -121,14 +110,8 @@ semver_lt() {
   return 1
 }
 
-pending_line() {
-  [[ "$1" =~ $SHA_RE ]] || fail "not a tasty commit: '$1'"
-  echo "Requires Tasty: pending (a Tasty release that includes tasty commit $1)"
-}
-
-# Splits the notes in $1 into BODY (the lines above the marker block, without the blank
-# lines before it) and BLOCK (the marker block). Carriage returns are dropped.
-split_notes() {
+# Reads the marker block of the notes in $1 into BLOCK. Carriage returns are dropped.
+read_block() {
   local file=$1 line
   local -a lines=()
   [[ -f "$file" ]] || usage "no notes file: $file"
@@ -139,15 +122,12 @@ split_notes() {
   while ((n > 0)) && [[ -z "${lines[n - 1]//[[:space:]]/}" ]]; do n=$((n - 1)); done
   local start=$n
   while ((start > 0)) && [[ -n "${lines[start - 1]//[[:space:]]/}" ]]; do start=$((start - 1)); done
-  local end=$start
-  while ((end > 0)) && [[ -z "${lines[end - 1]//[[:space:]]/}" ]]; do end=$((end - 1)); done
   # ${a[@]+...} keeps an empty array from failing set -u in bash 3.2.
   BLOCK=(${lines[@]+"${lines[@]:start:n-start}"})
-  BODY=(${lines[@]+"${lines[@]:0:end}"})
   ((${#BLOCK[@]} > 0)) || fail "the release notes have no marker block"
   for line in "${BLOCK[@]}"; do
     case "$line" in
-      "Commit: "* | "tasty rev: "* | "Requires Tasty: "* | "Verified with Tasty: "*) ;;
+      "Commit: "* | "tasty rev: "*) ;;
       *) fail "the last paragraph of the release notes is not a marker block: '$line'" ;;
     esac
   done
@@ -171,15 +151,6 @@ one_value() {
   printf '%s\n' "${found#"$1: "}"
 }
 
-# Prints BODY, a blank line, and the lines given as arguments.
-print_notes() {
-  if ((${#BODY[@]} > 0)); then
-    printf '%s\n' "${BODY[@]}"
-    echo
-  fi
-  printf '%s\n' "$@"
-}
-
 # The one value of key $2 in release-meta.toml $1, a 40 digit commit.
 meta_sha() {
   local found count
@@ -192,80 +163,15 @@ meta_sha() {
   printf '%s\n' "$found"
 }
 
-prepare() {
-  local notes=$1 meta=$2 rev expected line
-  local -a kept=()
-  rev=$(meta_sha "$meta" tasty_rev)
-  expected=$(pending_line "$rev")
-  split_notes "$notes"
-  for line in "${BLOCK[@]}"; do
-    case "$line" in
-      "Requires Tasty: "*)
-        [[ "$line" == "$expected" ]] ||
-          fail "the marker block has '$line'; a release in publish takes only '$expected'"
-        ;;
-      "Verified with Tasty: "*)
-        fail "the marker block has '$line'; a release in publish is not verified yet"
-        ;;
-      *) kept+=("$line") ;;
-    esac
-  done
-  print_notes ${kept[@]+"${kept[@]}"} "$expected"
-}
-
 verify() {
-  local notes=$1 meta=$2 commit rev value requires
+  local notes=$1 meta=$2 commit rev value
   commit=$(meta_sha "$meta" commit)
   rev=$(meta_sha "$meta" tasty_rev)
-  split_notes "$notes"
+  read_block "$notes"
   value=$(one_value Commit)
   [[ "$value" == "$commit" ]] || fail "the marker block has 'Commit: $value', release-meta.toml has $commit"
   value=$(one_value "tasty rev")
   [[ "$value" == "$rev" ]] || fail "the marker block has 'tasty rev: $value', release-meta.toml has $rev"
-  requires=$(block_lines "Requires Tasty")
-  [[ "$requires" == "$(pending_line "$rev")" ]] ||
-    fail "the marker block must hold exactly one Requires Tasty line, '$(pending_line "$rev")'; found: ${requires:-none}"
-  [[ -z "$(block_lines "Verified with Tasty")" ]] ||
-    fail "the marker block of a pre-release has a Verified with Tasty line"
-}
-
-check_promotion_inputs() {
-  is_semver "$1" || usage "the minimum Tasty version is not MAJOR.MINOR.PATCH: '$1'"
-  is_semver "$2" || usage "the bundling Tasty version is not MAJOR.MINOR.PATCH: '$2'"
-  [[ -n "${3//[[:space:]]/}" ]] || usage "the list of verified platforms is empty"
-  [[ "$3" != *$'\n'* && "$3" != *$'\r'* ]] || usage "the list of verified platforms must be one line"
-}
-
-requires_line() { echo "Requires Tasty: $1 or later"; }
-verified_line() { echo "Verified with Tasty: $1 (minimum), $2 (bundled) on $3"; }
-
-promote() {
-  local notes=$1 min=$2 new=$3 on=$4 line pending=0
-  local -a out=()
-  check_promotion_inputs "$min" "$new" "$on"
-  split_notes "$notes"
-  for line in "${BLOCK[@]}"; do
-    case "$line" in
-      "Requires Tasty: pending"*)
-        pending=$((pending + 1))
-        out+=("$(requires_line "$min")")
-        ;;
-      "Requires Tasty: "* | "Verified with Tasty: "*)
-        fail "the marker block already has '$line'"
-        ;;
-      *) out+=("$line") ;;
-    esac
-  done
-  ((pending == 1)) || fail "the marker block has $pending pending Requires Tasty lines, expected one"
-  print_notes "${out[@]}" "$(verified_line "$min" "$new" "$on")"
-}
-
-promoted() {
-  local notes=$1 min=$2 new=$3 on=$4
-  check_promotion_inputs "$min" "$new" "$on"
-  split_notes "$notes"
-  [[ "$(block_lines "Requires Tasty")" == "$(requires_line "$min")" ]] || return 1
-  [[ "$(block_lines "Verified with Tasty")" == "$(verified_line "$min" "$new" "$on")" ]] || return 1
 }
 
 # Fails unless $1 is a readable regular file without a NUL byte. $2 starts the message.
@@ -379,6 +285,16 @@ latest() {
   [[ "$(lower "$name")" == "$(lower "$GH_REPO")" ]] || fail "unexpected repository reply: '$name'"
 }
 
+supersedes() {
+  local tag=$1 current
+  if [[ "$tag" != v* ]] || ! is_semver "${tag#v}"; then usage "not a release tag: '$tag'"; fi
+  current=$(latest) || exit 1
+  if [[ -n "$current" && "$current" != "$tag" ]]; then
+    semver_lt "${current#v}" "${tag#v}" ||
+      fail "$tag is lower than the Latest Release $current; a release takes the next version after it"
+  fi
+}
+
 cmd=${1:-}
 [[ $# -gt 0 ]] && shift
 case "$cmd" in
@@ -395,30 +311,14 @@ case "$cmd" in
     [[ $# -eq 2 ]] || usage "usage: release-check.sh semver-lt A B"
     semver_lt "$1" "$2"
     ;;
-  pending-line)
-    [[ $# -eq 1 ]] || usage "usage: release-check.sh pending-line TASTY_REV"
-    pending_line "$1"
-    ;;
   marker)
     [[ $# -eq 2 ]] || usage "usage: release-check.sh marker NOTES PREFIX"
-    split_notes "$1"
+    read_block "$1"
     one_value "$2"
-    ;;
-  prepare)
-    [[ $# -eq 2 ]] || usage "usage: release-check.sh prepare NOTES META"
-    prepare "$1" "$2"
     ;;
   verify)
     [[ $# -eq 2 ]] || usage "usage: release-check.sh verify NOTES META"
     verify "$1" "$2"
-    ;;
-  promote)
-    [[ $# -eq 4 ]] || usage "usage: release-check.sh promote NOTES MIN NEW VERIFIED_ON"
-    promote "$@"
-    ;;
-  promoted)
-    [[ $# -eq 4 ]] || usage "usage: release-check.sh promoted NOTES MIN NEW VERIFIED_ON"
-    promoted "$@"
     ;;
   sums)
     [[ $# -eq 2 ]] || usage "usage: release-check.sh sums LIST CONTEXT"
@@ -436,7 +336,11 @@ case "$cmd" in
     [[ $# -eq 0 ]] || usage "usage: release-check.sh latest"
     latest
     ;;
+  supersedes)
+    [[ $# -eq 1 ]] || usage "usage: release-check.sh supersedes TAG"
+    supersedes "$1"
+    ;;
   *)
-    usage "usage: release-check.sh semver|tag|semver-lt|pending-line|marker|prepare|verify|promote|promoted|sums|rows|archives|latest ..."
+    usage "usage: release-check.sh semver|tag|semver-lt|marker|verify|sums|rows|archives|latest|supersedes ..."
     ;;
 esac

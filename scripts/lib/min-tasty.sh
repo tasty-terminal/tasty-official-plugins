@@ -1,12 +1,21 @@
-# The reading of min_tasty_version that check 8 of scripts/release-promote.sh uses.
-# Sourced by release-promote.sh, and run by crates/plugin-pin-check/tests/pin.rs so that the
-# manifests are read the same way in the release-meta job of release.yml, before publish.
+# The one-line form in which the plugin manifests of this repository write
+# min_tasty_version. Sourced by crates/plugin-pin-check/tests/pin.rs; the release-meta job of
+# release.yml runs its test on each manifest before publish.
 # shellcheck shell=bash
 
-# The top-level min_tasty_version of tasty-plugin.toml $1, read as check 8 (b) in the
-# header of scripts/release-promote.sh describes: "value<TAB>X", "none", or "bad<TAB>reason"
-# for the first unreadable line.
-# The key and bracket reading is the one of toml_lines in scripts/check-plugin-version-bump.sh.
+# Prints the top-level min_tasty_version of tasty-plugin.toml $1: "value<TAB>X", "none", or
+# "bad<TAB>reason" for the first unreadable line.
+# The manifest is read line by line, as toml_lines in scripts/check-plugin-version-bump.sh
+# reads: comments are dropped, brackets are counted outside strings, and a line is a table
+# header or a key line only when it starts with all brackets closed. The read takes only a
+# shape where the line it finds is the TOML top-level value. It is unreadable on:
+#   - a multi-line string, or brackets that close nothing or stay open;
+#   - a table header whose first part is quoted, escaped, or named min_tasty_version;
+#   - a key before the first table that is not a bare key;
+#   - a second line that names min_tasty_version, in a comment too;
+#   - a line that names it and is not a top-level line min_tasty_version = "X.Y.Z" (only
+#     spaces after it) before the first table.
+# It judges neither the form of the value nor that the file is TOML.
 min_tasty_of() {
   awk '
     # The key of a key/value line: the text before the first = outside strings.

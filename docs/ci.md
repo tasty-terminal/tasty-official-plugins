@@ -12,13 +12,11 @@ workflow.
 | File | Trigger | What it does |
 |---|---|---|
 | `.github/workflows/ci.yml` | push of a `v*` tag; manual (`workflow_dispatch`) | `check` job: fmt, clippy, test on Linux, then the WebKitGTK tests, then a check that the tests left nothing in their temp folder. `test` job: clippy, unit tests, and the `plugin-guards` source checks on Windows x64 and macOS arm64, and on macOS also the `repo-gates` integration tests. `lint` job: shellcheck on every shell script and actionlint on every workflow. `audit` job: runs `cargo audit` on `Cargo.lock`, on manual runs only. `licenses` job: checks the dependency licenses against `deny.toml` with cargo-deny. `build` job: builds the plugin crates for Windows x64, macOS arm64, and Linux x64. On Windows it also checks that the binaries link the C runtime statically. Windows ARM64 and Linux ARM64 are built and checked only by `release.yml` |
-| `.github/workflows/release.yml` | push of a `v*` tag; manual (`workflow_dispatch`) | On a tag, publishes the plugins as a pre-release on a GitHub Release of this repository, never as Latest (see [Releases](#releases)). A manual run builds the same release files as workflow artifacts and creates no Release. Both runs check `Cargo.lock` as the `audit` job of `ci.yml` does, and a tag run publishes only after that check passes (see [Advisory check](#advisory-check)). It is the only workflow that builds all five platforms, and the only one that builds Windows ARM64 and Linux ARM64 |
-| `.github/workflows/promote.yml` | manual (`workflow_dispatch`) from `main` | Marks a published pre-release as Latest after a published Tasty release bundles it (see [Promotion](#promotion)) |
+| `.github/workflows/release.yml` | push of a `v*` tag; manual (`workflow_dispatch`) | On a tag, publishes the plugins as a full GitHub Release of this repository and marks it Latest (see [Releases](#releases)). A manual run builds the same release files as workflow artifacts and creates no Release. Both runs check `Cargo.lock` as the `audit` job of `ci.yml` does, and a tag run publishes only after that check passes (see [Advisory check](#advisory-check)). It is the only workflow that builds all five platforms, and the only one that builds Windows ARM64 and Linux ARM64 |
 | `.github/workflows/plugin-version-check.yml` | push of a `v*` tag; manual (`workflow_dispatch`) | Checks that each plugin whose build output changed raised its version since the previous `v*` tag (see [Plugin version check](#plugin-version-check)), then runs the `repo-gates` tests |
 
 The workflows use `permissions: contents: read` by default. In `release.yml`, only the
-`create-release` and `publish` jobs get `contents: write`; in `promote.yml`, only the
-`promote` job. In `ci.yml` and `plugin-version-check.yml`, a new run waits for the older
+`create-release` and `publish` jobs get `contents: write`. In `ci.yml` and `plugin-version-check.yml`, a new run waits for the older
 run on the same ref instead of cancelling it, and never waits for a run on another ref.
 Every job has `timeout-minutes`.
 
@@ -32,7 +30,7 @@ the check workflows run only for a release, when a `v*` tag is pushed (decided
   only when someone runs `scripts/check.sh`.
 - A tag push starts `ci.yml`, `plugin-version-check.yml`, and `release.yml` together.
   `release.yml` does not wait for the other two, so a failure there does not stop the
-  pre-release. Look at both runs before [promoting](#promotion) it.
+  Release. Look at the result of both runs after the tag push.
 - Any of the three can also be started by hand. The one manual run that the release steps
   ask for is `release.yml` on the
   [release candidate](branching.md#release-run-of-the-candidate).
@@ -65,8 +63,8 @@ groups. The check workflows ask only for the check label `X64-check`, which
 two x64 Linux runners carry: the x64 Linux runner that also takes the release jobs, and a
 second x64 Linux runner that carries only the check label. GitHub gives each check job to
 a free one of them. The second runner's C library is newer than the one the release
-binaries target, and it carries no other label, so release and promotion jobs of any
-branch or tag cannot reach it. The release and promotion jobs keep asking for
+binaries target, and it carries no other label, so release jobs of any
+branch or tag cannot reach it. The release jobs keep asking for
 `[self-hosted, Linux, X64]`, so only the x64 Linux runner takes them, also when an ARM64
 Linux runner is registered:
 
@@ -75,12 +73,11 @@ Linux runner is registered:
 | `ci.yml` | `check`, `lint`, `audit`, `licenses`, `build linux-x64` | none |
 | `plugin-version-check.yml` | `check` | none |
 | `release.yml` | none | `create-release`, `release-meta`, `audit`, `publish`, `package linux-x64` |
-| `promote.yml` | none | `promote` |
 
 `build linux-x64` of `ci.yml` is a check: it builds the plugins and uploads nothing.
 `package linux-x64` of `release.yml` builds the Linux x64 release binaries, so it stays on
 the x64 Linux runner. The `plugin-guards` test `release_runner_labels.rs` finds the
-release and promotion jobs and the `linux-x64` package row by name and fails unless they
+release jobs and the `linux-x64` package row by name and fails unless they
 still ask for `X64`. `.github/actionlint.yaml` lists the check label, so a misspelled label
 in a job's `runs-on` fails the `lint` job; a label in a matrix row is not checked by
 actionlint.
@@ -103,13 +100,14 @@ them.
 The `build` and `package` jobs pass `--target` explicitly, even on a native runner.
 
 A runner runs one job at a time. A check job waits for a free runner with the check
-label. The release and promotion jobs keep their own labels: the Linux ones and
+label. The release jobs keep their own labels: the Linux ones and
 `package linux-x64` wait for the x64 Linux runner, which also takes check jobs, and the
 other `package` rows wait for their platform's runner. The check-only runner takes no
-release or promotion job. The runners can run at the same time as
+release job. The runners can run at the same time as
 tasty's runners on the same machine. GitHub concurrency groups do not reach across
 repositories, so the workflows here add no group for that: a group in this repository
-would only order runs of this repository, which the runner queue already does.
+would only order runs of this repository. The group of the `publish` job in `release.yml`
+does just that, for another reason (see [Failures and reruns](#failures-and-reruns)).
 
 ### What the runners need
 
@@ -140,8 +138,8 @@ Each runner needs:
 | Windows (both) | Git for Windows, whose bash runs `scripts/check.sh` (bash need not be on `PATH`: the jobs find `bin\bash.exe` from the location of `git` and put that folder first on `PATH`, ahead of the WSL bash in System32), PowerShell 7 (`pwsh`), and Visual Studio Build Tools with the MSVC x64 tools, `vswhere.exe`, and `dumpbin.exe` |
 | `[win-arm64]` | Used only by `package windows-arm64` of `release.yml`. In addition, the MSVC ARM64 build tools (C dependencies are compiled for ARM64) and the `aarch64-pc-windows-msvc` Rust target installed for the toolchain above |
 | `[X64-check]` | Takes the Linux checks of `ci.yml` and `plugin-version-check.yml`. For `plugin-version-check.yml`, `rustfmt` from the toolchain and access to GitHub to install `strip-cfg-test` and to fetch tasty commits that the Cargo git cache does not have, and to crates.io for crates that only the Cargo.lock at the start of the range locks. `pkg-config` and the WebKitGTK 4.1 development files (`libwebkit2gtk-4.1-dev` on Debian and Ubuntu, which brings the GTK 3, JavaScriptCore, and libsoup 3 headers) for the `check` job, `xvfb-run` (`xvfb`) with the `-f`/`--auth-file` option for the WebKitGTK tests, and a C compiler. The `audit` job installs `cargo-audit` into the runner tool cache. The runner service keeps the default Cargo home, `$HOME/.cargo` (no `CARGO_HOME` in its environment), and that Cargo home holds no `audit.toml`: `cargo audit` reads `audit.toml` from the Cargo home when the checkout has no `.cargo/audit.toml`, and Cargo runs a `cargo-audit` from a Cargo home `bin` that is not on `PATH` before the one in the tool cache. With these two, the `audit` jobs of `ci.yml` and `release.yml` decide on the repository's settings alone on either runner. The `lint` job needs no installed tools: it downloads shellcheck and actionlint into the runner tool cache, which needs access to GitHub, `curl`, and `tar` with `xz`. The `lint` and `licenses` downloads check their SHA-256 sums with `sha256sum` or `shasum`, and `awk` (`scripts/lib/tool-cache.sh`) |
-| `[self-hosted, Linux, X64]` | The x64 Linux runner of the releases. It also carries `X64-check`, so it needs everything in the row above. The `audit` job of `release.yml` installs `cargo-audit` into the runner tool cache as the `audit` job of `ci.yml` does. In addition, the `release-meta` job of `release.yml` needs `jq` or Python 3 (`scripts/release-meta.sh`), and it builds the `plugin-pin-check` tests. The `create-release` and `publish` jobs need the GitHub CLI (`gh`) and `sha256sum`. The `promote` job of `promote.yml` needs `gh`, `sha256sum`, `awk`, `sed`, and `tar` that reads gzip (the audit bundle of a Tasty release, see [Promotion](#promotion)). `gh` must accept `--prerelease` on `release create` and `release edit`, and `--latest` on `release edit` |
-| `[self-hosted, macOS, ARM64]` | The Xcode command line tools, and access to GitHub to install `strip-cfg-test` into the runner tool cache for the `repo-gates` tests. The promotion tests of `repo-gates` make their tar.gz fixtures with the system `tar` (bsdtar on macOS) |
+| `[self-hosted, Linux, X64]` | The x64 Linux runner of the releases. It also carries `X64-check`, so it needs everything in the row above. The `audit` job of `release.yml` installs `cargo-audit` into the runner tool cache as the `audit` job of `ci.yml` does. In addition, the `release-meta` job of `release.yml` needs `jq` or Python 3 (`scripts/release-meta.sh`), and it builds the `plugin-pin-check` tests. The `create-release` and `publish` jobs need the GitHub CLI (`gh`) and `sha256sum`. `gh` must accept `--prerelease=false` and `--latest` on `release edit` |
+| `[self-hosted, macOS, ARM64]` | The Xcode command line tools, and access to GitHub to install `strip-cfg-test` into the runner tool cache for the `repo-gates` tests. |
 | `ubuntu-24.04-arm` (GitHub-hosted) | Used only by `package linux-arm64` of `release.yml`. From the image: `curl`, `sha256sum`, a C compiler (`cc`), GNU tar or bsdtar, `gzip`, `od`, and `awk`. The job checks for them and installs none. It installs Rust itself (see above) and needs no system packages, because it builds no dev-dependencies |
 
 ## Tests by platform
@@ -348,8 +346,7 @@ the index.
   and an automatic workflow job runs it by its full name with
   `-p tasty-plugin-markdown`, `--ignored`, and `--exact`, so a renamed test cannot pass
   with `0 passed`.
-- `release_runner_labels`: the release and promotion jobs of `release.yml` and
-  `promote.yml`, found by name, and the `linux-x64` row of the `package` matrix still ask
+- `release_runner_labels`: the release jobs of `release.yml`, found by name, and the `linux-x64` row of the `package` matrix still ask
   for the x64 Linux runner (see [Platforms and runners](#platforms-and-runners)). The
   test file holds the exact rules.
 - `lang_parity`: each plugin's `lang/<code>.toml` has the keys and placeholder slots of
@@ -590,8 +587,7 @@ script on each commit and push.
   above its version at the tip of `origin/main` (the local `main` only when there is no
   `origin/main`). `main` moves only for releases, so its tip is the baseline.
   Neither tags nor the state of Releases are read, and the tip can be ahead of what is
-  published: between a tag push and its publish, and while a pre-release waits for
-  promotion. A local check uses the `origin/main` the clone last
+  published: between a tag push and its publish. A local check uses the `origin/main` the clone last
   fetched: if it was not fetched after a release, the baseline is older and a second
   update can pass locally; the CI checkout fetches it on every run. `[workspace]` and
   unknown sections are undecidable, and so is a changed `[workspace.dependencies]` line
@@ -963,26 +959,27 @@ commit. The tag goes on the commit that bumps `VERSION`: `create-release` uses t
 of the tag commit as the Release notes. The release steps are in
 [branching.md](branching.md).
 
-A release has two stages:
+The tag push publishes a full Release and marks it Latest; there is no later stage
+(decided 2026-12-28). The plugins are released on their own schedule, and this repository
+neither reads nor waits for a Tasty release or its plugin lock. When Tasty releases, it
+picks the plugin Release to bundle among the published ones whose contract values fit it,
+and the contract is checked only there. So Latest means the newest plugins, not the ones
+a released Tasty bundles, and a released Tasty may refuse them (see
+[Minimum Tasty version](#minimum-tasty-version)).
 
-1. The tag push publishes the Release as a **pre-release**. GitHub never makes a
-   pre-release Latest, so a person who downloads "the latest plugins" does not get files
-   that no released Tasty reads yet. The files are public, so tasty's packaging, which
-   downloads by tag without authentication, can bundle them. A draft would not do: its
-   files cannot be downloaded without authentication.
-2. After a published Tasty release bundles the tag and the release has been verified
-   with it, `promote.yml` marks it Latest and records the Tasty versions in its notes
-   (see [Promotion](#promotion)). This is the only path to Latest.
+A tag lower than the Latest Release is refused, so an older version never takes Latest
+back. `create-release` checks this before the build, and `publish` checks it again right
+before the publish request, because a rerun can come after a newer release.
 
 ### Jobs
 
 | Job | Runner | Permissions | What it does |
 |---|---|---|---|
-| `create-release` | `[self-hosted, Linux, X64]` | `contents: write` | Tag runs only. Fails unless the tag commit is an ancestor of `origin/main` and the tag equals `v` + `VERSION` in the form `scripts/release-check.sh tag` accepts. Fails if a published Release with the tag exists. Reuses a draft Release only if the `Commit:` line of its marker block names the same commit, and fails otherwise. Without a Release, creates a draft pre-release whose notes end with the marker block (see [Release notes](#release-notes)) |
-| `release-meta` | `[self-hosted, Linux, X64]` | `contents: read` | First runs the ignored `pin` test `promotion_reads_the_minimum_tasty_of_each_manifest_at_release` by name, which reads each manifest's `min_tasty_version` with the reading of promotion check 8 (see [Minimum Tasty version](#minimum-tasty-version)); the job fails unless the test ran and passed. Then writes `release-meta.toml` with `scripts/release-meta.sh`. Then runs the ignored `pin` test `the_locked_epaint_is_the_tasty_fork_row_at_release` by name, which ties the locked `epaint` to the `epaint` row of tasty at the pin and reads the written file as tasty reads it (see that test in `crates/plugin-pin-check/tests/pin.rs`); the job fails unless the test ran and passed. Last, uploads that same file as the artifact `release-meta`. This is the only place the two tests run, so they run on the candidate run and on the tag run, not on pushes |
+| `create-release` | `[self-hosted, Linux, X64]` | `contents: write` | Tag runs only. Fails unless the tag commit is an ancestor of `origin/main` and the tag equals `v` + `VERSION` in the form `scripts/release-check.sh tag` accepts. Fails if a published Release with the tag exists. Reuses a draft Release only if the `Commit:` line of its marker block names the same commit, and fails otherwise. Fails before that if the tag is lower than the Latest Release (`scripts/release-check.sh supersedes`). Without a Release, creates a draft whose notes end with the marker block (see [Release notes](#release-notes)) |
+| `release-meta` | `[self-hosted, Linux, X64]` | `contents: read` | First runs the ignored `pin` test `each_manifest_names_its_minimum_tasty_on_one_plain_line_at_release` by name, which reads each manifest's `min_tasty_version` in its one-line form (see [Minimum Tasty version](#minimum-tasty-version)); the job fails unless the test ran and passed. Then writes `release-meta.toml` with `scripts/release-meta.sh`. Then runs the ignored `pin` test `the_locked_epaint_is_the_tasty_fork_row_at_release` by name, which ties the locked `epaint` to the `epaint` row of tasty at the pin and reads the written file as tasty reads it (see that test in `crates/plugin-pin-check/tests/pin.rs`); the job fails unless the test ran and passed. Last, uploads that same file as the artifact `release-meta`. This is the only place the two tests run, so they run on the candidate run and on the tag run, not on pushes |
 | `package` | the five platform runners of [Platforms and runners](#platforms-and-runners): four self-hosted, and `ubuntu-24.04-arm` for `linux-arm64` | `contents: read` | Builds and packages the eleven plugins and uploads the artifact `plugins-<platform>`. On `linux-arm64` it first installs Rust (see [What the runners need](#what-the-runners-need)). On the two Windows platforms it checks the static C runtime of the staged executables (see [Static C runtime on Windows](#static-c-runtime-on-windows)) |
 | `audit` | `[self-hosted, Linux, X64]` | `contents: read` | Candidate and tag runs; `publish` needs it. Runs the advisory check of `ci.yml` on the commit of the run (see [Advisory check](#advisory-check)) |
-| `publish` | `[self-hosted, Linux, X64]` | `contents: write` | Tag runs only. Downloads the artifacts. For each platform, reads `SHA256SUMS-<platform>.txt` with `scripts/release-check.sh sums`, the line check that check 7 of promotion also uses, checks that the list names exactly the archives of the artifact, whose file names `scripts/release-check.sh archives` reads, runs `sha256sum -c`, and checks that there are 11 archives. Checks `plugins-<platform>.tsv` against that list with `scripts/release-check.sh rows`, the row check that check 7 also uses. Then checks that `release-meta.toml` has the `tag` and `commit` lines of this run and 11 `[[plugin]]` tables, and that there are 66 files. Uploads only these checked files to the draft. Settles and checks the marker block against `release-meta.toml`, then publishes the Release as a pre-release with the checked notes. Last, checks that the Release is a published pre-release and not Latest |
+| `publish` | `[self-hosted, Linux, X64]` | `contents: write` | Tag runs only. One `publish` job runs at a time in the whole repository, whatever the tag (see [Failures and reruns](#failures-and-reruns)). Downloads the artifacts. For each platform, reads `SHA256SUMS-<platform>.txt` with `scripts/release-check.sh sums`, checks that the list names exactly the archives of the artifact, whose file names `scripts/release-check.sh archives` reads, runs `sha256sum -c`, and checks that there are 11 archives. Checks `plugins-<platform>.tsv` against that list with `scripts/release-check.sh rows`. Then checks that `release-meta.toml` has the `tag` and `commit` lines of this run and 11 `[[plugin]]` tables, and that there are 66 files. Uploads only these checked files to the draft. Checks the marker block against `release-meta.toml` and the tag against the Latest Release again, then publishes the Release with the checked notes and marks it Latest. Last, checks that the Release is published, not a pre-release, and Latest |
 
 On a tag run, `release-meta` and `package` start only after `create-release` succeeds.
 `audit` does not wait for `create-release`.
@@ -1000,40 +997,30 @@ On a tag run, `release-meta` and `package` start only after `create-release` suc
 The files are attached to the Release of the tag in this repository and are
 downloaded from
 `https://github.com/tasty-terminal/tasty-official-plugins/releases/download/<tag>/<file>`.
-There is no merged hash list or TSV across platforms. This URL works the same for a
-pre-release and for Latest, so tasty, whose plugin lock pins a tag, needs no change for
-either stage. From Tasty 0.15.2 on, that lock is attached to the Tasty Release and pins
+There is no merged hash list or TSV across platforms. tasty downloads by tag, so it can
+bundle a Release that is no longer Latest. From Tasty 0.15.2 on, that lock is attached to the Tasty Release and pins
 the sha256 of each archive it bundles, so the published files must stay as they are (see
 [Failures and reruns](#failures-and-reruns)).
 
 ### Release notes
 
 The notes start with the body of the tag commit, which is free text. They end with a
-marker block, the last paragraph, which the release scripts read and write:
+marker block, the last paragraph, which `release.yml` writes and checks:
 
 ```
 Commit: <commit of this repository the tag points at>
 tasty rev: <tasty commit the plugins were built from>
-Requires Tasty: pending (a Tasty release that includes tasty commit <tasty rev>)
 ```
 
-Promotion replaces the pending line with `Requires Tasty: <version> or later` and adds
-`Verified with Tasty: <minimum> (minimum), <bundling> (bundled) on <platforms>`. It does
-not change the `Commit:` and `tasty rev:` lines; after promotion, `tasty rev:` is the only
-build pin left in the notes. The pending line does not name a Tasty version, because no
-Tasty release bundles the plugins when the tag is pushed.
-
-`scripts/release-check.sh` is the one parser of the block: `create-release`, `publish`,
-and `scripts/release-promote.sh` call it. Its head comment describes the block and each
-command, and `crates/repo-gates/tests/release_check.rs` pins what it accepts and refuses.
-Its `sums` command is likewise the one reader of the lines of a `SHA256SUMS-<platform>.txt`
-list, and its `rows` command the one reader of the rows of a `plugins-<platform>.tsv` list,
-for `publish` and for check 7 of promotion. Its `archives` command reads the file names of
-an artifact for `publish`.
-Before publishing, `publish` makes the block hold exactly one pending line (adding it to
-a reused draft that lacks it, keeping one of identical copies) and checks the `Commit:`,
-`tasty rev:`, and pending pin against the `release-meta.toml` of the run. A block it
-cannot settle or that does not match keeps the Release a draft.
+`scripts/release-check.sh` is the one parser of the block, for `create-release` and
+`publish`. Its head comment describes the block and each command, and
+`crates/repo-gates/tests/release_check.rs` pins what it accepts and refuses. Its `sums`
+command is likewise the one reader of the lines of a `SHA256SUMS-<platform>.txt` list, and
+its `rows` command the one reader of the rows of a `plugins-<platform>.tsv` list. Its
+`archives` command reads the file names of an artifact.
+Before publishing, `publish` checks the `Commit:` and `tasty rev:` lines against the
+`release-meta.toml` of the run. A block that does not match, or that has any other line,
+keeps the Release a draft.
 
 ### Failures and reruns
 
@@ -1044,6 +1031,14 @@ overwrite an asset: an asset already on the draft is skipped if its SHA-256 equa
 new file, and the job fails if it differs. The job also fails if the draft has an asset
 that is not one of the 66 files. In that case, delete the draft (or the asset) by hand
 and rerun.
+
+The `publish` jobs of all tags share the concurrency group `release-publish`, so the
+repository publishes one Release at a time. Without it, two tags could read the same
+Latest Release, both pass the check, and the lower one could take Latest last. GitHub
+keeps only one waiting job in a group: when two more tags reach `publish` while one runs,
+the one that waited first is cancelled and its Release stays a draft. Rerun the cancelled
+job. If a higher tag has become Latest by then, the rerun refuses the tag and the Release
+stays a draft.
 
 A rerun uses the files of the tag commit, so it cannot fix a cause inside that commit.
 Rerun the same tag when the cause is outside the tag commit: a runner or network
@@ -1075,208 +1070,26 @@ Instead, read the state, notes, and files of the Release and decide:
 
 - **Only the state is off.** The marker block and the files match the run: one `Commit:`
   line with the peeled tag commit and the `commit` of the run's `release-meta.toml`, one
-  `tasty rev:` line and one pending line pinned to its `tasty_rev`, and the 66 published
-  files with the names and hashes of the run's checked files. If the state is also right
-  (a pre-release, not Latest), the release is done; record it. If it is not a pre-release
-  or is Latest, set it back to a pre-release by hand (`gh release edit <tag>
-  --prerelease`) and check Latest again. Do not upload files again.
-- **The notes or files do not match.** Setting the state back does not fix the notes or
-  files, so the tag does not count as released. Keep the published notes and files as
-  they are; if the state is off, set it back to a pre-release only. Promotion refuses
-  such a Release on its own (check 7 of `scripts/release-promote.sh` compares the files
-  with those the tag commit packages, and the marker block as `publish` does), so it
-  never becomes Latest. Report the mismatch and
-  release the fix under the next patch tag.
+  `tasty rev:` line with its `tasty_rev`, and the 66 published files with the names and
+  hashes of the run's checked files. If the state is also right (not a pre-release, and
+  Latest), the release is done; record it. If it is a pre-release or not Latest, and no
+  higher tag is Latest, set it by hand (`gh release edit <tag> --prerelease=false
+  --latest`) and check Latest again. Do not upload files again.
+- **The notes or files do not match.** Keep the published notes and files as they are.
+  Report the mismatch and release the fix under the next patch tag, which then becomes
+  Latest.
 
 **Published files stay as they are**, after a failure or not. Do not delete or replace a
-file of a published Release, whether a pre-release or Latest. From Tasty 0.15.2 on, the
+file of a published Release, Latest or not. From Tasty 0.15.2 on, the
 lock a Tasty release is built with is attached to its Release and pins the sha256 of each
 archive it bundles: a replaced file breaks rebuilding and checking that Tasty release, and
 a deleted one cannot be downloaded again. A fix is released under the next patch tag.
 Immutable releases are off in both repositories, so GitHub does not stop such a change.
-It is found only where the same value is kept in different places, which promotion
-compares: the marker block of the Tasty Release, its lock and audit bundle, and the
-GitHub digests of the plugin Release. A change made alike in all of them is not found.
+This repository does not look for one after publishing.
 
-A rerun uses the workflow file of the tag commit. Runs of tags made before the
-pre-release stage (`v0.1.0` to `v0.1.2`) keep their old `release.yml`; their Releases
-are all published, so a rerun stops in `create-release`.
-
-### Promotion
-
-`promote.yml` marks a pre-release Latest. The plugins maintainer runs it when both of
-these hold: a published Tasty release bundles the tag, its plugin lock pinning it (the
-tasty maintainers report the Tasty release), and the verification below passed.
-Run it from `main`; the job fails on another ref:
-
-```
-gh workflow run promote.yml --ref main -f tag=vX.Y.Z -f min_tasty=A.B.C \
-  -f new_tasty=A.B.C -f verified_on="linux-x64, macos-arm64, windows-x64"
-```
-
-| Input | Meaning |
-|---|---|
-| `tag` | The plugin Release to promote |
-| `min_tasty` | The oldest Tasty release the Release supports. It is written as `Requires Tasty: <min_tasty> or later` |
-| `new_tasty` | The Tasty release that bundles the Release |
-| `verified_on` | The platforms where both Tasty releases were verified, as release platform names separated by commas. Promotion checks the names and that the required platforms of [Verification before promotion](#verification-before-promotion) are there; the head comment of `scripts/release-promote.sh` gives the form it takes |
-
-The job runs `scripts/release-promote.sh`, which also runs locally with `gh` signed in
-and `GH_REPO` set. It changes nothing unless all of its checks pass; its head comment
-lists them, and `crates/repo-gates/tests/release_promote.rs` runs each refusal with a
-fake `gh`. In short, the Release must be a published pre-release of the tag commit, the
-two Tasty versions must be published Tasty releases with `min_tasty` not above
-`new_tasty`, the plugin lock of `new_tasty` must pin this repository, tag, and commit
-with the published archive hashes, the current Latest must be older (or there is none),
-and the published files must be exactly those the tag commit packages (its own plugin
-list and manifests decide the archive names), with lists, `release-meta.toml`, lock
-entries, and marker block that agree with them as `publish` checked, and the manifests of
-the tag commit must require `min_tasty` as their `min_tasty_version`, unless the tag is
-from before that key ([Minimum Tasty version](#minimum-tasty-version)). Then
-one `gh release edit` writes the notes, clears the pre-release flag, and marks the
-Release Latest, and the script checks that Latest is the tag.
-
-- **The lock of the bundling Tasty.** Below Tasty 0.15.2, promotion reads
-  `official-plugins.lock.toml` at the `new_tasty` tag, which pins every published
-  archive. From 0.15.2 on, Tasty picks the published plugin Release when it releases, so
-  that file is only its development pin. Promotion reads the Tasty Release instead: the
-  marker block of its notes, the lock and the audit bundle attached to it, and
-  `crates/tasty-host-plugin/src/builtin.rs` at the Tasty commit, which names the bundled
-  plugins apart from both assets. That lock pins exactly the plugins Tasty bundles, not
-  every archive. A Tasty release from 0.15.2 on without them fails; promotion does not go
-  back to the lock file of the tag. The head comment of `scripts/release-promote.sh`
-  (`RESOLVED_FROM` and the format constants after it) and
-  `crates/repo-gates/tests/release_promote.rs` give the exact checks.
-- **Rerun.** If the edit went through but its reply was lost, run the same inputs again:
-  a Release that is already Latest with exactly these lines succeeds without a change.
-  Latest with other lines fails.
-- **One at a time.** All runs share one concurrency group, so two promotions never read
-  the same Latest and both pass.
-- **Order.** A pre-release that is never promoted, because a newer Release was promoted
-  first, stays a pre-release. An older tag is never made Latest again.
-- **Where the workflow must be.** `workflow_dispatch` needs the workflow file on the
-  default branch, `develop`, to be listed, and `--ref main` runs the scripts of `main`.
-  The pre-release stage of `release.yml` and `promote.yml` with its script must both be
-  on `main` before the first tag that uses them, and `promote.yml` also on `develop`.
-  Otherwise a published pre-release has no way to Latest.
-- **Checks of `main`.** For the same reason, a check that becomes stricter on `main`
-  also applies to a pre-release published before the change. The TSV check of check 7
-  (`scripts/release-check.sh rows`) became stricter in this way; its head comment and
-  `crates/repo-gates/tests/release_check.rs` give what it accepts.
-- **Releases from before.** `v0.1.2` became Latest before this stage existed and stays
-  Latest until a newer Release is promoted. Promoting `v0.1.2` fails at the first
-  check: it is already Latest, and its notes do not hold the promoted lines. Promoting
-  `v0.1.1` or `v0.1.0` fails at the next one: they are not pre-releases.
-
-The supported minimum Tasty of a Release is, by default, the first Tasty release that
-bundles it: `min_tasty` equals `new_tasty`. That version passed tasty's checks of its
-plugin lock and was shipped with the plugins. An older version is named as `min_tasty` only after the
-same verification on it.
-The manifests carry the same version as `min_tasty_version`, by default the first
-bundling release. To name an older version under the exception above, the manifests must
-carry that older version too, so it is chosen before the tag: promotion refuses a
-`min_tasty` that differs from the manifests, and changing their value takes a new tag.
-
-### Verification before promotion
-
-The verification uses the published pre-release files themselves. The bundling host is
-the published package of `new_tasty`. When `min_tasty` is older, the pre-release
-archives are installed by hand into the published package of `min_tasty`. The evidence
-goes into the maintainer's release report; the Release notes keep only the versions and
-platforms (`Verified with Tasty`). A platform in `verified_on` says that both `min_tasty`
-and `new_tasty` were verified on it (one host when they are the same version). Promotion
-does not check that the verification took place; the report holds it.
-
-- **Hosts.** Evidence that needs a direct install (agent-stream, which has
-  `bundle = false`, and every archive put into a `min_tasty` host) comes from a GUI host:
-  `plugin install` needs the GUI, and a headless host cannot install. A headless host
-  gives evidence only for the plugins already bundled in its package.
-- **Direct install into an older host.** The host must not hold a bundled copy of the
-  same plugin id: the GUI installs its bundled plugins at start, and a direct install
-  into an id that already exists fails. Use a separate install state with no install
-  record whose bundled plugin folder is empty (for example through
-  `TASTY_BUILTIN_PLUGINS_DIR` pointing at an empty folder). Unsigned official archives
-  need `--allow-unverified`.
-- **Platforms.** At least one platform of each OS family: linux-x64, macos-arm64, and
-  windows-x64. Promotion checks that `verified_on` names these three
-  (`REQUIRED_PLATFORMS` in `scripts/release-promote.sh`, changed together with this
-  list). For linux-arm64 and windows-arm64, the download with SHA-256 check and
-  the packaging checks of the Tasty release CI stand in, for bundled plugins only: Tasty
-  packaging downloads only plugins with `bundle = true`. For agent-stream, the
-  archive check of `publish` on all five platforms covers the files, and install and run
-  are verified only on the platforms where it was installed by hand. The report names those
-  platforms and each platform that had the archive check only. Such a platform stays out
-  of `verified_on`. When both hosts were verified on linux-arm64 or windows-arm64 too,
-  that platform may go into `verified_on`, each one on its own.
-- **Evidence per host and platform.**
-  1. The plugin executable and `tasty-plugin.toml` in each installed plugin folder have
-     the hash of the same files in the pre-release archive, for bundled and for directly
-     installed copies.
-  2. No manifest is refused: no `skipped` warning from the loader or the CLI dynamic
-     commands, nothing in the discovery log, no `invalid plugin manifest` from
-     `plugin install`, and no minimum version refusal. `plugin install` reports a Tasty
-     older than the manifest's `min_tasty_version` before it validates the manifest, as
-     an error of its own that names the required and the current version, not as
-     `invalid plugin manifest`. All eleven plugins carry one value for the whole Release;
-     agent-stream is not in the bundle download (`bundle = false`), so only its
-     direct install on the published package shows that the host accepts it.
-  3. `plugin list` shows each bundled plugin as `connected` without `last_failure`, with
-     the version of its `[[plugin]]` entry in `release-meta.toml`. agent-stream gets
-     the same check, and the manifest check of item 2, after its direct install on a GUI
-     host.
-  4. One basic action per plugin, such as opening its surface kind or running one of its
-     CLI commands.
-  5. Each IPC path that this Release has and the previous Release did not, called at
-     least once on the `min_tasty` host and on the `new_tasty` host. The path list is
-     below.
-
-  **New IPC paths (item 5).** The previous Release is the Latest Release when the report
-  is written. Compare its tag commit (the `Commit:` line of its marker block, or the
-  peeled tag for a Release without one) and its tasty rev (the root `Cargo.toml` of that
-  commit) with those of this tag: the `crates/tasty-plugin-*/` diff (sources and
-  `tasty-plugin.toml`) between the two tag commits, and the `crates/tasty-plugin-protocol`
-  and `crates/tasty-plugin-sdk` diff between the two tasty revs. A path counts as new
-  when it is one of these:
-
-  1. A host method a plugin calls (`HostHandle::call` or `notify`, or a plugin helper
-     around them) that is new, or whose sent or returned fields changed. An event key a
-     plugin newly subscribes to or publishes on the SDK bus (`BusHandle`) counts too.
-     `self_invoke` stays inside the plugin; the host calls of the handler it reaches
-     count.
-  2. An `ipc_method` or CLI subcommand that a manifest newly declares (host to plugin).
-  3. A wire message that the protocol or SDK crate changed, or a host method the SDK
-     newly calls on its own.
-  4. A host-to-plugin path with the same method name and wire types whose caller,
-     trigger, or receiving handler is new or changed. A `[[contributes.*]]` declaration
-     that was removed, moved, or replaced by a declaration at run time, and a manifest
-     value that names one, are the leads. Items 1 to 3 do not show it, so look for it on
-     its own.
-
-  The diffs are where the search starts, not the list: a grep of method names misses
-  names on the next line or in variables. Follow each change from its caller or trigger
-  through the wire message to the handler on the other side, and write it down as one
-  path; the same method with another trigger or handler is another path. A wire value
-  that the diff shows but no plugin of this Release sends or receives (such as a value
-  only the host's own popups use) needs no call: the report names it, says that no plugin
-  sends or receives it, and gives the host and plugin code that shows this.
-
-  The report gives the Latest tag it compared with, the two commit and rev pairs, the
-  path list, and the result of each path on each host. Each path has its own result: the
-  success of another path that uses the same method does not stand in for it. With no
-  new path, the report says 0 and gives a count of the same diffs that is not 0, such as
-  the number of changed files. A call that differs by platform (code under `cfg`) is made
-  on that platform. When there is no Latest Release, the report says so and every IPC
-  path of this Release is in the list. A rerun after the edit went through (check 0) uses
-  the report of the first run.
-
-  The Latest Release can change between the report and the promotion. Before the
-  dispatch, wait until every promotion that is running, waiting, or run locally has
-  ended, then check that the Latest Release is still the tag of the report. If it is
-  not, extend the path list and the evidence against the new Latest first. Until the
-  dispatched run ends, maintainers agree among themselves on any other promotion: the
-  concurrency group of `promote.yml` only queues workflow runs, and it does not see the
-  tag a maintainer compared with or a local run. Whether the Latest Release is older than
-  the tag is check 5 of `scripts/release-promote.sh`.
+A rerun uses the workflow file of the tag commit. Tags up to `v0.3.0` were made with an
+older `release.yml`, which wrote other notes or published a pre-release; their published
+Releases do not change, because a rerun stops in `create-release`.
 
 ### Minimum Tasty version
 
@@ -1286,48 +1099,28 @@ top-level key `min_tasty_version`. tasty defines the key and how a host judges i
 a Tasty release that knows the key refuses a plugin that requires a newer Tasty, and
 releases up to v0.14.0 ignore it.
 
-- **Value.** The supported minimum Tasty that promotion will write as `min_tasty`: by
-  default the first Tasty release that will bundle the Release, or an older release
-  under the exception at the end of [Promotion](#promotion), chosen before the tag. All
-  eleven manifests carry the same value: a Release builds them from one tasty rev and its
-  notes have one `Requires Tasty` line. The value changes with every Release. It goes in
-  after the tasty maintainers have fixed the release number and before the tag, in the
-  first step of [Promoting to release](branching.md#promoting-to-release).
-  A guessed number above the version of the Tasty release that bundles the tag stops
-  tasty's release build when it fetches the plugins.
+- **Value.** The oldest Tasty release that accepts the plugins. All eleven manifests carry
+  the same value, because a Release builds them from one tasty rev. It changes only when
+  the plugins start to need a newer host, not with every Release, and a change bumps the
+  eleven plugins. It is set before the tag, in the first step of
+  [Promoting to release](branching.md#promoting-to-release).
+- **Too high a value.** A Tasty release below the value does not bundle the Release: its
+  resolver passes over it for a lower one, and the host refuses the plugins when they are
+  installed by hand.
 - **Format.** `crates/plugin-pin-check/tests/pin.rs` reads the eleven manifests with
   tasty's parser (`Manifest::read` and `validate`), so with a pinned tasty rev that knows
-  the key the format of the value is judged by the host's own code. Promotion checks only
-  the version form. Promotion reads the value only from a line `min_tasty_version =
-  "X.Y.Z"` before the first table (`scripts/lib/min-tasty.sh`). That shape matters only
-  at promotion, so the default tests do not check it on the real manifests: the
-  `release-meta` job runs the release test of [Jobs](#jobs) that reads them that way,
-  before publish. A fixed manifest in `pin.rs` keeps the shapes that reading refuses
-  under test with every run.
-- **Promotion.** Check 8 of `scripts/release-promote.sh` compares the value of each
-  manifest of the tag commit with `min_tasty`. Its head comment and
-  `crates/repo-gates/tests/release_promote.rs` are the reference for the manifest shapes
-  it reads, those it refuses as unreadable, and tags from before the key. It does not
-  judge whether a manifest is TOML: the check CI of the tag commit parses the manifests,
-  and the tag push does not wait for it, so look at that CI run before promoting.
-- **Limit.** Check 8 catches a value left from the previous Release only when `min_tasty`
-  is the right new value: a stale value promoted with the same stale `min_tasty` passes.
-  The update step before each tag is what prevents it.
-- **A different release number.** With the default value, if Tasty is released under
-  another number than the manifests carry, take the new number from the tasty
-  maintainers, put it into the eleven manifests, bump the eleven plugins and `VERSION`, and
-  release a new tag for tasty to pin; once a published Tasty already bundles the old tag,
-  the new tag takes the number of the next Tasty release. Naming an older release instead
-  falls under the exception at the end of [Promotion](#promotion). Which inputs promotion
-  accepts is judged by the head comment of `scripts/release-promote.sh` and
-  `crates/repo-gates/tests/release_promote.rs`.
+  the key the format of the value is judged by the host's own code. The manifests also
+  write the value in one form, a line `min_tasty_version = "X.Y.Z"` before the first
+  table; the head comment of `scripts/lib/min-tasty.sh` gives the form. The default tests
+  do not check it on the real manifests: the `release-meta` job runs the release test of
+  [Jobs](#jobs) that reads them that way, before publish. A fixed manifest in `pin.rs`
+  keeps the shapes that reading refuses under test with every run.
 
 ### release-meta.toml
 
 `scripts/release-meta.sh` writes the release metadata. tasty reads it with the
 `plugins-<platform>.tsv` files to build its official plugin lock; from Tasty 0.15.2 on it
-does so when it releases, and promotion reads the `bundle` values of the same file
-([Promotion](#promotion)).
+does so when it releases.
 
 ```toml
 # Release metadata of tasty-terminal/tasty-official-plugins. Written by scripts/release-meta.sh.

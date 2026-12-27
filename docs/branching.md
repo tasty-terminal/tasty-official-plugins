@@ -32,14 +32,10 @@ target it, and a manual workflow run without `--ref` runs on it.
 
 ## Promoting to release
 
-1. Before the move, on `develop`: set `min_tasty_version` in the eleven plugin manifests
-   to the supported minimum Tasty of this Release, and bump the patch version of the
-   eleven plugins. By default it is the Tasty release that will first bundle this
-   Release, as the tasty maintainers name it; under the older-release exception it is
-   that older release ([Minimum Tasty version](ci.md#minimum-tasty-version)). Every
-   Release takes this step, a hotfix included. Do not make a new tag whose manifests
-   have no value: the only such tags are the ones `UNVALUED_TAGS` in
-   `scripts/release-promote.sh` lists.
+1. Before the move, on `develop`: check that `min_tasty_version` in the eleven plugin
+   manifests is still the oldest Tasty release that accepts the plugins
+   ([Minimum Tasty version](ci.md#minimum-tasty-version)). If it changes, change it in all
+   eleven and bump the patch version of the eleven plugins.
 2. Fast-forward `release` to the candidate, a commit chosen from `develop`
    (`git merge --ff-only <commit>`), and push `develop` and `release`.
 3. Verify the candidate on `release`. Commit release fixes on `develop`, not on
@@ -73,7 +69,7 @@ contains it. No step brings the branches back together after a release.
 
 The tag push starts `release.yml`, which checks that the tag commit is on `main` and
 that the tag equals `v` + `VERSION`, then publishes the Release of the tag as a
-pre-release, not as Latest ([CI and release workflows](ci.md#releases)). If
+full Release and marks it Latest ([CI and release workflows](ci.md#releases)). If
 `create-release` fails, no Release is created. If a later job fails before the publish
 request, the Release stays a draft. If the cause is outside the tag commit (a runner,
 the network, fetching the advisory database), rerun the workflow for the same tag. If
@@ -86,11 +82,7 @@ in the upload step of `publish`); check the Release by hand as
 [Failures and reruns](ci.md#failures-and-reruns) describes.
 
 The tag push also starts `ci.yml` and `plugin-version-check.yml`. They do not hold back the
-pre-release, so check that both passed before promoting it.
-
-4. After a published Tasty release bundles the tag and the release is verified with it,
-   promote it to Latest with `promote.yml` run from `main`
-   ([Promotion](ci.md#promotion)). Until then it stays a pre-release.
+Release, so look at the result of both after the push.
 
 ## Hotfixes
 
@@ -101,19 +93,9 @@ separate path from `main` and no hotfix candidate branch.
 2. Release from `develop`: every step of [Promoting to release](#promoting-to-release)
    and [Releasing to main](#releasing-to-main), with the patch number of `VERSION`
    bumped in the version commit.
-3. Promote the hotfix Release to Latest with `promote.yml` after a published Tasty
-   release bundles it, as in step 4 of [Releasing to main](#releasing-to-main).
 
 A hotfix Release therefore contains not only the fix but every commit on `develop` up to
 its version commit.
-
-A change of the promotion checks alone (`scripts/release-promote.sh`, its tests, and its
-docs) takes effect when it is on `main`, because `promote.yml` runs the script of `main`
-([Promotion](ci.md#promotion)). It lands on `develop` first, like every commit, and
-reaches `main` by fast-forward. If `develop` holds nothing else since `main`, fast-forward
-`release` and `main` to it without a version commit, tag, or Release. If `develop` holds
-other work, the change cannot reach `main` apart from that work: it reaches `main` with
-the next Release of `develop`.
 
 ## Release run of the candidate
 
@@ -123,8 +105,8 @@ on the candidate builds them before the tag. It runs `release-meta`, `audit`, an
 five `package` jobs and skips `create-release` and `publish`, so it checks the packaging,
 the metadata, and the advisories of `Cargo.lock`, and creates no Release
 ([Advisory check](ci.md#advisory-check)). The metadata check includes the tie of `epaint` to
-the `epaint` row of tasty and the reading of each manifest's `min_tasty_version` as
-promotion reads it, which run only in release runs ([Jobs](ci.md#jobs)), so this run is
+the `epaint` row of tasty and the reading of each manifest's `min_tasty_version` in
+its one-line form, which run only in release runs ([Jobs](ci.md#jobs)), so this run is
 the first to check them. Every step below that checks the run uses that one run, found
 by its ID; a wait or a check on every run of the commit can count another run.
 

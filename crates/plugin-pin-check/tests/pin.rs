@@ -8,7 +8,7 @@
 //! Lucide and Feather license texts and the Lucide version to tasty at the pin, and the
 //! Lucide row of THIRD_PARTY_LICENSES.md to the plugins that link tasty-icons. epaint comes
 //! from the fork commit that tasty locks at the pin. The tie to the epaint row of tasty, and
-//! the reading of each manifest's min_tasty_version as promotion check 8 reads it, are
+//! the reading of each manifest's min_tasty_version in its one-line form, are
 //! release tests that the release-meta job of release.yml runs by name.
 //!
 //! The source checks read Cargo.lock, which is what the build uses.
@@ -663,7 +663,7 @@ fn plugin_manifest_versions_match_crate_versions() {
     assert_eq!(checked, 11, "expected eleven plugin manifests");
 }
 
-/// What `min_tasty_of` in scripts/lib/min-tasty.sh, the reading of promotion check 8, prints
+/// What `min_tasty_of` in scripts/lib/min-tasty.sh, the reading of the one-line form, prints
 /// for a manifest with this text: "value<TAB>X", "none", or "bad<TAB>reason".
 fn min_tasty_of(text: &str) -> String {
     use std::io::Write;
@@ -743,34 +743,33 @@ fn plugin_manifests_require_the_same_minimum_tasty() {
     );
 }
 
-/// Promotion check 8 reads each manifest of the tag commit with min_tasty_of, which takes
-/// only a line `min_tasty_version = "X.Y.Z"` before the first table. That shape matters
-/// only when a Release is promoted, so this is a release test: the release-meta job of
-/// release.yml runs it by name before publish, on the candidate run and on the tag run;
-/// nothing else runs it.
+/// Each manifest writes its minimum in the one-line form that min_tasty_of takes: a line
+/// `min_tasty_version = "X.Y.Z"` before the first table. This is a release test: the
+/// release-meta job of release.yml runs it by name before publish, on the candidate run and
+/// on the tag run; nothing else runs it.
 #[test]
 #[ignore = "release: run by name in the release-meta job of release.yml"]
-fn promotion_reads_the_minimum_tasty_of_each_manifest_at_release() {
+fn each_manifest_names_its_minimum_tasty_on_one_plain_line_at_release() {
     for (plugin, (text, top)) in manifest_minimums() {
         assert_eq!(
             min_tasty_of(&text),
             format!("value\t{top}"),
-            "{plugin}: promotion check 8 does not read the top-level min_tasty_version"
+            "{plugin}: scripts/lib/min-tasty.sh does not read the top-level min_tasty_version"
         );
     }
 }
 
-/// A manifest of the shape check 8 reads, for the shape test below.
+/// A manifest of the one-line form, for the shape test below.
 const SHAPE_BASE: &str = "id = \"com.example.shape\"\nversion = \"1.0.0\"\n\
                           min_tasty_version = \"1.2.3\"\nlang_dir = \"lang\"\n\n\
                           [entry]\ncommand = \"shape\"\n";
 
-/// Manifests that are valid TOML with a top-level min_tasty_version, but in a shape check 8
-/// cannot read, fail the release test above: it reads them with the same function. The
+/// Manifests that are valid TOML with a top-level min_tasty_version, but outside
+/// the one-line form, fail the release test above: it reads them with the same function. The
 /// manifest is a fixed one, so this runs with every test run whatever the real manifests
 /// hold.
 #[test]
-fn manifest_shapes_that_promotion_refuses_are_refused_here() {
+fn manifest_shapes_outside_the_one_line_form_are_refused() {
     let base = SHAPE_BASE.to_owned();
     let line = "min_tasty_version = \"1.2.3\"".to_owned();
     let value = "1.2.3";

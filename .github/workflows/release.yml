@@ -1,16 +1,15 @@
 name: Release
 
-# A v* tag push releases the plugins as a pre-release: create-release checks the
-# tag and opens a draft pre-release, release-meta and package build the release
-# files on every platform as workflow artifacts, audit checks the advisories of
-# Cargo.lock, and publish uploads the files to the draft and publishes it as a
-# pre-release, never as Latest. If create-release fails, no Release is created;
-# if a later job fails before the publish request, the Release stays a draft. If
-# the check after the publish request fails, the Release stays published (see
-# docs/ci.md#failures-and-reruns). Only promote.yml marks a Release as Latest,
-# after a published Tasty release bundles it. A manual run (workflow_dispatch)
-# builds the same files as workflow artifacts, runs the same audit, and creates no
-# Release. The packages are not signed. See docs/ci.md.
+# A v* tag push releases the plugins: create-release checks the tag and opens a
+# draft Release, release-meta and package build the release files on every
+# platform as workflow artifacts, audit checks the advisories of Cargo.lock, and
+# publish uploads the files to the draft, publishes it as a full Release, and
+# marks it Latest. If create-release fails, no Release is created; if a later job
+# fails before the publish request, the Release stays a draft. If the check after
+# the publish request fails, the Release stays published (see
+# docs/ci.md#failures-and-reruns). A manual run (workflow_dispatch) builds the
+# same files as workflow artifacts, runs the same audit, and creates no Release.
+# The packages are not signed. See docs/ci.md.
 
 on:
   push:
@@ -73,17 +72,24 @@ jobs:
           fi
           echo "commit=$tag_commit" >> "$GITHUB_OUTPUT"
 
-      # VERSION must be a SemVer core version without leading zeros, the same
-      # versions that promotion compares.
+      # VERSION must be a SemVer core version without leading zeros.
       - name: Check the tag against VERSION
         run: |
           version=$(tr -d '\r\n' < VERSION)
           scripts/release-check.sh tag "$TAG" "$version"
 
-      # This workflow never changes a published Release; only promote.yml changes
-      # the state and notes of one. A draft from an earlier run of the same tag is
-      # reused only if the Commit line of its marker block names the same commit;
-      # publish then checks the files and the notes already on it.
+      # publish marks the Release Latest, so a tag lower than the Latest Release
+      # stops here, before the build. publish checks it again.
+      - name: Check the tag against the Latest Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          scripts/release-check.sh supersedes "$TAG"
+
+      # This workflow never changes a published Release. A draft from an earlier
+      # run of the same tag is reused only if the Commit line of its marker block
+      # names the same commit; publish then checks the files and the notes already
+      # on it.
       - name: Create or reuse the draft Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -110,7 +116,10 @@ jobs:
           fi
           tasty_rev=$(grep -F 'https://github.com/tasty-terminal/tasty"' Cargo.toml |
             grep -o 'rev = "[0-9a-f]\{40\}"' | sed 's/rev = "\(.*\)"/\1/' | sort -u)
-          pending=$(scripts/release-check.sh pending-line "$tasty_rev")
+          if [[ ! "$tasty_rev" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Cargo.toml does not pin one tasty commit: '$tasty_rev'"
+            exit 1
+          fi
           # The commit body is free text; the marker block after it is what the
           # release checks read.
           {
@@ -118,9 +127,8 @@ jobs:
             echo
             echo "$marker"
             echo "tasty rev: $tasty_rev"
-            echo "$pending"
           } > "$RUNNER_TEMP/release-notes.md"
-          gh release create "$TAG" --draft --prerelease --verify-tag --title "$TAG" \
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" \
             --notes-file "$RUNNER_TEMP/release-notes.md"
 
   release-meta:
@@ -143,13 +151,13 @@ jobs:
             exit 1
           fi
 
-      # Promotion check 8 reads min_tasty_version only in one line shape. That reading of
-      # each manifest runs here, before publish, and not with the other tests; see
-      # docs/ci.md#jobs.
-      - name: Read the minimum Tasty of each manifest as promotion does
+      # Each manifest writes min_tasty_version in the one line form that
+      # scripts/lib/min-tasty.sh reads. That reading runs here, before publish, and not
+      # with the other tests; see docs/ci.md#jobs.
+      - name: Read the minimum Tasty of each manifest in its one-line form
         run: |
           out=$(cargo test --locked -p plugin-pin-check --test pin -- \
-            --ignored --exact promotion_reads_the_minimum_tasty_of_each_manifest_at_release 2>&1) \
+            --ignored --exact each_manifest_names_its_minimum_tasty_on_one_plain_line_at_release 2>&1) \
             || { printf '%s\n' "$out"; exit 1; }
           printf '%s\n' "$out"
           grep -q 'test result: ok. 1 passed' <<<"$out" \
@@ -439,11 +447,17 @@ jobs:
   # Runs only when every job above succeeded. Otherwise nothing is published; a
   # draft that create-release made or reused stays a draft. Files are uploaded
   # without --clobber: a file already on the draft is kept only if its hash
-  # matches, so a published file never changes. The Release is published as a
-  # pre-release; promote.yml marks it Latest later.
+  # matches, so a published file never changes. The Release is published as a full
+  # Release and marked Latest.
+  # The group has no tag in its name, so one publish job runs at a time in the whole
+  # repository. Otherwise two tags could read the same Latest, both pass, and the lower
+  # one could write --latest last.
   publish:
     needs: [create-release, release-meta, package, audit]
     if: github.event_name == 'push'
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 30
     permissions:
@@ -460,8 +474,8 @@ jobs:
           path: ${{ runner.temp }}/release-artifacts
 
       # Checks every SHA-256 list and the expected files, and every TSV list
-      # against its SHA-256 list as promotion (check 7) does, then gathers only
-      # the files it checked in one folder to upload: per platform, 9 archives,
+      # against its SHA-256 list, then gathers only the files it checked in one
+      # folder to upload: per platform, the PLUGIN_COUNT archives,
       # SHA256SUMS-<platform>.txt and plugins-<platform>.tsv, plus one
       # release-meta.toml. Other files of the artifacts are left out.
       - name: Verify the release files
@@ -479,8 +493,8 @@ jobs:
           for platform in $PLATFORMS; do
             dir="$ARTIFACTS/plugins-$platform"
             [[ -d "$dir" ]] || { echo "::error::missing artifact plugins-$platform"; exit 1; }
-            # Every line of the SHA-256 list is judged as promotion (check 7) judges it;
-            # release-check.sh reports a bad list itself.
+            # Every line of the SHA-256 list is judged; release-check.sh reports a bad
+            # list itself.
             scripts/release-check.sh sums "$dir/SHA256SUMS-$platform.txt" publish > "$lists/sums-$platform.txt" || exit 1
             # The list names each archive of the artifact once, and no other file.
             cut -d' ' -f1 "$lists/sums-$platform.txt" | sort > "$lists/listed-$platform.txt"
@@ -494,8 +508,8 @@ jobs:
               exit 1
             fi
             (cd "$dir" && sha256sum -c "SHA256SUMS-$platform.txt")
-            # The TSV lists the archives and hashes of the SHA-256 list, judged as
-            # promotion (check 7) judges it; release-check.sh reports a bad TSV itself.
+            # The TSV lists the archives and hashes of the SHA-256 list; release-check.sh
+            # reports a bad TSV itself.
             scripts/release-check.sh rows "$dir/plugins-$platform.tsv" "$lists/sums-$platform.txt" "$platform" publish > "$lists/rows-$platform.txt" || exit 1
             archives=$(wc -l < "$lists/archives-$platform.txt")
             if [[ "$archives" != "$PLUGIN_COUNT" ]]; then
@@ -567,13 +581,13 @@ jobs:
             fi
           done
 
-      # The notes are settled and checked before the Release is published: the
-      # marker block gets exactly one pending Requires Tasty line, and its Commit,
-      # tasty rev, and pending pin must match release-meta.toml. Otherwise the
-      # Release stays a draft. The checked notes go out with the publish request,
-      # so the published notes are the checked ones. --prerelease is given again
-      # in case the draft lost it.
-      - name: Publish the Release as a pre-release
+      # The notes are checked before the Release is published: the Commit and tasty rev
+      # lines of the marker block must match release-meta.toml. The Latest Release is
+      # read again, because a rerun can come after a newer release. If a check fails,
+      # the Release stays a draft. The checked notes go out with the publish request, so
+      # the published notes are the checked ones. --prerelease=false is given in case
+      # the draft was marked a pre-release, which GitHub never makes Latest.
+      - name: Publish the Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           META: ${{ runner.temp }}/release-artifacts/release-meta/release-meta.toml
@@ -584,26 +598,25 @@ jobs:
             exit 1
           fi
           gh release view "$TAG" --json body --jq '.body' > "$RUNNER_TEMP/draft-notes.md"
-          scripts/release-check.sh prepare "$RUNNER_TEMP/draft-notes.md" "$META" > "$RUNNER_TEMP/release-notes.md"
-          scripts/release-check.sh verify "$RUNNER_TEMP/release-notes.md" "$META"
-          gh release edit "$TAG" --draft=false --prerelease --notes-file "$RUNNER_TEMP/release-notes.md"
+          scripts/release-check.sh verify "$RUNNER_TEMP/draft-notes.md" "$META"
+          scripts/release-check.sh supersedes "$TAG"
+          gh release edit "$TAG" --draft=false --prerelease=false --latest --notes-file "$RUNNER_TEMP/draft-notes.md"
 
-      # GitHub never makes a pre-release Latest. This checks it: the Release is
-      # published, a pre-release, and not the Latest Release. No Latest Release
-      # at all passes; a failed lookup fails. A failure here leaves the Release
-      # published; see docs/ci.md#failures-and-reruns.
+      # The Release is published, not a pre-release, and the Latest Release. A failed
+      # lookup fails. A failure here leaves the Release published; see
+      # docs/ci.md#failures-and-reruns.
       - name: Check the published state
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           state=$(gh release view "$TAG" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')
-          if [[ "$state" != "false true" ]]; then
-            echo "::error::Release $TAG is not a published pre-release (isDraft isPrerelease: $state)"
+          if [[ "$state" != "false false" ]]; then
+            echo "::error::Release $TAG is not a published full Release (isDraft isPrerelease: $state)"
             exit 1
           fi
           latest=$(scripts/release-check.sh latest)
-          if [[ "$latest" == "$TAG" ]]; then
-            echo "::error::Release $TAG is the Latest Release; only promote.yml marks Latest"
+          if [[ "$latest" != "$TAG" ]]; then
+            echo "::error::Release $TAG is published, but the Latest Release is ${latest:-none}"
             exit 1
           fi
-          echo "Release $TAG is a pre-release; Latest is ${latest:-none}"
+          echo "Release $TAG is published and Latest"
