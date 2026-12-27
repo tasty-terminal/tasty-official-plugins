@@ -2,16 +2,19 @@
 desc = "pi コーディングエージェントの IPC 名前空間"
 
 [pi.cli]
-desc = "pi コーディングエージェント連携（launch、spawn、tell、children、parent、state、install、uninstall、kill）"
+desc = "pi コーディングエージェント連携（launch、spawn、tell、result、children、parent、state、install、uninstall、kill）"
 
 [pi.cli.sub.launch]
 description = "新しいワークスペースで pi を起動"
 
 [pi.cli.sub.spawn]
-description = "親サーフェスの下のワークスペースに子 pi インスタンスを作成する。子のセッション ID を含めてすぐに返す。親サーフェスは、子が始めたターンを終えたときに一行、入力を待つたびに一行、ターミナルのシェルが終了したときに一行を受け取る"
+description = "親サーフェスの下のワークスペースに子 pi インスタンスを作成する。子のセッション ID を含めてすぐに返す。親サーフェスは、子が始めたターンを終えたときに一行、入力を待つたびに一行、ターミナルのシェルが終了したときに一行を受け取る。pi の会話から呼び出すと、子のターンが終わるたびに結果 ID を含む行も 1 行追加する（最終回答は tasty pi result で読む）。Codex の会話から呼び出すと、これらの行の代わりに最終回答がその会話へ届く"
 
 [pi.cli.sub.tell]
-description = "pi インスタンスにメッセージを送る。すぐに返す。呼び出し元サーフェスがあれば、そのサーフェスは対象がこのメッセージで始めたターンを終えたときに一行、入力を待つたびに一行、ターミナルのシェルが終了したときに一行を受け取る。実行中または入力待ちの対象に送った tell はターン終了の行をもう一度書くことがある"
+description = "pi インスタンスにメッセージを送る。すぐに返す。呼び出し元サーフェスがあれば、そのサーフェスは対象がこのメッセージで始めたターンを終えたときに一行、入力を待つたびに一行、ターミナルのシェルが終了したときに一行を受け取る。実行中または入力待ちの対象に送った tell はターン終了の行をもう一度書くことがある。pi の会話から呼び出すと、対象のターンが終わるたびに結果 ID を含む行も 1 行追加する（最終回答は tasty pi result で読む）。Codex の会話から呼び出す場合、対象はその会話の子である必要があり、最終回答はその会話へ届く。それ以外の呼び出し元が tell すると、以前の結果の返送は止まる"
+
+[pi.cli.sub.result]
+description = "pi の会話が起動または指示した子の、保存済みのターン結果を読む。ID を指定するとその結果と本文を、省略すると本文を除いた一覧を返す。結果は 7 日間保存され、保存数が 1024 件を超えると古いものから早く削除される"
 
 [pi.cli.sub.children]
 description = "親サーフェスの子を一覧表示"
@@ -81,6 +84,9 @@ help = "メッセージを送る対象 pi サーフェスID（既定値：呼び
 
 [pi.cli.arg.tell_args.caller_surface]
 help = "完了通知を受け取るサーフェス（既定値：呼び出し元のTASTY_SURFACE_ID）"
+
+[pi.cli.arg.result_args.id]
+help = "通知行に記載された結果 ID（小文字の 16 桁 16 進数）"
 
 [pi.cli.arg.notify_done_args.caller_surface]
 help = "spawn/tell コマンドを出し、通知を受け取るサーフェス"
@@ -190,9 +196,25 @@ stale = " 直近のフォアグラウンドプロセスの照会では、イン�
 turn_ended = "サーフェス {target} がターンを終えた（{kind}）"
 needs_input = "サーフェス {target} が入力を待っている（{kind}）"
 exited = "サーフェス {target} が終了した（{kind}）"
+result = "サーフェス {target}: ターン結果 {id}（{status}）を保存しました。読むには: tasty pi result {id}"
+result_for_session = "サーフェス {target}: pi セッション {session} が指示したターンの結果 {id}（{status}）を保存しました。このサーフェスの現在のセッションがそのセッションかどうかは確認できていません。読むには: tasty pi result {id}"
 bad_command = "'command' の値 {raw} は無効です。spawn または tell を指定してください。"
 bad_tail = "'event'、'done_from'、'arm' がすべて必要です。event は idle、idle-twice、input、exit のいずれかで、二つの数値は 0 以上の整数です。"
 tail_too_large = "'{key}' の値が無効です：{raw}。フックコマンドに載せられる 9223372036854775807 以下の整数を使ってください。"
+
+[pi.result]
+bad_id = "結果 ID の形式ではありません: {id}（小文字の 16 桁 16 進数）"
+not_found = "保存された結果 {id} はありません。保存期間（7 日）が過ぎたか、届いていない可能性があります。ID なしで tasty pi result を実行して一覧を確認してください。"
+no_data_dir = "pi プラグインにデータフォルダがない（ホストが TASTY_PLUGIN_DATA_DIR を設定していない）ため、ターン結果を保存しません。"
+
+[pi.caller]
+bad_session = "pi セッション ID {raw} では結果を受け取れません。英字、数字、'-'、'_' だけのセッション ID を使用してください。"
+
+[pi.codex]
+parent_failed = "codex.parent で Codex の親を解決できませんでした（Codex プラグインはインストール済みで有効ですか？）: {error}"
+parent_malformed = "codex.parent の応答形式が想定と異なります: {resp}"
+parent_mismatch = "サーフェス {surface} はこの Codex の会話の親サーフェスではありません。--surface を省略してください。"
+not_a_child = "サーフェス {surface} はこの Codex の会話の子ではありません。"
 
 [pi.hook]
 bad_task_field = "フックのフィールド '{key}' は文字列でなければなりません"

@@ -270,7 +270,8 @@ impl Returns {
             .results_dir()
             .ok_or_else(|| IpcMethodError::new(tr.t("claude.codex.no_data_dir")))?;
         let suppressed =
-            remote_results::suppression(host, parent, session).map_err(IpcMethodError::new)?;
+            remote_results::suppression(host, parent, session, remote_results::CLAUDE_SESSION_META)
+                .map_err(IpcMethodError::new)?;
         remote_results::receive(&dir, parent, surface, completion, suppressed, |stored| {
             append_line(stored.parent_surface, &result_line(tr, stored))
                 .map_err(|e| format!("completion log of s{}: {e}", stored.parent_surface))

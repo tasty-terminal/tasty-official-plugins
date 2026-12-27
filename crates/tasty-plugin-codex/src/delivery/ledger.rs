@@ -93,7 +93,7 @@ pub(crate) struct Delivery {
 
 /// provider가 보고한 턴 경계. 작업 품질의 성공·실패 판정이 아니다.
 pub(crate) const STATUSES: &[&str] = &["turn_ended", "turn_failed", "exited", "interrupted"];
-pub(crate) const PROVIDERS: &[&str] = &["codex", "claude"];
+pub(crate) const PROVIDERS: &[&str] = &["codex", "claude", "pi"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct Event {
@@ -125,6 +125,8 @@ pub(crate) struct Completion {
     pub child_session: Option<String>,
     pub status: String,
     pub body: Option<String>,
+    /// 보낸 쪽이 본문을 이미 잘랐는가.
+    pub body_truncated: bool,
     pub attempt_id: Option<String>,
 }
 
@@ -448,7 +450,7 @@ pub(crate) fn capture(
         ClaimState::Missing => false,
         ClaimState::Broken => true,
     };
-    let (body, body_truncated) = match completion.body {
+    let (body, cut_here) = match completion.body {
         Some(b) => {
             let (b, t) = truncate_body(b);
             (Some(b), t)
@@ -466,7 +468,7 @@ pub(crate) fn capture(
         child_session: completion.child_session,
         status: completion.status,
         body,
-        body_truncated,
+        body_truncated: completion.body_truncated || cut_here,
         attempt_id: completion.attempt_id,
         captured_at_ms: now,
         delivery: Delivery {
@@ -844,6 +846,7 @@ mod tests {
             child_session: None,
             status: "turn_ended".into(),
             body: body.map(str::to_string),
+            body_truncated: false,
             attempt_id: None,
         }
     }

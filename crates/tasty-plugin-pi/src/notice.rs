@@ -11,12 +11,16 @@ pub(crate) enum NoticeKind {
     NeedsInput,
     /// 터미널의 셸 프로세스가 끝났다.
     Exited,
+    /// 자식의 턴 결과를 저장했다. 줄에는 결과 id만 싣는다.
+    Result,
+    /// 같은 결과 줄인데, 지금 부모 세션이 지시한 세션과 다르거나 알 수 없어 지시한 세션 id를 함께 적는다.
+    ResultForSession,
 }
 
 impl NoticeKind {
     pub(crate) fn notice_type(self) -> NoticeType {
         match self {
-            Self::TurnEnded => NoticeType::Info,
+            Self::TurnEnded | Self::Result | Self::ResultForSession => NoticeType::Info,
             Self::NeedsInput => NoticeType::Warning,
             Self::Exited => NoticeType::Error,
         }
@@ -28,6 +32,8 @@ impl NoticeKind {
             Self::TurnEnded => "pi.notify.turn_ended",
             Self::NeedsInput => "pi.notify.needs_input",
             Self::Exited => "pi.notify.exited",
+            Self::Result => "pi.notify.result",
+            Self::ResultForSession => "pi.notify.result_for_session",
         }
     }
 }

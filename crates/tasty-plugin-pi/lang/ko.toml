@@ -2,16 +2,19 @@
 desc = "pi 코딩 에이전트 IPC 네임스페이스"
 
 [pi.cli]
-desc = "pi 코딩 에이전트 연동(launch, spawn, tell, children, parent, state, install, uninstall, kill)"
+desc = "pi 코딩 에이전트 연동(launch, spawn, tell, result, children, parent, state, install, uninstall, kill)"
 
 [pi.cli.sub.launch]
 description = "새 워크스페이스에서 pi 실행"
 
 [pi.cli.sub.spawn]
-description = "부모 서피스 아래 워크스페이스에 자식 pi 인스턴스를 만듭니다. 자식의 세션 ID를 담아 바로 반환합니다. 부모 서피스는 자식이 시작한 턴을 마칠 때 한 줄, 입력을 기다릴 때마다 한 줄, 터미널 셸이 끝날 때 한 줄을 받습니다"
+description = "부모 서피스 아래 워크스페이스에 자식 pi 인스턴스를 만듭니다. 자식의 세션 ID를 담아 바로 반환합니다. 부모 서피스는 자식이 시작한 턴을 마칠 때 한 줄, 입력을 기다릴 때마다 한 줄, 터미널 셸이 끝날 때 한 줄을 받습니다. pi 대화에서 부르면 자식의 턴이 끝날 때 결과 ID를 담은 한 줄을 더 씁니다(최종 답은 tasty pi result로 읽습니다). Codex 대화에서 부르면 이 줄들 대신 최종 답이 그 대화로 갑니다"
 
 [pi.cli.sub.tell]
-description = "pi 인스턴스에 메시지를 보냅니다. 바로 반환합니다. 호출자 서피스가 있으면 그 서피스는 대상이 이 메시지로 시작한 턴을 마칠 때 한 줄, 입력을 기다릴 때마다 한 줄, 터미널 셸이 끝날 때 한 줄을 받습니다. 실행 중이거나 입력을 기다리는 대상에 보낸 tell은 턴 종료 줄을 한 번 더 쓸 수 있습니다"
+description = "pi 인스턴스에 메시지를 보냅니다. 바로 반환합니다. 호출자 서피스가 있으면 그 서피스는 대상이 이 메시지로 시작한 턴을 마칠 때 한 줄, 입력을 기다릴 때마다 한 줄, 터미널 셸이 끝날 때 한 줄을 받습니다. 실행 중이거나 입력을 기다리는 대상에 보낸 tell은 턴 종료 줄을 한 번 더 쓸 수 있습니다. pi 대화에서 부르면 대상의 턴이 끝날 때 결과 ID를 담은 한 줄을 더 씁니다(최종 답은 tasty pi result로 읽습니다). Codex 대화에서 부르면 대상이 그 대화의 자식이어야 하고 최종 답이 그 대화로 갑니다. 그 밖의 호출자가 tell하면 이전의 결과 반환이 끊깁니다"
+
+[pi.cli.sub.result]
+description = "pi 대화가 띄우거나 지시한 자식의 저장된 턴 결과를 읽습니다. ID를 주면 그 결과와 본문을, 주지 않으면 본문을 뺀 목록을 반환합니다. 결과는 7일 동안 보관하며, 저장된 결과가 1024개를 넘으면 오래된 것부터 더 일찍 지웁니다"
 
 [pi.cli.sub.children]
 description = "부모 서피스의 자식 나열"
@@ -81,6 +84,9 @@ help = "메시지를 보낼 대상 pi 서피스 ID(기본값: 호출자의 TASTY
 
 [pi.cli.arg.tell_args.caller_surface]
 help = "완료 알림을 받을 서피스(기본값: 호출자의 TASTY_SURFACE_ID)"
+
+[pi.cli.arg.result_args.id]
+help = "알림 줄에 적힌 결과 ID(소문자 16자리 16진수)"
 
 [pi.cli.arg.notify_done_args.caller_surface]
 help = "spawn/tell 명령을 보내 알림을 받을 서피스"
@@ -190,9 +196,25 @@ stale = " 최근 전경 조회에서 인덱스 [{indices}]의 자식이 셸로 �
 turn_ended = "서피스 {target}가 턴을 마쳤습니다({kind})"
 needs_input = "서피스 {target}가 입력을 기다립니다({kind})"
 exited = "서피스 {target}가 종료됐습니다({kind})"
+result = "서피스 {target}: 턴 결과 {id} ({status}) 저장을 완료했습니다. 읽기: tasty pi result {id}"
+result_for_session = "서피스 {target}: pi 세션 {session}이(가) 지시한 턴 결과 {id} ({status}) 저장을 완료했습니다. 이 서피스의 현재 세션이 그 세션인지 확인되지 않았습니다. 읽기: tasty pi result {id}"
 bad_command = "'command' 값 {raw}이 올바르지 않습니다. spawn 또는 tell을 쓰세요."
 bad_tail = "'event', 'done_from', 'arm'이 모두 필요합니다. event는 idle, idle-twice, input, exit 중 하나이고 두 숫자는 0 이상의 정수입니다."
 tail_too_large = "'{key}' 값이 잘못되었습니다: {raw}. 훅 명령에 실을 수 있는 9223372036854775807 이하의 정수를 쓰세요."
+
+[pi.result]
+bad_id = "결과 ID 형식이 아닙니다: {id} (소문자 16자리 16진수)"
+not_found = "저장된 결과 {id}이(가) 없습니다. 보존 기간(7일)이 지났거나 도착하지 않았을 수 있습니다. ID 없이 tasty pi result를 실행해 목록을 확인하세요."
+no_data_dir = "pi 플러그인에 데이터 폴더가 없어(호스트가 TASTY_PLUGIN_DATA_DIR을 설정하지 않음) 턴 결과를 저장하지 않습니다."
+
+[pi.caller]
+bad_session = "pi 세션 ID {raw}로는 결과를 돌려받을 수 없습니다. 영문자, 숫자, '-', '_'만 쓴 세션 ID를 사용하세요."
+
+[pi.codex]
+parent_failed = "codex.parent로 Codex 부모를 찾지 못했습니다(Codex 플러그인이 설치되어 켜져 있는지 확인하세요): {error}"
+parent_malformed = "codex.parent 응답 형식이 예상과 다릅니다: {resp}"
+parent_mismatch = "서피스 {surface}은(는) 이 Codex 대화의 부모 서피스가 아닙니다. --surface를 생략하세요."
+not_a_child = "서피스 {surface}은(는) 이 Codex 대화의 자식이 아닙니다."
 
 [pi.hook]
 bad_task_field = "훅 필드 '{key}'는 문자열이어야 합니다"

@@ -393,6 +393,10 @@ pub(crate) fn parse_completion(params: &Value) -> Result<Completion, String> {
     {
         return Err("attempt_id must be a short plain token".into());
     }
+    let body_truncated = match params.get("body_truncated") {
+        None => false,
+        Some(v) => v.as_bool().ok_or("body_truncated must be a boolean")?,
+    };
     Ok(Completion {
         completion_key,
         provider,
@@ -400,6 +404,7 @@ pub(crate) fn parse_completion(params: &Value) -> Result<Completion, String> {
         child_session: optional_string(params, "child_session")?,
         status,
         body: optional_string(params, "body")?,
+        body_truncated,
         attempt_id,
     })
 }

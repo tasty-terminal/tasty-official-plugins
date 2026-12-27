@@ -244,6 +244,8 @@ fn the_contract_fields_are_validated_and_nullable_fields_survive() {
         ("completion_key", json!("a/b")),
         ("completion_key", json!("k".repeat(161))),
         ("body", json!(3)),
+        ("body_truncated", json!("true")),
+        ("body_truncated", Value::Null),
         ("child_surface", json!(-1)),
         ("receiver_id", json!("0123")),
     ] {
@@ -269,6 +271,15 @@ fn the_contract_fields_are_validated_and_nullable_fields_survive() {
             (*status, None, None)
         );
     }
+    for provider in ["codex", "claude", "pi"] {
+        let mut p = deliver_params(&rid, &format!("k:from-{provider}"));
+        p["provider"] = json!(provider);
+        let id = deliver(&fx, p).unwrap()["event_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(event(&fx, &id).provider, provider);
+    }
     let mut p = deliver_params(&rid, "k:big");
     p["body"] = json!("x".repeat(ledger::BODY_MAX + 10));
     let id = deliver(&fx, p).unwrap()["event_id"]
@@ -281,6 +292,34 @@ fn the_contract_fields_are_validated_and_nullable_fields_survive() {
     assert_eq!(read["body_truncated"], true);
     assert_eq!(read["body"].as_str().unwrap().len(), ledger::BODY_MAX);
     assert_eq!(read["child_session"], Value::Null);
+}
+
+/// 보낸 쪽이 상한에 맞춰 자른 본문은 원장이 더 자를 것이 없다. 보낸 쪽의 표시가 읽는 곳까지 남아야 한다.
+#[test]
+fn a_body_the_sender_already_cut_is_read_as_truncated() {
+    let mut fx = Fixture::new();
+    fx.loaded = Ok(true);
+    let rid = rid_of(&fx, PARENT);
+    for (key, body, flag, expected) in [
+        ("k:full", "x".repeat(ledger::BODY_MAX), Some(true), true),
+        ("k:short", "cut".into(), Some(true), true),
+        ("k:whole", "whole".into(), Some(false), false),
+        ("k:unmarked", "whole".into(), None, false),
+    ] {
+        let mut p = deliver_params(&rid, key);
+        p["provider"] = json!("pi");
+        p["body"] = json!(body);
+        if let Some(flag) = flag {
+            p["body_truncated"] = json!(flag);
+        }
+        let id = deliver(&fx, p).unwrap()["event_id"].clone();
+        let read = fx
+            .with(|d| handle_result(d, &json!({ "event": id, "_tasty_context": ctx_of(PARENT) })))
+            .unwrap();
+        assert_eq!(read["body_truncated"], expected, "{key}");
+        assert_eq!(read["body"], body, "{key}");
+        assert_eq!(read["provider"], "pi", "{key}");
+    }
 }
 
 #[test]

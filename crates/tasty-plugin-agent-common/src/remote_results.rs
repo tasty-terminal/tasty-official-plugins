@@ -1,5 +1,8 @@
 //! client: 물리 surface 부모(Claude 등)에게 온 attach 원격 자식의 턴 결과 보관.
 //!
+//! pi 플러그인은 같은 보관을 로컬 pi 자식의 결과에 쓴다. 이때 route 는 빈 문자열이고 완료 키만으로 결과를 가른다.
+//! 부모 세션이 바뀌어도 알리므로 [`suppression`] 에 지시 때 세션을 주지 않는다.
+//!
 //! Codex 대화 부모는 Codex 원장에 기록하지만, 물리 surface 부모에게는 받을 원장이 없다. 그래서 결과 본문을 plugin
 //! 데이터 폴더에 먼저 영속 저장하고, 그 부모의 완료 로그에 결과 ID 와 조회 명령을 한 줄 남긴 뒤에야 받았다고 답한다.
 //!
@@ -42,7 +45,9 @@ const PROBES: u32 = 16;
 /// 알림 줄에 그대로 쓰는 상태 값. 그 밖의 값은 `unknown` 으로 쓴다(자식이 만든 문자열을 줄에 싣지 않는다).
 pub const STATUSES: &[&str] = &["turn_ended", "turn_failed", "exited"];
 /// Claude 세션 id 를 담는 surface meta. claude plugin 의 SessionStart 훅이 기록한다. 부모 세션이 바뀌었는지 볼 때 쓴다.
-pub const PARENT_SESSION_META: &str = "claude-session-id";
+pub const CLAUDE_SESSION_META: &str = "claude-session-id";
+/// pi 세션 id 를 담는 surface meta. pi plugin 의 `session-start` 보고 처리기가 기록한다.
+pub const PI_SESSION_META: &str = "pi-session-id";
 
 /// 받은 결과 하나의 요약. 알림 줄을 만들 때 쓴다. `status` 는 [`STATUSES`] 중 하나이거나 `unknown` 이다.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,6 +243,7 @@ pub fn suppression<H: HostCall>(
     host: &H,
     parent_surface: u32,
     issued_session: Option<&str>,
+    session_meta: &str,
 ) -> Result<Option<&'static str>, String> {
     let located = match host.call("surface.locate", json!({ "surface_id": parent_surface })) {
         Ok(located) => located,
@@ -252,20 +258,22 @@ pub fn suppression<H: HostCall>(
     let Some(issued) = issued_session else {
         return Ok(None);
     };
-    let now = parent_session(host, parent_surface)?;
+    let now = parent_session(host, parent_surface, session_meta)?;
     Ok((now.as_deref() != Some(issued)).then_some("parent_session_changed"))
 }
 
-/// 부모 surface 의 지금 Claude 세션 id. 값이 없으면(셸 등 Claude 가 아닌 부모) `None` 이다. 조회 자체가 실패하면
+/// 부모 surface 의 지금 세션 id. `session_meta` 는 그 부모 provider 의 세션 meta 키다. 값이 없으면(셸 등 그
+/// provider 가 아닌 부모) `None` 이다. 조회 자체가 실패하면
 /// `Err` 다. 값 없음으로 낮추면 받을 때는 세션이 바뀐 것으로, 발급 때는 세션 보호가 빠진 것으로 잘못 판단한다.
 pub fn parent_session<H: HostCall>(
     host: &H,
     parent_surface: u32,
+    session_meta: &str,
 ) -> Result<Option<String>, String> {
     let reply = host
         .call(
             "surface.meta.get",
-            json!({ "surface_id": parent_surface, "key": PARENT_SESSION_META }),
+            json!({ "surface_id": parent_surface, "key": session_meta }),
         )
         .map_err(|e| format!("surface.meta.get s{parent_surface}: {e}"))?;
     Ok(reply
@@ -289,6 +297,46 @@ pub fn receive(
     completion: &Value,
     suppressed: Option<&str>,
     notify: impl FnOnce(&Stored) -> Result<(), String>,
+) -> Result<Received, String> {
+    let disposal = match suppressed {
+        Some(reason) => Disposal::Keep(reason),
+        None => Disposal::Notify(parent_surface, notify),
+    };
+    store(
+        dir,
+        Some(parent_surface),
+        child_surface,
+        completion,
+        disposal,
+    )
+}
+
+/// 다른 곳(Codex 원장 등)에 전하지 못한 결과를 알리지 않고 저장만 한다. `undelivered` 에 `reason` 을 남긴다.
+/// 받을 부모가 surface 가 아니므로 `parent_surface` 는 null 이다.
+pub fn keep_undelivered(
+    dir: &Path,
+    child_surface: u32,
+    completion: &Value,
+    reason: &str,
+) -> Result<Received, String> {
+    let disposal = Disposal::<fn(&Stored) -> Result<(), String>>::Keep(reason);
+    store(dir, None, child_surface, completion, disposal)
+}
+
+/// 저장한 결과를 어떻게 할지.
+enum Disposal<'a, F> {
+    /// 이 부모 surface 에 알린다.
+    Notify(u32, F),
+    /// 알리지 않고 사유를 남긴다.
+    Keep(&'a str),
+}
+
+fn store<F: FnOnce(&Stored) -> Result<(), String>>(
+    dir: &Path,
+    parent_surface: Option<u32>,
+    child_surface: u32,
+    completion: &Value,
+    disposal: Disposal<'_, F>,
 ) -> Result<Received, String> {
     let Some(remote_key) = completion.get("completion_key").and_then(Value::as_str) else {
         return Ok(Received::Rejected(
@@ -316,7 +364,14 @@ pub fn receive(
             map.insert("id".into(), json!(id));
             map.insert("completion_key".into(), json!(identity.completion_key));
             map.insert("route".into(), json!(identity.route));
-            for field in ["provider", "child_session", "body", "attempt_id"] {
+            for field in [
+                "provider",
+                "child_session",
+                "body",
+                "attempt_id",
+                "parent_session",
+                "body_truncated",
+            ] {
                 map.insert(
                     field.into(),
                     completion.get(field).cloned().unwrap_or(Value::Null),
@@ -344,12 +399,15 @@ pub fn receive(
     if concluded(&record) {
         return Ok(Received::Duplicate);
     }
-    if let Some(reason) = suppressed {
-        record["undelivered"] = json!(reason);
-        write(dir, &path, &record)?;
-        tracing::info!("attach results: {id} stored without notice ({reason})");
-        return Ok(Received::Recorded);
-    }
+    let (parent_surface, notify) = match disposal {
+        Disposal::Notify(parent, notify) => (parent, notify),
+        Disposal::Keep(reason) => {
+            record["undelivered"] = json!(reason);
+            write(dir, &path, &record)?;
+            tracing::info!("attach results: {id} stored without notice ({reason})");
+            return Ok(Received::Recorded);
+        }
+    };
     notify(&Stored {
         id: id.clone(),
         parent_surface: u32_of(&record, "parent_surface").unwrap_or(parent_surface),
@@ -773,22 +831,90 @@ mod tests {
     #[test]
     fn a_failed_session_lookup_is_an_error_not_a_changed_session() {
         let host = ParentHost::new(Err(()));
-        assert!(parent_session(&host, 7).is_err());
+        assert!(parent_session(&host, 7, CLAUDE_SESSION_META).is_err());
         // 받을 때 조회가 실패하면 영구 억제(`parent_session_changed`)가 아니라 다시 받도록 오류다.
-        assert!(suppression(&host, 7, Some("s-1")).is_err());
+        assert!(suppression(&host, 7, Some("s-1"), CLAUDE_SESSION_META).is_err());
     }
 
     #[test]
     fn a_missing_session_value_is_none_and_a_matching_one_is_not_suppressed() {
         let host = ParentHost::new(Ok(json!({ "value": null })));
-        assert_eq!(parent_session(&host, 7), Ok(None));
+        assert_eq!(parent_session(&host, 7, CLAUDE_SESSION_META), Ok(None));
         assert_eq!(
-            suppression(&host, 7, Some("s-1")),
+            suppression(&host, 7, Some("s-1"), CLAUDE_SESSION_META),
             Ok(Some("parent_session_changed"))
         );
         let host = ParentHost::new(Ok(json!({ "value": "s-1" })));
-        assert_eq!(parent_session(&host, 7), Ok(Some("s-1".into())));
-        assert_eq!(suppression(&host, 7, Some("s-1")), Ok(None));
+        assert_eq!(
+            parent_session(&host, 7, CLAUDE_SESSION_META),
+            Ok(Some("s-1".into()))
+        );
+        assert_eq!(
+            suppression(&host, 7, Some("s-1"), CLAUDE_SESSION_META),
+            Ok(None)
+        );
+    }
+
+    /// 부모 세션은 준 키로만 읽는다. provider 마다 키가 다르므로 다른 키의 값을 그 세션으로 보지 않는다.
+    #[test]
+    fn the_parent_session_is_read_under_the_given_key() {
+        struct Keyed;
+        impl HostCall for Keyed {
+            fn call(&self, _: &str, p: Value) -> Result<Value, tasty_plugin_sdk::PluginError> {
+                Ok(json!({ "exists": true,
+                    "value": (p["key"] == PI_SESSION_META).then_some("pi-1") }))
+            }
+        }
+        assert_eq!(
+            parent_session(&Keyed, 7, PI_SESSION_META),
+            Ok(Some("pi-1".into()))
+        );
+        assert_eq!(parent_session(&Keyed, 7, CLAUDE_SESSION_META), Ok(None));
+        assert_eq!(
+            suppression(&Keyed, 7, Some("pi-1"), PI_SESSION_META),
+            Ok(None)
+        );
+        assert_eq!(
+            suppression(&Keyed, 7, Some("pi-1"), CLAUDE_SESSION_META),
+            Ok(Some("parent_session_changed"))
+        );
+    }
+
+    /// 보낸 쪽이 준 부모 세션과 잘림 표시는 기록에 남고, 주지 않으면 null 이다.
+    #[test]
+    fn the_parent_session_and_truncation_mark_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut marked = completion("pi:s9:g:1", "b");
+        marked["parent_session"] = json!("p-1");
+        marked["body_truncated"] = json!(true);
+        let plain = completion("pi:s9:g:2", "b");
+        for (c, session, cut) in [
+            (&marked, json!("p-1"), json!(true)),
+            (&plain, Value::Null, Value::Null),
+        ] {
+            receive(dir.path(), 7, 12, c, None, ok).unwrap();
+            let id = id_of(ROUTE, c["completion_key"].as_str().unwrap());
+            let r = &query(dir.path(), &json!({ "id": id })).unwrap()["result"];
+            assert_eq!(r["parent_session"], session);
+            assert_eq!(r["body_truncated"], cut);
+        }
+    }
+
+    /// surface 가 아닌 수신처에 전하지 못한 결과는 부모 없이 사유와 함께 남는다.
+    #[test]
+    fn a_result_kept_as_undelivered_names_no_parent_surface() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = completion("pi:s9:g:1", "body");
+        assert_eq!(
+            keep_undelivered(dir.path(), 9, &c, "codex_deliver_failed").unwrap(),
+            Received::Recorded
+        );
+        let id = id_of(ROUTE, "pi:s9:g:1");
+        let r = &query(dir.path(), &json!({ "id": id })).unwrap()["result"];
+        assert_eq!(r["undelivered"], "codex_deliver_failed");
+        assert_eq!(r["parent_surface"], Value::Null);
+        assert_eq!(r["child_surface"], 9);
+        assert_eq!(r["body"], "body");
     }
 
     fn refusal(message: String) -> Result<Value, tasty_plugin_sdk::PluginError> {
@@ -803,7 +929,10 @@ mod tests {
     #[test]
     fn a_parent_that_does_not_exist_is_gone_without_a_session_lookup() {
         let host = ParentHost::locating(|| Ok(json!({ "exists": false })));
-        assert_eq!(suppression(&host, 7, Some("s-1")), Ok(Some("parent_gone")));
+        assert_eq!(
+            suppression(&host, 7, Some("s-1"), CLAUDE_SESSION_META),
+            Ok(Some("parent_gone"))
+        );
         assert_eq!(host.asked("surface.meta.get"), 0);
         assert_eq!(host.asked("surface.locate"), 1);
     }
@@ -819,8 +948,14 @@ mod tests {
                 "surface.locate",
             ))
         });
-        assert_eq!(suppression(&host, 7, Some("s-1")), Ok(Some("parent_gone")));
-        assert_eq!(suppression(&host, 7, None), Ok(Some("parent_gone")));
+        assert_eq!(
+            suppression(&host, 7, Some("s-1"), CLAUDE_SESSION_META),
+            Ok(Some("parent_gone"))
+        );
+        assert_eq!(
+            suppression(&host, 7, None, CLAUDE_SESSION_META),
+            Ok(Some("parent_gone"))
+        );
         assert_eq!(host.asked("surface.meta.get"), 0);
         assert_eq!(host.asked("surface.locate"), 2);
     }
@@ -855,7 +990,7 @@ mod tests {
         for locate in failures {
             let host = ParentHost::locating(locate);
             assert!(
-                suppression(&host, 7, Some("s-1")).is_err(),
+                suppression(&host, 7, Some("s-1"), CLAUDE_SESSION_META).is_err(),
                 "{:?}",
                 locate()
             );

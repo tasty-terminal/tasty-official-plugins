@@ -1385,6 +1385,7 @@ fn spawn_and_tell_arm_with_a_threshold_cut_at_the_cap() {
                 &host,
                 &json!({ "surface": S, "message": "m", "caller_surface": 1 }),
                 &en(),
+                &Memory::default(),
             )
             .expect("tell");
             let hooks = host.hooks();

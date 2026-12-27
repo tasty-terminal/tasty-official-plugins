@@ -3,7 +3,7 @@ name = "tasty-plugin-agent-common"
 version = "0.2.0"
 edition = "2024"
 license = "MIT"
-description = "Shared helpers for the AI-CLI child-manager plugins (claude, codex). Library crate — no tasty-plugin.toml, so it is not a bundled plugin."
+description = "Shared helpers for the AI-CLI child-manager plugins (claude, codex, pi). Library crate — no tasty-plugin.toml, so it is not a bundled plugin."
 
 [dependencies]
 tasty-plugin-sdk.workspace = true

@@ -9,15 +9,18 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use tasty_plugin_agent_common::host_call::HostCall;
+use tasty_plugin_agent_common::remote_results::PI_SESSION_META;
 use tasty_plugin_agent_common::task_turn::{self, TurnReport};
 use tasty_plugin_sdk::{IpcMethodError, PluginError, i18n::Translator};
 
 use crate::handlers::{require_target_surface, t_args};
 use crate::ids;
 use crate::notify::{self, ACTIVITY_SEQ_META_KEY, SEQ_CAP};
+use crate::result;
 use crate::start::GENERATION_META_KEY;
 
 /// 마지막으로 확정한 보고 순번. 값은 `"<세대>:<순번>"`이다.
@@ -25,7 +28,7 @@ pub(crate) const ORDER_META_KEY: &str = "pi-hook-ord";
 /// 열린 확장 대화. 값은 `"<세대>:open"`(열림) 또는 `"<세대>:settled"`(열린 채 턴이 끝남)이다.
 pub(crate) const DIALOG_META_KEY: &str = "pi-dialog";
 /// pi 세션 id.
-pub(crate) const SESSION_META_KEY: &str = "pi-session-id";
+pub(crate) const SESSION_META_KEY: &str = PI_SESSION_META;
 /// 처음 메시지를 주고 띄운 실행의 표지. 값은 그 실행의 세대다. 첫 턴이 시작되면 지운다.
 pub(crate) const LAUNCH_PROMPT_META_KEY: &str = "pi-launch-prompt";
 
@@ -150,9 +153,23 @@ struct Known {
 #[derive(Debug, Default)]
 pub(crate) struct Memory {
     known: RefCell<HashMap<(u32, String), Known>>,
+    /// 결과 본문을 두는 폴더. 플러그인에 데이터 폴더가 없으면 없다.
+    results: Option<PathBuf>,
 }
 
 impl Memory {
+    /// 플러그인 데이터 폴더 아래에 결과를 두는 기억.
+    pub(crate) fn with_data_dir(data_dir: Option<&Path>) -> Self {
+        Self {
+            known: RefCell::default(),
+            results: data_dir.map(|d| d.join(result::DIR)),
+        }
+    }
+
+    pub(crate) fn results(&self) -> Option<&Path> {
+        self.results.as_deref()
+    }
+
     fn get(&self, surface: u32, generation: &str) -> Known {
         self.known
             .borrow()
@@ -595,10 +612,21 @@ pub(crate) fn handle_hook<H: HostCall>(
                     set_dialog(Dialog::Settled);
                     fx.set_state("needs_input")
                 }
-                Dialog::Closed => fx.set_state("idle").map(|()| {
-                    fx.turn_ended();
-                }),
+                Dialog::Closed => fx.set_state("idle"),
             };
+            // 결과 줄은 턴 종료 줄보다 먼저 쓴다. 대화가 열려 턴 종료 알림을 미루는 턴의 결과도 여기서 전한다.
+            if let Some(report) = &task_result {
+                let turn = result::Turn {
+                    child: surface,
+                    generation,
+                    order,
+                    report,
+                };
+                fx.failures += result::deliver(host, memory.results(), &turn, tr);
+            }
+            if dialog == Dialog::Closed && state.is_ok() {
+                fx.turn_ended();
+            }
             // Give the surface its usual completion before the task can close it.
             if let Some(report) = task_result {
                 task_turn::send(host, "pi", surface, &report);

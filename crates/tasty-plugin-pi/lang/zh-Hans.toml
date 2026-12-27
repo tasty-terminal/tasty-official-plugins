@@ -2,16 +2,19 @@
 desc = "pi 编码代理 IPC 命名空间"
 
 [pi.cli]
-desc = "pi 编码代理集成（launch、spawn、tell、children、parent、state、install、uninstall、kill）"
+desc = "pi 编码代理集成（launch、spawn、tell、result、children、parent、state、install、uninstall、kill）"
 
 [pi.cli.sub.launch]
 description = "在新工作区中启动 pi"
 
 [pi.cli.sub.spawn]
-description = "在父 Surface 下的工作区中创建子 pi 实例。立即返回，并附带子实例的会话 ID；子实例结束其开始的回合时、每次等待输入时以及其终端 shell 退出时，父 Surface 各收到一行"
+description = "在父 Surface 下的工作区中创建子 pi 实例。立即返回，并附带子实例的会话 ID；子实例结束其开始的回合时、每次等待输入时以及其终端 shell 退出时，父 Surface 各收到一行。从 pi 对话中调用时，子实例每结束一个回合还会写入一行结果 ID（用 tasty pi result 读取最终回答）；从 Codex 对话中调用时，最终回答会送回该对话，而不写入这些行"
 
 [pi.cli.sub.tell]
-description = "向 pi 实例发送消息。立即返回；如有调用方 Surface，目标结束此消息开始的回合时、每次等待输入时以及其终端 shell 退出时，该 Surface 各收到一行。发给正在运行或等待输入的目标的 tell 可能再写一行回合结束"
+description = "向 pi 实例发送消息。立即返回；如有调用方 Surface，目标结束此消息开始的回合时、每次等待输入时以及其终端 shell 退出时，该 Surface 各收到一行。发给正在运行或等待输入的目标的 tell 可能再写一行回合结束。从 pi 对话中调用时，目标每结束一个回合还会写入一行结果 ID（用 tasty pi result 读取最终回答）；从 Codex 对话中调用时，目标必须是该对话的子实例，最终回答会送回该对话。其他调用方执行 tell 会停止之前的结果返回"
+
+[pi.cli.sub.result]
+description = "读取由 pi 对话启动或指示的子实例已保存的回合结果。指定 ID 时返回该结果及其正文；省略时列出不含正文的结果。结果保留 7 天；已保存的结果超过 1024 条时，会从最旧的开始提前删除"
 
 [pi.cli.sub.children]
 description = "列出父 Surface 的子实例"
@@ -81,6 +84,9 @@ help = "接收消息的目标 pi Surface ID（默认为调用方的 TASTY_SURFAC
 
 [pi.cli.arg.tell_args.caller_surface]
 help = "接收完成通知的 Surface（默认为调用方的 TASTY_SURFACE_ID）"
+
+[pi.cli.arg.result_args.id]
+help = "通知行中的结果 ID（16 位小写十六进制）"
 
 [pi.cli.arg.notify_done_args.caller_surface]
 help = "发出 spawn/tell 命令并接收通知的 Surface"
@@ -190,9 +196,25 @@ stale = " 最近一次前台进程查询发现索引 [{indices}] 处的子实例
 turn_ended = "Surface {target} 已结束回合（{kind}）"
 needs_input = "Surface {target} 正在等待输入（{kind}）"
 exited = "Surface {target} 已退出（{kind}）"
+result = "Surface {target}：回合结果 {id} ({status}) 已保存。读取：tasty pi result {id}"
+result_for_session = "Surface {target}：由 pi 会话 {session} 指示的回合结果 {id} ({status}) 已保存。无法确认此 surface 的当前会话是否为该会话。读取：tasty pi result {id}"
 bad_command = "'command' 的值无效：{raw}。使用 spawn 或 tell。"
 bad_tail = "必须提供 'event'、'done_from' 和 'arm'：event 为 idle、idle-twice、input 或 exit，两个数字为非负整数。"
 tail_too_large = "'{key}' 的值无效：{raw}。请使用不大于 9223372036854775807 的整数，这样钩子命令才能携带它。"
+
+[pi.result]
+bad_id = "不是有效的结果 ID：{id}（应为 16 位小写十六进制）"
+not_found = "没有已保存的结果 {id}。它可能已过期（保留 7 天）或从未到达。运行不带 ID 的 tasty pi result 可列出已保存的结果。"
+no_data_dir = "pi 插件没有数据目录（主机未设置 TASTY_PLUGIN_DATA_DIR），因此不保存回合结果。"
+
+[pi.caller]
+bad_session = "无法使用 pi 会话 ID {raw} 返回结果。请使用仅包含字母、数字、'-' 和 '_' 的会话 ID。"
+
+[pi.codex]
+parent_failed = "无法通过 codex.parent 确定 Codex 父实例（Codex 插件是否已安装并启用？）：{error}"
+parent_malformed = "codex.parent 返回了非预期响应：{resp}"
+parent_mismatch = "Surface {surface} 不是此 Codex 对话的父 surface。请省略 --surface。"
+not_a_child = "Surface {surface} 不是此 Codex 对话的子实例。"
 
 [pi.hook]
 bad_task_field = "钩子字段 '{key}' 必须为字符串"

@@ -805,7 +805,7 @@ fn parent_host_locating(
         "surface.locate" => locate(),
         "surface.meta.get"
             if params["surface_id"] == json!(3)
-                && params["key"] == json!(remote_results::PARENT_SESSION_META) =>
+                && params["key"] == json!(remote_results::CLAUDE_SESSION_META) =>
         {
             match *session.borrow() {
                 META_FAILS => fail(-32000, "meta store busy"),

@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use tasty_plugin_agent_common::completion_gate::{NoticeEvent, Tail};
 use tasty_plugin_sdk::{IpcMethodError, i18n::Translator};
 
+use crate::hook::Memory;
 use crate::notice::test_log;
 use crate::notify::{group_prefix, handle_notify_done, handle_tell};
 use crate::start_tests::{Fail, ScriptHost};
@@ -20,7 +21,7 @@ fn call(method: &str, params: Value) -> (String, Value) {
 }
 
 fn tell(host: &ScriptHost, params: Value) -> Result<Value, IpcMethodError> {
-    handle_tell(host, &params, &en())
+    handle_tell(host, &params, &en(), &Memory::default())
 }
 
 fn notify_done(host: &ScriptHost, params: Value) -> Result<Value, IpcMethodError> {
@@ -45,6 +46,11 @@ fn set(event: &str, command: String) -> (String, Value) {
         "hook.set",
         json!({ "surface_id": 9, "event": event, "command": command, "once": true }),
     )
+}
+
+/// 결과 경로 meta 호출.
+fn route(method: &str) -> (String, Value) {
+    call(method, json!({ "surface_id": 9, "key": "pi-result-route" }))
 }
 
 /// 호출 목록에서 첫 `hook.set`의 `--arm` 값.
@@ -90,6 +96,8 @@ fn tell_with_a_caller_reads_the_threshold_first_then_sends_then_arms() {
                     "surface.meta.get",
                     json!({ "surface_id": 9, "key": "pi-activity-seq" })
                 ),
+                route("surface.meta.get"),
+                route("surface.meta.unset"),
                 call("terminal.tell", json!({ "surface": 9, "text": "go\non" })),
                 call("hook.list", json!({ "surface_id": 9 })),
                 set("pi-idle", command(1, "tell", idle_event, done_from, arm)),
@@ -116,8 +124,8 @@ fn each_tell_takes_a_new_arm() {
     assert_ne!(arms[0], arms[1]);
 }
 
-/// 호출자 없는 tell은 보내기만 한다. 자동 채움이 꺼진 Codex 부모가 대상만 준 경우다. 호출 문맥 키는 호스트
-/// 인자에 들어가지 않는다.
+/// 호출자 없는 tell은 이전 결과 경로를 끊고 보내기만 한다. 다른 provider의 호출 문맥은 호스트 인자에 들어가지
+/// 않는다.
 #[test]
 fn tell_without_a_caller_only_sends_and_returns_the_reply_unchanged() {
     for params in [
@@ -127,7 +135,7 @@ fn tell_without_a_caller_only_sends_and_returns_the_reply_unchanged() {
             "surface": 9,
             "surface_id": 9,
             "message": "m",
-            "_tasty_context": { "provider": "codex", "thread_id": "0190a1b2-0000-7000-8000-000000000001" },
+            "_tasty_context": { "provider": "other", "thread_id": "0190a1b2-0000-7000-8000-000000000001" },
         }),
     ] {
         let reply = json!({ "sent": true, "nested": { "a": [1] } });
@@ -139,7 +147,11 @@ fn tell_without_a_caller_only_sends_and_returns_the_reply_unchanged() {
         );
         assert_eq!(
             host.calls(),
-            vec![call("terminal.tell", json!({ "surface": 9, "text": "m" }))],
+            vec![
+                route("surface.meta.get"),
+                route("surface.meta.unset"),
+                call("terminal.tell", json!({ "surface": 9, "text": "m" })),
+            ],
             "{params}"
         );
     }
@@ -162,11 +174,11 @@ fn tell_from_a_terminal_with_an_implicit_caller_arms_for_that_caller() {
     .expect("tell");
     let calls = host.calls();
     assert_eq!(
-        calls[2],
+        calls[4],
         call("terminal.tell", json!({ "surface": 9, "text": "m" }))
     );
     let arm = arm_in(&calls);
-    assert_eq!(calls[4], set("pi-idle", command(1, "tell", "idle", 1, arm)));
+    assert_eq!(calls[6], set("pi-idle", command(1, "tell", "idle", 1, arm)));
 }
 
 #[test]
@@ -210,7 +222,14 @@ fn a_failed_tell_keeps_the_previous_arm() {
     let methods: Vec<String> = host.calls().into_iter().map(|c| c.0).collect();
     assert_eq!(
         methods,
-        ["terminal.state", "surface.meta.get", "terminal.tell"]
+        [
+            "terminal.state",
+            "surface.meta.get",
+            "surface.meta.get",
+            "surface.meta.unset",
+            "terminal.tell",
+            "surface.meta.unset",
+        ]
     );
     assert_eq!(host.hooks(), previous);
 }

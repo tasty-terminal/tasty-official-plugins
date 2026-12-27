@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
 //! pi 코딩 에이전트를 Tasty에 연결하는 플러그인이다. 새 터미널에 pi를 띄우고(launch·spawn),
-//! 메시지를 보내며(tell), 완료 알림 훅을 처리한다(notify-done). pi 확장의 상태 보고는 hook이 받는다.
+//! 메시지를 보내며(tell), 완료 알림 훅을 처리한다(notify-done). pi·Codex 대화가 지시한 자식의 턴 결과 본문을 그
+//! 대화로 돌려주고, 저장한 본문을 result로 읽는다. pi 확장의 상태 보고는 hook이 받는다.
 //! 자식 목록·부모·상태 조회와 자식 닫기는 호스트의 terminal.* IPC에 맡긴다. pi 확장은 플러그인 데이터 폴더의
 //! 패키지로 pi에 등록하고 해제한다(install·uninstall).
 
+mod caller;
 mod ext;
 mod handlers;
 mod hook;
@@ -13,6 +15,7 @@ mod install;
 mod line;
 mod notice;
 mod notify;
+mod result;
 mod start;
 
 use std::sync::Arc;
@@ -31,7 +34,7 @@ const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 struct PiPlugin {
     /// 이 플러그인의 lang 폴더에서 읽은 번역 문구.
     translator: Translator,
-    /// hook 처리기 기억. 요청 사이에 이어진다.
+    /// hook 처리기 기억과 결과 폴더. 요청 사이에 이어진다.
     memory: hook::Memory,
     /// 패키지 명령 처리기. 플러그인 데이터 폴더를 들고 있다.
     package: Arc<install::Installer>,
@@ -49,7 +52,8 @@ fn dispatch<H: HostCall>(
         "pi.launch" => start::handle_launch(host, params, tr, &start::OsFresh, memory),
         "pi.spawn" => start::handle_spawn(host, params, tr, &start::OsFresh, memory),
         "pi.hook" => hook::handle_hook(host, params, tr, memory),
-        "pi.tell" => notify::handle_tell(host, params, tr),
+        "pi.tell" => notify::handle_tell(host, params, tr, memory),
+        "pi.result" => result::handle_result(memory.results(), params, tr),
         "pi.notify_done" => notify::handle_notify_done(host, params, tr),
         "pi.children" => handlers::handle_children(host, params, tr),
         "pi.parent_of" => handlers::handle_parent_of(host, params, tr),
@@ -136,7 +140,7 @@ fn main() -> anyhow::Result<()> {
     );
     tasty_plugin_sdk::run(PiPlugin {
         translator: translator(),
-        memory: hook::Memory::default(),
+        memory: hook::Memory::with_data_dir(env.as_ref().and_then(|e| e.data_dir.as_deref())),
         package: Arc::new(package),
     })
 }
@@ -155,5 +159,7 @@ mod install_tests;
 mod manifest_tests;
 #[cfg(test)]
 mod notify_tests;
+#[cfg(test)]
+mod result_tests;
 #[cfg(test)]
 mod start_tests;

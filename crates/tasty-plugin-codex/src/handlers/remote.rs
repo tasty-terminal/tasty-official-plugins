@@ -545,8 +545,9 @@ pub(crate) fn surface_route<H: HostCall>(
     host: &H,
     surface: u32,
 ) -> Result<ledger::AttachRoute, IpcMethodError> {
-    let parent_session = remote_results::parent_session(host, surface)
-        .map_err(|e| IpcMethodError::new(format!("codex attach route: {e}")))?;
+    let parent_session =
+        remote_results::parent_session(host, surface, remote_results::CLAUDE_SESSION_META)
+            .map_err(|e| IpcMethodError::new(format!("codex attach route: {e}")))?;
     Ok(ledger::AttachRoute {
         receiver_id: String::new(),
         parent_surface: Some(surface),
@@ -572,7 +573,8 @@ fn receive_for_surface<H: HostCall>(
         return Ok(Received::Rejected("payload without a completion".into()).json());
     };
     let suppressed =
-        remote_results::suppression(host, parent, session).map_err(IpcMethodError::new)?;
+        remote_results::suppression(host, parent, session, remote_results::CLAUDE_SESSION_META)
+            .map_err(IpcMethodError::new)?;
     let dir = delivery.root.join(remote_results::DIR);
     remote_results::receive(&dir, parent, surface, completion, suppressed, |stored| {
         let line = t_args(

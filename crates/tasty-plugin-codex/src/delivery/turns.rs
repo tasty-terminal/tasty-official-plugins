@@ -418,6 +418,7 @@ fn completion_of(candidate: &Candidate, status: &str, body: Option<String>) -> C
         child_session: Some(candidate.thread.clone()),
         status: status.into(),
         body,
+        body_truncated: false,
         attempt_id: candidate.attempt_id.clone(),
     }
 }

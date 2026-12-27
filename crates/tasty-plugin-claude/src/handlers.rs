@@ -16,6 +16,7 @@ use tasty_plugin_agent_common::params::{
 };
 use tasty_plugin_agent_common::remote_attach::AttachOrigin;
 use tasty_plugin_agent_common::remote_owner::{self, Admit};
+use tasty_plugin_agent_common::remote_results;
 use tasty_plugin_sdk::{HostHandle, IpcMethodError, i18n::Translator};
 
 use crate::codex_return::{Binding, ParentTarget, Returns, RouteTo, TerminalParent, parent_target};
@@ -682,7 +683,7 @@ fn tell_target<H: HostCall>(
     Ok(Some(RouteTo::Surface {
         surface: caller,
         // 세션 조회 실패를 세션 없음으로 낮추면 세션 보호가 빠진 토큰이 나간다. 보내기 전에 실패한다.
-        session: tasty_plugin_agent_common::remote_results::parent_session(host, caller)
+        session: remote_results::parent_session(host, caller, remote_results::CLAUDE_SESSION_META)
             .map_err(|e| IpcMethodError::new(tr.t_fmt("claude.codex.route_not_saved", &e)))?,
     }))
 }

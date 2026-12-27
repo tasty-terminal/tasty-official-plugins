@@ -8,8 +8,11 @@ use tasty_plugin_agent_common::completion_gate::{
 use tasty_plugin_agent_common::host_call::HostCall;
 use tasty_plugin_sdk::{IpcMethodError, i18n::Translator};
 
-use crate::handlers::{host_call, optional_u32, require_target_surface, require_u32, t_args};
+use crate::caller::{self, Caller};
+use crate::handlers::{optional_u32, require_target_surface, require_u32, t_args};
+use crate::hook;
 use crate::notice::{self, NoticeKind};
+use crate::result::{self, To};
 
 /// 완료 그룹의 이벤트별 호스트 훅 이름. 턴 종료·입력 대기는 매니페스트에 선언하고 종료는 호스트 내장이다.
 pub(crate) const HOOK_EVENTS: HookEvents = HookEvents {
@@ -78,12 +81,39 @@ pub(crate) fn reclaim<H: HostCall>(host: &H, target: u32, prefix: &str, arm: u64
     }
 }
 
-/// 대상 pi에 메시지를 보낸다. `caller_surface`가 있으면 보내기 전에 문턱을 정하고, 보낸 뒤 그 호출자의 완료
-/// 그룹을 무장한다. 보내기에 실패하면 무장하지 않고 이전 무장을 그대로 둔다.
+/// 이 tell로 시작한 턴의 결과를 받을 곳. Codex 호출이면 대상이 그 대화의 자식인지 확인한다. pi 호출은 호출자
+/// surface가 받는다. 그 밖의 호출자와 받을 surface가 없는 pi 호출은 결과를 받지 않는다.
+fn tell_receiver<H: HostCall>(
+    host: &H,
+    params: &Value,
+    target: u32,
+    caller_surface: Option<u32>,
+    memory: &hook::Memory,
+    tr: &Translator,
+) -> Result<Option<To>, IpcMethodError> {
+    match caller::read(params, tr)? {
+        Some(Caller::Codex { context }) => {
+            let parent = caller::codex_parent(host, &context, tr)?;
+            parent.require_child(host, target, tr)?;
+            Ok(Some(To::Codex {
+                receiver: parent.receiver,
+            }))
+        }
+        Some(Caller::Pi { session }) => Ok(caller_surface
+            .filter(|_| result::can_store(memory.results()))
+            .map(|parent| To::Surface { parent, session })),
+        None => Ok(None),
+    }
+}
+
+/// 대상 pi에 메시지를 보낸다. 보내기 전에 결과 경로를 이번 호출자로 바꾸거나 끊는다. `caller_surface`가 있으면
+/// 보내기 전에 문턱을 정하고, 보낸 뒤 그 호출자의 완료 그룹을 무장한다. 보내기에 실패하면 무장하지 않고 이전
+/// 무장을 그대로 두며, 메시지가 가지 않았다고 확정되면 경로도 되돌린다.
 pub(crate) fn handle_tell<H: HostCall>(
     host: &H,
     params: &Value,
     tr: &Translator,
+    memory: &hook::Memory,
 ) -> Result<Value, IpcMethodError> {
     let target = require_target_surface(params, tr)?;
     let message = match params.get("message") {
@@ -104,23 +134,28 @@ pub(crate) fn handle_tell<H: HostCall>(
         }
     };
     let caller = optional_u32(params, "caller_surface", tr)?;
-    let Some(caller) = caller else {
-        return host_call(
-            host,
-            "terminal.tell",
-            json!({ "surface": target, "text": message }),
-        );
-    };
-    let state = completion_gate::target_state(host, target);
-    let seq = capped_activity_seq(host, target);
-    let threshold = completion_gate::threshold(state.as_deref(), seq, false);
-    let resp = host_call(
-        host,
+    let to = tell_receiver(host, params, target, caller, memory, tr)?;
+    let armed = caller.map(|caller| {
+        let state = completion_gate::target_state(host, target);
+        let seq = capped_activity_seq(host, target);
+        let threshold = completion_gate::threshold(state.as_deref(), seq, false);
+        (caller, threshold)
+    });
+    let route = result::rebind_tell(host, target, to.as_ref())?;
+    let resp = match host.call(
         "terminal.tell",
         json!({ "surface": target, "text": message }),
-    )?;
-    let prefix = group_prefix(caller, target);
-    completion_gate::arm(host, &group(target, &prefix, "tell"), threshold, true);
+    ) {
+        Ok(resp) => resp,
+        Err(e) => {
+            route.undo_if_not_sent(host, &e);
+            return Err(e.into());
+        }
+    };
+    if let Some((caller, threshold)) = armed {
+        let prefix = group_prefix(caller, target);
+        completion_gate::arm(host, &group(target, &prefix, "tell"), threshold, true);
+    }
     Ok(resp)
 }
 

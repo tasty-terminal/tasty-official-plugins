@@ -526,7 +526,7 @@ impl Rig {
 
     fn tell_from(&self, caller: u32) {
         let params = json!({ "surface": CHILD, "message": "go", "caller_surface": caller });
-        handle_tell(&self.host, &params, &self.tr).expect("tell");
+        handle_tell(&self.host, &params, &self.tr, &self.memory).expect("tell");
     }
 
     fn tell(&self) {

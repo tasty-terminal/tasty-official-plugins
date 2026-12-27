@@ -13,6 +13,7 @@ use tasty_plugin_agent_common::params::forward;
 use tasty_plugin_agent_common::prompt_file::{self, PathRefusal, PromptFile};
 use tasty_plugin_sdk::{IpcMethodError, i18n::Translator};
 
+use crate::caller::{self, Caller, TerminalParent};
 use crate::handlers::{
     host_call, optional_target_surface, optional_u32, require_target_surface, t_args,
 };
@@ -20,6 +21,7 @@ use crate::hook;
 use crate::ids;
 use crate::line::{self, Token};
 use crate::notify;
+use crate::result::{self, To};
 
 /// 프롬프트 파일 접두어. claude·codex 접두어와 서로 접두어 관계가 아니어서 정리가 남의 파일을 지우지 않는다.
 pub(crate) const PROMPT_FILE_PREFIX: &str = "tasty-pi-prompt-";
@@ -479,6 +481,15 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
             ));
         }
     };
+    // Workflow가 외부 부모로 띄우는 자식은 호출자 문맥과 무관하다.
+    let caller = match external {
+        Some(_) => None,
+        None => caller::read(params, tr)?,
+    };
+    let codex_context = match &caller {
+        Some(Caller::Codex { context }) => Some(context),
+        _ => None,
+    };
     let parent = if external.is_some() {
         if optional_target_surface(params, tr)?.is_some() {
             return Err(IpcMethodError::invalid_params(
@@ -486,6 +497,9 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
             ));
         }
         None
+    } else if codex_context.is_some() {
+        // 부모는 입력 검증이 끝난 뒤 `codex.parent`로 정한다.
+        optional_target_surface(params, tr)?
     } else {
         Some(require_target_surface(params, tr)?)
     };
@@ -519,8 +533,33 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
         model_args.push((CONTEXT_WINDOW_FLAG, format!("{}:{window}", plan.session_id)));
     }
 
+    let codex = codex_context
+        .map(|context| caller::codex_spawn_parent(host, context, params, tr))
+        .transpose()?;
+    // Codex 부모는 결과로 턴 종료를 알게 되므로 완료 훅을 걸지 않는다. 자식 수는 물리 부모로만 센다.
+    let (parent, notified) = match &codex {
+        Some(codex) => match codex.parent {
+            TerminalParent::Surface(id) => (Some(id), None),
+            TerminalParent::External(_) => (None, None),
+        },
+        None => (parent, parent),
+    };
+    let to = match (&codex, caller, parent) {
+        (Some(codex), _, _) => Some(To::Codex {
+            receiver: codex.receiver.clone(),
+        }),
+        (None, Some(Caller::Pi { session }), Some(parent))
+            if result::can_store(memory.results()) =>
+        {
+            Some(To::Surface { parent, session })
+        }
+        _ => None,
+    };
+
     let mut sp = forward(params, &["workspace", "pane", "cwd", "role", "nickname"]);
-    if let Some(parent) = parent {
+    if let Some(codex) = &codex {
+        codex.insert_spawn(&mut sp);
+    } else if let Some(parent) = parent {
         sp.insert("parent".into(), json!(parent));
     } else if let Some(key) = external {
         sp.insert("parent_external".into(), json!(key));
@@ -541,6 +580,9 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
     // 세대는 줄을 보내기 전에 적는다. 자식이 보내는 첫 알림이 meta 없이 도착하지 않게 한다.
     set_generation(host, child, &plan.generation)?;
     set_launch_prompt(host, memory, child, &plan)?;
+    if let Some(to) = &to {
+        result::bind_spawn(host, child, &plan.generation, to)?;
+    }
     // 파일을 준비한 뒤에 발급한다. 쓰기에 실패하면 쓸 곳 없는 세션을 만들지 않는다.
     let prompt = plan.write_prompt(child, tr)?;
     let agent_id = format!("pi_s{child}");
@@ -560,7 +602,7 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
     // 무장은 줄을 보내기 전에 한다. 줄이 간 순간부터 셸이 끝날 수 있고, 호스트는 훅을 걸기 전의 사건을 다시
     // 내지 않는다. 호스트가 보내기를 거절했을 때만 이번 무장을 치운다. 결과를 모르면 이미 뜬 pi가 알릴 길을
     // 남겨 둔다.
-    let registration = parent.map(|parent| notify::arm_spawn(host, parent, child));
+    let registration = notified.map(|parent| notify::arm_spawn(host, parent, child));
     let sent = send_line(host, child, text, tr);
     settle_prompt(prompt, &sent);
     match sent {
@@ -568,6 +610,9 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
         Err(SendFailure::Refused(e)) => {
             if let Some((prefix, arm)) = registration {
                 notify::reclaim(host, child, &prefix, arm);
+            }
+            if to.is_some() {
+                result::unbind_spawn(host, child);
             }
             return Err(e);
         }
@@ -579,6 +624,9 @@ pub(crate) fn handle_spawn<H: HostCall, F: Fresh>(
     if let Some(obj) = out.as_object_mut() {
         obj.insert("session_id".into(), json!(plan.session_id));
         if let Some(key) = external {
+            obj.insert("parent_external".into(), json!(key));
+        }
+        if let Some(TerminalParent::External(key)) = codex.as_ref().map(|c| &c.parent) {
             obj.insert("parent_external".into(), json!(key));
         }
         if let Some(warning) = parent.and_then(|parent| spawn_warning(host, parent, tr)) {

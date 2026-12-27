@@ -883,6 +883,7 @@ fn completion() -> crate::delivery::ledger::Completion {
         child_session: None,
         status: "turn_ended".into(),
         body: Some("done".into()),
+        body_truncated: false,
         attempt_id: None,
     }
 }

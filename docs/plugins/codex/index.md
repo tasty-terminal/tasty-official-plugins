@@ -706,8 +706,10 @@ Codex 호출자는 호스트가 그 대화(`codex:<thread>`)의 자식으로 기
 ### 기록과 송신
 
 `codex.deliver`는 `receiver_id`, `completion_key`(1~160바이트 `[A-Za-z0-9._:-]`), `provider`
-(`codex`·`claude`), `child_surface`, `child_session`(문자열 또는 null), `status`, `body`(문자열 또는
-null), 선택 `attempt_id`를 받는다. `status`는 턴 경계의 종류이며 작업 품질의 판정이 아니다.
+(`codex`·`claude`·`pi`), `child_surface`, `child_session`(문자열 또는 null), `status`, `body`(문자열 또는
+null), 선택 `body_truncated`(불리언), 선택 `attempt_id`를 받는다. `body_truncated`는 보낸 쪽이 본문을 이미
+잘랐다는 표시이며 없으면 false다. 원장이 직접 잘라도 `codex.result`의 `body_truncated`는 true다.
+`status`는 턴 경계의 종류이며 작업 품질의 판정이 아니다.
 
 | status | 뜻 | Codex 자식의 발생 근거 |
 |---|---|---|

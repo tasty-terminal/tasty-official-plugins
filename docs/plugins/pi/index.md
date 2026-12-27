@@ -12,9 +12,9 @@
 
 ## 부모의 완료 수신 채널
 
-자식 pi의 턴 종료·입력 대기·터미널 셸 종료는 caller surface의 `<parent_home>/notify/<caller_surface>.log`에 한 줄로 기록한다. 자식 CLI 종류로 경로를 바꾸지 않는다. 줄의 종류는 `crates/tasty-plugin-pi/src/notice.rs`의 `NoticeKind` 세 가지이고, 종류마다 타입 표지가 붙는다(`NoticeKind::notice_type`). 문구의 정본은 `lang/*.toml`의 `[pi.notify]`다. 로그 형식과 reader 계약은 [완료 알림 로그](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)를 따른다.
+자식 pi의 턴 종료·입력 대기·터미널 셸 종료와 저장한 턴 결과의 안내는 caller surface의 `<parent_home>/notify/<caller_surface>.log`에 한 줄로 기록한다. 자식 CLI 종류로 경로를 바꾸지 않는다. 줄의 종류는 `crates/tasty-plugin-pi/src/notice.rs`의 `NoticeKind`이고, 종류마다 타입 표지가 붙는다(`NoticeKind::notice_type`). 문구의 정본은 `lang/*.toml`의 `[pi.notify]`다. 로그 형식과 reader 계약은 [완료 알림 로그](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/external-interaction.md#child-완료-알림--completion-log)를 따른다.
 
-- 턴 종료·입력 대기·종료 줄은 작업 성공을 뜻하지 않는다. 부모는 결과를 직접 확인한다.
+- 턴 종료·입력 대기·종료 줄은 작업 성공을 뜻하지 않는다. 부모는 결과를 직접 확인한다. pi 부모가 받는 결과 줄은 [결과 반환](#결과-반환)에 있다.
 - 줄을 쓸지는 `spawn`·`tell`이 건 완료 훅이 실행하는 내부 명령 `tasty pi notify-done`이 정한다(`src/notify.rs`의 `handle_notify_done`). 판정과 다시 걸기는 Claude·Codex 플러그인과 같은 공용 `completion_gate`(`crates/tasty-plugin-agent-common/src/completion_gate.rs`의 `evaluate`·`decide`·`finish`)가 맡는다. 경우별 동작은 `src/gate_tests.rs`의 시나리오 시험이 고정한다.
 - 턴 종료 줄과 입력 대기 줄은 자식 pi에 Tasty 확장이 실려 있어야 나온다([확장이 실려야 하는 것](#확장이-실려야-하는-것)).
 - 종료 줄은 pi가 아니라 그 터미널의 셸이 끝날 때 쓴다. 완료 그룹에는 호스트 내장 이벤트 `process-exit` 훅이 들어 있어서(`src/notify.rs`의 `HOOK_EVENTS`, `arm_spawn`) 확장이 실리지 않은 자식에서도 훅 등록이 성공했다면 셸이 끝날 때 종료 줄이 쓰일 수 있다. pi만 끝나고 셸이 살아 있으면 종료 줄은 없다. pi의 정상 종료는 턴 종료와 같은 발화로 알린다(`gate_tests.rs`의 `a_quit_during_a_turn_then_the_shell_exit`, `a_quit_without_a_turn_follows_the_arm_made_before_it`, `spawn_notices_its_first_turn_once_and_an_exit_after_the_hook_is_set`).
@@ -41,6 +41,7 @@
 | `launch` | 새 workspace의 터미널에 pi를 띄운다 |
 | `spawn` | 부모 surface 아래 workspace에 자식 pi를 띄우고 부모의 완료 알림을 건다 |
 | `tell` | pi가 도는 surface에 메시지를 보내고, 호출자가 있으면 완료 알림을 건다 |
+| `result` | 저장한 턴 결과의 본문이나 목록을 읽는다 |
 | `children` | 부모의 자식 목록 |
 | `parent` | 자식 surface의 부모 |
 | `state` | surface 하나의 상태 |
@@ -85,6 +86,32 @@ tasty pi spawn --surface 12 --workspace workers --model openai/gpt-5.4 --effort 
 - 실행 중이거나 입력 대기 중인 대상에 tell하면 턴 종료 줄이 두 번 나올 수 있다(지금 턴과 이 메시지가 연 턴). 시험 `a_tell_to_a_running_or_waiting_target_notices_this_turn_and_the_next`, 쉬고 있는 대상은 `one_finished_turn_line_per_tell`.
 - 본문의 탭 문자는 pi 편집기가 공백으로 바꾼다. 탭이 바이트 그대로 가야 하는 본문은 tell로 보내지 않는다.
 - `-`로 시작하는 메시지는 `tell -- -x`처럼 `--` 뒤에 쓰면 어느 Tasty에서든 통한다. 위 [프롬프트](#실행-launch--spawn)의 띄어 쓰는 형태와 같은 조건에서는 `tell -x`도 되지만, `tell --help`는 그때도 도움말을 보이므로 문자 그대로 보내려면 `tell -- --help`로 쓴다.
+
+## 호출자 문맥
+
+매니페스트 `[[contributes.caller_context]]`가 provider `pi`를 선언한다. pi 대화의 `bash`·`powershell` 도구에서 부른 `tasty`는 `PI_SESSION_ID`로 그 pi 세션의 호출임을 알린다. 값의 형식과 전달은 [호출자 환경](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/cli-structure.md#호출자-환경-caller_contextrs)을 따르고, 선언 값은 시험 `a_pi_conversation_is_read_as_a_caller_that_keeps_its_surface`가 고정한다.
+
+- 부모와 알림을 받을 surface는 그대로 `TASTY_SURFACE_ID`나 명시한 `--surface`·`--caller-surface`로 정한다. pi는 그 surface의 셸 안에서 돌기 때문이다(`suppress_env_surface = false`). Tasty 밖 터미널의 pi처럼 `TASTY_SURFACE_ID`가 없으면 `spawn`은 surface 누락으로 거절되고, `--surface`를 주면 그 surface가 부모이자 결과를 받는 곳이 된다.
+- Codex 대화에서 부르면 `codex.parent`로 그 대화의 부모와 수신처를 정한다. `spawn`에 명시한 `--surface`가 그 부모와 다르거나 `tell`의 대상이 그 대화의 자식이 아니면 거절한다. `children`·`kill`은 Codex 대화의 부모를 찾지 않으므로 `--surface`를 준다.
+- 호출자 판별은 `src/caller.rs`가 맡는다. 문맥은 환경 변수에서 온 값이며 인증된 신원이 아니다.
+
+## 결과 반환
+
+pi 대화나 Codex 대화가 `spawn`·`tell`로 지시한 자식은 턴이 끝날 때마다 마지막 답을 그 대화로 돌려준다. 정본은 `src/result.rs`의 모듈 주석이고 경우별 동작은 `src/result_tests.rs`가 고정한다.
+
+| 지시한 곳 | 받는 방법 |
+|---|---|
+| pi 대화 | 본문을 저장하고 부모 완료 로그에 결과 ID 한 줄을 쓴다. `tasty pi result <ID>`로 본문을 읽는다 |
+| Codex 대화 | `codex.deliver`로 넘긴다. Codex에서 `tasty codex result <event>`로 읽는다([Codex 원장](../codex/index.md#기록과-송신)) |
+| 그 밖(Claude, 셸, Workflow) | 결과를 돌려주지 않는다. 턴 종료 줄이나 Workflow의 작업 결과는 그대로다 |
+
+- **수신처**: 마지막으로 지시한 호출자가 받는다(고리가 되는 지시는 아래 항목대로 받는 곳이 없다). 수신처는 자식 surface meta(`result.rs`의 `ROUTE_META_KEY`)에 자식 세대와 함께 둔다. 사용자가 자식에 직접 입력한 턴과 알림으로 시작한 턴의 결과도 그 수신처로 간다. 결과를 받지 않는 호출자가 `tell`하면 이전 수신처를 지우고, 지우지 못하면 메시지를 보내지 않는다. 실행 중인 자식에 다른 대화가 `tell`하면 진행 중이던 턴의 결과도 새 수신처로 간다.
+- **고리**: 결과 줄은 받는 pi의 새 턴을 연다. 부모가 이미 결과를 받는 자식이 그 부모에게 `tell`하면 그 자식을 수신처로 삼지 않는다. 삼으면 두 대화가 끝없이 서로를 깨운다. 부모의 이전 수신처는 결과를 받지 않는 호출자의 `tell`과 같이 지우므로, 그 뒤 부모의 턴은 다음 지시가 올 때까지 결과를 돌려주지 않는다. 여러 단계를 거쳐 돌아오는 경우와 자기 자신에게 보낸 `tell`도 같다(시험 `a_tell_back_along_the_route_does_not_close_a_loop`, `a_tell_that_would_close_a_loop_stops_the_return_to_the_earlier_receiver`).
+- **상태**: `turn_ended`는 턴이 끝났다는 뜻이고 `turn_failed`는 중단·모델 오류·출력 한도 초과다. 작업의 성공 여부가 아니다. 실패 본문은 고정 문구다. 답이 비어 있으면 본문이 null이다.
+- **순서**: 결과 줄은 같은 턴의 턴 종료 줄보다 먼저 쓴다. Codex 대화의 `spawn`은 완료 훅을 걸지 않으므로 그 자식의 턴 종료·입력 대기·종료 줄이 없다. Codex 대화의 `tell`도 `--caller-surface`를 명시하면 그 surface에 완료 훅을 걸어 세 줄을 쓴다(Claude 플러그인의 `tell`과 같다).
+- **부모 세션이 바뀐 뒤**: 부모 pi가 `/new` 등으로 세션을 바꿔도 같은 surface에 알린다. 지금 세션이 지시한 세션과 다르거나 확인되지 않으면 줄에 지시한 세션 ID를 적는다. Tasty가 띄우지 않은 부모 pi는 세션을 보고하지 않으므로 항상 이 줄을 받는다.
+- **보관**: 결과는 플러그인 데이터 폴더의 `results/`에 둔다. 기간과 개수는 공용 `remote_results`의 `KEPT`(7일)·`MAX`를 따른다. 기간이 지났거나 개수 상한(`MAX`, 1024개)을 넘은 결과는 다음 결과를 저장할 때 오래된 것부터 지우며, 알림 줄을 쓰지 못한 결과(`notified`가 false이고 `undelivered`가 없는 것)는 지우지 않는다(`remote_results.rs`의 `prune`·`remove_concluded`·`concluded`). 본문이 1MiB를 넘으면 문자 경계에서 자르고 `body_truncated`를 표시한다. ID 없이 `tasty pi result`를 부르면 본문을 뺀 목록이 나온다. 목록과 본문은 `tasty pi`를 부를 수 있는 모든 호출자가 읽을 수 있다.
+- **전하지 못한 결과**: 부모 surface가 닫혔으면 `undelivered`가 `parent_gone`, Codex에 넘기지 못했으면 `codex_deliver_failed`로 저장한다. 완료 로그에 쓰지 못한 결과는 `notified`가 false로 남는다. 셋 다 목록에서 찾는다.
 
 ## Workflow의 에이전트 작업
 
@@ -184,6 +211,17 @@ agent dir은 pi가 정한다. `--agent-dir <폴더>`를 주면 그 값이 pi에 
 - 확장은 보고 실패를 기록하지 않는다. `tasty` CLI가 접속 대상 Tasty 홈의 `hook-failures.log`에 남기려 하지만 최선 노력이다([에이전트 훅 전달 실패 기록](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/cli-structure.md#에이전트-훅-전달-실패-기록)). 실패 응답뿐 아니라 일부 호스트 호출이 실패한 성공 응답(`host_call_failures`, `hook.rs` 모듈 주석)도 남는다. 보고 하나의 시간 상한이나 종료 때의 전체 상한을 넘긴 보고가 적용됐는지는 보장하지 않는다(`the quit deadline resolves without waiting for a running CLI and starts nothing after it`).
 - 확장이 부르는 `tasty`는 `TASTY_HOME`을 터미널의 부모 홈 값으로 덮는다(`report.ts`의 `childEnv`). 부모 홈 변수가 없는 터미널에서는 빈 값이 가고(`without TASTY_PARENT_HOME the CLI gets an empty TASTY_HOME`), 그때 어느 Tasty로 가는지는 `tasty` CLI의 기본 규칙이 정한다.
 
+### 결과 반환
+
+- 확장이 실린 자식만 결과를 보고한다. 턴 도중 종료한 pi의 결과는 없다.
+- 실패한 `codex.deliver`와 완료 로그 쓰기를 다시 시도하지 않는다. `codex.deliver`의 응답이 늦어 실패로 센 결과는 Codex에 이미 도착했을 수 있다.
+- 세션 ID에 영문자·숫자·`-`·`_` 밖의 문자가 있는 pi 대화(예: `pi --session-id a.b`)에서는 `spawn`·`tell`을 거절한다. 줄에 그대로 싣는 값이기 때문이다.
+- 사용자가 치는 `!`·`!!` 명령과, 다른 확장이 `exposeSessionEnvironment: false`로 만든 셸 도구에는 `PI_SESSION_ID`가 없다. 여기서 부른 `spawn`·`tell`은 셸에서 부른 것과 같아 결과를 돌려받지 않는다.
+- Codex 도구가 띄운 pi 안에서 `CODEX_THREAD_ID`가 남아 있으면 `tasty`는 Codex 대화의 호출로 읽힌다. 여러 provider가 유효하면 플러그인 ID 순으로 고른다.
+- 플러그인에 데이터 폴더가 없으면 pi 대화의 지시는 결과 없이 진행한다.
+- 결과 줄도 [알림 전달](#알림-전달)의 한계를 따른다. 줄을 놓쳐도 본문은 `tasty pi result` 목록에 남는다.
+- 확장이 보내는 보고 하나가 CLI의 요청 한 줄 상한을 넘을 만큼 답이 길면 그 턴의 보고 전체가 실패한다.
+
 ### 알림 전달
 
 - **부모가 죽으면**: 부모 pi가 강제 종료되거나 크래시하면 큐에 있던 알림은 사라지고, 새 프로세스는 자기 첫 스냅숏의 파일 끝부터 읽는다.
@@ -221,8 +259,6 @@ agent dir은 pi가 정한다. `--agent-dir <폴더>`를 주면 그 값이 pi에 
 
 ## 아직 없는 것
 
-- 자식의 결과 본문을 부모에게 돌려주는 기능이 없다. 부모는 상태 알림만 받는다.
 - reboot과 Tasty 재시작 뒤의 pi 세션 복원이 없다.
 - 원격 attach 자식이 없다.
-- 자식별 모델 지정이 없다.
 - `broadcast`·`respawn` 명령이 없다.

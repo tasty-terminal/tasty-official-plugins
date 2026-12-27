@@ -177,7 +177,7 @@ fn subcommands(manifest: &toml::Table) -> BTreeMap<String, SubDecl> {
 }
 
 /// 선언해야 하는 하위 명령 전체. 별칭이나 빠진 명령이 있으면 시험이 실패한다.
-const DECLARED: [&str; 11] = [
+const DECLARED: [&str; 12] = [
     "children",
     "hook",
     "install",
@@ -185,6 +185,7 @@ const DECLARED: [&str; 11] = [
     "launch",
     "notify-done",
     "parent",
+    "result",
     "spawn",
     "state",
     "tell",
@@ -229,7 +230,7 @@ fn each_declared_command_reaches_its_fixed_host_method() {
         (
             "tell",
             json!({ "surface": 7, "message": "m" }),
-            "terminal.tell",
+            "surface.meta.get",
         ),
         (
             "notify-done",
@@ -465,6 +466,15 @@ fn the_arguments_and_output_of_each_command_are_fixed() {
                 ("final_answer", stdin_flag("--final-answer", "final_answer")),
                 ("turn_error", stdin_flag("--turn-error", "turn_error")),
             ],
+        },
+        Expected {
+            name: "result",
+            ipc_method: "pi.result",
+            args: "result_args",
+            output: None,
+            internal: false,
+            stdin_json: false,
+            arguments: vec![("id", positional("string", false))],
         },
         Expected {
             name: "children",
@@ -1125,6 +1135,7 @@ fn a_strategy_maps_the_real_spawn_and_tell_replies_to_a_state_query_of_the_targe
         &tell_host,
         &json!({ "surface": 5, "message": "m", "caller_surface": 1 }),
         &tr,
+        &crate::hook::Memory::default(),
     )
     .expect("tell");
     for ((id, _, methods, spec), (reply, target)) in strategies(&manifest)
@@ -1152,6 +1163,30 @@ fn a_strategy_maps_the_real_spawn_and_tell_replies_to_a_state_query_of_the_targe
             vec![("terminal.state".to_owned(), json!({ "surface": target }))],
             "{id} {methods:?}"
         );
+    }
+}
+
+/// pi 대화를 읽는 선언. id_format이 uuid면 `--session-id`로 준 다른 형식의 세션에서 명령이 거절되고,
+/// suppress_env_surface가 켜지면 pi 안에서 `--surface`를 생략한 명령이 부모를 잃는다.
+#[test]
+fn a_pi_conversation_is_read_as_a_caller_that_keeps_its_surface() {
+    let manifest = manifest();
+    let contributes = contributes(&manifest);
+    let want: toml::Table = r#"
+        requires_caller_context = ["codex"]
+        [[caller_context]]
+        provider = "pi"
+        id_env = "PI_SESSION_ID"
+        id_format = "text"
+        id_field = "session_id"
+        path_env = [{ env = "PI_CODING_AGENT_DIR", field = "agent_dir" }]
+        executable = "pi"
+        suppress_env_surface = false
+    "#
+    .parse()
+    .unwrap();
+    for key in ["requires_caller_context", "caller_context"] {
+        assert_eq!(contributes.get(key), want.get(key), "{key}");
     }
 }
 

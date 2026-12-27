@@ -2,16 +2,19 @@
 desc = "pi coding agent IPC namespace"
 
 [pi.cli]
-desc = "pi coding agent integration (launch, spawn, tell, children, parent, state, install, uninstall, kill)"
+desc = "pi coding agent integration (launch, spawn, tell, result, children, parent, state, install, uninstall, kill)"
 
 [pi.cli.sub.launch]
 description = "Launch pi in a new workspace"
 
 [pi.cli.sub.spawn]
-description = "Spawn a child pi instance into a workspace under a parent surface. Returns immediately with the child's session ID; the parent surface gets one line when the child finishes the turn it started, one line each time it waits for input, and one line when its terminal shell exits"
+description = "Spawn a child pi instance into a workspace under a parent surface. Returns immediately with the child's session ID; the parent surface gets one line when the child finishes the turn it started, one line each time it waits for input, and one line when its terminal shell exits. Called from a pi conversation, it also adds one line with a result ID when a turn of the child ends (read the final answer with tasty pi result); called from a Codex conversation, the final answer goes to that conversation instead of these lines"
 
 [pi.cli.sub.tell]
-description = "Send a message to a pi instance. Returns immediately; with a caller surface, that surface gets one line when the target finishes the turn this message started, one line each time it waits for input, and one line when its terminal shell exits. A tell to a target that is running or waiting for input may write a second finished-turn line"
+description = "Send a message to a pi instance. Returns immediately; with a caller surface, that surface gets one line when the target finishes the turn this message started, one line each time it waits for input, and one line when its terminal shell exits. A tell to a target that is running or waiting for input may write a second finished-turn line. Called from a pi conversation, it also adds one line with a result ID when a turn of the target ends (read the final answer with tasty pi result); called from a Codex conversation, the target must be its child and the final answer goes to that conversation. A tell from any other caller stops the earlier return of results"
+
+[pi.cli.sub.result]
+description = "Read a stored turn result of a child that a pi conversation started or told. With an ID, returns that result and its body; without one, lists the stored results without bodies. Results are kept for 7 days; when more than 1024 are stored, the oldest are deleted sooner"
 
 [pi.cli.sub.children]
 description = "List the children of a parent surface"
@@ -81,6 +84,9 @@ help = "Target pi surface ID to send the message to (defaults to caller's TASTY_
 
 [pi.cli.arg.tell_args.caller_surface]
 help = "Surface that should receive the completion notification (defaults to caller's TASTY_SURFACE_ID)"
+
+[pi.cli.arg.result_args.id]
+help = "Result ID from the notification line (16 lowercase hex characters)"
 
 [pi.cli.arg.notify_done_args.caller_surface]
 help = "Surface that issued the spawn/tell command and should receive the notification"
@@ -190,9 +196,25 @@ stale = " The latest foreground lookup found a shell for children at index [{ind
 turn_ended = "surface {target} finished its turn (via {kind})"
 needs_input = "surface {target} is waiting for input (via {kind})"
 exited = "surface {target} exited (via {kind})"
+result = "surface {target}: turn result {id} ({status}) is stored. Read it with: tasty pi result {id}"
+result_for_session = "surface {target}: turn result {id} ({status}) is stored for pi session {session}, which is not known to be the current session here. Read it with: tasty pi result {id}"
 bad_command = "Invalid 'command' value: {raw}. Use spawn or tell."
 bad_tail = "'event', 'done_from' and 'arm' are required: event is idle, idle-twice, input or exit, and the two numbers are non-negative integers."
 tail_too_large = "Invalid '{key}' value: {raw}. Use an integer no larger than 9223372036854775807, which the hook command can carry."
+
+[pi.result]
+bad_id = "Not a result ID: {id} (expected 16 lowercase hex characters)"
+not_found = "No stored result {id}. It may have expired (kept for 7 days) or never arrived. Run tasty pi result without an ID to list the stored results."
+no_data_dir = "The pi plugin has no data directory (the host did not set TASTY_PLUGIN_DATA_DIR), so it stores no turn results."
+
+[pi.caller]
+bad_session = "The pi session ID {raw} cannot be used to return results. Use a session ID with only letters, digits, '-' and '_'."
+
+[pi.codex]
+parent_failed = "Could not resolve the Codex parent through codex.parent (is the Codex plugin installed and enabled?): {error}"
+parent_malformed = "codex.parent returned an unexpected response: {resp}"
+parent_mismatch = "surface {surface} is not the parent surface of this Codex conversation. Omit --surface."
+not_a_child = "surface {surface} is not a child of this Codex conversation."
 
 [pi.hook]
 bad_task_field = "Hook field '{key}' must be a string"
