@@ -1,8 +1,9 @@
 //! 문서 위 주소 띠(HTML·CSS). 디자인 갤러리의 Markdown 주소 띠(`markdown-address-bar`)를 토큰 값으로 옮긴다.
 //!
-//! 로컬은 [필드 · Go], attach mirror 는 [Reload · 필드 · Go] 다. 모든 버튼은 IconButton ghost sm 과 같은
-//! 상자이고 글리프는 CSS mask 로 그려 버튼 글자색(hover·disabled)을 따른다. 필드가
-//! `md-address-go-hide-below` 보다 좁아질 폭에서는 Go 만 숨긴다(Enter 는 그대로).
+//! 로컬은 [폴더 · 이전 · 목록 · 다음 · 새로고침 · 필드 · Go], 원격(attach mirror)은
+//! [폴더 · 새로고침 · 필드 · Go] 다. 모든 버튼은 IconButton ghost sm 과 같은 상자이고 글리프는
+//! CSS mask 로 그려 버튼 글자색(hover·disabled)을 따른다. 필드가 `md-address-go-hide-below` 보다
+//! 좁아질 폭에서는 Go 만 숨긴다(Enter 는 그대로).
 //!
 //! 원격 경로로 직접 이동하다 실패하면 입력값을 남기고 띠 아래 오류 행을 그린다. 문장은 실패 종류마다
 //! 다르며 그 행은 다음 입력·Esc·성공에서 사라진다(`nav_script`). 결과 없이 [`ADDR_WAITING_AFTER_MS`]
