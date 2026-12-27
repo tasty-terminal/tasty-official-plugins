@@ -87,6 +87,21 @@ Claude 계정을 여럿 등록해 두고 실행마다 고른다. 계정마다 �
 - 인증 환경 변수(`ANTHROPIC_API_KEY` 등)는 지우지 않는다. 셸에 있으면 직접 친 `claude`는 로그인보다 그 값을 쓴다.
 - 플러그인을 꺼도 스크립트는 남는다. 끄기 전에 System default로 바꾸거나 파일을 지운다.
 
+### `claude` 셸 함수 (`install --shell-integration`)
+
+`tasty claude install --shell-integration on`은 Tasty 데이터 홈의 `shell-integrations/com.tasty.claude.shell.sh`를 만든다. 이 파일은 bash·zsh에 `claude` 함수를 정의하고, 함수는 프롬프트에서 직접 친 `claude`를 helper의 `shell` 모드로 넘긴다. helper는 [실행 줄](#실행-줄과-셸)의 `run`과 같은 준비를 거쳐 관리 실행으로 `claude`를 띄운다. 함수가 없어도 훅은 직접 친 `claude`의 상태를 보고하므로, 달라지는 것은 그 실행이 실행 ID와 `claude-run` 메타를 갖는 것이다.
+
+- `off`는 Tasty가 만든 함수 파일만 지운다. 생략하면 지금 상태를 유지하고, 처음 설치 때 생략하면 만들지 않는다. 응답의 `shell_integration`은 설치 뒤 그 파일이 있는지다. `uninstall`은 파일을 지운다.
+- 계정은 그 셸의 환경을 따른다. [터미널 환경](#터미널-환경)이 등록 계정의 홈을 내보낸 셸이면 그 계정, 아니면 `system`이다.
+- 함수는 표준 입력과 출력이 모두 터미널이고 `TASTY_SURFACE_ID`가 있을 때만 helper를 쓴다. 파이프·스크립트·Claude Code 안(`CLAUDECODE`)에서는 `command claude`를 그대로 실행한다. `command claude`로 부르면 함수를 거치지 않는다.
+- helper는 `mcp`·`update`·`doctor` 같은 하위 명령과 `-p`/`--print`, `-h`/`--help`, `-v`/`--version`, `--bg`/`--background`를 인자 그대로 `claude`에 넘긴다. 하위 명령 목록은 Claude Code 2.1.358 기준의 고정 목록이다. 목록에 없는 첫 낱말은 프롬프트로 보아 관리 실행으로 띄운다.
+- `system` 계정에서 계정 확인에 실패하면(Tasty CLI에 닿지 못함 등) 원인을 stderr에 쓰고 실행 ID 없이 `claude`를 띄운다. 등록 계정에서는 `run`과 같이 띄우지 않는다.
+- 사용자의 `claude` 셸 함수나 alias가 이미 있으면 그쪽이 우선하고 함수를 정의하지 않는다. 생성 표지가 없는 같은 이름의 파일은 덮어쓰거나 지우지 않는다. 이미 열린 셸은 다음 프롬프트에 함수를 읽고, 파일을 지운 뒤에는 읽어 둔 함수가 원래 `claude`로 넘긴다.
+- 플러그인은 시작할 때 설치된 파일의 내용이 지금 판과 다르면 다시 쓴다. 파일이 없으면 만들지 않는다.
+- 함수가 저장된 `default_permission_mode`를 붙이지는 않는다. 직접 친 `claude`의 권한 모드는 [권한 확인 건너뛰기](#권한-확인-건너뛰기-install---skip-permissions)로 정한다.
+
+도구 → **Claude Code 연동 설정** 창에도 같은 선택이 체크 상자로 있다.
+
 ### 일괄 재시작
 
 `claude.accounts_restart_all`은 세션이 있고 입력을 기다리는 로컬 Claude를 기본 계정으로 재개한다. 작업 중이거나 승인을 기다리는 세션은 건너뛰고 수를 알린다. 이미 기본 계정인 세션과 원격 터미널은 건드리지 않는다.

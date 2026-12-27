@@ -172,7 +172,7 @@ pub(crate) struct Inputs {
 }
 
 impl Inputs {
-    fn from_process() -> Inputs {
+    pub(super) fn from_process() -> Inputs {
         Inputs {
             surface_env: std::env::var("TASTY_SURFACE_ID").ok(),
             parent_home: std::env::var_os("TASTY_PARENT_HOME"),
@@ -340,7 +340,7 @@ pub(crate) fn main(args: &[OsString]) -> i32 {
 }
 
 #[cfg(unix)]
-fn launch(mut command: Command) -> i32 {
+pub(super) fn launch(mut command: Command) -> i32 {
     use std::os::unix::process::CommandExt;
     let error = command.exec();
     tracing::error!("cannot start {}: {error}", program_name(&command));
@@ -348,7 +348,7 @@ fn launch(mut command: Command) -> i32 {
 }
 
 #[cfg(windows)]
-fn launch(mut command: Command) -> i32 {
+pub(super) fn launch(mut command: Command) -> i32 {
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {

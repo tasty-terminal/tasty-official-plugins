@@ -22,6 +22,7 @@ pub(crate) mod resolve;
 pub(crate) mod restart_all;
 pub(crate) mod resume;
 pub(crate) mod shell_env;
+pub(crate) mod shell_fn;
 pub(crate) mod spec;
 mod word;
 

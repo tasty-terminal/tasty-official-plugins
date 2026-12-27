@@ -175,6 +175,8 @@ skip_invalid = "skip_permissions는 on 또는 off여야 합니다"
 skip_on_note = "Claude Code가 권한 확인 없이 시작합니다(Claude 설정의 permissions.defaultMode = bypassPermissions). 지우려면 'tasty claude install --skip-permissions off'를 실행하세요."
 skip_off_note = "Claude Code가 자체 설정대로 권한을 확인합니다. 기본으로 권한 확인 없이 시작하려면 'tasty claude install --skip-permissions on'을 실행하세요."
 skip_question = "Claude Code를 기본으로 권한 확인 없이 시작할까요? Claude 설정에 permissions.defaultMode = bypassPermissions를 씁니다."
+shell_invalid = "shell_integration은 on 또는 off여야 합니다"
+shell_failed = "훅은 저장했지만 claude 셸 함수는 바꾸지 못했습니다: {}"
 
 [claude.profile]
 no_data_dir = "호스트가 TASTY_PLUGIN_DATA_DIR을 제공하지 않아 플러그인 데이터 디렉터리를 사용할 수 없습니다. 프로필을 등록하거나 적용할 수 없습니다."
@@ -262,7 +264,7 @@ description = "서피스의 Claude를 재시작하고 같은 세션 재개(지�
 description = "자식 인스턴스에 지속되는 Claude 세션 프로필 부착(--child의 서피스를 찾아 'claude reboot --profile'과 같은 순서 실행). 자식만 재시작하므로 reboot와 달리 호출자의 턴은 중단하지 않습니다. 재시작 자체는 줄을 남기지 않습니다. 자식이 다음에 시작한 턴을 끝내면 한 줄, 입력을 기다릴 때마다 한 줄, 종료하면 한 줄을 호출자 서피스에 남깁니다."
 
 [claude.cli.sub.install]
-description = "Tasty 훅과 Claude 완료 알림 mod를 설치하거나 갱신합니다. 기존 사용자 훅과 플러그인 경로를 보존합니다. --skip-permissions on|off는 Claude Code를 권한 확인 없이 시작할지도 정합니다. 응답에는 installed·updated 훅 이벤트, mod_updated, skip_permissions(지금 Claude 설정의 상태)와 바꾸는 방법을 적은 note가 나옵니다."
+description = "Tasty 훅과 Claude 완료 알림 mod를 설치하거나 갱신합니다. 기존 사용자 훅과 플러그인 경로를 보존합니다. --skip-permissions on|off는 Claude Code를 권한 확인 없이 시작할지도 정합니다. --shell-integration on|off는 Tasty 터미널의 claude 셸 함수를 설치하거나 지웁니다. 응답에는 installed·updated 훅 이벤트, mod_updated, skip_permissions(지금 Claude 설정의 상태), shell_integration(함수 파일이 있는지)과 skip_permissions를 바꾸는 방법을 적은 note가 나옵니다."
 
 [claude.cli.sub.uninstall]
 description = "Tasty 훅과 관리되는 완료 알림 mod 경로·파일을 제거하고 다른 사용자 설정은 보존합니다."
@@ -855,6 +857,9 @@ help = "연결한 서버의 mirror surface: 이 Tasty 대신 그 서버의 계�
 [claude.cli.arg.install_args.skip_permissions]
 help = "Claude Code를 기본으로 권한 확인 없이 시작합니다(on/off). Claude 설정의 permissions.defaultMode = bypassPermissions를 쓰거나 지우며, --dangerously-skip-permissions와 같은 모드입니다. 이 구성 폴더를 쓰는 모든 Claude Code에 적용됩니다. 생략하면 지금 값을 유지합니다."
 
+[claude.cli.arg.install_args.shell_integration]
+help = "Tasty 터미널의 claude 셸 함수를 설치하거나 지웁니다(on/off). 함수가 있으면 프롬프트에서 직접 친 claude가 그 셸이 쓰는 계정의 계정 실행으로 시작합니다. 생략하면 지금 상태를 유지합니다."
+
 [picker]
 restart_running = "실행 중인 Claude를 기본 계정으로 다시 시작"
 title = "Claude Code 계정"
@@ -881,6 +886,8 @@ title = "Claude Code 연동 설정"
 description = "Claude 설정에 Tasty 훅과 완료 알림 mod를 설치합니다."
 skip = "권한 확인 건너뛰기(bypassPermissions)"
 help = "지금 Claude 설정에 있는 값을 보여 줍니다. 켜면 permissions.defaultMode = bypassPermissions를 씁니다. --dangerously-skip-permissions와 같은 모드이며 이 구성 폴더를 쓰는 모든 Claude Code에 적용됩니다. 끄면 그 값만 지웁니다."
+shell = "직접 친 claude를 Tasty 계정 실행으로 시작"
+shell_help = "Tasty 터미널에 claude 셸 함수를 추가합니다. 프롬프트에서 직접 친 claude가 Tasty가 띄운 것처럼 실행 ID를 가지고 시작합니다. 이미 있는 claude 함수나 alias가 우선합니다. 새 셸부터 적용되며, 끄면 함수 파일을 지웁니다."
 apply = "적용"
 written = "저장했습니다. 새 Claude 세션부터 반영됩니다."
 present = "Claude 설정에 Tasty 훅이 있습니다."

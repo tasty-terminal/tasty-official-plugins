@@ -175,6 +175,8 @@ skip_invalid = "skip_permissions は on または off でなければなりま�
 skip_on_note = "Claude Code は権限確認なしで起動します（Claude 設定の permissions.defaultMode = bypassPermissions）。削除するには 'tasty claude install --skip-permissions off' を実行してください。"
 skip_off_note = "Claude Code は自身の設定どおりに権限を確認します。既定で権限確認なしで起動するには 'tasty claude install --skip-permissions on' を実行してください。"
 skip_question = "Claude Code を既定で権限確認なしで起動しますか？Claude の設定に permissions.defaultMode = bypassPermissions を書き込みます。"
+shell_invalid = "shell_integration は on または off でなければなりません"
+shell_failed = "フックは保存しましたが、claude シェル関数は変更できませんでした: {}"
 
 [claude.profile]
 no_data_dir = "plugin data directory が利用できません(ホストが TASTY_PLUGIN_DATA_DIR を注入していません) — プロファイルを登録・アタッチできません"
@@ -262,7 +264,7 @@ description = "サーフェスのClaudeを再起動し同じセッションを�
 description = "子インスタンスに永続的なClaudeセッションプロファイルを適用（--childのサーフェスを解決し 'claude reboot --profile' と同じ手順を実行）。子だけを再起動するためrebootと異なり呼び出し元のターンは中断しません。再起動そのものは行を残しません。子が次に始めたターンを終えると1行、入力待ちのたびに1行、終了すると1行を呼び出し元に残します。"
 
 [claude.cli.sub.install]
-description = "Tasty フックと Claude 完了通知 mod をインストールまたは更新します。既存のユーザーフックとプラグインパスを保持します。--skip-permissions on|off は Claude Code を権限確認なしで起動するかどうかも設定します。応答には installed・updated フックイベント、mod_updated、skip_permissions（現在の Claude 設定の状態）、変更方法を示す note が含まれます。"
+description = "Tasty フックと Claude 完了通知 mod をインストールまたは更新します。既存のユーザーフックとプラグインパスを保持します。--skip-permissions on|off は Claude Code を権限確認なしで起動するかどうかも設定します。--shell-integration on|off は Tasty ターミナルの claude シェル関数をインストールまたは削除します。応答には installed・updated フックイベント、mod_updated、skip_permissions（現在の Claude 設定の状態）、shell_integration（関数ファイルがあるかどうか）、skip_permissions の変更方法を示す note が含まれます。"
 
 [claude.cli.sub.uninstall]
 description = "Tasty フックと管理対象の完了通知 mod パス・ファイルを削除し、他のユーザー設定を保持します。"
@@ -855,6 +857,9 @@ help = "接続したサーバーの mirror surface: この Tasty の代わりに
 [claude.cli.arg.install_args.skip_permissions]
 help = "Claude Code を既定で権限確認なしで起動します（on/off）。Claude 設定の permissions.defaultMode = bypassPermissions を書き込むか削除します。--dangerously-skip-permissions と同じモードです。この構成フォルダーを使うすべての Claude Code に適用されます。省略すると現在の値を保持します。"
 
+[claude.cli.arg.install_args.shell_integration]
+help = "Tasty ターミナルの claude シェル関数をインストールまたは削除します（on/off）。関数があると、プロンプトで入力した claude はそのシェルが使うアカウントのアカウント実行として起動します。省略すると現在の状態を保持します。"
+
 [picker]
 restart_running = "実行中の Claude を既定のアカウントで再起動"
 title = "Claude Code のアカウント"
@@ -881,6 +886,8 @@ title = "Claude Code 連携設定"
 description = "Claude 設定に Tasty フックと完了通知 mod をインストールします。"
 skip = "権限確認を省略（bypassPermissions）"
 help = "現在の Claude 設定の値を表示します。オンにすると permissions.defaultMode = bypassPermissions を書き込みます。--dangerously-skip-permissions と同じモードで、この構成フォルダーを使うすべての Claude Code に適用されます。オフにするとその値だけを削除します。"
+shell = "入力した claude を Tasty のアカウント実行として起動"
+shell_help = "Tasty ターミナルに claude シェル関数を追加します。プロンプトで入力した claude が、Tasty が起動したものと同じく実行 ID 付きで起動します。既存の claude 関数やエイリアスが優先されます。新しいシェルから適用され、オフにすると関数ファイルを削除します。"
 apply = "適用"
 written = "保存しました。新しい Claude セッションから反映されます。"
 present = "Claude 設定に Tasty フックがあります。"

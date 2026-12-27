@@ -44,7 +44,7 @@ pub(crate) fn base_config_dir_from_env() -> Option<OsString> {
     )
 }
 
-fn quote(text: &str) -> String {
+pub(super) fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 

@@ -594,6 +594,7 @@ impl Plugin for ClaudePlugin {
         // 안에서 로그로 남긴다.
         input_default::register_input_default_within_limit(host.clone());
         tasty_setup_panel::declare(&host);
+        account_run::shell_fn::refresh();
         tasty_account_picker::declare(&host);
         self.account_mismatch.start(&host);
         if let Err(e) = bus.subscribe("surface.focused") {
@@ -714,7 +715,10 @@ fn error_scan_loop(scanner: Arc<Mutex<ErrorScanner>>, host: HostHandle, idle_tem
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args_os().skip(1);
     let mode = args.next();
-    if let Some(mode) = mode.as_deref().filter(|m| *m == "run" || *m == "login") {
+    if let Some(mode) = mode
+        .as_deref()
+        .filter(|m| *m == "run" || *m == "login" || *m == account_run::shell_fn::MODE)
+    {
         // 계정 실행 helper는 사용자의 터미널에서 실행된다. 경고 이상만 시각·모듈 없이 stderr로 내
         // 사용자가 원인 문장을 그대로 읽게 한다.
         tracing_subscriber::fmt()
@@ -727,8 +731,10 @@ fn main() -> anyhow::Result<()> {
         let rest: Vec<std::ffi::OsString> = args.collect();
         std::process::exit(if mode == "run" {
             account_run::helper::main(&rest)
-        } else {
+        } else if mode == "login" {
             account_run::login::main(&rest)
+        } else {
+            account_run::shell_fn::main(&rest)
         });
     }
     tracing_subscriber::fmt()

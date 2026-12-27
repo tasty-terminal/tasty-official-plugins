@@ -304,6 +304,8 @@ pub(crate) struct InstallChanges {
     pub permissions_updated: bool,
     /// 설치 뒤 설정이 권한 확인을 건너뛰는 모드인가. 상태이며 변경 여부가 아니다.
     pub skip_permissions: bool,
+    /// Whether the `claude` shell function file exists after the install. A state, not a change.
+    pub shell_integration: bool,
 }
 
 impl InstallChanges {
@@ -457,6 +459,21 @@ fn skip_option(params: &Value, tr: &Translator) -> Result<Option<bool>> {
     }
 }
 
+/// The `shell_integration` argument. Absent means keep the current state; a value other than `on` or
+/// `off` is an error, not an omission.
+fn shell_option(params: &Value, tr: &Translator) -> Result<Option<bool>> {
+    match params.get("shell_integration") {
+        None => Ok(None),
+        Some(value) => match value.as_str() {
+            Some("on") => Ok(Some(true)),
+            Some("off") => Ok(Some(false)),
+            _ => Err(anyhow::anyhow!(
+                tr.t("claude.install.shell_invalid").to_string()
+            )),
+        },
+    }
+}
+
 /// 설정의 `permissions.defaultMode`가 권한 확인을 건너뛰는 모드인가.
 fn skips_permissions(root: &Value) -> bool {
     root.pointer("/permissions/defaultMode")
@@ -524,13 +541,23 @@ pub(crate) fn setup_fields(tr: &Translator) -> Result<Vec<tasty_setup_panel::Fie
     } else {
         json!({})
     };
-    Ok(vec![Field {
-        key: "skip_permissions",
-        label: tr.t("setup.skip").into(),
-        help: tr.t("setup.help").into(),
-        initial_status: has_tasty_hooks(&root).then(|| tr.t("setup.present").to_owned()),
-        value: FieldValue::Toggle(skips_permissions(&root)),
-    }])
+    let shell = crate::account_run::shell_fn::apply(None).map_err(|e| e.to_string())?;
+    Ok(vec![
+        Field {
+            key: "skip_permissions",
+            label: tr.t("setup.skip").into(),
+            help: tr.t("setup.help").into(),
+            initial_status: has_tasty_hooks(&root).then(|| tr.t("setup.present").to_owned()),
+            value: FieldValue::Toggle(skips_permissions(&root)),
+        },
+        Field {
+            key: "shell_integration",
+            label: tr.t("setup.shell").into(),
+            help: tr.t("setup.shell_help").into(),
+            initial_status: None,
+            value: FieldValue::Toggle(shell),
+        },
+    ])
 }
 
 /// `claude.install` IPC 핸들러이자 설정 창의 적용 동작. 응답의 `skip_permissions`는 설치 뒤 설정의 상태다.
@@ -549,6 +576,7 @@ pub(crate) fn handle_install(params: &Value, tr: &Translator) -> Result<Value, I
         "mod_updated": changes.mod_updated,
         "permissions_updated": changes.permissions_updated,
         "skip_permissions": changes.skip_permissions,
+        "shell_integration": changes.shell_integration,
         "note": tr.t(note),
     }))
 }
@@ -635,8 +663,13 @@ pub(crate) fn ask_then_install<H>(
 }
 
 fn run_install(params: &Value, tr: &Translator) -> Result<InstallChanges> {
+    // Both options are read before anything is written, so a bad value changes nothing.
     let requested = skip_option(params, tr)?;
-    install_into_file(&shared_settings_path(tr)?, requested, tr)
+    let shell = shell_option(params, tr)?;
+    let mut changes = install_into_file(&shared_settings_path(tr)?, requested, tr)?;
+    changes.shell_integration = crate::account_run::shell_fn::apply(shell)
+        .map_err(|e| anyhow::anyhow!(tr.t_fmt("claude.install.shell_failed", &e.to_string())))?;
+    Ok(changes)
 }
 
 /// 설정 파일에 hook 을 넣거나 기존 Tasty 항목을 현재 형식으로 바꾼다. 바뀐 것이 없으면 파일을 쓰지 않는다.
@@ -672,7 +705,11 @@ fn install_into_file(
 
 /// `claude.uninstall` IPC 핸들러. settings가 없어도 남은 관리 mod 파일을 제거한다.
 pub(crate) fn run_uninstall(tr: &Translator) -> Result<Vec<&'static str>> {
-    uninstall_from_file(&shared_settings_path(tr)?)
+    let mut removed = uninstall_from_file(&shared_settings_path(tr)?)?;
+    if crate::account_run::shell_fn::remove()? {
+        removed.push("shell-function");
+    }
+    Ok(removed)
 }
 
 fn uninstall_from_file(path: &std::path::Path) -> Result<Vec<&'static str>> {
@@ -753,6 +790,19 @@ mod tests {
         let mut broken = json!({"permissions":[]});
         assert!(apply_skip_option(&mut broken, Some(true), &tr).is_err());
         assert_eq!(broken, json!({"permissions":[]}));
+    }
+
+    #[test]
+    fn the_shell_choice_is_explicit_and_invalid_input_is_not_omission() {
+        let tr = test_translator();
+        assert_eq!(shell_option(&json!({}), &tr).unwrap(), None);
+        let on = json!({"shell_integration": "on"});
+        assert_eq!(shell_option(&on, &tr).unwrap(), Some(true));
+        let off = json!({"shell_integration": "off"});
+        assert_eq!(shell_option(&off, &tr).unwrap(), Some(false));
+        for bad in [json!(true), json!("yes"), json!(null)] {
+            assert!(shell_option(&json!({"shell_integration": bad}), &tr).is_err());
+        }
     }
 
     #[test]

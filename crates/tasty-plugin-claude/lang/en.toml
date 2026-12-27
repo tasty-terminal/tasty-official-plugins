@@ -176,6 +176,8 @@ skip_invalid = "skip_permissions must be on or off"
 skip_on_note = "Claude Code starts without permission prompts (permissions.defaultMode = bypassPermissions in the Claude settings). Run 'tasty claude install --skip-permissions off' to remove it."
 skip_off_note = "Claude Code asks for permission as its own settings say. To start it without permission prompts by default, run 'tasty claude install --skip-permissions on'."
 skip_question = "Start Claude Code without permission prompts by default? This writes permissions.defaultMode = bypassPermissions to the Claude settings."
+shell_invalid = "shell_integration must be on or off"
+shell_failed = "The hooks were saved, but the claude shell function was not changed: {}"
 
 [claude.profile]
 no_data_dir = "plugin data directory not available (host did not inject TASTY_PLUGIN_DATA_DIR) — cannot register or attach profiles"
@@ -263,7 +265,7 @@ description = "Restart the Claude instance in a surface and resume the same sess
 description = "Attach a persistent Claude session profile to a CHILD instance (resolves --child to its surface, then runs the same sequence as 'claude reboot --profile' on it). Unlike reboot, this does NOT cut off the caller's turn — only the child restarts. The restart itself writes no line; the caller surface gets one line when the child next finishes a turn it started, one line each time it waits for input, and one line when it exits."
 
 [claude.cli.sub.install]
-description = "Install or update Tasty hooks and the managed Claude notification mod; preserve existing user hooks and plugin paths. --skip-permissions on|off also sets whether Claude Code starts without permission prompts. The response includes installed and updated hook events, mod_updated, skip_permissions (the state now in the Claude settings) and a note on how to change it."
+description = "Install or update Tasty hooks and the managed Claude notification mod; preserve existing user hooks and plugin paths. --skip-permissions on|off also sets whether Claude Code starts without permission prompts. --shell-integration on|off installs or removes the claude shell function of Tasty terminals. The response includes installed and updated hook events, mod_updated, skip_permissions (the state now in the Claude settings), shell_integration (whether the function file exists) and a note on how to change skip_permissions."
 
 [claude.cli.sub.uninstall]
 description = "Remove Tasty hooks and the managed notification mod path/assets, preserving other user settings."
@@ -856,6 +858,9 @@ help = "A mirrored surface of an attached server: list the accounts of that serv
 [claude.cli.arg.install_args.skip_permissions]
 help = "Start Claude Code without permission prompts by default (on/off): writes or removes permissions.defaultMode = bypassPermissions in the Claude settings, the same mode as --dangerously-skip-permissions. It applies to every Claude Code that uses this configuration folder. Omit to keep the current value."
 
+[claude.cli.arg.install_args.shell_integration]
+help = "Install or remove the claude shell function of Tasty terminals (on/off). With the function, a claude typed at the prompt starts as an account run of the account that shell uses. Omit to keep the current state."
+
 [picker]
 restart_running = "Restart running Claude with the default account"
 title = "Claude Code accounts"
@@ -882,6 +887,8 @@ title = "Set up Claude Code"
 description = "Install the Tasty hooks and the notification mod in the Claude settings."
 skip = "Skip permission prompts (bypassPermissions)"
 help = "Shows the value now in the Claude settings. On writes permissions.defaultMode = bypassPermissions, the same mode as --dangerously-skip-permissions, for every Claude Code that uses this configuration folder. Off removes only that value."
+shell = "Run a typed claude as a Tasty account run"
+shell_help = "Adds a claude shell function to Tasty terminals. A claude typed at the prompt then starts with a run ID, like one Tasty launches. An existing claude function or alias takes precedence. New shells pick it up; off removes the function file."
 apply = "Apply"
 written = "Saved. New Claude sessions use it."
 present = "Tasty hooks are in the Claude settings."
