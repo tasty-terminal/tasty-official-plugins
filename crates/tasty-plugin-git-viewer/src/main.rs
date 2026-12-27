@@ -4,6 +4,7 @@
 //! 로컬 저장소는 직접 읽고 원격 미러는 호스트 IPC로 조회한다.
 //! 호스트가 팝업 외곽과 입력을 관리하며 플러그인은 받은 테마로 내용을 그린다.
 
+mod commit_time;
 mod render;
 
 use std::path::PathBuf;
@@ -689,6 +690,65 @@ mod remote_reply_tests {
         assert!(should_apply_remote_reply(Some(7), 7));
         assert!(!should_apply_remote_reply(Some(7), 8));
         assert!(!should_apply_remote_reply(None, 7));
+    }
+}
+
+#[cfg(test)]
+mod remote_snapshot_time_tests {
+    use super::*;
+    use crate::commit_time::commit_time_text;
+    use jiff::tz::TimeZone;
+    use serde_json::json;
+
+    /// 커밋 하나가 든 `mirror.git.query_result` 스냅샷을 반영한 뒤의 그 커밋.
+    fn received(log_entry: Value) -> git::LogEntry {
+        let mut state = ViewerState::default();
+        state.apply_remote_snapshot(json!({
+            "worktrees": [],
+            "active_worktree_path": "/repo",
+            "status_entries": [],
+            "log_entries": [log_entry],
+        }));
+        assert_eq!(state.error, None);
+        assert_eq!(state.log_entries.len(), 1);
+        state.log_entries.remove(0)
+    }
+
+    fn seoul() -> TimeZone {
+        TimeZone::get("Asia/Seoul").expect("Asia/Seoul 시간대")
+    }
+
+    #[test]
+    fn absolute_time_in_a_snapshot_follows_the_viewer_zone() {
+        let entry = received(json!({
+            "oid_short": "0123abc",
+            "summary": "s",
+            "author": "a",
+            "time": "2026-11-18 00:30",
+            "unix_secs": 1_794_961_800_i64,
+            "offset_minutes": 540,
+            "refs": [],
+        }));
+        assert_eq!(entry.offset_minutes, Some(540));
+        assert_eq!(
+            commit_time_text(&entry, &TimeZone::UTC),
+            "2026-11-18 00:30 UTC"
+        );
+        assert_eq!(commit_time_text(&entry, &seoul()), "2026-11-18 09:30 KST");
+    }
+
+    /// 이전 서버의 스냅샷에는 `unix_secs`와 `offset_minutes`가 없다.
+    #[test]
+    fn old_server_snapshot_is_accepted_and_marked_utc() {
+        let entry = received(json!({
+            "oid_short": "0123abc",
+            "summary": "s",
+            "author": "a",
+            "time": "2026-11-18 00:30",
+            "refs": [],
+        }));
+        assert_eq!(entry.unix_secs, None);
+        assert_eq!(commit_time_text(&entry, &seoul()), "2026-11-18 00:30 UTC");
     }
 }
 

@@ -36,6 +36,12 @@ git **status / log / diff 를 읽기 전용**으로 보여주는 popup 을 제�
   주고 자연어 폴백을 만들지 않는다(호출자 주입, [공용 위젯의 문자열](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/i18n.md#공용-위젯의-문자열--호출자-주입)
   가이드 참조). plugin 이 빈 값을 자기 lang 의 `git_viewer.no_message` / `git_viewer.unknown_author` 로 그리므로
   로컬·원격(mirror) 조회 모두 plugin 로케일(`TASTY_LOCALE`)을 따른다.
+- **커밋 시각** — 로컬·원격(mirror) 조회 모두 `LogEntry.unix_secs`(음수 포함)를 **보는 쪽 컴퓨터의 시간대**로
+  바꾸고 시간대 약어를 붙여 그린다(예: `2026-11-18 09:30 KST`). `unix_secs`는 절대 시각이므로 커밋 당시
+  오프셋인 `offset_minutes`를 더하지 않는다. `time`만 보내는 이전 서버의 문자열에는 `UTC`를 붙인다.
+  표시할 수 있는 범위를 벗어난 `unix_secs`는 빈 칸이다. 시간대는 그릴 때마다 다시 얻으므로 OS 시간대를
+  바꾸면 라이브러리 캐시(5분)가 지난 뒤 다음 그리기부터 반영된다. 기준은 본체의
+  [시각과 시간대](https://github.com/tasty-terminal/tasty/blob/develop/docs/design/systems/time.md#원격-시각)다.
 - **fs 접근** — git2 가 파일을 직접 읽어(host fs 포트 우회) worktree 가 cwd 밖에 있어도 읽는다.
 - **attach mirror 워크스페이스** — 로컬 프로세스에 실제 PTY/파일시스템이 없는 mirror surface
   에서 열리면(`popup.open` context 의 `mirror`/`local_surface_id`), 로컬 `git2::Repository::
@@ -71,6 +77,9 @@ git **status / log / diff 를 읽기 전용**으로 보여주는 popup 을 제�
 - Given attach mirror 워크스페이스에서 popup 열기 Then 원격 저장소의 실제 status/log/diff/
       worktrees 가 표시된다(로컬 host 의 정보나 "No git repository found" 오표시가 아님).
 - Given mirror popup 에서 Refresh Then 원격에 새 커밋이 생겼으면 목록에 반영된다.
+- Given UTC 2026-11-18 00:30 커밋 When 시간대가 Asia/Seoul 인 컴퓨터에서 보기 Then 로컬·mirror 모두
+      `2026-11-18 09:30 KST` 로 표시된다(커밋 당시 오프셋과 무관).
+- Given `time` 만 보내는 이전 서버의 mirror Then 커밋 시각이 `UTC` 표기와 함께 표시된다.
 
 ## 화면
 

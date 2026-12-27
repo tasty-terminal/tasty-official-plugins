@@ -22,8 +22,10 @@ use tasty_ui_widgets::{
 use tasty_ui_widgets::{RowParent, RowState};
 
 use diff::{diff_toolbar, draw_diff};
+use jiff::tz::TimeZone;
 
 use crate::ViewerState;
+use crate::commit_time::{commit_time_text, local_zone};
 use tasty_git_core::{FileStatus, LogEntry, StatusEntry, WorktreeEntry};
 
 // 공용 토큰에 대응하지 않는 화면 전용 치수.
@@ -62,6 +64,17 @@ fn prop(size: f32) -> FontId {
 
 /// 팝업의 헤더·저장소 정보·본문을 그린다.
 pub(crate) fn draw(ctx: &egui::Context, theme: &Theme, state: &mut ViewerState, tr: &Translator) {
+    draw_in_zone(ctx, theme, state, tr, &local_zone());
+}
+
+/// [`draw`]를 커밋 시각의 시간대 `zone`으로 그린다.
+fn draw_in_zone(
+    ctx: &egui::Context,
+    theme: &Theme,
+    state: &mut ViewerState,
+    tr: &Translator,
+    zone: &TimeZone,
+) {
     let frame = egui::Frame::new()
         .fill(theme.bg_panel().to_egui())
         .inner_margin(egui::Margin::ZERO);
@@ -83,7 +96,7 @@ pub(crate) fn draw(ctx: &egui::Context, theme: &Theme, state: &mut ViewerState, 
                     }
                     return;
                 }
-                body(ui, theme, state, tr);
+                body(ui, theme, state, tr, zone);
             })
     });
 }
@@ -286,7 +299,7 @@ fn error_line(ui: &mut egui::Ui, theme: &Theme, err: &str) {
     let fits = if text_right > text_left {
         // 글자 클립의 왼쪽은 글자 시작보다 한 물리 픽셀 바깥(보통 아이콘과의 빈 간격 안)에 둔다.
         // 아이콘은 이 클립 밖에서 따로 그린다. 첫 글리프가 클립 왼쪽 경계에 붙어 있으면, 호스트가
-        // 표면 원점만큼 옮긴 뒤 반올림한 scissor에 첫 열이 잘릴 수 있다([`error_text_fits`]).
+        // 표면 원점만큼 옮긴 뒤 반올림한 scissor에 첫 열이 잘릴 수 있다([`text_fits_clip`]).
         // 글자 시작 왼쪽으로 한 물리 픽셀 안에서 나가는 글리프(`j`, `/`)는 이 클립 안에 그려진다.
         let edge = 1.0 / ui.ctx().pixels_per_point();
         let text_clip = Rect::from_min_max(
@@ -298,7 +311,7 @@ fn error_line(ui: &mut egui::Ui, theme: &Theme, err: &str) {
         let pos = Align2::LEFT_CENTER
             .anchor_size(egui::pos2(text_left, rect.center().y), galley.size())
             .min;
-        let fits = error_text_fits(ui.ctx(), &galley, pos, painter.clip_rect());
+        let fits = text_fits_clip(ui.ctx(), &galley, pos, painter.clip_rect());
         painter.galley(pos, galley, ink);
         fits
     } else {
@@ -309,7 +322,7 @@ fn error_line(ui: &mut egui::Ui, theme: &Theme, err: &str) {
     }
 }
 
-/// 오류 글자가 실제 글자 클립 안에 다 그려지는가.
+/// 한 줄 글자(오류 띠, 커밋 시각)가 실제 글자 클립 안에 다 그려지는가.
 /// 테셀레이터가 글자 원점을 물리 픽셀에 맞춘 뒤의 메시 경계를, 호스트가 반올림해 쓰는
 /// 물리 픽셀 클립과 비교한다. 레이아웃 폭(`galley.rect`)은 글리프 메시보다 좁을 수 있어 쓰지 않는다.
 ///
@@ -322,17 +335,17 @@ fn error_line(ui: &mut egui::Ui, theme: &Theme, err: &str) {
 /// - 왼쪽·위: 원점이 무엇이든 호스트 scissor의 시작은 반올림 전 클립 경계에서 반 픽셀 넘게
 ///   안쪽으로 오지 않는다. 경계와 같은 거리면(원점 소수부가 맞아 반올림이 올라가면) 메시 시작에
 ///   놓인 첫 픽셀 중심이 잘린다. 그래서 메시 시작이 반올림 전 경계보다 뒤일 때만 다 보인다.
-///   그 차이는 [`ERROR_CLIP_START_MARGIN_PX`] 이상이어야 한다. 호스트는 두 값에 같은 원점을
+///   그 차이는 [`TEXT_CLIP_START_MARGIN_PX`] 이상이어야 한다. 호스트는 두 값에 같은 원점을
 ///   f32로 더하므로, 로컬에서 그보다 작은 차이(ppp가 1보다 한 f32 간격 작을 때의 4e-6 px 등)는
-///   더한 뒤 사라져 두 값이 같은 반 픽셀에 놓일 수 있다. 글자 클립 왼쪽을 글자 시작보다 한 물리
+///   더한 뒤 사라져 두 값이 같은 반 픽셀에 놓일 수 있다. 오류 띠는 글자 클립 왼쪽을 글자 시작보다 한 물리
 ///   픽셀 바깥에 두므로([`error_line`]) 글리프가 글자 시작 왼쪽으로 나가지 않으면 이 조건을 만족한다.
 /// - 오른쪽·아래: ppp가 2의 거듭제곱이고 반올림 전 클립 끝 × ppp가 정수 물리 픽셀이면, 이동과
 ///   반올림이 f32에서 정확하고 원점이 분수여도 호스트 scissor 끝이 그 경계와 반 픽셀 안에서
 ///   어긋나지 않아 반올림한 클립 경계와의 비교가 호스트와 맞는다. 호스트가 보내는 폭은 정수
 ///   물리 px이지만 여백(pt)에 ppp를 곱한 값은 ppp가 1보다 작으면 정수가 아닐 수 있어, 이 조건은
 ///   계산한 끝 값으로 본다. 그 밖에는 호스트의 이동과 반올림이 경계를 한 픽셀 옮길 수 있으므로
-///   끝이 반올림한 클립 경계에서 한 픽셀 안이면 잘린 것으로 본다([`error_clip_slack_px`]).
-fn error_text_fits(ctx: &egui::Context, galley: &Galley, pos: Pos2, clip: Rect) -> bool {
+///   끝이 반올림한 클립 경계에서 한 픽셀 안이면 잘린 것으로 본다([`text_clip_slack_px`]).
+fn text_fits_clip(ctx: &egui::Context, galley: &Galley, pos: Pos2, clip: Rect) -> bool {
     if clip.width() <= 0.0 || clip.height() <= 0.0 {
         return false;
     }
@@ -351,7 +364,7 @@ fn error_text_fits(ctx: &egui::Context, galley: &Galley, pos: Pos2, clip: Rect) 
     let px = |v: f32| v * ppp;
     let clip_px = |v: f32| (v * ppp).round();
     let end_fits = |end: f32, edge: f32| {
-        let slack = error_clip_slack_px(ppp, px(edge));
+        let slack = text_clip_slack_px(ppp, px(edge));
         let edge = clip_px(edge);
         if slack > 0.0 {
             edge - end > slack
@@ -359,7 +372,7 @@ fn error_text_fits(ctx: &egui::Context, galley: &Galley, pos: Pos2, clip: Rect) 
             end <= edge
         }
     };
-    let start_fits = |start: f32, edge: f32| px(start) - px(edge) >= ERROR_CLIP_START_MARGIN_PX;
+    let start_fits = |start: f32, edge: f32| px(start) - px(edge) >= TEXT_CLIP_START_MARGIN_PX;
     start_fits(mesh.min.x, clip.min.x)
         && end_fits(px(mesh.max.x), clip.max.x)
         && start_fits(mesh.min.y, clip.min.y)
@@ -371,11 +384,11 @@ fn error_text_fits(ctx: &egui::Context, galley: &Galley, pos: Pos2, clip: Rect) 
 /// 넘지 않는다. 그 크기에서 f32 간격은 1/512 px이고, 호스트의 이동(원점 ÷ ppp를 더한 뒤 ppp를
 /// 곱함)은 그 간격 몇 개만큼 값을 옮긴다. 1/64 px는 그 간격의 8배라 이보다 큰 차이는 더한 뒤에도
 /// 남는다. 차이가 이보다 작아 잘림으로 보는 경우에는 실제로 다 그려져도 툴팁이 붙을 뿐이다.
-const ERROR_CLIP_START_MARGIN_PX: f32 = 1.0 / 64.0;
+const TEXT_CLIP_START_MARGIN_PX: f32 = 1.0 / 64.0;
 
 /// 오른쪽·아래 끝의 잘림 여유(물리 px). ppp가 2의 거듭제곱이고 반올림 전 클립 끝
 /// `edge_px`가 정수 물리 픽셀이면 호스트와 같은 경계를 계산할 수 있어 0, 그 밖에는 1이다.
-fn error_clip_slack_px(ppp: f32, edge_px: f32) -> f32 {
+fn text_clip_slack_px(ppp: f32, edge_px: f32) -> f32 {
     let power_of_two = ppp.is_normal() && ppp > 0.0 && ppp.to_bits() & 0x007f_ffff == 0;
     if power_of_two && edge_px.fract() == 0.0 {
         0.0
@@ -504,7 +517,13 @@ fn faded_icon_ink(ink: Color32, panel: Color32) -> Color32 {
     }
 }
 
-fn body(ui: &mut egui::Ui, theme: &Theme, state: &mut ViewerState, tr: &Translator) {
+fn body(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    state: &mut ViewerState,
+    tr: &Translator,
+    zone: &TimeZone,
+) {
     let avail = ui.available_rect_before_wrap();
     let rail_rect = Rect::from_min_size(avail.min, vec2(RAIL_W, avail.height()));
     let right_rect = Rect::from_min_max(egui::pos2(avail.min.x + RAIL_W, avail.min.y), avail.max);
@@ -519,7 +538,7 @@ fn body(ui: &mut egui::Ui, theme: &Theme, state: &mut ViewerState, tr: &Translat
     );
 
     draw_rail(ui, theme, state, tr, rail_rect);
-    draw_right(ui, theme, state, tr, right_rect);
+    draw_right(ui, theme, state, tr, zone, right_rect);
     ui.allocate_rect(avail, Sense::hover());
 }
 
@@ -709,6 +728,7 @@ fn draw_right(
     theme: &Theme,
     state: &mut ViewerState,
     tr: &Translator,
+    zone: &TimeZone,
     area: Rect,
 ) {
     let half = (area.height() * 0.5).round();
@@ -725,7 +745,7 @@ fn draw_right(
     );
 
     draw_changes(ui, theme, state, tr, top);
-    draw_bottom(ui, theme, state, tr, bottom);
+    draw_bottom(ui, theme, state, tr, zone, bottom);
 }
 
 fn draw_changes(
@@ -857,6 +877,7 @@ fn draw_bottom(
     theme: &Theme,
     state: &mut ViewerState,
     tr: &Translator,
+    zone: &TimeZone,
     area: Rect,
 ) {
     // 뒤로 가기를 먼저 처리해 같은 프레임에 커밋 목록으로 돌아간다.
@@ -878,11 +899,18 @@ fn draw_bottom(
     {
         draw_diff(ui, theme, tr, diff, &mut state.diff_width, content);
     } else {
-        draw_commits(ui, theme, tr, &state.log_entries, content);
+        draw_commits(ui, theme, tr, zone, &state.log_entries, content);
     }
 }
 
-fn draw_commits(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, log: &[LogEntry], area: Rect) {
+fn draw_commits(
+    ui: &mut egui::Ui,
+    theme: &Theme,
+    tr: &Translator,
+    zone: &TimeZone,
+    log: &[LogEntry],
+    area: Rect,
+) {
     let mut pane = ui.new_child(
         UiBuilder::new()
             .max_rect(area)
@@ -912,7 +940,7 @@ fn draw_commits(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, log: &[LogEnt
                 let Some(entry) = log.get(idx) else {
                     continue;
                 };
-                ui.push_id(idx, |ui| cm_row(ui, theme, tr, entry));
+                ui.push_id(idx, |ui| cm_row(ui, theme, tr, zone, entry));
             }
         });
 }
@@ -935,8 +963,8 @@ fn author_text<'a>(tr: &'a Translator, entry: &'a LogEntry) -> &'a str {
     }
 }
 
-/// 커밋 ID·참조 태그·제목·작성자·시각을 그린다.
-fn cm_row(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, entry: &LogEntry) {
+/// 커밋 ID·참조 태그·제목·작성자·시각을 그린다. 시각이 잘리면 행 hover 툴팁으로 전체를 보인다.
+fn cm_row(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, zone: &TimeZone, entry: &LogEntry) {
     let full_w = ui.available_width();
     let pad_x = theme.spacing_md.value();
     let (rect, resp) = ui.allocate_exact_size(vec2(full_w, CM_ROW_H), Sense::hover());
@@ -974,11 +1002,22 @@ fn cm_row(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, entry: &LogEntry) {
     );
     right.shrink_clip_rect(right_clip);
     right.spacing_mut().item_spacing.x = gap;
-    right.label(
-        egui::RichText::new(&entry.time)
-            .font(mono(theme.font_size_caption.value()))
-            .color(theme.text_muted().to_egui()),
-    );
+    let time = commit_time_text(entry, zone);
+    let mut time_cut = false;
+    if !time.is_empty() {
+        let ink = theme.text_muted().to_egui();
+        // 시각은 오른쪽 끝에 맞추므로 왼쪽에서만 잘린다. 클립 오른쪽은 행의 빈 여백까지 두어,
+        // 클립 끝에 붙은 글자를 잘림으로 보는 분수 배율에서도 다 보이는 시각에 툴팁이 붙지 않게 한다.
+        let time_clip = Rect::from_min_max(right_clip.min, rect.max);
+        let painter = ui
+            .painter()
+            .with_clip_rect(time_clip.intersect(ui.clip_rect()));
+        let galley =
+            painter.layout_no_wrap(time.clone(), mono(theme.font_size_caption.value()), ink);
+        let (time_rect, _) = right.allocate_exact_size(galley.size(), Sense::hover());
+        time_cut = !text_fits_clip(ui.ctx(), &galley, time_rect.min, painter.clip_rect());
+        painter.galley(time_rect.min, galley, ink);
+    }
     right.label(
         egui::RichText::new(author_text(tr, entry))
             .size(theme.font_size_term_sm.value())
@@ -994,11 +1033,16 @@ fn cm_row(ui: &mut egui::Ui, theme: &Theme, tr: &Translator, entry: &LogEntry) {
             .layout(Layout::left_to_right(Align::Center)),
     );
     left.spacing_mut().item_spacing.x = gap;
-    left.label(
+    let oid = left.label(
         egui::RichText::new(&entry.oid_short)
             .font(mono(theme.font_size_caption.value()))
             .color(theme.accent_info_raised().to_egui()),
     );
+    if time_cut {
+        // 선택할 수 있는 ID 글자 위에서는 egui가 아래의 행을 hover로 치지 않으므로 둘 다에 붙인다.
+        oid.on_hover_text(time.as_str());
+        resp.on_hover_text(time);
+    }
     let pill_limit = (right_start - gap).max(left.min_rect().right());
     let mut cursor_x = left.min_rect().right();
     let mut shown = 0usize;
@@ -1408,6 +1452,174 @@ mod tests {
             let mut output = ctx.run_pass(screen_input(width), |ctx| draw(ctx, theme, state, tr));
             output.textures_delta.clear();
             output
+        }
+    }
+
+    /// [`commit_frame`]의 결과. `tooltip`은 툴팁 층의 도형이다.
+    struct CommitFrame {
+        out: egui::FullOutput,
+        tooltip: Vec<ClippedShape>,
+    }
+
+    /// 커밋 시각의 시간대를 `zone`으로 고정해 팝업 한 프레임을 `ppp`로 돈다.
+    fn commit_frame(
+        ctx: &egui::Context,
+        state: &mut ViewerState,
+        zone: &TimeZone,
+        (width, ppp): (f32, f32),
+        events: Vec<Event>,
+        time: f64,
+    ) -> CommitFrame {
+        let mut input = screen_input(width);
+        input.time = Some(time);
+        input.events = events;
+        input
+            .viewports
+            .entry(input.viewport_id)
+            .or_default()
+            .native_pixels_per_point = Some(ppp);
+        let tr = translator("en");
+        let mut tooltip = Vec::new();
+        let mut out = ctx.run_pass(input, |ctx| {
+            draw_in_zone(ctx, &mocha(), state, &tr, zone);
+            let layers: Vec<LayerId> = ctx.memory(|m| {
+                m.layer_ids()
+                    .filter(|l| l.order == Order::Tooltip)
+                    .collect()
+            });
+            tooltip = ctx.graphics(|g| {
+                layers
+                    .iter()
+                    .filter_map(|l| g.get(*l))
+                    .flat_map(|list| list.all_entries().cloned())
+                    .collect()
+            });
+        });
+        out.textures_delta.clear();
+        CommitFrame { out, tooltip }
+    }
+
+    /// 커밋 행을 찾는 ID. `repo_state`의 워크트리 `oid`와 달라야 화면에 하나만 나온다.
+    const COMMIT_ROW_OID: &str = "c0ffee1";
+
+    fn commit_state(unix_secs: Option<i64>, time: &str) -> ViewerState {
+        ViewerState {
+            log_entries: vec![LogEntry {
+                unix_secs,
+                offset_minutes: unix_secs.map(|_| 540),
+                time: time.to_string(),
+                oid_short: COMMIT_ROW_OID.to_string(),
+                ..entry("feat: x", "alice")
+            }],
+            ..repo_state()
+        }
+    }
+
+    fn seoul() -> TimeZone {
+        TimeZone::get("Asia/Seoul").expect("Asia/Seoul 시간대")
+    }
+
+    /// 커밋 행에서 포인터를 올릴 곳.
+    #[derive(Clone, Copy, Debug)]
+    enum HoverAt {
+        Oid,
+        /// 행 오른쪽 끝에 맞춘 시각 글자.
+        Time,
+    }
+
+    /// 커밋 행의 `at`에 포인터를 올리고 툴팁이 나올 만큼 프레임을 이어 돈 뒤 마지막 프레임을 돌려준다.
+    fn hover_commit_row(
+        ctx: &egui::Context,
+        state: &mut ViewerState,
+        zone: &TimeZone,
+        size: (f32, f32),
+        at: HoverAt,
+    ) -> CommitFrame {
+        const FRAMES: u32 = 10;
+        ctx.global_style_mut(|s| s.interaction.tooltip_delay = 0.0);
+        let first = commit_frame(ctx, state, zone, size, Vec::new(), 0.0);
+        let mut pointer = paint_probe::collect(ctx, &first.out)
+            .text("커밋 행", COMMIT_ROW_OID)
+            .rect
+            .center();
+        if let HoverAt::Time = at {
+            pointer.x = size.0 - mocha().spacing_md.value() - 8.0;
+        }
+        let moved = vec![Event::PointerMoved(pointer)];
+        let mut last = commit_frame(ctx, state, zone, size, moved, 0.1);
+        for i in 2..=FRAMES {
+            last = commit_frame(ctx, state, zone, size, Vec::new(), f64::from(i) * 0.1);
+        }
+        last
+    }
+
+    fn painted_texts(shapes: &paint_probe::Painted) -> Vec<&str> {
+        shapes.texts.iter().map(|t| t.text.as_str()).collect()
+    }
+
+    /// 같은 상태를 다른 시간대로 다시 그리면 시각이 새 시간대로 바뀐다.
+    #[test]
+    fn commit_time_is_redrawn_in_the_current_zone() {
+        let ctx = paint_probe::probe_context();
+        let mut state = commit_state(Some(1_794_961_800), "2026-11-18 00:30");
+        for (zone, want) in [
+            (seoul(), "2026-11-18 09:30 KST"),
+            (TimeZone::UTC, "2026-11-18 00:30 UTC"),
+        ] {
+            let f = commit_frame(&ctx, &mut state, &zone, (960.0, 1.0), Vec::new(), 0.0);
+            let painted = paint_probe::collect(&ctx, &f.out);
+            let text = painted.text("커밋 시각", want);
+            paint_probe::assert_glyph_ink(want, text, mocha().text_muted().to_egui());
+        }
+    }
+
+    /// 시각이 잘릴 때만 행 hover 툴팁이 전체 시각을 보인다. 분수 배율에서도 다 보이는 시각에는
+    /// 툴팁이 붙지 않는다.
+    #[test]
+    fn cut_commit_time_is_shown_in_the_row_tooltip() {
+        let cases = [
+            (Some(1_794_961_800), "2026-11-18 09:30 KST"),
+            (None, "2026-11-18 00:30 UTC"),
+        ];
+        for (secs, want) in cases {
+            for (width, ppp, cut) in [
+                (960.0, 1.0, false),
+                (960.0, 1.25, false),
+                (960.0, 1.5, false),
+                (380.0, 1.0, true),
+                (380.0, 1.5, true),
+            ] {
+                for at in [HoverAt::Oid, HoverAt::Time] {
+                    let msg = format!("{want}, 폭 {width}, ppp {ppp}, {at:?}");
+                    let ctx = paint_probe::probe_context();
+                    let mut state = commit_state(secs, "2026-11-18 00:30");
+                    let f = hover_commit_row(&ctx, &mut state, &seoul(), (width, ppp), at);
+                    assert_eq!(f.out.pixels_per_point, ppp, "{msg}: ppp");
+                    assert_eq!(
+                        paint_probe::text_visible(&ctx, &f.tooltip, want, ppp),
+                        cut,
+                        "{msg}: 툴팁"
+                    );
+                }
+            }
+        }
+    }
+
+    /// 표시 범위를 벗어난 시각은 글자도 툴팁도 없고, 행의 나머지는 그대로 그린다.
+    #[test]
+    fn unrepresentable_commit_time_draws_nothing() {
+        for width in [960.0, 380.0] {
+            let ctx = paint_probe::probe_context();
+            let mut state = commit_state(Some(i64::MAX), "1970-01-01 00:00");
+            let f = hover_commit_row(&ctx, &mut state, &seoul(), (width, 1.0), HoverAt::Time);
+            assert!(f.tooltip.is_empty(), "폭 {width}: 툴팁");
+            let painted = paint_probe::collect(&ctx, &f.out);
+            let texts = painted_texts(&painted);
+            assert!(texts.contains(&"alice"), "폭 {width}: 작성자 {texts:?}");
+            assert!(
+                texts.iter().all(|t| !t.is_empty() && !t.contains("1970")),
+                "폭 {width}: 시각 {texts:?}"
+            );
         }
     }
 
@@ -2873,7 +3085,7 @@ mod tests {
                 );
                 paint_probe::assert_glyph_ink(&msg, text, ink);
                 assert!(
-                    error_text_fits(&ctx, &text.galley, text.pos, text.clip),
+                    text_fits_clip(&ctx, &text.galley, text.pos, text.clip),
                     "{msg}: 짧은 문자열은 다 보인다"
                 );
                 assert!(
@@ -2940,7 +3152,7 @@ mod tests {
                     });
                     let pos = egui::pos2(clip.left(), band.top());
                     assert!(
-                        !error_text_fits(&ctx, &galley, pos, clip),
+                        !text_fits_clip(&ctx, &galley, pos, clip),
                         "{msg}: 글자 영역 {} 폭 0 이하는 잘림",
                         paint_probe_rect(clip)
                     );
@@ -3020,7 +3232,7 @@ mod tests {
                         );
                     }
                     assert_eq!(
-                        !error_text_fits(&ctx, &text.galley, text.pos, text.clip),
+                        !text_fits_clip(&ctx, &text.galley, text.pos, text.clip),
                         cut,
                         "{msg}: 잘림 판정"
                     );
@@ -3133,7 +3345,7 @@ mod tests {
                 );
             }
             assert_eq!(
-                !error_text_fits(&ctx, &text.galley, text.pos, text.clip),
+                !text_fits_clip(&ctx, &text.galley, text.pos, text.clip),
                 cut,
                 "{msg}: 잘림 판정"
             );
@@ -3231,7 +3443,7 @@ mod tests {
                 }
             }
             assert!(
-                error_text_fits(&ctx, &text.galley, text.pos, text.clip),
+                text_fits_clip(&ctx, &text.galley, text.pos, text.clip),
                 "{msg}: 잘림 판정 — 호스트와 같이 다 보임"
             );
             assert!(
@@ -3392,7 +3604,7 @@ mod tests {
                 );
             }
             assert_eq!(
-                !error_text_fits(&ctx, &text.galley, text.pos, text.clip),
+                !text_fits_clip(&ctx, &text.galley, text.pos, text.clip),
                 cut,
                 "{msg}: 잘림 판정"
             );
@@ -3465,7 +3677,7 @@ mod tests {
                 "{msg}: 전제 — 원점을 더하면 호스트가 첫 열을 자른다"
             );
             assert!(
-                !error_text_fits(&ctx, &text.galley, text.pos, text.clip),
+                !text_fits_clip(&ctx, &text.galley, text.pos, text.clip),
                 "{msg}: 잘림 판정"
             );
             assert!(

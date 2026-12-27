@@ -35,6 +35,8 @@
 - **Changes** — 변경된 파일 목록. 고정폭 상태 pill(`M/A/D/R/?/U`) + 경로(dir `text-muted` / file
   `text-primary`, 선택 행은 둘 다 `text-on-active`). 행 선택 시 하단 pane 이 diff 로 교체(선택 행에 inset bar).
 - **Commits** — 커밋 히스토리. oid(sky) + refs pills(sky, 있을 때만) + summary(flex) + author + time.
+  time 은 보는 쪽 시간대의 `YYYY-MM-DD HH:MM` + 시간대 약어이고(이전 서버의 값은 `UTC`), 폭이 모자라 잘리면
+  행 hover 툴팁으로 전체를 보인다. 표시할 수 없는 시각은 빈 칸이다.
 - **Diff** — 선택 파일의 unified hunk. 툴바(`Back` ghost + 파일 경로) + recessed `bg-app` well:
   old/new 라인번호 거터 + `+`/`-`/context 부호 컬럼 + ±-라인 배경 tint + hunk header 밴드(sky).
 - 전부 **읽기 전용**(액션 버튼 없음). 상호작용 = Refresh · worktree 선택(rebind) · 파일 선택(→diff) ·
