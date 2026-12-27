@@ -590,6 +590,25 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 `PreToolUse`가 질문 UI가 뜨기 **전에** 발생해(`tool_input.questions` 포함) needs_input을 켜고, `PostToolUse`가 답변 즉시(관찰상 `duration_ms: 0`) 그 짝으로 active로 되돌린다 — `needs_input`은 이제 `Notification`과 `PreToolUse` 두 경로에서 나온다.
 질문 하나에 `PreToolUse`와 약 6초 뒤의 `Notification`(`permission_prompt`)이 함께 오므로, 플러그인은 `PreToolUse`에서 surface별 질문 대기 표지를 켜고 `PostToolUse`, 턴을 끝내는 `Stop`·`StopFailure`, `UserPromptSubmit`, `SessionEnd`에서 끈다. 백그라운드 작업을 기다리는 Stop·StopFailure와 게이트가 idle을 보류한 Stop은 표지를 끄지 않고 처리를 마친다. 그래서 질문이 답 없이 끝난 턴 뒤에는 표지를 끄는 다음 이벤트가 올 때까지 표지가 남는다. 표지가 켜진 동안 온 입력 대기 Notification은 상태만 `needs_input`으로 두고 `needs-input` 발화와 `needs_input` 화면 알림을 다시 보내지 않는다.
 
+#### 작업 표시 보고
+
+턴이 진행 중이면 출력이 없어도 탭의 작업 점과 사이드바 숫자가 유지되도록, 훅은 호스트에 `surface.set_busy {surface_id, busy}`를 보낸다. 보고는 플러그인이 보내는 자식 상태(`terminal.set_state`)를 따른다.
+
+| 보낸 상태 | 보고 |
+|---|---|
+| `active` | `busy: true` |
+| `idle` | `busy: false` |
+| `needs_input` 또는 상태 변경 없음 | 보내지 않는다. 입력을 기다리는 동안에도 턴은 끝나지 않았으므로 앞선 보고가 남는다 |
+
+- 호스트는 surface와 플러그인마다 마지막 값 하나만 둔다. 훅 횟수를 세지 않으므로 턴 도중에 프롬프트를 더 넣어도 마지막 Stop 하나로 해제된다.
+- 백그라운드 작업을 기다리는 Stop·StopFailure와 게이트가 보류한 Stop은 `active`이므로 해제하지 않는다. 작업 중인 현재 세션이 있는 surface에 다른 세션의 종료가 와도 해제하지 않는다.
+- 첫 프롬프트를 Tasty가 거절해 `idle`을 따로 보고할 때도 해제한다.
+- 응답의 `busy`는 전경 프로세스와 다른 플러그인의 보고까지 합친 값이다. `false`를 보낸 뒤 `true`가 와도 다시 보내지 않는다.
+- 보고 실패는 훅을 중단시키지 않고 `host_call_failures`에도 세지 않는다. 닫힌 surface와 원격 mirror는 호스트가 거절한다.
+- `surface.set_busy`는 Tasty 0.17.0부터 있다. 이 플러그인의 최소 버전은 0.18.0이다.
+- 플러그인을 끄면 호스트가 보고를 지운다. 다시 켜면 다음 `active` 이벤트부터 보고한다.
+- 한계: Claude Code는 사용자가 Esc로 중단한 턴에 Stop 훅을 보내지 않는다. SessionEnd 없이 죽은 프로세스도 같다. 이때 작업 표시는 다음 턴의 끝, 세션의 시작·종료, 터미널 닫기 가운데 먼저 오는 것까지 남는다.
+
 #### agent task 턴 보고
 
 훅은 [agent task](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/agent-runner.md#agent-task)의 턴 경계를 `agent.task_turn_report`(`provider: "claude"`)로 호스트에 알린다. 호스트는 보고한 플러그인이 `claude` namespace 를 소유하는지 확인한다. 상태 갱신보다 먼저 보낸다. 시작 보고(prompt-submit)에는 훅이 받은 프롬프트에 지시 끝의 회차 표지(`[tasty-task-attempt:<token>]`)가 있었는지와 그 토큰을 싣고(`prompt_seen`·`attempt_marker`), 프롬프트 본문은 보내지 않는다. 호스트는 그 surface 에 묶인 agent task 회차가 있을 때만 적용하므로 일반 세션에는 영향이 없다. 보고 실패는 경고 로그만 남기고 훅의 다른 처리를 막지 않는다. 변환은 `task_turn.rs` 에 있다.

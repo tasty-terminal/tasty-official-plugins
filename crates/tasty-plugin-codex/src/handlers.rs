@@ -1421,6 +1421,13 @@ pub(crate) fn handle_hook<H: HostCall>(
         }
         host_call_failures += count_activity(host, surface_id, seq);
     }
+    // 턴 진행 보고는 상태보다 먼저 보낸다. 상태 갱신이 실패해 여기서 돌아가도 해제가 빠지지 않는다.
+    // 승인 대기는 턴이 끝난 것이 아니므로 앞선 보고를 그대로 둔다.
+    match new_state {
+        "active" => crate::busy::report(host, surface_id, true),
+        "idle" => crate::busy::report(host, surface_id, false),
+        _ => {}
+    }
     // 상태 갱신 실패는 호출자에게 알린다. 뒤의 알림 실패는 집계하고 계속한다.
     host_call(
         host,
@@ -1463,6 +1470,8 @@ fn handle_session_end<H: HostCall>(
     else {
         return Ok(ignored("other_thread"));
     };
+    // 턴 도중에 끝난 대화는 Stop 을 보내지 않는다.
+    crate::busy::report(host, session.surface, false);
     let failures = crate::child_return::report(delivery, session, "session-end", &json!({}))
         .failures
         + clear_ended_thread(host, delivery, session, thread);
@@ -1864,8 +1873,15 @@ mod tests {
         )
         .unwrap();
         let calls = host.seen.borrow();
-        assert_eq!(calls[0].0, "surface.meta.unset");
-        assert_eq!(calls[0].1["key"], "codex-session-id");
+        assert_eq!(
+            calls[0],
+            (
+                "surface.set_busy".to_string(),
+                json!({ "surface_id": 99, "busy": false })
+            )
+        );
+        assert_eq!(calls[1].0, "surface.meta.unset");
+        assert_eq!(calls[1].1["key"], "codex-session-id");
         assert!(
             !calls
                 .iter()
@@ -1906,8 +1922,15 @@ mod tests {
             host.seen.borrow()
         );
         let calls = host.seen.borrow();
-        assert_eq!(calls[0].0, "surface.meta.unset");
-        assert_eq!(calls[0].1["key"], "codex-session-id");
+        assert_eq!(
+            calls[0],
+            (
+                "surface.set_busy".to_string(),
+                json!({ "surface_id": 99, "busy": false })
+            )
+        );
+        assert_eq!(calls[1].0, "surface.meta.unset");
+        assert_eq!(calls[1].1["key"], "codex-session-id");
         assert!(
             !calls
                 .iter()
@@ -2347,6 +2370,11 @@ mod tests {
         );
 
         assert!(err.is_err(), "전파하는 호출의 실패는 Err 로 나간다");
+        assert_eq!(
+            busy_reports(&host),
+            vec![json!({ "surface_id": 999, "busy": false })],
+            "상태 갱신이 실패해도 턴 진행은 해제한다"
+        );
     }
 
     /// 대상 형식 오류와 값 충돌을 누락 안내로 바꾸지 않아야 한다. 내장 언어를 모두 확인한다.
@@ -2979,6 +3007,51 @@ mod tests {
         );
     }
 
+    fn busy_reports(host: &FlakyHost) -> Vec<Value> {
+        host.seen
+            .borrow()
+            .iter()
+            .filter(|(method, _)| method == "surface.set_busy")
+            .map(|(_, params)| params.clone())
+            .collect()
+    }
+
+    /// 턴을 시작하거나 이어 가는 훅은 진행 중으로, 끝내는 훅은 해제로 같은 surface에 한 번 보고한다.
+    /// 승인 대기는 앞선 보고를 그대로 둔다. 보고가 거절돼도 훅은 성공하고 실패로 세지 않는다.
+    #[test]
+    fn a_turn_reports_busy_until_it_stops_or_is_interrupted() {
+        for refused in [false, true] {
+            for (event, expected) in [
+                ("session-start", Some(true)),
+                ("prompt-submit", Some(true)),
+                ("post-tool-use", Some(true)),
+                ("permission-request", None),
+                ("stop", Some(false)),
+                ("interrupt", Some(false)),
+            ] {
+                let fx = Fixture::new();
+                let generation = fx.open(42, &[]);
+                let host = FlakyHost::failing(if refused {
+                    vec!["surface.set_busy"]
+                } else {
+                    Vec::new()
+                });
+                let out = hook(
+                    &fx,
+                    &host,
+                    json!({ "surface_id": 42, "event": event, "gen": generation }),
+                )
+                .unwrap();
+                assert_eq!(out["host_call_failures"], 0, "{event} {refused}");
+                let expected: Vec<Value> = expected
+                    .map(|busy| json!({ "surface_id": 42, "busy": busy }))
+                    .into_iter()
+                    .collect();
+                assert_eq!(busy_reports(&host), expected, "{event} {refused}");
+            }
+        }
+    }
+
     /// 도구 실행 후에는 활동 순번을 올리고 active로만 바꾼다. 알림은 추가하지 않는다.
     #[test]
     fn a_post_tool_use_only_returns_to_active() {
@@ -3003,6 +3076,10 @@ mod tests {
                 (
                     "surface.meta.set".to_string(),
                     json!({ "surface_id": 42, "key": ACTIVITY_SEQ_META_KEY, "value": "1" })
+                ),
+                (
+                    "surface.set_busy".to_string(),
+                    json!({ "surface_id": 42, "busy": true })
                 ),
                 (
                     "terminal.set_state".to_string(),

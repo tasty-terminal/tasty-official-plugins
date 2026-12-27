@@ -1529,8 +1529,11 @@ fn log_subagent_stop(surface_id: u32) {
 /// 실패를 전파해 뒤의 로컬 파일 정리를 건너뛰지 않도록 한다.
 /// 종료 훅은 surface가 이미 사라진 뒤에도 도착할 수 있지만 세션 파일 정리는 여전히 필요하다.
 /// 정책은 docs/dev-guide/plugin-development.md#실패-후-로컬-정리 참고.
+/// 목록이 바꾼 상태에 맞춰 턴 진행도 보고한다([`crate::busy`]). 그 실패는 세지 않는다.
 fn deliver_all<H: HostCallSink>(host: &H, calls: &[HostCall]) -> usize {
-    calls.iter().filter(|call| !deliver(host, call)).count()
+    let failures = calls.iter().filter(|call| !deliver(host, call)).count();
+    crate::busy::follow(host, calls);
+    failures
 }
 
 fn deliver<H: HostCallSink>(host: &H, call: &HostCall) -> bool {
@@ -1640,6 +1643,7 @@ mod tests {
                     "surface.meta.unset",
                     "telemetry.record",
                     "surface.completion",
+                    "surface.set_busy",
                 ],
                 seen: std::cell::RefCell::new(Vec::new()),
             }
@@ -1704,6 +1708,8 @@ mod tests {
         stored_meta: std::cell::RefCell<std::collections::HashMap<String, String>>,
         /// 현재 세션 binding 쓰기를 실패시킨다.
         fail_binding_set: bool,
+        /// `surface.set_busy` 를 이 문구로 거절한다.
+        refuse_busy: Option<&'static str>,
     }
 
     /// 시험 호스트의 `terminal.tell` 응답.
@@ -1809,6 +1815,18 @@ mod tests {
                     TellReply::NoSent => Ok(json!({})),
                 };
             }
+            if method == "surface.set_busy" {
+                self.seen.borrow_mut().push((method.to_string(), params));
+                return match self.refuse_busy {
+                    Some(message) => Err(tasty_plugin_sdk::PluginError::HostCall {
+                        method: method.to_string(),
+                        message: message.to_string(),
+                        code: Some(-32601),
+                    }),
+                    // 전경 프로세스가 작업 중이면 `false` 를 보내도 합친 값은 `true` 다.
+                    None => Ok(json!({ "busy": true })),
+                };
+            }
             if self.fail_idle && method == "terminal.set_state" && params["state"] == "idle" {
                 self.seen
                     .borrow_mut()
@@ -1877,6 +1895,19 @@ mod tests {
                 .iter()
                 .filter(|(m, _)| m == "terminal.set_state")
                 .map(|(_, p)| p["state"].as_str().unwrap_or("").to_string())
+                .collect()
+        }
+
+        /// 이 surface 의 턴 진행 보고를 차례대로 꺼낸다. 다른 surface 로 보낸 보고가 있으면 실패한다.
+        fn busy(&self) -> Vec<bool> {
+            self.seen
+                .borrow()
+                .iter()
+                .filter(|(m, _)| m == "surface.set_busy")
+                .map(|(_, p)| {
+                    assert_eq!(p["surface_id"], HookRig::SURFACE);
+                    p["busy"].as_bool().expect("a boolean busy")
+                })
                 .collect()
         }
 
@@ -2763,7 +2794,8 @@ mod tests {
                 "surface.meta.get",
                 "surface.meta.get",
                 "terminal.set_state",
-                "surface.meta.set"
+                "surface.meta.set",
+                "surface.set_busy"
             ]
         );
         assert_eq!(rig.host.states(), vec!["active"]);
@@ -3094,6 +3126,114 @@ mod tests {
                 .iter()
                 .any(|k| k == LAUNCH_PROMPT_META_KEY)
         );
+    }
+
+    fn turn_event(event: &str) -> Value {
+        json!({ "event": event, "surface": HookRig::SURFACE, "session": "sess-1" })
+    }
+
+    /// 턴의 시작은 진행 중으로, 끝은 같은 surface 의 해제로 한 번 보고한다. 해제의 응답이 여전히 작업 중이어도
+    /// (시험 호스트는 늘 그렇게 답한다) 다시 보내지 않는다. 턴 도중에 넣은 프롬프트가 있어도 끝 한 번이면 해제된다.
+    #[test]
+    fn a_turn_reports_busy_from_its_prompt_to_its_end() {
+        for end in ["stop", "stop-failure", "session-end"] {
+            let mut rig = HookRig::new();
+            rig.run(turn_event("prompt-submit"));
+            rig.run(turn_event("prompt-submit"));
+            rig.run(turn_event(end));
+            assert_eq!(rig.host.busy(), vec![true, true, false], "{end}");
+        }
+    }
+
+    /// 입력 대기 화면으로 시작한 세션은 해제하고, 프롬프트를 실어 시작한 세션은 진행 중으로 보고한다.
+    #[test]
+    fn a_session_start_reports_busy_only_with_a_prompt() {
+        for with_prompt in [false, true] {
+            let mut rig = HookRig::new();
+            rig.host.launch_prompt = with_prompt;
+            rig.run(session_start(Some("startup")));
+            assert_eq!(rig.host.busy(), vec![with_prompt]);
+        }
+    }
+
+    /// 백그라운드 작업을 기다리는 Stop·StopFailure 는 해제하지 않는다. 작업 뒤에 열린 턴의 Stop 이 해제한다.
+    #[test]
+    fn a_background_wait_stays_busy_until_the_final_stop() {
+        let mut rig = HookRig::new();
+        rig.run(turn_event("prompt-submit"));
+        let mut waiting = turn_event("stop");
+        waiting["background_tasks"] = running_subagent();
+        rig.run(waiting);
+        rig.run(turn_event("stop-failure"));
+        assert!(rig.host.busy().iter().all(|busy| *busy));
+        rig.run(turn_event("prompt-submit"));
+        rig.run(turn_event("stop"));
+        let busy = rig.host.busy();
+        assert_eq!(busy.iter().filter(|busy| !**busy).count(), 1, "{busy:?}");
+        assert_eq!(busy.last(), Some(&false));
+    }
+
+    /// 게이트가 보류한 Stop 은 해제하지 않는다. block 이면 그대로 진행 중이고, 통과로 확정되면 한 번 해제한다.
+    #[test]
+    fn a_gated_stop_stays_busy_until_the_gates_let_it_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rig = HookRig::with_gates(dir.path(), 1);
+        rig.run(turn_event("prompt-submit"));
+        rig.run(gated_stop("p1"));
+        rig.gate(json!({ "decision": "block", "reason": "checklist" }), "p1");
+        assert_eq!(rig.host.busy(), vec![true, true]);
+        rig.run(gated_stop("p1"));
+        assert_eq!(rig.host.busy(), vec![true, true, true]);
+        rig.gate(json!({}), "p1");
+        assert_eq!(rig.host.busy(), vec![true, true, true, false]);
+    }
+
+    /// 턴의 진행을 바꾸지 않는 훅과 입력 대기는 앞선 보고를 그대로 둔다.
+    #[test]
+    fn hooks_that_neither_start_nor_end_a_turn_report_nothing() {
+        let mut subagent_failure = turn_event("stop-failure");
+        subagent_failure["agent_id"] = json!("a1");
+        let mut permission = turn_event("notification");
+        permission[NOTIFICATION_TYPE_KEY] = json!("permission_prompt");
+        for params in [
+            turn_event("subagent-stop"),
+            subagent_failure,
+            permission,
+            turn_event("pre-tool-use"),
+            compaction("sess-1"),
+        ] {
+            let mut rig = HookRig::new();
+            rig.run(params.clone());
+            assert!(rig.host.busy().is_empty(), "{params}");
+        }
+    }
+
+    /// 이 메서드가 없는 호스트와 이미 닫힌 surface 의 거절은 훅을 중단시키지 않고 실패로 세지 않는다.
+    #[test]
+    fn a_refused_busy_report_neither_stops_nor_fails_the_hook() {
+        for refusal in ["Method not found: surface.set_busy", "no live surface 7"] {
+            let mut rig = HookRig::new();
+            rig.host.refuse_busy = Some(refusal);
+            for event in ["prompt-submit", "stop", "session-end"] {
+                let resp = rig.run(turn_event(event));
+                assert_eq!(resp["ok"], true, "{refusal} {event}");
+                assert_eq!(resp["host_call_failures"], 0, "{refusal} {event}");
+            }
+            assert_eq!(rig.host.busy(), vec![true, false, false], "{refusal}");
+        }
+
+        // 첫 프롬프트를 실은 시작은 보고가 거절돼도 뒤의 전송까지 간다.
+        let mut rig = HookRig::new();
+        *rig.host.first_prompt.borrow_mut() =
+            Some(json!({ "session": "s-9", "state": "pending", "text": "mcp" }).to_string());
+        rig.host.refuse_busy = Some("Method not found: surface.set_busy");
+        let resp = rig.run(session_start(Some("startup")));
+        assert_eq!(resp["first_prompt"], "accepted");
+        assert_eq!(resp["host_call_failures"], 0);
+        let methods = rig.host.methods();
+        let position = |name: &str| methods.iter().position(|m| m == name).unwrap();
+        assert!(position("surface.set_busy") < position("terminal.tell"));
+        assert_eq!(rig.count("terminal.tell"), 1);
     }
 
     /// 2.1.290 실측 `PostToolUse` 처럼 Bash 를 백그라운드로 띄운 도구 호출을 알린다.
@@ -3808,7 +3948,8 @@ mod tests {
         assert!(rig.wall_time_open());
     }
 
-    /// 시작·종료의 호스트 호출이 모두 실패해도 열다섯 개를 모두 시도하고 실패 횟수를 반환해야 한다.
+    /// 시작·종료의 호스트 호출이 모두 실패해도 모두 시도하고 실패 횟수를 반환해야 한다. 목록마다 한 번 보내는
+    /// 턴 진행 보고(`surface.set_busy`)의 실패는 세지 않는다.
     #[test]
     fn a_dead_surface_makes_every_host_call_fail_and_the_count_is_fifteen() {
         let tr = test_translator();
@@ -3821,8 +3962,8 @@ mod tests {
         assert_eq!(failures, 15, "시도한 호출: {:?}", host.seen.borrow());
         assert_eq!(
             host.seen.borrow().len(),
-            15,
-            "실패 횟수와 시도한 호출 수가 같아야 한다"
+            15 + 2,
+            "세는 호출 열다섯과 턴 진행 보고 둘을 모두 시도해야 한다"
         );
     }
 
@@ -3839,7 +3980,7 @@ mod tests {
         assert_eq!(failures, 0);
         assert_eq!(
             host.seen.borrow().len(),
-            15,
+            15 + 2,
             "실패가 없어도 같은 호출을 모두 시도해야 한다"
         );
     }
@@ -3861,8 +4002,8 @@ mod tests {
         );
         assert_eq!(
             host.seen.borrow().len(),
-            9,
-            "실패 뒤에도 나머지 호출을 시도해야 한다"
+            9 + 1,
+            "실패 뒤에도 나머지 호출과 턴 진행 보고를 시도해야 한다"
         );
     }
 
@@ -5693,9 +5834,11 @@ mod tests {
                 rig.run(hook_of("prompt-submit", "s-new"));
                 rig.run(hook_of(event, "s-old"));
                 assert_eq!(rig.host.states(), vec!["active"], "{event}");
+                assert_eq!(rig.host.busy(), vec![true], "{event}");
                 assert_eq!(checks(&rig), vec![(3, id)], "{event}");
                 rig.run(hook_of("stop", "s-new"));
                 assert_eq!(rig.host.states(), vec!["active", "idle"], "{event}");
+                assert_eq!(rig.host.busy(), vec![true, false], "{event}");
                 assert!(checks(&rig).is_empty(), "{event}");
             }
             for working in [None, Some("s-old"), Some("s-third")] {
@@ -6371,6 +6514,7 @@ mod tests {
         assert_eq!(resp["first_prompt"], "rejected");
         assert_eq!(resp["host_call_failures"], 1);
         assert_eq!(rig.host.states(), vec!["active", "idle"]);
+        assert_eq!(rig.host.busy(), vec![true, false]);
         assert_eq!(rig.count("notification.create"), 1);
         assert!(rig.host.fired().is_empty());
         assert_eq!(rig.count("terminal.tell"), 1);

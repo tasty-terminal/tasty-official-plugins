@@ -465,6 +465,26 @@ surface를 추측으로 다른 thread에 연결하지 않는다. CWD, 포커스,
 | `stop` | `turn_ended` + `final_answer`(stdin `last_assistant_message`, `--last-assistant-message` 로 받는다) |
 | `interrupt` | `turn_ended` + `error: "interrupted"` |
 
+### 작업 표시 보고
+
+턴이 진행 중이면 출력이 없어도 탭의 작업 점과 사이드바 숫자가 유지되도록, 훅은 호스트에 `surface.set_busy {surface_id, busy}`를 보낸다.
+
+| 훅 token | 보고 |
+|---|---|
+| `session-start`, `prompt-submit`, `post-tool-use` | `busy: true` |
+| `stop`, `interrupt` | `busy: false` |
+| 지금 thread의 `session-end` | `busy: false` |
+| `permission-request` | 보내지 않는다. 승인을 기다리는 동안에도 턴은 끝나지 않았으므로 앞선 보고가 남는다 |
+
+- 무시한 훅(지난 세대, 다른 thread 등)은 보고를 바꾸지 않는다.
+- `terminal.set_state`보다 먼저 보낸다. 상태 갱신이 실패해 훅이 오류로 끝나도 해제가 빠지지 않는다.
+- 응답의 `busy`는 전경 프로세스와 다른 플러그인의 보고까지 합친 값이다. `false`를 보낸 뒤 `true`가 와도 다시 보내지 않는다.
+- 보고 실패는 훅을 중단시키지 않고 `host_call_failures`에도 세지 않는다. 닫힌 surface와 원격 mirror는 호스트가 거절한다.
+- `surface.set_busy`는 Tasty 0.17.0부터 있다. 이 플러그인의 최소 버전은 0.18.0이다.
+- 플러그인을 끄면 호스트가 보고를 지운다. 다시 켜면 다음 `busy: true` 훅부터 보고한다.
+- 한계: SessionEnd 없이 죽은 프로세스의 표시는 다음 턴의 끝이나 터미널 닫기까지 남는다.
+- 한계: Stop 훅은 턴 종료의 확정이 아니다([턴 결과 확정](#턴-결과-확정)). 다른 Stop 훅이 턴을 이어 가게 하면 첫 Stop에서 작업 표시가 해제된다. 이어진 턴이 도구를 쓰면 PostToolUse에서 다시 켜지고, 도구 없이 답만 내면 같은 `turn_id`의 다음 Stop까지 꺼진 채로 남는다. `terminal.set_state`의 idle도 같은 시점에 바뀐다.
+
 ### 자식 상태 알림
 
 spawn과 tell은 필요한 호스트 호출의 응답을 받은 뒤 반환하며 자식 작업 완료까지 기다리지 않는다. Codex 대화에서 호출한 경우에는 아래 훅 대신 [결과 반환](#codex-부모에게-결과-반환)을 쓴다. 그 밖의 호출은 `codex-idle`, `needs-input`, `process-exit` once 훅을 이벤트마다 다른 명령으로 등록한다. 같은 부모·대상의 완료 훅 그룹(명령 앞부분 `tasty codex notify-caller --caller <부모> --target <대상> --kind `)이 이미 있으면 먼저 지우고 등록하므로, tell을 반복하거나 spawn 뒤 tell해도 부모마다 그룹은 하나이고 한 번의 턴 종료에 완료 줄은 한 줄이다. 다른 부모의 그룹은 그대로 둔다.

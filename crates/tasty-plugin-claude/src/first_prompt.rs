@@ -512,6 +512,7 @@ pub(crate) fn send<H: HostCall>(
                 );
                 failures += 1;
             }
+            crate::busy::report(host, surface_id, false);
             failures += notify(host, surface_id, &texts.title, &texts.rejected, &[&reason]);
         }
         _ => {
