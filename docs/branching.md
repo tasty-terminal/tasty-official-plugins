@@ -240,6 +240,8 @@ plugin versions since the previous tag; it never checks merge commits.
   including a pin move that changes a tasty crate in its dependency closure and an update
   of a crates.io crate in that closure (one bump per release covers several such updates:
   a plugin already above its version at the tip of `origin/main` needs no other bump).
+  A commit that changes only Rust comments, doc comments included, does not change the
+  build output and needs no bump (see [Plugin version check](ci.md#plugin-version-check)).
   Every plugin with an archive goes up, once per release in the same way, when an archive
   input outside the crates changes (the notice set, `.gitattributes`, the packaging code)
   or a build setting does (a profile in the chain of the release profile `dist`,

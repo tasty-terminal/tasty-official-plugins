@@ -14,6 +14,7 @@
 
 - 레포 릴리스는 `VERSION`의 semver로 `v*` 태그(`v` + `VERSION`)를 찍는다. 태그의 Release가 곧 정식 Release이고, Tasty 릴리스를 기다리는 승격 단계는 없다(2026-12-28 결정).
 - 플러그인 빌드 결과가 바뀌면 그 플러그인의 패치 버전을 하나 올린다. 크레이트 `Cargo.toml`과 `tasty-plugin.toml`의 `version`은 같이 움직인다.
+- Rust 주석(문서 주석 포함)만 바뀐 것은 빌드 결과 변경이 아니므로 올리지 않는다(2026-12-28 결정). 문자열, `#[doc = ...]` 속성, `include_str!`·`include_bytes!`로 읽는 파일은 내용이다. 문서 주석을 실행 파일에 넣는 매크로(clap derive 등)를 들이면 이 규칙을 다시 정한다.
 - 기준 tasty 커밋을 옮기면 바뀐 tasty 크레이트가 의존 폐포에 든 플러그인을 올린다. 이때 바뀐 crates.io 항목은 다음 항목을 따른다.
 - `Cargo.lock`의 crates.io 크레이트가 바뀌어도 그 크레이트가 의존 폐포에 든 플러그인의 패치 버전을 올린다. 한 릴리스 안의 여러 lock 변경은 한 번만 올린다.
 - 아카이브 내용(루트 고지 세트, 루트와 `crates/` 바로 아래의 `.gitattributes`, 아카이브를 정하는 패키징 코드)과 빌드 설정(릴리스 프로필 `dist`의 상속 사슬에 든 `[profile.*]`, `rust-toolchain.toml`, `.cargo/config.toml`)이 바뀌면 아카이브가 있는 플러그인 전부를 올리고, 한 릴리스 안에서는 한 번만 올린다. 루트 `[patch]` 항목 변경은 `Cargo.lock`에 보이는 원천 변경으로 판정한다(lock이 같으면 올리지 않는다). path `[patch]`는 커밋하지 않는다.

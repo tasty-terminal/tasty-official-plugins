@@ -551,6 +551,31 @@ script on each commit and push.
   `$RUNNER_TOOL_CACHE/strip-cfg-test/<first 8 characters of the tasty sha>`, never into
   `~/.cargo/bin`. It leaves test-only Rust code out of the comparison. The step fails if
   the install gives no runnable file.
+- Rust comments, line, block, and doc comments, are left out of the comparison: they do not
+  change what is built. The script reads the file as tokens (`strip_comments`), so this
+  needs no judge, and a `//` or `/*` inside a string is content. A `#[doc = ...]` attribute
+  and a file read with `include_str!` or `include_bytes!` are content too. For a plugin or
+  path dependency, the calls in the shipped sources of every crate under `crates/` count,
+  also of crates that did not change; `tests/`, `benches/`, and `examples/` are left out
+  (`read_as_text`). The path of a call is resolved from the file that holds it. When that
+  path goes through a symbolic link, the file the link leads to is content too, and a link
+  that cannot be followed to a file of the tree counts like a path that a macro builds
+  (next item). An `include_str!` call inside a doc attribute is documentation, so the file
+  it reads is not on this list. A file whose
+  tokens cannot be read to the end is compared with its comments, and the check says so.
+- A path that a macro builds, as in `include_str!(concat!("sample", ".rs"))`, is not
+  resolved. Such a call in those sources keeps the comments of every Rust file under
+  `crates/` in the comparison, and the check names the call. One in a pinned git package,
+  before or after the move, keeps those of that package. A `concat!` whose last piece is a
+  string that ends in an extension other than `.rs` does not count, since it cannot name a
+  Rust file: `tasty-i18n` reads its `.toml` files that way (`opaque_includes`).
+- Doc comments are left out because no macro puts them into a binary, as clap derive does
+  with help text. The crates of this repository and the pinned git packages (the tasty
+  crates, `tiny_http`, `egui`, and `epaint`) were searched for this on 2026-12-28: they use
+  the standard derives, serde, thiserror, and bytemuck, which do not read doc comments, and
+  the one macro that takes attributes (in `egui`) only puts them back on its methods. The
+  `repo-gates` test `doc_comment_readers` fails when one of them depends on a crate known
+  to read them. Then drop that dependency or make the script compare doc comments again.
 - When no `v*` tag comes before the commit, the range is unknown and the job fails with
   exit code 2. It is not skipped.
 - Exit codes: 0 pass or nothing to judge, 1 a plugin needs a version bump, 2 undecidable.
@@ -566,11 +591,12 @@ script on each commit and push.
   still come from `git archive` and those settings (`export-ignore`, `tar.umask`). A Rust
   file that ships, and the manifest of a pinned crate, that holds an ident marker is
   compared with its bytes and the checkout attributes of its path too (`id_mark`): any
-  change of such a file counts, also one that rustfmt undoes, unless the judge empties the
-  whole file as test-only. Not covered: a smudge filter that a checkout of this repository runs
-  can change what is built while what git stores stays the same after rustfmt, a stored
-  Rust file that is no UTF-8 stops the judge (undecidable), and a marker in an include
-  path (`include_str!("$Id$.rs")`) or in a plugin manifest is not read.
+  change of such a file counts, also one that rustfmt undoes and a comment change, unless
+  the judge empties the whole file as test-only or it holds only comments. Not covered: a
+  smudge filter that a checkout of this repository runs can change what is built while what
+  git stores stays the same after rustfmt, a stored Rust file that is no UTF-8 stops the
+  judge (undecidable), and a marker in an include path (`include_str!("$Id$.rs")`) or in a
+  plugin manifest is not read.
 - Besides the plugin directories and their path dependencies, the check judges the root
   build inputs. A tasty pin move or a changed `[workspace.dependencies]` entry needs a
   bump of each plugin whose dependency closure holds a changed crate. A crate at the root

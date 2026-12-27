@@ -1,21 +1,32 @@
 #!/usr/bin/env bash
 # Decides whether a plugin version must go up by comparing the content of each plugin and of
 # the path dependencies in this repository that it links. Rust is compared without test-only
-# code and after rustfmt, so comment changes can still count as content. Files that are
-# copied into the archive as they are (lang/, assets/NOTICE.md, .gitattributes) are compared
-# by file mode and blob id. The inputs outside the crates that decide every archive (the
+# code, without comments and after rustfmt. Files that are copied into the archive as they
+# are (lang/, assets/NOTICE.md, .gitattributes) are compared by file mode and blob id. The inputs outside the crates that decide every archive (the
 # notice set, .gitattributes, and the packaging code, listed in scripts/lib/archive-inputs.txt)
 # ask every plugin with an archive for a bump, once per release. A git dependency that moves
 # is compared as git stores it, not as git archive writes it (restore_blobs). When a
 # Cargo.toml or Cargo.lock changes, the features that the release build turns on for each
 # plugin's dependencies, unified over every plugin it builds together, are compared too
 # (judge_feature_unification).
+# Comments (line, block and doc comments) do not change what is built, so strip_comments
+# takes them out, as the tokens of RUST_SCAN_AWK give them: a // or /* inside a string is
+# content. So are a #[doc = ...] attribute and a file read with include_str! or
+# include_bytes!, also a Rust file (read_as_text, include_paths) and one read through a link
+# (include_targets). Where the path of such a call is built by a macro and may name a Rust
+# file (opaque_includes), no Rust file that it could read loses its comments. Doc comments are left out too because no macro puts them
+# into a binary here: neither the crates of this repository nor the git dependencies use one
+# that reads them (clap derive makes help text of them). The repo-gates test
+# doc_comment_readers fails when a known one comes in; then doc comments must be compared
+# again. A comment still counts where it cannot be left out for
+# sure: in a file whose tokens cannot be read to the end, and in one with an ident marker,
+# whose bytes are compared (id_mark).
 # --staged [--base rev] compares the index with base (default HEAD); --range before after
 # compares two commits. --violations-out <file> writes the plugin directories whose version
 # must go up, one per line. This does not build and compare binaries.
 # Exit code: pass 0, violation 1, undecidable 2.
 #
-# Ported from tasty scripts/check-plugin-version-bump.sh.
+# Ported from tasty scripts/check-plugin-version-bump.sh. Leaving comments out was added here.
 
 set -uo pipefail
 
@@ -336,8 +347,9 @@ archive_blob_id() {  # <side> <path>
     printf '%s' "$out"
 }
 
-# Rust is compared after the judge and rustfmt, without blank lines. Without a result from a
-# step the previous content is used. A Rust file that ships and has an ident marker adds its
+# Rust is compared after the judge, strip_comments and rustfmt, without blank lines. Without
+# a result from a step the previous content is used. A file that this side reads as text, or
+# may read so (read_as_text), keeps its comments. A Rust file that ships and has an ident marker adds its
 # bytes (id_mark): read through the extracted copy the judge read, or from git where the
 # judge made no copy. Returns 2 when a step fails. Files that the archive carries as they
 # are, lang/ and assets/NOTICE.md, and .gitattributes files are compared by mode and blob,
@@ -359,6 +371,10 @@ shipped_sum() {
                 src="$WORK/shipped.blob"
                 git show "$ref" > "$src" || return 2
                 out=$(cat "$src") || return 2
+            fi
+            if ! read_as_text "$label" "$path"; then
+                printf '%s\n' "$out" > "$WORK/comments.src" || return 2
+                out=$(strip_comments "$WORK/comments.src" "$path") || return 2
             fi
             fmt=$(printf '%s' "$out" | rustfmt --edition "$RUST_EDITION" --emit stdout 2>/dev/null)
             [ -n "$fmt" ] && out="$fmt"
@@ -1396,11 +1412,11 @@ package_build_of() {
 }
 
 # The shipped content of one Rust file or of the crate manifest of an extracted tree, whose
-# files hold what git stores (restore_blobs): Rust after the judge and rustfmt without blank
-# lines, the manifest without its version line (manifest_version_line). A file with an
+# files hold what git stores (restore_blobs): Rust after the judge, strip_comments and
+# rustfmt without blank lines (with <comments> 1 the comments stay), the manifest without its version line (manifest_version_line). A file with an
 # ident marker (id_mark) adds its bytes, through a link the bytes of its target. Any other
 # file is compared by pin_entry. Returns 2 when a file cannot be read.
-pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition> <src> <commit>
+pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition> <src> <commit> <comments>
     local f="$1/$3" out fmt vline man root triple mark
     man=$(repo_path "$4" Cargo.toml)
     if [ ! -f "$f" ]; then
@@ -1412,6 +1428,12 @@ pin_sum() {  # <root> <cooked root> <path> <crate dir> <edition> <src> <commit>
     case "$3" in
         *.rs)
             if [ -f "$2/$3" ]; then out=$(cat "$2/$3"); else out=$(cat "$f"); fi || return 2
+            # A Rust file that shipped code reads as text by a literal path does not come here
+            # (pin_entry).
+            if [ "$8" = 0 ]; then
+                printf '%s\n' "$out" > "$WORK/comments.src" || return 2
+                out=$(strip_comments "$WORK/comments.src" "$3") || return 2
+            fi
             fmt=$(printf '%s' "$out" | rustfmt --edition "$5" --emit stdout 2>/dev/null)
             [ -n "$fmt" ] && out="$fmt"
             out=$(printf '%s' "$out" | sed '/^[[:space:]]*$/d') || return 2
@@ -1930,6 +1952,191 @@ function scan(    c, k, sl, sc, id, h) {
 END { NAME = ENVIRON["RS_NAME"]; if (scan()) out("read", "file", 0, 0, "") }
 '
 
+# Prints the Rust text of <file> without its comments, which the cmt records of
+# RUST_SCAN_AWK give. A comment at the end of a line goes with the blanks before it, one
+# with code after it becomes a space, and the line breaks inside one stay. A file whose
+# tokens are not read to the end (a string or a comment left open) is printed as it is, so
+# its comments count as content, and <label> is named on stderr. Returns 2 when the file
+# cannot be read.
+strip_comments() {  # <file> <label>
+    local rec="$WORK/comments.rec" res="$WORK/comments.out"
+    if RS_NAME=file LC_ALL=C awk "$RUST_SCAN_AWK" "$1" > "$rec" && grep -q '^read' "$rec" \
+        && LC_ALL=C awk -F '\t' '
+            NR == FNR {
+                if ($1 != "cmt") next
+                split($6, a, ":"); split($7, b, ":")
+                for (i = a[1] + 0; i <= b[1] + 0; i++) {
+                    k = ++C[i]
+                    S[i, k] = (i == a[1] + 0) ? a[2] + 0 : 1
+                    E[i, k] = (i == b[1] + 0) ? b[2] + 0 : -1
+                }
+                next
+            }
+            !(FNR in C) { print; next }
+            {
+                x = $0; cr = ""
+                if (sub(/\r$/, "", x)) cr = "\r"
+                n = length(x); o = ""; p = 1
+                for (k = 1; k <= C[FNR]; k++) {
+                    o = o substr(x, p, S[FNR, k] - p) " "
+                    p = (E[FNR, k] < 0 || E[FNR, k] > n) ? n + 1 : E[FNR, k] + 1
+                }
+                x = substr(x, p)
+                # Only blanks after the last comment: no string is open here.
+                if (x ~ /^[ \t]*$/) { sub(/[ \t]+$/, "", o); x = "" }
+                print o x cr
+            }' "$rec" "$1" > "$res"; then
+        cat "$res" || return 2
+        return 0
+    fi
+    printf '[plugin-version] cannot read the comments of %s; its comment changes also ask for a bump.\n' "$2" >&2
+    cat "$1" || return 2
+}
+
+# Whether the shipped sources of the side <label> (before or after) read the Rust file <path>
+# with include_str! or include_bytes!, or may read it (text_reads): its text then ships,
+# comments too. A file that they read through a link counts as read.
+read_as_text() {  # <label> <path>
+    local rc=0
+    text_reads "$1"
+    [ ! -s "$WORK/text.$1.opaque" ] || return 0
+    grep -qxF -- "$2" "$WORK/text.$1.paths" || rc=$?
+    [ "$rc" -le 1 ] || die "cannot search the files that are read as text ($1)."
+    return "$rc"
+}
+
+# Lists what the shipped sources of every crate under SCAN_ROOT, changed or not, and of the
+# path dependencies in EXTRA_ROOTS read with include_str! or include_bytes! on the side
+# <label>: the paths of the literals in text.<label>.paths, with the files that links among
+# them lead to (include_targets), and the calls that may read any Rust file in
+# text.<label>.opaque (opaque_includes, and include_targets for a link that cannot be
+# followed), the first of which is named on stderr. Tests, benches and examples are left
+# out, as in crate_rust_records. Read once per side: the result files are kept, also from a command substitution. To keep the
+# check fast, only files that hold the word include or a #[path] attribute are read, with
+# the files their include! calls and #[path] modules open, which may lie outside these
+# folders. A plain mod in any other file is not seen, so a file opened both by one and
+# through #[path] is taken as a mod-rs file for the #[path] modules in its inline modules.
+# Stops when git cannot search or a file cannot be read.
+text_reads() {  # <label>
+    local t="$WORK/text.$1" tree r f rc=0 specs=() rs=()
+    # The tree is read through this git, which a hook may point at its own objects, so xgit
+    # drops no variables here.
+    local LOCAL_GIT_VARS=""
+    [ ! -f "$t.done" ] || return 0
+    if [ "$1" = before ]; then tree="$BEFORE_REV"; else tree="$AFTER_TREE"; fi
+    specs=("$SCAN_ROOT/" ":(exclude,glob)$SCAN_ROOT/*/**/tests.rs" ":(exclude,glob)$SCAN_ROOT/*/**/tests/**" \
+        ":(exclude,glob)$SCAN_ROOT/*/benches/**" ":(exclude,glob)$SCAN_ROOT/*/examples/**")
+    for r in $EXTRA_ROOTS; do
+        specs+=("$r/" ":(exclude,glob)$r/**/tests.rs" ":(exclude,glob)$r/**/tests/**" \
+            ":(exclude,glob)$r/benches/**" ":(exclude,glob)$r/examples/**")
+    done
+    git grep -z -l -E -e include -e '#[[:space:]]*\[[[:space:]]*((r#)?path|/|$)' -e '(^|[[:space:]])#[[:space:]]*(/|$)' \
+        "$tree" -- "${specs[@]}" > "$t.list" || rc=$?
+    [ "$rc" -le 1 ] || die "cannot search the sources for files that are read as text ($1)."
+    while IFS= read -r -d '' f; do
+        f=${f#"$tree":}
+        case "$f" in *.rs) rs+=("$f") ;; esac
+    done < "$t.list"
+    : > "$t.rec" || die "cannot write the work directory."
+    if [ "${#rs[@]}" -gt 0 ]; then rust_records "$ROOT" "$tree" "" "$t.rec" 0 "${rs[@]}"; fi
+    opaque_includes "$t.rec" > "$t.opaque" || die "cannot list the include paths that are no literal ($1)."
+    include_targets "$ROOT" "$tree" "$t.rec" "$t.opaque" > "$t.paths" \
+        || die "cannot list the files that are read as text ($1)."
+    if [ -s "$t.opaque" ]; then
+        printf '[plugin-version] cannot tell which file %s reads as text (%s); comment changes in Rust files also ask for a bump.\n' \
+            "$(sed -n 1p "$t.opaque")" "$1" >&2
+    fi
+    : > "$t.done" || die "cannot write the work directory."
+}
+
+# The repository paths that the include_str! and include_bytes! calls with a string literal
+# in the rust_records file <records> read, sorted, one "<path><tab><file> line <line>" per
+# line, resolved against the file that holds the call. A call in a doc attribute is crate
+# documentation and is left out, as is a path that is absolute or climbs above the
+# repository root. A link in a path is not followed here (include_targets).
+literal_includes() {  # <records>
+    awk -F '\t' '
+        $1 != "lit" || $4 != 0 || ($2 != "include_str" && $2 != "include_bytes") { next }
+        {
+            lit = $8
+            if (lit == "" || substr(lit, 1, 1) == "/") next
+            base = $3; sub(/[^\/]*$/, "", base)
+            np = split(base lit, parts, "/"); top = 0; bad = 0
+            for (j = 1; j <= np; j++) {
+                if (parts[j] == "" || parts[j] == ".") continue
+                if (parts[j] == "..") { if (top == 0) { bad = 1; break } top--; continue }
+                stack[++top] = parts[j]
+            }
+            if (bad) next
+            out = ""
+            for (j = 1; j <= top; j++) out = out (j > 1 ? "/" : "") stack[j]
+            print out "\t" $3 " line " $5
+        }' "$1" | LC_ALL=C sort -u
+}
+
+# The paths of literal_includes for <records>, one per line, and for each that is a link of
+# <src> at <commit>, or lies below one, also the file it leads to (tree_real_path), whatever
+# the name of the link ends in: that file is what the call reads. A call whose link leads to
+# no file of the tree, or cannot be followed to the end, is added to the file <opaque> like
+# those of opaque_includes. A path that goes through no link is not looked up. Stops when
+# git cannot read the tree.
+include_targets() {  # <src> <commit> <records> <opaque>
+    local t="$3.targets" tab p call q rc last=""
+    tab=$(printf '\t')
+    literal_includes "$3" > "$t.calls" || return 1
+    [ -s "$t.calls" ] || return 0
+    cut -f 1 "$t.calls" > "$t.paths" || return 1
+    # A line break in a name becomes another byte: no include path holds one.
+    xgit -C "$1" ls-tree -r -z --full-tree "$2" | LC_ALL=C tr '\n\000' '\001\n' > "$t.tree" \
+        || die "cannot list the tree at ${2:0:8} in $1."
+    LC_ALL=C awk '/^120000 / { sub(/^[^\t]*\t/, ""); print }' "$t.tree" > "$t.links" || return 1
+    if [ -s "$t.links" ]; then
+        LC_ALL=C awk -F '\t' '
+            NR == FNR { LINK[$0] = 1; next }
+            {
+                n = split($1, part, "/"); up = ""
+                for (i = 1; i <= n; i++) {
+                    up = up (i > 1 ? "/" : "") part[i]
+                    if (up in LINK) { print; next }
+                }
+            }' "$t.links" "$t.calls" > "$t.through" || return 1
+        while IFS="$tab" read -r p call; do
+            [ "$p" != "$last" ] || continue
+            last=$p
+            rc=0; q=$(tree_real_path "$1" "$2" "$p") || rc=$?
+            case "$rc" in
+                0) printf '%s\n' "$q" >> "$t.paths" || return 1 ;;
+                1|3) printf '%s\n' "$call" >> "$4" || return 1 ;;
+                *) exit 2 ;;  # tree_real_path has said why.
+            esac
+        done < "$t.through"
+    fi
+    LC_ALL=C sort -u "$t.paths"
+}
+
+# The include_str! and include_bytes! calls outside doc attributes in the rust_records file
+# <records> whose path is not known and may name a Rust file, one "<file> line <line>" per
+# line: the argument is no literal (a macro builds the path) or cannot be decoded. Left out
+# is a concat!(...) whose last piece is a string literal without an escape that ends in an
+# extension other than rs, as concat!("../lang/", $code, ".toml") of tasty-i18n: whatever
+# comes before it, the file is no Rust file. An argument with a comment, or with // in a
+# string, is not looked into and counts.
+opaque_includes() {  # <records>
+    LC_ALL=C awk -F '\t' '
+        ($1 != "arg" && $1 != "bad") || $4 != 0 || ($2 != "include_str" && $2 != "include_bytes") { next }
+        $1 == "arg" && $6 !~ /\/[\/*]/ && $6 ~ /^[ \r]*concat[ \r]*!/ {
+            a = $6; sub(/[ \r]*,?[ \r]*$/, "", a)
+            if (index(")]}", substr(a, length(a)))) {
+                a = substr(a, 1, length(a) - 1); sub(/[ \r]*,?[ \r]*$/, "", a)
+                if (a ~ /"[^"\\]*\.[A-Za-z0-9_]+"$/) {
+                    a = substr(a, 1, length(a) - 1); sub(/^.*\./, "", a)
+                    if (tolower(a) != "rs") next
+                }
+            }
+        }
+        { print $3 " line " $5 }' "$1"
+}
+
 # Runs RUST_SCAN_AWK on the Rust files <path>... of <src> at <commit> and on the files that
 # their include! calls outside doc attributes and their #[path] modules open, also from
 # those files, appending the records to <out>. A file is read from <root>/<path> when <root>
@@ -2193,11 +2400,13 @@ crate_rust_records() {  # <src> <commit> <dir>
 # <src> at <commit>) read with include_str! or include_bytes! and a string literal, one per
 # line, resolved against the file that holds the call. The files are read as tokens
 # (RUST_SCAN_AWK, rust_records), with the files that their include! calls and #[path]
-# modules open, which are read from git when <root> has not got them. A call inside a doc attribute is crate
-# documentation and is left out. A literal path that cannot be decoded stops the check, as
-# does a failure to list or search the files.
-# Paths built by macros are not read.
-include_paths() {  # <root> <src> <commit>
+# modules open, which are read from git when <root> has not got them. A path that goes
+# through a link gives the file it leads to at <commit> too (include_targets). A
+# literal path that cannot be decoded stops the check, as does a failure to list or search
+# the files. A path built by a macro is not resolved: the calls whose path may name a Rust
+# file are added to the file <opaque> (opaque_includes), as are those whose link cannot be
+# followed.
+include_paths() {  # <root> <src> <commit> <opaque>
     local root="$1" rec="$WORK/include-paths" rs=() f bad
     [ -d "$root" ] || return 0
     # A list that cannot be made stops the check: an empty list would read as no includes.
@@ -2216,23 +2425,8 @@ include_paths() {  # <root> <src> <commit>
     bad=$(awk -F '\t' '$1 == "bad" && $4 == 0 { print $3 " line " $5 " (" $6 ")"; exit }' "$rec") \
         || die "cannot look for the include paths that cannot be read in $root."
     [ -z "$bad" ] || die "cannot read the path of an include in $bad; judge the plugin versions by hand."
-    awk -F '\t' '
-        $1 != "lit" || $4 != 0 || ($2 != "include_str" && $2 != "include_bytes") { next }
-        {
-            lit = $8
-            if (lit == "" || substr(lit, 1, 1) == "/") next
-            base = $3; sub(/[^\/]*$/, "", base)
-            np = split(base lit, parts, "/"); top = 0; bad = 0
-            for (j = 1; j <= np; j++) {
-                if (parts[j] == "" || parts[j] == ".") continue
-                if (parts[j] == "..") { if (top == 0) { bad = 1; break } top--; continue }
-                stack[++top] = parts[j]
-            }
-            if (bad) next
-            out = ""
-            for (j = 1; j <= top; j++) out = out (j > 1 ? "/" : "") stack[j]
-            print out
-        }' "$rec" | sort -u
+    opaque_includes "$rec" >> "$4" || die "cannot list the include paths that are no literal in $root."
+    include_targets "$2" "$3" "$rec" "$4"
 }
 
 # Copies the Rust files of the crate in <dir> at <commit> outside its tests/, benches/ and
@@ -2265,14 +2459,17 @@ shipped_sources() {  # <src> <commit> <dir> <raw> <out>
 # to the changed paths. Tests, benches, examples and Markdown are left out, except a file
 # that shipped code reads with include_str! or include_bytes! (include_paths, of the code
 # that the judge keeps). Such a file is content as git stores it (pin_entry), also a Rust
-# file: its bytes are what ships, so it is not formatted or judged as code. Both commits are
+# file: its bytes are what ships, so it is not formatted or judged as code. When the crate has
+# a call on either side whose path a macro builds and that may name a Rust file
+# (opaque_includes), or whose link cannot be followed (include_targets), its Rust files are
+# compared with their comments. Both commits are
 # extracted with git archive, which decides which files there are, and their files are put
 # back to what git stores (restore_blobs) before the judge, the include lists and pin_sum
 # read them. Stops when git cannot list the changed paths or their tree entries.
 PIN_SEQ=0
 pin_package_changed() {  # <src> <old> <new> <dir> <name> <edition>
     local src="$1" old="$2" new="$3" dir="$4" name="$5" ed="$6" paths=("$4") e f
-    local present side k raw cooked has_rs=0 a b c hit bytes
+    local present side k raw cooked has_rs=0 a b c hit bytes comments=0
     PIN_FILES=""
     for e in $(extra_inputs_of "$name" use); do paths+=("${e%/}"); done
     local diffs=() cands=()
@@ -2324,10 +2521,11 @@ pin_package_changed() {  # <src> <old> <new> <dir> <name> <edition>
         # sources alone: it reads every file it is given, and a test fixture need not be
         # valid Rust or UTF-8.
         : > "$WORK/$k.included"
+        : > "$WORK/$k.opaque"
         for side in old new; do
             if [ "$side" = old ]; then c="$old"; else c="$new"; fi
             shipped_sources "$src" "$c" "$dir" "$WORK/$k.$side.raw" "$WORK/$k.$side.ship"
-            include_paths "$WORK/$k.$side.ship" "$src" "$c" >> "$WORK/$k.included" \
+            include_paths "$WORK/$k.$side.ship" "$src" "$c" "$WORK/$k.opaque" >> "$WORK/$k.included" \
                 || die "cannot read the includes of $name at ${c:0:8}."
         done
         hit=0
@@ -2337,12 +2535,13 @@ pin_package_changed() {  # <src> <old> <new> <dir> <name> <edition>
         done
         if [ "$hit" = 1 ] && [ -n "$STRIP_BIN" ]; then
             : > "$WORK/$k.included"
+            : > "$WORK/$k.opaque"
             for side in old new; do
                 if [ "$side" = old ]; then c="$old"; else c="$new"; fi
                 [ -d "$WORK/$k.$side.ship/$dir" ] || continue
                 "$STRIP_BIN" --blank-test-only-files "$WORK/$k.$side.shipcooked" "$WORK/$k.$side.ship" "$dir" >/dev/null \
                     || die "the test-only code remover failed ($name at ${c:0:8})."
-                include_paths "$WORK/$k.$side.shipcooked" "$src" "$c" >> "$WORK/$k.included" \
+                include_paths "$WORK/$k.$side.shipcooked" "$src" "$c" "$WORK/$k.opaque" >> "$WORK/$k.included" \
                     || die "cannot read the includes of $name at ${c:0:8}."
             done
         fi
@@ -2351,6 +2550,7 @@ pin_package_changed() {  # <src> <old> <new> <dir> <name> <edition>
                 if grep -qxF -- "$f" "$WORK/$k.included"; then diffs+=("$f"); fi
             done
         fi
+        [ ! -s "$WORK/$k.opaque" ] || comments=1
     fi
     [ "${#diffs[@]}" -gt 0 ] || return 1
     for f in "${diffs[@]}"; do
@@ -2379,9 +2579,9 @@ pin_package_changed() {  # <src> <old> <new> <dir> <name> <edition>
             "$(repo_path "$dir" Cargo.toml)") bytes=0 ;;
         esac
         if [ "$bytes" = 0 ]; then
-            a=$(pin_sum "$WORK/$k.old.raw" "$WORK/$k.old.cooked" "$f" "$dir" "$ed" "$src" "$old") \
+            a=$(pin_sum "$WORK/$k.old.raw" "$WORK/$k.old.cooked" "$f" "$dir" "$ed" "$src" "$old" "$comments") \
                 || die "cannot compare $f of $name at ${old:0:8}."
-            b=$(pin_sum "$WORK/$k.new.raw" "$WORK/$k.new.cooked" "$f" "$dir" "$ed" "$src" "$new") \
+            b=$(pin_sum "$WORK/$k.new.raw" "$WORK/$k.new.cooked" "$f" "$dir" "$ed" "$src" "$new" "$comments") \
                 || die "cannot compare $f of $name at ${new:0:8}."
         else
             pin_entry "$src" "$old" "$WORK/$k.old.raw" "$f" \

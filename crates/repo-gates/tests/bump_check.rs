@@ -313,6 +313,339 @@ fn a_literal_only_change_is_not_swallowed_by_normalization() {
     );
 }
 
+/// The check of a commit that changes main.rs of the fixture plugin from `before` to
+/// `after`, without the judge.
+fn main_rs_changed(before: &str, after: &str) -> (i32, String) {
+    let tmp = seed_repo();
+    let d = tmp.path();
+    let main = format!("{PLUGIN}/src/main.rs");
+    write(d, &main, before);
+    run_git(d, &["add", "-A"]);
+    // The state before may be the seed itself, so it is no commit of its own.
+    run_git(d, &["commit", "--quiet", "--amend", "-m", "seed"]);
+    write(d, &main, after);
+    commit_all(d, "chore(fixture): the state after");
+    check(d, &["--range", "HEAD^", "HEAD"])
+}
+
+/// Line, block (nested too) and doc comments are not built, so adding, removing or changing
+/// one asks for no bump, also at the end of a code line and when the line count changes.
+#[test]
+fn a_comment_only_change_needs_no_bump() {
+    let code = "fn main() {\n    let msg = \"a  b\";\n}\n";
+    let cases = [
+        (
+            "a line comment",
+            code.replace("    let", "    // why\n    let"),
+        ),
+        (
+            "a comment after code",
+            code.replace("\";\n", "\"; // it's \"open\n"),
+        ),
+        ("a block comment", format!("/* one\n   two */\n{code}")),
+        (
+            "a block comment inside a line",
+            code.replace("msg =", "msg /* m */ ="),
+        ),
+        (
+            "a block comment before code on its last line",
+            code.replace("    let", "    /* one\n    two */ let"),
+        ),
+        (
+            "a nested block comment",
+            format!("/* a /* \" */ b */\n{code}"),
+        ),
+        ("an outer doc comment", format!("/// Runs.\n{code}")),
+        ("an inner doc comment", format!("//! The plugin.\n\n{code}")),
+        (
+            "a block doc comment",
+            format!("/** Runs.\n * It. */\n{code}"),
+        ),
+        ("a CR LF line comment", format!("// one\r\n{code}")),
+    ];
+    let mut failures = Vec::new();
+    for (what, with) in &cases {
+        let reworded = with
+            .replace("why", "because")
+            .replace("one", "1")
+            .replace("Runs", "Starts");
+        for (how, before, after) in [
+            ("added", code, with.as_str()),
+            ("removed", with.as_str(), code),
+            ("reworded", with.as_str(), reworded.as_str()),
+        ] {
+            if before == after {
+                continue;
+            }
+            let (rc, text) = main_rs_changed(before, after);
+            if rc != 0 || !text.contains("0 judged") {
+                failures.push(format!("{what} {how}: exit {rc}\n{text}"));
+            }
+        }
+    }
+    assert_cases(failures);
+}
+
+/// What is built still counts: code next to a changed comment, the text of a string that
+/// looks like a comment, and a doc attribute, which is no comment.
+#[test]
+fn a_change_that_only_looks_like_a_comment_demands_a_bump() {
+    let f = |body: &str| format!("fn main() {{\n    {body}\n}}\n");
+    let cases = [
+        (
+            "code and a comment",
+            f("let n = 1; // one"),
+            f("let n = 2; // two"),
+        ),
+        (
+            "code after a block comment",
+            f("/* n */ let n = 1;"),
+            f("/* n */ let n = 2;"),
+        ),
+        (
+            "// in a string",
+            f("let u = \"http://a\";"),
+            f("let u = \"http://b\";"),
+        ),
+        (
+            "/* in a raw string",
+            f("let u = r#\"/* \"x\" */\"#;"),
+            f("let u = r#\"/* \"y\" */\"#;"),
+        ),
+        (
+            "// in a string over several lines",
+            f("let u = \"a\n// x\n\";"),
+            f("let u = \"a\n// y\n\";"),
+        ),
+        (
+            "a string after a quote character",
+            f("let q = '\"'; let u = \"//a\";"),
+            f("let q = '\"'; let u = \"//b\";"),
+        ),
+        (
+            "a doc attribute",
+            format!("#[doc = \"one\"]\n{}", f("")),
+            format!("#[doc = \"two\"]\n{}", f("")),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (what, before, after) in &cases {
+        let (rc, text) = main_rs_changed(before, after);
+        if rc != 1 || !text.contains("src/main.rs") {
+            failures.push(format!("{what}: exit {rc}\n{text}"));
+        }
+    }
+    assert_cases(failures);
+}
+
+/// A file whose tokens cannot be read to the end keeps its comments, and the check says so.
+#[test]
+fn a_comment_change_in_a_file_that_cannot_be_read_demands_a_bump() {
+    let (code, text) = main_rs_changed(
+        "// one\nfn main() {}\n/* open\n",
+        "// two\nfn main() {}\n/* open\n",
+    );
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("cannot read the comments of crates/tasty-plugin-fixture/src/main.rs"),
+        "does not say that the comments are compared:\n{text}"
+    );
+}
+
+/// The text of a Rust file read with include_str! ships with its comments.
+#[test]
+fn a_comment_change_in_a_rust_file_read_as_text_demands_a_bump() {
+    let tmp = seed_repo();
+    let d = tmp.path();
+    let text_rs = format!("{PLUGIN}/src/sample.rs");
+    write(
+        d,
+        &format!("{PLUGIN}/src/main.rs"),
+        "fn main() {\n    let msg = include_str!(\"sample.rs\");\n}\n",
+    );
+    write(d, &text_rs, "// one\nfn sample() {}\n");
+    commit_all(d, "chore(fixture): the state before");
+    write(d, &text_rs, "// two\nfn sample() {}\n");
+    commit_all(d, "docs(fixture): reword a comment");
+
+    let (code, text) = check(d, &["--range", "HEAD^", "HEAD"]);
+    assert_eq!(code, 1, "a comment that ships passed:\n{text}");
+    assert!(text.contains("src/sample.rs"), "{text}");
+}
+
+/// The check of a commit that changes only the comment of `changed`, a Rust file of the
+/// workspace fixture that starts with a line comment, in a tree that also holds `files`.
+fn comment_changed(files: &[(&str, &str)], changed: &str, code: &str) -> (i32, String) {
+    let tmp = seed_workspace();
+    let d = tmp.path();
+    for (path, body) in files {
+        write(d, path, body);
+    }
+    write(d, changed, &format!("// one\n{code}"));
+    commit_all(d, "chore(fixture): the state before");
+    write(d, changed, &format!("// two\n{code}"));
+    commit_all(d, "docs(fixture): reword a comment");
+    check(d, &["--range", "HEAD^", "HEAD"])
+}
+
+/// The check of a commit that changes only the comment of src/sample.rs of the fixture
+/// plugin, whose main.rs is `main` and whose src/ holds the links `(name, target)`.
+fn linked_sample_comment_changed(main: &str, links: &[(&str, &str)]) -> (i32, String) {
+    let tmp = seed_repo();
+    let d = tmp.path();
+    let sample = format!("{PLUGIN}/src/sample.rs");
+    write(d, &format!("{PLUGIN}/src/main.rs"), main);
+    write(d, &sample, "// one\nfn sample() {}\n");
+    for (name, target) in links {
+        let link = d.join(PLUGIN).join("src").join(name);
+        std::os::unix::fs::symlink(target, link).expect("link");
+    }
+    commit_all(d, "chore(fixture): the state before");
+    write(d, &sample, "// two\nfn sample() {}\n");
+    commit_all(d, "docs(fixture): reword a comment");
+    check(d, &["--range", "HEAD^", "HEAD"])
+}
+
+/// An include_str! path that goes through a link reads the file the link leads to, whatever
+/// the link is called. A link that leads to no file of the tree may stand for any.
+#[test]
+fn a_comment_change_in_a_rust_file_read_through_a_link_demands_a_bump() {
+    let mut failures = Vec::new();
+    for (what, path, links) in [
+        ("a link", "alias.rs", vec![("alias.rs", "sample.rs")]),
+        (
+            "a link with another extension",
+            "alias.txt",
+            vec![("alias.txt", "sample.rs")],
+        ),
+        (
+            "a link to a link",
+            "alias.rs",
+            vec![("alias.rs", "mid.rs"), ("mid.rs", "sample.rs")],
+        ),
+        (
+            "a link to a directory",
+            "dir/sample.rs",
+            vec![("dir", "../src")],
+        ),
+        (
+            "a link out of the repository",
+            "alias.rs",
+            vec![("alias.rs", "/nowhere/sample.rs")],
+        ),
+    ] {
+        let main = format!("fn main() {{\n    let _ = include_str!(\"{path}\");\n}}\n");
+        let (code, text) = linked_sample_comment_changed(&main, &links);
+        if code != 1 || !text.contains("src/sample.rs") {
+            failures.push(format!("{what}: exit {code}\n{text}"));
+        }
+    }
+    assert_cases(failures);
+}
+
+/// A link that no include_str! reads does not keep the comments of the file it leads to, nor
+/// of any other.
+#[test]
+fn a_comment_change_next_to_a_link_that_no_include_reads_needs_no_bump() {
+    let (code, text) = linked_sample_comment_changed(
+        "fn main() {\n    let _ = include_str!(\"main.rs\");\n}\n",
+        &[("alias.rs", "sample.rs"), ("gone.rs", "/nowhere/x.rs")],
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("0 judged"), "{text}");
+}
+
+/// The crate that holds the include_str! call did not change: only the file of the path
+/// dependency that it reads did.
+#[test]
+fn a_comment_change_in_a_dependency_file_read_by_an_unchanged_plugin_demands_a_bump() {
+    let (code, text) = comment_changed(
+        &[(
+            &format!("{PLUGIN}/src/main.rs"),
+            "fn main() {\n    let _ = include_str!(\"../../tasty-shared/src/sample.rs\");\n}\n",
+        )],
+        "crates/tasty-shared/src/sample.rs",
+        "fn sample() {}\n",
+    );
+    assert_eq!(code, 1, "a comment that ships passed:\n{text}");
+    assert!(text.contains("tasty-shared/src/sample.rs"), "{text}");
+}
+
+/// A path that a macro builds may name any Rust file, so comments count. The last piece of a
+/// concat! rules that out only as a plain string with another extension.
+#[test]
+fn a_comment_change_next_to_a_macro_built_include_demands_a_bump() {
+    let mut failures = Vec::new();
+    for arg in [
+        "concat!(\"sample\", \".rs\")",
+        "concat!(\"sample.\", \"rs\")",
+        "concat!(\"sample\", \".rs\" /* \".toml\" */)",
+        "concat!(\"sample.toml\", ext!())",
+        "path!(\"sample.toml\")",
+    ] {
+        let (code, text) = comment_changed(
+            &[(
+                &format!("{PLUGIN}/src/main.rs"),
+                &format!("fn main() {{\n    let _ = include_str!({arg});\n}}\n"),
+            )],
+            &format!("{PLUGIN}/src/sample.rs"),
+            "fn sample() {}\n",
+        );
+        if code != 1
+            || !text.contains("changed:\n      crates/tasty-plugin-fixture/src/sample.rs")
+            || !text
+                .contains("cannot tell which file crates/tasty-plugin-fixture/src/main.rs line 2")
+        {
+            failures.push(format!("{arg}: exit {code}\n{text}"));
+        }
+    }
+    assert_cases(failures);
+}
+
+/// Calls in other crates do not keep the comments of a file they do not read: a file name in
+/// a comment is no call, a concat! that ends in .toml names no Rust file, and a call in a
+/// doc attribute or below tests/ does not ship.
+#[test]
+fn a_comment_change_in_a_file_that_no_include_reads_needs_no_bump() {
+    let main_rs = format!("{PLUGIN}/src/main.rs");
+    let mut failures = Vec::new();
+    for (what, path, body) in [
+        (
+            "the name in a comment",
+            "crates/tasty-lonely/src/lib.rs",
+            "// Unlike main.rs, and crates/tasty-plugin-fixture/src/main.rs.\n\
+             pub const T: &str = include_str!(\"../lang/en.toml\");\n",
+        ),
+        (
+            "a file of the same name",
+            "crates/tasty-lonely/src/lib.rs",
+            "pub const T: &str = include_str!(\"main.rs\");\n",
+        ),
+        (
+            "a concat! that ends in .toml",
+            "crates/tasty-lonely/src/lib.rs",
+            "macro_rules! lang {\n    ($c:literal) => {\n        \
+             include_str!(concat!(\n            \"../lang/\",\n            $c,\n            \".toml\",\n        ))\n    };\n}\n",
+        ),
+        (
+            "a call in a doc attribute",
+            "crates/tasty-lonely/src/lib.rs",
+            "#[doc = include_str!(concat!(\"a\", \".rs\"))]\npub fn a() {}\n",
+        ),
+        (
+            "a call below tests/",
+            "crates/tasty-lonely/tests/it.rs",
+            "const T: &str = include_str!(concat!(\"a\", \".rs\"));\n",
+        ),
+    ] {
+        let (code, text) = comment_changed(&[(path, body)], &main_rs, "fn main() {}\n");
+        if code != 0 || !text.contains("0 judged") {
+            failures.push(format!("{what}: exit {code}\n{text}"));
+        }
+    }
+    assert_cases(failures);
+}
+
 #[test]
 fn a_docs_only_file_outside_the_build_output_needs_no_bump() {
     let tmp = seed_repo();
@@ -1051,6 +1384,24 @@ fn with_the_judge_a_test_only_change_needs_no_bump() {
     );
 }
 
+/// The copy that the judge writes loses its comments too.
+#[test]
+fn with_the_judge_a_test_only_and_a_comment_change_need_no_bump() {
+    let tmp = seed_repo();
+    let d = tmp.path();
+    write(
+        d,
+        &format!("{PLUGIN}/src/main.rs"),
+        "//! The plugin.\n\nfn main() {\n    // why\n    let msg = \"a  b\"; // what\n}\n\n\
+         #[cfg(test)]\nmod t {\n    #[test]\n    fn probe() {}\n}\n",
+    );
+    commit_all(d, "test(fixture): add a test-only block and comments");
+
+    let (code, text) = check_with_the_judge(d, &["--range", "HEAD^", "HEAD"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("nothing to judge"), "{text}");
+}
+
 /// The printed count follows the judged plugins, apart from the plugin count and the file count.
 #[test]
 fn the_reported_considered_count_follows_the_judged_plugins() {
@@ -1455,6 +1806,120 @@ fn a_pin_move_that_changes_only_formatting_needs_no_bump() {
     let (code, text) = f.check(&HEAD_RANGE);
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("nothing to judge"), "{text}");
+}
+
+/// Only the comments of a tasty crate changed.
+#[test]
+fn a_pin_move_that_changes_only_comments_needs_no_bump() {
+    let f = PinFixture::new();
+    f.tasty_write(
+        "crates/tasty-b/src/lib.rs",
+        "//! The b crate.\n\n/// Two.\npub fn b() -> u32 {\n    /* the */ 2 // value\n}\n",
+    );
+    let t2 = f.tasty_commit("comment b");
+    f.move_pin(&t2);
+    f.commit("move the pin");
+
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("nothing to judge"), "{text}");
+}
+
+/// The check of a pin move that changes only the comment of src/sample.rs of tasty-b, which
+/// has a call with the macro-built path `arg`.
+fn pinned_sample_comment_changed(arg: &str) -> (i32, String) {
+    let f = PinFixture::tasty_moved_twice(
+        &[
+            (
+                "crates/tasty-b/src/lib.rs",
+                &format!("pub const S: &[u8] = include_bytes!({arg});\n"),
+            ),
+            ("crates/tasty-b/src/sample.rs", "// one\nfn sample() {}\n"),
+        ],
+        &[("crates/tasty-b/src/sample.rs", "// two\nfn sample() {}\n")],
+    );
+    f.check(&HEAD_RANGE)
+}
+
+/// A pinned crate whose macro-built path may name a Rust file keeps its comments.
+#[test]
+fn a_pin_move_that_changes_a_comment_next_to_a_macro_built_include_demands_a_bump() {
+    let (code, text) = pinned_sample_comment_changed("concat!(\"sample\", \".rs\")");
+    assert_eq!(code, 1, "a comment that ships passed:\n{text}");
+    assert!(text.contains("crates/tasty-b/src/sample.rs"), "{text}");
+}
+
+/// A macro-built path that ends in .toml, as in tasty-i18n, names no Rust file.
+#[test]
+fn a_pin_move_that_changes_a_comment_next_to_a_toml_concat_needs_no_bump() {
+    let (code, text) = pinned_sample_comment_changed("concat!(\"sample\", \".toml\")");
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("nothing to judge"), "{text}");
+}
+
+/// A pin move that changes only the comment of src/sample.rs of tasty-b, whose
+/// src/ holds the link `name` to `target` and whose lib.rs is `lib`.
+fn pinned_linked_sample(lib: &str, name: &str, target: &str) -> PinFixture {
+    PinFixture::tasty_moved_twice_with_links(
+        &[
+            ("crates/tasty-b/src/lib.rs", lib),
+            ("crates/tasty-b/src/sample.rs", "// one\nfn sample() {}\n"),
+        ],
+        &[(&format!("crates/tasty-b/src/{name}"), target)],
+        &[("crates/tasty-b/src/sample.rs", "// two\nfn sample() {}\n")],
+    )
+}
+
+/// A pinned crate reads a Rust file through a link, with and without the judge, which has
+/// the include lists made again.
+#[test]
+fn a_pin_move_that_changes_a_comment_read_through_a_link_demands_a_bump() {
+    let mut failures = Vec::new();
+    for (name, target) in [
+        ("alias.rs", "sample.rs"),
+        ("alias.txt", "sample.rs"),
+        ("alias.txt", "/nowhere/sample.rs"),
+    ] {
+        let lib = format!("pub const S: &str = include_str!(\"{name}\");\n");
+        let f = pinned_linked_sample(&lib, name, target);
+        for (how, (code, text)) in [
+            ("without the judge", f.check(&HEAD_RANGE)),
+            ("with the judge", f.check_judged(&HEAD_RANGE)),
+        ] {
+            if code != 1 || !text.contains("crates/tasty-b/src/sample.rs") {
+                failures.push(format!("{name} to {target} {how}: exit {code}\n{text}"));
+            }
+        }
+    }
+    assert_cases(failures);
+}
+
+/// A link of a pinned crate that no include_str! reads keeps no comments.
+#[test]
+fn a_pin_move_that_changes_a_comment_next_to_an_unread_link_needs_no_bump() {
+    let f = pinned_linked_sample(TASTY_B_FN, "alias.rs", "sample.rs");
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("nothing to judge"), "{text}");
+}
+
+/// A // inside a string of a tasty crate is no comment.
+#[test]
+fn a_pin_move_that_changes_slashes_in_a_string_demands_a_bump() {
+    let f = PinFixture::new();
+    let lib = |url: &str| format!("pub fn b() -> &'static str {{\n    \"http://{url}\"\n}}\n");
+    f.tasty_write("crates/tasty-b/src/lib.rs", &lib("one"));
+    let t2 = f.tasty_commit("return a url");
+    f.move_pin(&t2);
+    f.commit("move the pin to the url");
+    f.tasty_write("crates/tasty-b/src/lib.rs", &lib("two"));
+    let t3 = f.tasty_commit("change the url");
+    f.move_pin(&t3);
+    f.commit("move the pin");
+
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("crates/tasty-b/src/lib.rs"), "{text}");
 }
 
 /// Case 5: A file inside the crate but outside src/ (read with include_str!) is content.
