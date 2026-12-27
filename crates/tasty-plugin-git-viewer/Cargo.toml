@@ -1,6 +1,6 @@
 [package]
 name = "tasty-plugin-git-viewer"
-version = "0.2.45"
+version = "0.2.46"
 edition = "2024"
 license = "MIT"
 description = "External Tasty plugin: read-only git status/log/diff viewer popup"
@@ -20,7 +20,7 @@ tasty-utils.workspace = true
 # 호스트의 원격 조회와 저장소 탐색·수집 로직을 공유한다.
 tasty-git-core.workspace = true
 # Repository 타입을 직접 쓰므로 tasty-git-core와 버전을 맞춘다.
-git2 = { version = "0.21", default-features = false }
+git2 = { version = "0.22", default-features = false }
 tasty-type-appearance = { workspace = true, features = ["egui-compat"] }
 tasty-ui-widgets.workspace = true
 serde_json = "1"
