@@ -522,7 +522,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         write_profile(tmp.path(), "myprofile", "{}");
         let entries = list(Some(tmp.path()), &test_translator());
-        assert!(entries.iter().any(|e| e.id == "host/stop" && !e.attachable));
+        for id in ["host/stop", "host/tool-batch", "host/permission-request"] {
+            assert!(entries.iter().any(|e| e.id == id && !e.attachable), "{id}");
+        }
         assert!(
             entries
                 .iter()

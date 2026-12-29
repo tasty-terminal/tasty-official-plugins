@@ -538,7 +538,7 @@ help = "Detach the child's previously attached session profile (path- or name-ba
 help = "Child permission mode: acceptEdits|auto|bypassPermissions|manual|dontAsk|plan. Passed as --permission-mode and overrides default_permission_mode for this call. If omitted, use that plugin setting; inherit or no setting adds no flag, leaving Claude Code settings in control. An unknown saved value stops the call with an error instead of being ignored. An explicit mode cannot be combined with --profile/--profile-file that sets permissions.defaultMode."
 
 [claude.cli.arg.hook_args.event]
-help = "Hook event name (e.g. stop, stop-failure, notification, session-end, prompt-submit, session-start, subagent-stop, pre-tool-use, post-tool-use, background-start)"
+help = "Hook event name (e.g. stop, stop-failure, notification, session-end, prompt-submit, session-start, subagent-stop, pre-tool-use, post-tool-use, background-start, permission-request, tool-batch)"
 
 [claude.cli.arg.hook_args.surface]
 help = "Surface ID the hook is firing for (defaults to caller's TASTY_SURFACE_ID)"

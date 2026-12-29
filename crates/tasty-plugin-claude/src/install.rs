@@ -13,7 +13,8 @@ use tasty_plugin_sdk::i18n::Translator;
 /// AskUserQuestion의 전후 훅은 입력 대기와 응답 이후 상태를 구분한다.
 /// StopFailure는 API 오류로 끝난 턴도 상태·알림에 반영하기 위해 등록한다.
 /// Bash·Agent의 PostToolUse는 백그라운드 작업 시작을 기록해 StopFailure가 대기인지 가린다.
-/// SubagentStop은 상태를 바꾸지 않고 로그만 남긴다. 이미 설치된 항목과 호환되도록 등록은 유지한다.
+/// SubagentStop은 그 서브에이전트의 권한 대기를 푼다. 열린 대기가 없으면 로그만 남긴다.
+/// PermissionRequest는 권한을 요청한 쪽을 기록하고, PostToolBatch는 도구 묶음이 끝났을 때 권한 대기를 푼다.
 pub const MANAGED_HOOKS: &[(&str, &str, &str)] = &[
     ("Stop", "stop", ""),
     ("Notification", "notification", ""),
@@ -29,7 +30,32 @@ pub const MANAGED_HOOKS: &[(&str, &str, &str)] = &[
         crate::background_tasks::BACKGROUND_TOOLS_MATCHER,
     ),
     ("StopFailure", "stop-failure", ""),
+    (
+        "PermissionRequest",
+        crate::hook::PERMISSION_REQUEST_EVENT,
+        "",
+    ),
+    ("PostToolBatch", crate::hook::TOOL_BATCH_EVENT, ""),
 ];
+
+/// `"async": true` 로 설치하는 훅인가. 두 훅은 대화상자와 묶음마다 실행되므로 Claude Code 를 멈춰 세우지 않게 한다.
+/// 늦게 와도 열린 대기가 없으면 상태를 바꾸지 않는다. 나머지 훅은 순서가 상태를 정하므로 동기로 둔다.
+fn runs_async(event_token: &str) -> bool {
+    [
+        crate::hook::PERMISSION_REQUEST_EVENT,
+        crate::hook::TOOL_BATCH_EVENT,
+    ]
+    .contains(&event_token)
+}
+
+/// 설정에 넣을 훅 한 건.
+fn tasty_hook_entry(event_token: &str) -> Value {
+    let mut hook = json!({ "type": "command", "command": tasty_hook_command(event_token) });
+    if runs_async(event_token) {
+        hook["async"] = json!(true);
+    }
+    hook
+}
 
 /// `entry_matches_marker`가 식별자로 사용하는 substring.
 fn tasty_hook_marker(event_token: &str) -> String {
@@ -343,7 +369,7 @@ pub(crate) fn install_hooks_in_value(root: &mut Value, tr: &Translator) -> Resul
                 anyhow::anyhow!(tr.t_fmt("claude.install.hooks_event_not_array", event_name))
             })?;
 
-        // 기존 Tasty 항목은 중복 추가하지 않고 matcher와 명령을 현재 값으로 갱신한다.
+        // 기존 Tasty 항목은 중복 추가하지 않고 matcher·명령·async를 현재 값으로 갱신한다.
         let mut upgraded = false;
         let mut changed = false;
         for entry in arr.iter_mut() {
@@ -364,13 +390,21 @@ pub(crate) fn install_hooks_in_value(root: &mut Value, tr: &Translator) -> Resul
             }
             if let Some(hooks) = entry.get_mut("hooks").and_then(|h| h.as_array_mut()) {
                 for h in hooks.iter_mut() {
-                    let needs_update = h
-                        .get("command")
-                        .and_then(|c| c.as_str())
-                        .map(|c| c.contains(&marker) && c != command)
-                        .unwrap_or(false);
-                    if needs_update && let Some(obj) = h.as_object_mut() {
+                    let installed = h.get("command").and_then(|c| c.as_str());
+                    if !installed.is_some_and(|c| c.contains(&marker)) {
+                        continue;
+                    }
+                    let command_differs = installed != Some(command.as_str());
+                    let is_async = h.get("async").and_then(Value::as_bool).unwrap_or(false);
+                    let Some(obj) = h.as_object_mut() else {
+                        continue;
+                    };
+                    if command_differs {
                         obj.insert("command".into(), Value::String(command.clone()));
+                        changed = true;
+                    }
+                    if is_async != runs_async(event_token) {
+                        obj.insert("async".into(), json!(!is_async));
                         changed = true;
                     }
                 }
@@ -385,12 +419,7 @@ pub(crate) fn install_hooks_in_value(root: &mut Value, tr: &Translator) -> Resul
 
         arr.push(json!({
             "matcher": matcher,
-            "hooks": [
-                {
-                    "type": "command",
-                    "command": command
-                }
-            ]
+            "hooks": [tasty_hook_entry(event_token)]
         }));
         changes.added.push(*event_name);
     }
@@ -1130,12 +1159,50 @@ mod tests {
             "SessionStart",
             "UserPromptSubmit",
             "StopFailure",
+            "PermissionRequest",
+            "PostToolBatch",
         ] {
             assert_eq!(
                 root["hooks"][event_name][0]["matcher"], "",
                 "{event_name} matcher should remain empty"
             );
         }
+    }
+
+    /// 권한 요청·묶음 종료 훅만 비동기다. 값이 다르면 재설치가 갱신하고, 제거하면 항목이 남지 않는다.
+    #[test]
+    fn only_the_permission_wait_hooks_run_async() {
+        let mut root = json!({});
+        install_hooks_in_value(&mut root, &test_translator()).expect("install");
+        for (event, token, _) in MANAGED_HOOKS {
+            let marker = tasty_hook_marker(token);
+            let entry = root["hooks"][event]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| entry_matches_marker(e, &marker))
+                .unwrap();
+            let expected = matches!(*event, "PermissionRequest" | "PostToolBatch");
+            assert_eq!(
+                entry["hooks"][0]["async"] == json!(true),
+                expected,
+                "{event}"
+            );
+        }
+        let hook = root["hooks"]["PostToolBatch"][0]["hooks"][0]
+            .as_object_mut()
+            .unwrap();
+        hook.remove("async");
+        root["hooks"]["Stop"][0]["hooks"][0]["async"] = json!(true);
+        let changes = install_hooks_in_value(&mut root, &test_translator()).expect("reinstall");
+        assert!(changes.added.is_empty(), "{changes:?}");
+        assert_eq!(changes.updated, vec!["Stop", "PostToolBatch"]);
+        assert_eq!(root["hooks"]["Stop"][0]["hooks"][0]["async"], false);
+        assert_eq!(root["hooks"]["PostToolBatch"][0]["hooks"][0]["async"], true);
+        let again = install_hooks_in_value(&mut root, &test_translator()).expect("again");
+        assert!(again.is_empty(), "{again:?}");
+        uninstall_hooks_from_value(&mut root);
+        assert!(root.get("hooks").is_none());
     }
 
     #[test]

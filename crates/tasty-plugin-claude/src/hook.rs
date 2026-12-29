@@ -14,7 +14,7 @@ use crate::checklist;
 use crate::error_scan::ErrorScanner;
 use crate::profile_attach;
 use crate::session_start::{session_lifecycle_calls, session_start_state};
-use crate::state::{ClaudeState, lock_state};
+use crate::state::{ClaudeState, InputWait, lock_state};
 use crate::stop_pairing::{Expired, Settled, StopKind, StopPairing, lock_pairing};
 
 /// surface meta 키 — 복원이 셸에 그대로 타이핑하는 재기동 명령
@@ -51,6 +51,14 @@ pub(crate) const BACKGROUND_WAIT_META_KEY: &str = "claude-background-wait";
 /// 백그라운드 작업을 띄운 도구 호출을 알리는 훅 이벤트. 설치가 `PostToolUse` 에 matcher
 /// [`crate::background_tasks::BACKGROUND_TOOLS_MATCHER`] 로 등록한다. 상태는 바꾸지 않고 작업만 기록한다.
 pub(crate) const BACKGROUND_START_EVENT: &str = "background-start";
+
+/// 도구 묶음(`PostToolBatch`)이 끝났다는 훅 이벤트. 그 묶음의 도구는 모두 권한 대화상자를 지났으므로 권한 대기를 푼다.
+/// 거절된 도구가 든 묶음에도 온다(claude 2.1.358 실측). 메인 턴에서 거절하면 턴이 중단되어 오지 않는다.
+pub(crate) const TOOL_BATCH_EVENT: &str = "tool-batch";
+
+/// 권한 대화상자를 띄우기 전에 오는 훅 이벤트(`PermissionRequest`). 상태는 바꾸지 않고 누가 요청했는지만 기록한다.
+/// 권한 알림에는 `agent_id` 가 없어, 서브에이전트의 대화상자가 남았는지를 이 기록으로 가린다.
+pub(crate) const PERMISSION_REQUEST_EVENT: &str = "permission-request";
 
 /// API 에러로 턴이 끝났을 때 `claude-idle` 과 함께 쏘는 surface hook 이벤트
 /// (매니페스트 `contributes.hook_events` 에 선언).
@@ -230,6 +238,8 @@ impl<H: HostCallSink> StopTail<'_, H> {
         session: &str,
         stopped_at: crate::error_scan::idle::Finish,
     ) -> usize {
+        // 보류한 Stop 은 도착할 때 대기 기록을 지우지 않았다. 늦게 온 묶음 종료가 이 idle 을 덮지 않게 여기서 지운다.
+        lock_state(self.state).clear_input_waits(surface_id);
         // stop 의 호출 목록은 번역 문구를 쓰지 않는다.
         let mut calls = apply_hook("stop", surface_id, None, None, None, &Translator::default())
             .unwrap_or_else(|e| {
@@ -430,7 +440,14 @@ pub(crate) fn handle_claude_hook<H: HostCallSink>(
         error,
         tr,
     )?;
-    gate_input_waits(&mut lock_state(state), event, surface_id, &mut calls);
+    gate_input_waits(
+        &mut lock_state(state),
+        event,
+        surface_id,
+        notification_type,
+        agent_id.filter(|a| !a.is_empty()),
+        &mut calls,
+    );
     if event == "session-start" {
         session_start_state(
             &mut calls,
@@ -690,9 +707,9 @@ fn stop_that_does_not_end_the_turn<H: HostCallSink>(
         // 메인 응답만 끝났고 백그라운드 작업이 남아 있다. 작업이 끝나면 Claude Code 가
         // 새 턴(UserPromptSubmit)을 열고 그 턴의 Stop 이 진짜 종료가 된다.
         // idle·완료 알림·화면 알림·wall_time 기록·자동 재개 성공 처리를 하지 않고,
-        // 턴이 이어진다는 사실만 active 로 보고한다.
+        // 턴이 이어진다는 사실만 active 로 보고한다. 답을 기다리는 권한 대화상자가 있으면 상태를 바꾸지 않는다.
         tracing::info!(
-            "claude hook stop s{surface_id}: waiting on background work ({pending}) — main turn continues, stays active"
+            "claude hook stop s{surface_id}: waiting on background work ({pending}) — main turn continues"
         );
         let watch = crate::task_watch::TaskWatch::from_items(params, &items, &monitors);
         let kinds = crate::monitor_tasks::wait_kinds(&items, &monitors);
@@ -772,31 +789,34 @@ fn background_wait<H: HostCallSink>(
 }
 
 /// 대기를 `active` 로 보고하고 정지 감시가 대기 기준과 문구를 쓰도록 기록하는 호출.
-/// 같은 대기에서 이어진 기록은 처음 시작 시각을 유지한다.
+/// 요청한 쪽이 기록된 권한 대기가 열려 있으면 상태는 보내지 않는다. 그 쪽의 도구 묶음이나 종료가 대기를 닫으며
+/// `active` 를 보낸다. 같은 대기에서 이어진 기록은 처음 시작 시각을 유지한다.
 fn background_wait_calls<H>(
     tail: &StopTail<'_, H>,
     surface_id: u32,
     now_ms: u64,
     kinds: crate::error_scan::WaitKinds,
     watch: Option<crate::task_watch::TaskWatch>,
-) -> [HostCall; 2] {
+) -> Vec<HostCall> {
     let value = crate::error_scan::lock_scanner(tail.scanner)
         .record_background_wait(surface_id, now_ms, kinds, watch);
-    [
-        HostCall::SetState {
+    let mut calls = Vec::new();
+    if !lock_state(tail.state).permission_answer_pending(surface_id) {
+        calls.push(HostCall::SetState {
             surface_id,
             state: "active",
-        },
-        HostCall::MetaSet {
-            surface_id,
-            key: BACKGROUND_WAIT_META_KEY,
-            value,
-        },
-    ]
+        });
+    }
+    calls.push(HostCall::MetaSet {
+        surface_id,
+        key: BACKGROUND_WAIT_META_KEY,
+        value,
+    });
+    calls
 }
 
 /// 백그라운드 작업이 남은 채 API 오류로 끝난 턴. 작업이 끝나면 Claude Code 가 새 턴을 열므로
-/// 대기 Stop 과 같이 `active` 로 보고하고 idle·완료 알림·자동 재개를 만들지 않는다.
+/// 대기 Stop 과 같은 상태를 보고하고([`background_wait_calls`]) idle·완료 알림·자동 재개를 만들지 않는다.
 /// 오류는 meta 와 `claude-stop-failure` 로 남겨, 부모의 notify-stop-failure 훅이 한 줄로 알린다.
 /// 그 훅은 대기 meta 를 읽으므로 두 meta 를 이벤트보다 먼저 기록한다.
 /// 남은 작업이 없거나 모두 Monitor 면 `None` 이며 호출자가 턴 종료로 처리한다.
@@ -831,7 +851,7 @@ fn stop_failure_with_background_work<H: HostCallSink>(
         return None;
     }
     tracing::info!(
-        "claude hook stop-failure s{surface_id}: API error {error:?} while {} background task(s) ({}) still run — the session continues when they finish, stays active",
+        "claude hook stop-failure s{surface_id}: API error {error:?} while {} background task(s) ({}) still run — the session continues when they finish",
         types.len(),
         types.join(",")
     );
@@ -1193,7 +1213,13 @@ pub(crate) fn activity_now<H: HostCallSink>(
 fn starts_activity(event: &str) -> bool {
     matches!(
         event,
-        "prompt-submit" | "session-start" | "active" | "post-tool-use" | "notification"
+        "prompt-submit"
+            | "session-start"
+            | "active"
+            | "post-tool-use"
+            | "notification"
+            | TOOL_BATCH_EVENT
+            | "subagent-stop"
     )
 }
 
@@ -1233,32 +1259,82 @@ fn count_activity<H: HostCallSink>(
     );
 }
 
+/// 입력 대기의 원인을 기록하고, 원인이 모두 풀렸을 때만 상태를 `active` 로 되돌린다. 닫은 원인이 없으면 상태를
+/// 보내지 않으므로, 비동기 훅이 턴이 끝난 뒤 늦게 와도 `idle` 을 덮지 않는다.
+///
 /// AskUserQuestion 하나에 PreToolUse 와 Notification(`permission_prompt`)이 함께 온다. 질문 대기 중에 온
 /// 입력 대기 Notification 은 상태만 바꾸고 `needs-input` 발화와 화면 알림을 다시 보내지 않는다.
 fn gate_input_waits(
     state: &mut ClaudeState,
     event: &str,
     surface_id: u32,
+    notification_type: Option<&str>,
+    agent: Option<&str>,
     calls: &mut Vec<HostCall>,
 ) {
     match event {
-        "pre-tool-use" => state.set_asking(surface_id, true),
-        "post-tool-use" | "stop" | "stop-failure" | "prompt-submit" | "session-end" => {
-            state.set_asking(surface_id, false)
+        "pre-tool-use" => state.open_input_wait(surface_id, InputWait::Question),
+        "post-tool-use" => {
+            state.close_question(surface_id);
+            if state.has_input_wait(surface_id) {
+                calls.retain(|call| !matches!(call, HostCall::SetState { .. }));
+            }
         }
-        "notification" if state.is_asking(surface_id) => calls.retain(|call| {
-            !matches!(
-                call,
-                HostCall::FireHook {
-                    event: "needs-input",
-                    ..
-                } | HostCall::SurfaceCompletion {
-                    kind: "needs_input",
-                    ..
+        PERMISSION_REQUEST_EVENT => state.permission_requested(surface_id, agent),
+        TOOL_BATCH_EVENT => {
+            if state.tools_finished(surface_id, agent) && !state.has_input_wait(surface_id) {
+                calls.push(HostCall::SetState {
+                    surface_id,
+                    state: "active",
+                });
+            }
+        }
+        // 거절당한 서브에이전트처럼 묶음 없이 끝난 것도 여기서 푼다. id 가 없으면 누구의 끝인지 모른다.
+        "subagent-stop" => {
+            if agent.is_some()
+                && state.tools_finished(surface_id, agent)
+                && !state.has_input_wait(surface_id)
+            {
+                calls.push(HostCall::SetState {
+                    surface_id,
+                    state: "active",
+                });
+            }
+        }
+        "stop" | "stop-failure" | "prompt-submit" | "session-end" | "session-start" | "active" => {
+            state.clear_input_waits(surface_id)
+        }
+        "notification" => match listed_effect(notification_type) {
+            Some(NotificationEffect::NeedsInput) => {
+                state.open_input_wait(surface_id, input_wait_of(notification_type));
+                if state.is_asking(surface_id) {
+                    calls.retain(|call| {
+                        !matches!(
+                            call,
+                            HostCall::FireHook {
+                                event: "needs-input",
+                                ..
+                            } | HostCall::SurfaceCompletion {
+                                kind: "needs_input",
+                                ..
+                            }
+                        )
+                    });
                 }
-            )
-        }),
+            }
+            Some(NotificationEffect::Active) => state.clear_input_waits(surface_id),
+            _ => {}
+        },
         _ => {}
+    }
+}
+
+/// 입력 대기 알림이 여는 대기. 권한 대화상자와 유형이 없는 알림(유형이 생기기 전 버전)은 도구 묶음이 끝나면 풀린다.
+/// 나머지는 풀렸다는 신호가 없거나 확인하지 못해 턴 경계까지 둔다.
+fn input_wait_of(notification_type: Option<&str>) -> InputWait {
+    match notification_type {
+        None | Some("permission_prompt") => InputWait::Permission,
+        Some(_) => InputWait::UntilTurn,
     }
 }
 
@@ -1286,14 +1362,14 @@ pub(crate) const NOTIFICATION_EFFECTS: &[(&str, NotificationEffect)] = &[
     ("agent_needs_input", NotificationEffect::NeedsInput),
     // worker 의 권한 요청 대화상자를 팀 리더 surface 에 띄우도록 요청한 뒤 보낸다. 요청 묶음을 처리하기 시작할 때
     // 리더 입력 상태의 `isLoading` 이 참이거나 다른 대화상자가 보이면 보내지 않는다(2.1.334). `isLoading` 의 정확한
-    // 뜻은 확인하지 못했다. 승인 뒤 상태를 되돌리는 훅은 없다.
+    // 뜻은 확인하지 못했다. worker 의 승인을 알리는 훅은 없어 리더의 도구 묶음이 끝나도 턴 경계까지 둔다.
     ("worker_permission_prompt", NotificationEffect::NeedsInput),
     ("quota_auto_resume_fired", NotificationEffect::Active),
     // 턴이 끝난 지 약 60초 뒤의 재알림이다. 턴 종료는 Stop 이 이미 기록했다.
     ("idle_prompt", NotificationEffect::Unchanged),
     ("auth_success", NotificationEffect::Unchanged),
     ("agent_completed", NotificationEffect::Unchanged),
-    // 대기가 풀렸다는 알림이다. needs_input 의 원인을 기록하지 않으므로 active 로 바꾸면 겹친 다른 대기까지 지운다.
+    // 대기가 풀렸다는 알림이다. 어느 대화상자가 풀렸는지와 오는 순서를 실측하지 못해 대기를 닫지 않는다.
     ("elicitation_complete", NotificationEffect::Unchanged),
     ("elicitation_response", NotificationEffect::Unchanged),
     ("quota_auto_resume_disabled", NotificationEffect::Unchanged),
@@ -1318,18 +1394,23 @@ pub(crate) fn notification_effect(
     surface_id: u32,
     notification_type: Option<&str>,
 ) -> NotificationEffect {
+    listed_effect(notification_type).unwrap_or_else(|| {
+        tracing::warn!(
+            "claude hook notification s{surface_id}: unknown notification_type {notification_type:?} — state left unchanged"
+        );
+        NotificationEffect::Unchanged
+    })
+}
+
+/// 목록에서 찾은 효과. 목록에 없는 값이면 `None` 이다.
+fn listed_effect(notification_type: Option<&str>) -> Option<NotificationEffect> {
     let Some(ty) = notification_type else {
-        return NotificationEffect::NeedsInput;
+        return Some(NotificationEffect::NeedsInput);
     };
-    match NOTIFICATION_EFFECTS.iter().find(|(name, _)| *name == ty) {
-        Some((_, effect)) => *effect,
-        None => {
-            tracing::warn!(
-                "claude hook notification s{surface_id}: unknown notification_type {ty:?} — state left unchanged"
-            );
-            NotificationEffect::Unchanged
-        }
-    }
+    NOTIFICATION_EFFECTS
+        .iter()
+        .find(|(name, _)| *name == ty)
+        .map(|(_, effect)| *effect)
 }
 
 /// 턴·세션 경계에서 지울 meta 의 호출.
@@ -1392,7 +1473,10 @@ pub(crate) fn apply_hook(
         }
         // 서브에이전트가 끝났을 뿐 메인 턴은 이어진다. 상태·완료 알림·화면 알림을 만들지 않는다.
         // Claude Code 는 내부 에이전트(agent_type 이 빈 값)의 종료도 이 훅으로 보내며, 턴 도중에도 온다.
+        // 그 서브에이전트의 권한 대기를 푸는 일은 [`gate_input_waits`] 가 한다.
         "subagent-stop" => log_subagent_stop(surface_id),
+        // 대기 기록만 바꾼다. 상태는 [`gate_input_waits`] 가 남은 대기를 보고 정한다.
+        TOOL_BATCH_EVENT | PERMISSION_REQUEST_EVENT => {}
         "stop" => {
             calls.push(HostCall::SetState {
                 surface_id,
@@ -4249,6 +4333,230 @@ mod tests {
         );
     }
 
+    /// 훅을 차례로 처리하고 보낸 상태를 돌려준다. `이벤트:값` 의 값은 notification 이면 유형, 그 밖은 `agent_id` 다.
+    fn states_after(rig: &mut HookRig, events: &[&str]) -> Vec<String> {
+        for spec in events {
+            let (event, detail) = spec.split_once(':').unwrap_or((spec, ""));
+            let mut params = turn_event(event);
+            if !detail.is_empty() {
+                let key = if event == "notification" {
+                    NOTIFICATION_TYPE_KEY
+                } else {
+                    "agent_id"
+                };
+                params[key] = json!(detail);
+            }
+            rig.run(params);
+        }
+        rig.host.states()
+    }
+
+    fn activity_writes(rig: &HookRig) -> usize {
+        rig.host
+            .seen
+            .borrow()
+            .iter()
+            .filter(|(m, p)| m == "surface.meta.set" && p["key"] == ACTIVITY_SEQ_META_KEY)
+            .count()
+    }
+
+    /// 권한 요청 뒤 그 도구 묶음이 끝나면 `active` 로 돌아가고 새 활동으로 센다. 권한 요청 훅이 설치되지 않은 경우와
+    /// 유형이 없는 알림도 같다.
+    #[test]
+    fn a_finished_tool_batch_returns_a_permission_wait_to_active() {
+        for events in [
+            &[
+                "permission-request",
+                "notification:permission_prompt",
+                "tool-batch",
+            ][..],
+            &["notification:permission_prompt", "tool-batch"],
+            &["notification", "tool-batch"],
+        ] {
+            let mut rig = HookRig::new();
+            assert_eq!(
+                states_after(&mut rig, events),
+                ["needs_input", "active"],
+                "{events:?}"
+            );
+            assert_eq!(activity_writes(&rig), 1, "{events:?}");
+        }
+    }
+
+    /// 답을 기다리는 동안에는 `needs_input` 으로 남는다.
+    #[test]
+    fn an_unanswered_wait_stays_needs_input() {
+        for events in [
+            &["permission-request", "notification:permission_prompt"][..],
+            &["pre-tool-use"],
+            &[
+                "pre-tool-use",
+                "permission-request",
+                "notification:permission_prompt",
+            ],
+        ] {
+            let mut rig = HookRig::new();
+            let states = states_after(&mut rig, events);
+            assert!(states.iter().all(|s| s == "needs_input"), "{events:?}");
+            assert!(!states.is_empty());
+        }
+    }
+
+    /// 풀렸다는 신호가 없는 대기는 도구 묶음이 끝나도 턴 경계까지 남는다. 겹친 권한 대기가 풀려도 지우지 않는다.
+    #[test]
+    fn a_tool_batch_keeps_waits_it_does_not_answer() {
+        for (ty, effect) in NOTIFICATION_EFFECTS {
+            if *effect != NotificationEffect::NeedsInput || *ty == "permission_prompt" {
+                continue;
+            }
+            let other = format!("notification:{ty}");
+            let mut rig = HookRig::new();
+            let states = states_after(
+                &mut rig,
+                &["notification:permission_prompt", &other, "tool-batch"],
+            );
+            assert_eq!(states, ["needs_input", "needs_input"], "{ty}");
+            assert_eq!(
+                states_after(&mut rig, &["prompt-submit"]).last().unwrap(),
+                "active"
+            );
+            // 새 턴 뒤에는 앞 대기가 남지 않는다.
+            let states = states_after(&mut rig, &["notification:permission_prompt", "tool-batch"]);
+            assert_eq!(states.last().unwrap(), "active", "{ty}");
+        }
+    }
+
+    /// 질문 하나에 함께 온 권한 알림은 답과 함께 풀린다. 다른 대기가 겹쳤으면 남는다.
+    #[test]
+    fn an_answered_question_returns_to_active_unless_another_wait_is_open() {
+        let mut rig = HookRig::new();
+        let states = states_after(
+            &mut rig,
+            &[
+                "pre-tool-use",
+                "permission-request",
+                "notification:permission_prompt",
+                "post-tool-use",
+                "tool-batch",
+            ],
+        );
+        assert_eq!(states, ["needs_input", "needs_input", "active"]);
+
+        for other in [
+            &["notification:worker_permission_prompt"][..],
+            &["permission-request:a1", "notification:permission_prompt"],
+        ] {
+            let mut rig = HookRig::new();
+            let mut events = vec!["pre-tool-use"];
+            events.extend(other);
+            events.extend(["post-tool-use", "tool-batch"]);
+            let states = states_after(&mut rig, &events);
+            assert_eq!(states, ["needs_input", "needs_input"], "{other:?}");
+        }
+    }
+
+    /// 서브에이전트의 대화상자가 떠 있는 동안 메인의 묶음이 끝나도 대기는 남는다. 그 서브에이전트의 묶음이나 종료가
+    /// 푼다(claude 2.1.358 실측 순서).
+    #[test]
+    fn a_subagent_permission_wait_ends_with_that_subagent() {
+        for end in ["tool-batch:a1", "subagent-stop:a1"] {
+            let mut rig = HookRig::new();
+            let states = states_after(
+                &mut rig,
+                &[
+                    "permission-request:a1",
+                    "notification:permission_prompt",
+                    "tool-batch",
+                    "tool-batch:a2",
+                    "subagent-stop:a2",
+                    "subagent-stop",
+                ],
+            );
+            assert_eq!(states, ["needs_input"], "{end}");
+            assert_eq!(states_after(&mut rig, &[end]), ["needs_input", "active"]);
+        }
+    }
+
+    /// 백그라운드 서브에이전트를 남긴 메인 Stop.
+    fn background_wait_stop() -> Value {
+        let mut stop = turn_event("stop");
+        stop["background_tasks"] = running_subagent();
+        stop
+    }
+
+    /// 서브에이전트의 대화상자가 답을 기다리는 동안 백그라운드 작업을 기다리는 Stop·StopFailure 는 상태를 바꾸지 않는다.
+    /// 그 서브에이전트의 묶음이나 종료가 `active` 로 되돌린다.
+    #[test]
+    fn a_background_wait_keeps_an_open_permission_wait() {
+        for end in ["tool-batch:a1", "subagent-stop:a1"] {
+            let mut rig = HookRig::new();
+            states_after(
+                &mut rig,
+                &["permission-request:a1", "notification:permission_prompt"],
+            );
+            let reply = rig.run(background_wait_stop());
+            assert_eq!(reply["waiting"], "background_work");
+            assert!(rig.is_waiting());
+            assert_eq!(rig.host.states(), ["needs_input"]);
+
+            // Stop 이 남긴 작업 기록 때문에 이 StopFailure 도 대기다.
+            let mut failure = turn_event("stop-failure");
+            failure["error"] = json!("overloaded");
+            let reply = rig.run(failure);
+            assert_eq!(reply["waiting"], "background_work");
+            assert_eq!(rig.host.states(), ["needs_input"]);
+            assert!(rig.host.fired().contains(&STOP_FAILURE_EVENT.to_string()));
+
+            assert_eq!(
+                states_after(&mut rig, &[end]),
+                ["needs_input", "active"],
+                "{end}"
+            );
+        }
+    }
+
+    /// 대기 중에 닫아 줄 훅이 없는 입력 대기는 백그라운드 작업을 기다리는 Stop 의 `active` 를 막지 않는다.
+    #[test]
+    fn a_background_wait_reports_active_over_waits_nothing_would_close() {
+        for wait in [
+            "notification:permission_prompt",
+            "notification:agent_needs_input",
+        ] {
+            let mut rig = HookRig::new();
+            states_after(&mut rig, &[wait]);
+            let reply = rig.run(background_wait_stop());
+            assert_eq!(reply["waiting"], "background_work", "{wait}");
+            assert_eq!(rig.host.states(), ["needs_input", "active"], "{wait}");
+        }
+    }
+
+    /// 닫을 대기가 없는 묶음 종료와 권한 요청은 호스트를 부르지 않는다. 턴이 끝난 뒤 늦게 와도 `idle` 을 덮지 않는다.
+    #[test]
+    fn a_tool_batch_without_an_open_wait_reports_nothing() {
+        let mut rig = HookRig::new();
+        states_after(
+            &mut rig,
+            &["permission-request", "tool-batch", "tool-batch:a1"],
+        );
+        assert!(rig.host.methods().is_empty(), "{:?}", rig.host.methods());
+
+        let mut rig = HookRig::new();
+        let states = states_after(
+            &mut rig,
+            &["notification:permission_prompt", "stop", "tool-batch"],
+        );
+        assert_eq!(states, ["needs_input", "idle"]);
+
+        // 게이트가 보류했다가 확정한 턴 종료도 같다.
+        let dir = tempfile::tempdir().unwrap();
+        let mut rig = HookRig::with_gates(dir.path(), 1);
+        states_after(&mut rig, &["notification:permission_prompt"]);
+        rig.run(gated_stop("p1"));
+        rig.gate(json!({}), "p1");
+        let states = states_after(&mut rig, &["tool-batch"]);
+        assert_eq!(states, ["needs_input", "active", "idle"]);
+    }
+
     #[test]
     fn every_listed_notification_type_is_covered_by_the_tests() {
         let tested = [
@@ -5257,6 +5565,8 @@ mod tests {
             "session-end",
             "pre-tool-use",
             "post-tool-use",
+            TOOL_BATCH_EVENT,
+            PERMISSION_REQUEST_EVENT,
         ] {
             assert!(!is_new_turn_event(event), "{event} 은 새 턴 신호가 아님");
         }

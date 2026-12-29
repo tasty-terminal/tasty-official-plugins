@@ -538,7 +538,7 @@ help = "恢复前分离子实例先前附加的会话配置档（通过路径或
 help = "子实例权限模式：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。通过 --permission-mode 传递，并在本次调用中覆盖 default_permission_mode。省略时使用该插件设置；设为 inherit 或未设置时不添加标志，由 Claude Code 设置控制。保存的值未知时不会忽略，而是以错误结束调用。显式指定的模式不能与设置了 permissions.defaultMode 的 --profile/--profile-file 同时使用。"
 
 [claude.cli.arg.hook_args.event]
-help = "钩子事件名称（例如 stop, stop-failure, notification, session-end, prompt-submit, session-start, subagent-stop, pre-tool-use, post-tool-use, background-start）"
+help = "钩子事件名称（例如 stop, stop-failure, notification, session-end, prompt-submit, session-start, subagent-stop, pre-tool-use, post-tool-use, background-start, permission-request, tool-batch）"
 
 [claude.cli.arg.hook_args.surface]
 help = "钩子触发所针对的 Surface ID（默认为调用方的 TASTY_SURFACE_ID）"

@@ -209,7 +209,7 @@ Claude Code는 macOS에서 로그인을 Keychain의 `Claude Code-credentials-<CL
 
 판정 방법:
 
-- 훅 처리기는 새 활동마다 surface meta `claude-activity-seq`를 1 올린다. 대상은 최종 상태가 `active`인 `prompt-submit`·`session-start`·`active`·`post-tool-use`·`notification`이다. 게이트 보류 Stop과 백그라운드 대기의 `active`는 올리지 않는다. 순번은 같은 호출 목록의 상태·훅 발화보다 먼저 쓴다. 플러그인을 다시 시작해도 meta에서 이어 간다.
+- 훅 처리기는 새 활동마다 surface meta `claude-activity-seq`를 1 올린다. 대상은 최종 상태가 `active`인 `prompt-submit`·`session-start`·`active`·`post-tool-use`·`notification`·`tool-batch`·`subagent-stop`이다. 게이트 보류 Stop과 백그라운드 대기의 `active`는 올리지 않는다. 순번은 같은 호출 목록의 상태·훅 발화보다 먼저 쓴다. 플러그인을 다시 시작해도 meta에서 이어 간다.
 - `tell`은 입력을 보내기 **전에** 대상 상태·순번·보류 Stop을 읽어 문턱 `N`을 정한다. 대상이 `active`이고 판정을 기다리는 턴 종료 Stop이 없거나, 대상이 `needs_input`이면(답이 대기하던 턴을 이어 간다) `N = 순번`이고 턴 종료를 두 번 알린다. 진행 중인 턴에 메시지가 흡수돼도 그 턴의 끝을 알리고, 다음 턴으로 넘어가도 그 턴의 끝을 알린다. 그 밖은 `N = 순번 + 1`이고 한 번 알린다. `spawn`·`child-profile`은 `N = 순번 + 1`이다.
 - 완료 훅은 이벤트마다 다른 명령으로 건다: `tasty claude notify-done --caller-surface C --target-surface T --command tell --event idle|input|exit --done-from N --arm G`. 턴 종료를 두 번 알리는 무장의 턴 종료 훅은 `--event idle-twice`다. `G`는 `spawn`·`tell`·`child-profile`이 무장할 때마다 새로 받는 id다. 같은 부모·대상의 그룹(명령 앞부분 `... --command `)은 새 무장이 통째로 바꾼다. 훅 처리는 무장 id를 바꾸지 않는다.
 - `notify-done`은 그룹을 조회해 다른 무장의 훅이 있으면(새 tell이 이미 다시 걸었다) 줄을 쓰지 않고 자기 무장의 남은 훅만 지운다. 그렇지 않으면 `idle`은 대상이 `idle`이고 순번이 `N` 이상일 때 완료 줄을 쓰고 턴 종료 훅을 다시 걸지 않는다(`idle-twice`는 그때 순번 + 1을 문턱으로 한 번 더 건다). 문턱에 못 미치면 줄 없이 같은 `N`으로 턴 종료 훅을 다시 건다. `input`은 대상이 아직 `needs_input`이면 입력 대기 줄을 쓰고, `exit`는 항상 종료 줄을 쓴다. 둘 다 자기 훅을 다시 건다. 처리는 자기 이벤트의 훅만 같은 무장 id로 다시 걸고, 같은 무장의 다른 훅과 이미 발화해 처리를 기다리는 다른 명령은 건드리지 않는다. 다시 걸기는 대상 surface가 조회될 때만 한다. 플러그인 안에서 notify-done 처리는 한 번에 하나씩 한다.
@@ -339,7 +339,7 @@ attach 로 연결한 원격 워크스페이스(mirror)에 `spawn` 하면 자식�
 
 - **등록**: `tasty claude profile-register <이름> --file <경로>` — `<경로>`(JSON object) 를 읽어 `TASTY_PLUGIN_DATA_DIR/profiles/registered/<이름>.json` 에 **복사본**으로 저장한다(원본이 나중에 옮겨지거나 지워져도 레지스트리는 영향받지 않는다). 이미 등록된 이름이면 내용을 덮어쓴다. 이름은 소문자/숫자/`-`, 최대 32자.
 - **해제**: `tasty claude profile-unregister <이름>`.
-- **목록**: `tasty claude profile-list` — **이름으로 부착 가능한 것 전부**를 보여준다: 등록 프로필(`user/<이름>`, `description` 없음) · 등록 게이트(`user/<이름>`, 게이트임을 알리는 `description`) · host 기본 게이트(`host/continue-checklist`). 여기에 항상 전역 설치돼 있는 내장 훅 9종(`host/<token>`, attachable 아님 — 위 "Claude Code 훅 통합" 절의 `install.rs::MANAGED_HOOKS` 를 그대로 나열, 정의를 복제하지 않는다)이 더해진다. `profile-list` 와 `gate-list` 가 둘 다 게이트를 보여주는 것은 의도된 중복이다 — 전자는 "부착 가능한 것들" 관점, 후자는 "게이트 정의"(본문·센티넬·상한·on/off) 관점.
+- **목록**: `tasty claude profile-list` — **이름으로 부착 가능한 것 전부**를 보여준다: 등록 프로필(`user/<이름>`, `description` 없음) · 등록 게이트(`user/<이름>`, 게이트임을 알리는 `description`) · host 기본 게이트(`host/continue-checklist`). 여기에 항상 전역 설치돼 있는 내장 훅 12종(`host/<token>`, attachable 아님 — 위 "Claude Code 훅 통합" 절의 `install.rs::MANAGED_HOOKS` 를 그대로 나열, 정의를 복제하지 않는다)이 더해진다. `profile-list` 와 `gate-list` 가 둘 다 게이트를 보여주는 것은 의도된 중복이다 — 전자는 "부착 가능한 것들" 관점, 후자는 "게이트 정의"(본문·센티넬·상한·on/off) 관점.
 - **조회**: `tasty claude profile-show <이름>` — 등록 프로필이면 원본 JSON 그대로, 게이트면 그 게이트를 발동시키는 **생성된 Stop 훅 조각**. `owner` 는 실제 출처를 그대로 반영한다(`user` 등록 프로필/등록 게이트, `host` 기본 게이트). `tasty claude profile-current [--surface <id>]` — 그 surface 에 지금 부착된 것(이름 또는 경로)과 내장 훅 목록을 함께 보여준다("지금 이 세션에 무슨 프로필/게이트가 걸려 있나").
 - **이름 해석 순서(부착 시)**: `--profile <이름>` 으로 **부착할 때**의 순서다 — ① `profiles/registered/<이름>.json` → ② 등록 게이트 → ③ host 기본 게이트 → ④ 내장 훅 토큰이면 "attach 불가" 에러 → ⑤ 그 외 미등록 에러. ①과 ②는 등록 시점에 상호 배제되지만(아래 "Stop-훅 게이트 레지스트리" 의 이름 충돌 거부) 순서는 방어적으로 고정돼 있다. 위 `profile-show` 는 이 경로를 쓰지 않으므로 ④가 적용되지 않는다 — 내장 훅 토큰을 주면 "attach 불가" 가 아니라 미등록 에러(`no registered profile named 'user/stop'`)가 난다.
 - **프로필 병합**(`crates/tasty-plugin-claude/src/profile_merge.rs`): 여러 이름을 지정하면 순서대로 읽어 JSON 하나로 만들고 `TASTY_PLUGIN_DATA_DIR/profiles/generated/<정렬된-이름들>.json`에 저장한다. 부착할 때마다 다시 만들며 등록 원본은 덮어쓰지 않는다. 병합 규칙은 다음과 같다.
@@ -552,7 +552,7 @@ SessionEnd는 모든 게이트에서 해당 세션의 반복 파일을 지우고
 
 훅은 호스트 호출에 실패해도 뒤의 로컬 정리를 계속한다. 응답의 `host_call_failures`에 실패한 호출 수를 넣고, 0이 아니면 `<tasty_home>/hook-failures.log`에도 기록을 시도한다. 따라서 응답의 `ok`만으로 모든 호출이 성공했다고 판단하지 않는다. [오류 처리](https://github.com/tasty-terminal/tasty/blob/develop/docs/dev-guide/error-handling.md)와 [훅 실행 설계](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/hooks/index.md)를 참고한다.
 
-`tasty claude install`이 공유 루트(`CLAUDE_CONFIG_DIR`, 없으면 `~/.claude`, 아래 "계정 전환")의 `settings.json` `hooks`에 아래 10개 항목을 심는다. 이벤트는 9개이며 `PostToolUse`에는 matcher가 다른 항목이 둘이다. `background-start`를 뺀 모든 항목이 같은 형태의 명령 문자열을 쓴다(`background-start`는 아래 "백그라운드 작업이 남은 `StopFailure`"의 셸 판정 명령):
+`tasty claude install`이 공유 루트(`CLAUDE_CONFIG_DIR`, 없으면 `~/.claude`, 아래 "계정 전환")의 `settings.json` `hooks`에 아래 12개 항목을 심는다. 이벤트는 11개이며 `PostToolUse`에는 matcher가 다른 항목이 둘이다. `background-start`를 뺀 모든 항목이 같은 형태의 명령 문자열을 쓴다(`background-start`는 아래 "백그라운드 작업이 남은 `StopFailure`"의 셸 판정 명령):
 
 ```
 if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
@@ -568,16 +568,18 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 
 | Claude Code 이벤트 | matcher | tasty hook token | `terminal.set_state` | `surface.fire_hook` | surface meta | `surface.completion` kind |
 |---|---|---|---|---|---|---|
-| `Stop` | `""`(전체) | `stop` | `idle`. 단 백그라운드 작업을 기다리는 Stop(아래, 남은 작업이 모두 Monitor면 대기가 아니다)은 `active`, Stop 게이트가 붙은 세션은 판정이 모일 때까지 `active`(아래 "Stop 게이트와 idle") | `claude-idle`(대기 Stop은 없음) | 대기 Stop은 `claude-background-wait` **set**, 그 밖의 Stop은 **unset** | `completion`(대기 Stop은 없음) |
-| `SubagentStop` | `""`(전체) | `subagent-stop` | — (로그만) | — | — | — |
-| `StopFailure` | `""`(전체) | `stop-failure` | `idle`. 단 대기 StopFailure(메인 턴이 띄운 백그라운드 작업이 남아 있고 그 작업이 모두 Monitor는 아닌 경우, 아래)는 `active`. 남은 작업이 모두 Monitor면 대기가 아니라 `idle` | `claude-idle` + `claude-stop-failure`(대기 StopFailure는 `claude-stop-failure`만) | `claude-last-stop-failure` = stdin `error`(없으면 `unknown`) **set**. `claude-background-wait` **unset**. 대기 StopFailure는 `claude-background-wait`를 **unset** 대신 **set**한다 | `completion`(대기 StopFailure는 없음) |
+| `Stop` | `""`(전체) | `stop` | `idle`. 단 백그라운드 작업을 기다리는 Stop(아래, 남은 작업이 모두 Monitor면 대기가 아니다)은 `active`(요청한 쪽이 기록된 권한 대기가 열려 있으면 변경 없음, 아래 "입력 대기가 풀리는 때"), Stop 게이트가 붙은 세션은 판정이 모일 때까지 `active`(아래 "Stop 게이트와 idle") | `claude-idle`(대기 Stop은 없음) | 대기 Stop은 `claude-background-wait` **set**, 그 밖의 Stop은 **unset** | `completion`(대기 Stop은 없음) |
+| `SubagentStop` | `""`(전체) | `subagent-stop` | 그 서브에이전트의 권한 대기가 열려 있었고 다른 대기가 없으면 `active`, 아니면 변경 없음(로그만) | — | — | — |
+| `StopFailure` | `""`(전체) | `stop-failure` | `idle`. 단 대기 StopFailure(메인 턴이 띄운 백그라운드 작업이 남아 있고 그 작업이 모두 Monitor는 아닌 경우, 아래)는 `active`(요청한 쪽이 기록된 권한 대기가 열려 있으면 변경 없음, 아래 "입력 대기가 풀리는 때"). 남은 작업이 모두 Monitor면 대기가 아니라 `idle` | `claude-idle` + `claude-stop-failure`(대기 StopFailure는 `claude-stop-failure`만) | `claude-last-stop-failure` = stdin `error`(없으면 `unknown`) **set**. `claude-background-wait` **unset**. 대기 StopFailure는 `claude-background-wait`를 **unset** 대신 **set**한다 | `completion`(대기 StopFailure는 없음) |
 | `SessionEnd` | `""`(전체) | `session-end` | `idle` | `claude-idle` | `claude-session-id`·`restore.command`·`claude-last-stop-failure`·`claude-background-wait` **unset**. stdin `reason`이 `clear`·`resume`이 아니고(값이 없을 때 포함) 이 세션이 `claude-settings-session`과 같으면 `claude-settings-file`·`claude-settings-session`도 **unset** (프로필 meta 2키는 건드리지 않는다. 프로필 **부착 기록**에는 종료 표시만 하고 유예 뒤 회수 — 아래 "복원을 건너 프로필이 유지되는 방식") | `completion` |
 | `Notification` | `""`(전체) | `notification` | `notification_type`별(아래 "Notification 유형별 상태"). `needs_input`·`active`·변경 없음 | `needs-input`(`needs_input` 유형만. 질문 대기 표지가 켜진 동안은 없음, 아래) | — | `needs_input`(`needs_input` 유형만. 질문 대기 표지가 켜진 동안은 없음, 아래) |
 | `UserPromptSubmit` | `""`(전체) | `prompt-submit` | `active` | — | `claude-last-stop-failure`·`claude-background-wait` **unset** | — |
 | `SessionStart` | `""`(전체) | `session-start` | stdin `source`가 `startup`·`resume`·`clear`·`fork`이면 `idle`(입력 대기 화면). 단 그 surface에 `claude-launch-prompt` meta가 있으면 `active`로 보고한다. 이 표지는 플러그인이 첫 프롬프트를 실어 claude를 실행했다는 기록일 뿐이고, 표지로 claude가 첫 턴을 실제로 시작했는지는 알 수 없다. 이 SessionStart가 짧은 한 단어 첫 프롬프트 기록(`claude-first-prompt`, meta 칸)을 꺼내면 표지와 관계없이 `active`이고, 기록을 읽거나 바꾸지 못하면 `idle`이다. 값이 없거나 모르는 값이면 `active`. idle 이어도 턴이 끝난 것이 아니므로 `claude-idle`·화면 알림·telemetry 는 없다. `compact`(대화 압축 뒤의 시작)는 상태를 바꾸지 않는다. 압축은 턴 도중에도, 턴이 끝나 쉬는 중에도 일어나고(Claude Code의 idle compaction, 화면에 "Compacted while idle, before the prompt cache expired") 같은 세션이 이어진다. 쉬는 중의 압축 뒤에는 Stop 이 오지 않으므로 `active`로 바꾸면 끝난 자식이 계속 `active`·`stale`로 남는다. 그래서 턴 도중이면 `prompt-submit`의 `active`가, 쉬는 중이면 Stop 의 `idle`이 그대로 남는다. 새 턴 처리(보류 Stop 확정·백그라운드 작업 기록 정리·자동 재개 예약 취소와 연속 시도 수 초기화·wall_time 시작·정지 관측 초기화)도 하지 않는다 | — | `claude-last-stop-failure`·`claude-background-wait` **unset**(`compact`는 제외). `claude-launch-prompt`가 있으면 **unset**(이 SessionStart가 표지를 소비한다). 표지는 launch가 비어 있지 않은 작업을 실어 실행할 때, spawn·respawn이 `prompt` 값을 실어 실행할 때(빈 문자열도 값으로 본다) **set**하고, 작업이나 `prompt` 없이 실행하면(launch의 빈 작업 포함) **unset**한다. 이 set·unset은 실행 명령이 claude 명령을 보내기 전에 하며 훅 입력과 관계없다. SessionStart 훅이 표지를 조회하고 소비하는 것은 `source`가 입력 대기 값(`startup`·`resume`·`clear`·`fork`)일 때만이다. `claude-session-id`·`claude-settings-session` = 세션 ID, `restore.command` = `claude -r <id>` **set**(stdin JSON에 `session_id`가 없으면 건너뜀). 프로필이 부착돼 있으면 `claude -r <id> --settings "<경로>"` 로 쓰고, stdin `source`가 `resume`이면 그 경로를 `claude-settings-file`에 **set**하며, 복원으로 프로필 meta 가 사라졌으면 부착 기록에서 **복구**한다(아래 "복원을 건너 프로필이 유지되는 방식"). `claude-first-prompt`는 spawn·respawn·launch가 짧은 한 단어 첫 프롬프트를 실행할 세션 ID와 함께 남긴 기록이다. `source`가 `startup`이고 같은 세션의 기록이면 기록을 `handled`로 바꾸고 텍스트를 지운 뒤, 상태를 보고하고 나서 `terminal.tell`로 한 번 보낸다. 다른 세션의 기록은 그대로 둔다. 같은 세션의 SessionStart가 다시 오면 상태·순번을 건드리지 않고 돌아간다. 기록을 읽거나 바꾸지 못하면 보내지 않고 알림을 낸다. Tasty가 입력을 거절하면 `idle`을 따로 보고하고 알림을 낸다. 응답을 모르면 알림만 낸다. 어느 경우에도 다시 보내지 않는다. 기록은 그 세션의 첫 `prompt-submit`이나 `session-end`가 지운다. 시작 확인 화면에서 취소해 SessionStart 없이 끝나면 표지가 남고 다음 SessionStart가 소비한다 | — |
 | `PreToolUse` | `AskUserQuestion` | `pre-tool-use` | `needs_input` | `needs-input` | — | `needs_input` |
-| `PostToolUse` | `AskUserQuestion` | `post-tool-use` | `active` | — | — | — |
+| `PostToolUse` | `AskUserQuestion` | `post-tool-use` | `active`. 다른 대기가 남으면 변경 없음 | — | — | — |
 | `PostToolUse` | `Bash\|Agent\|Task` | `background-start` | — (백그라운드 작업 기록만) | — | — | — |
+| `PermissionRequest` | `""`(전체) | `permission-request` | — (권한을 요청한 쪽만 기록) | — | — | — |
+| `PostToolBatch` | `""`(전체) | `tool-batch` | 권한·질문 대기가 열려 있었고 다른 대기가 없으면 `active`, 아니면 변경 없음 | — | — | — |
 
 `surface.completion` 은 `{ surface_id, kind }` 로 호출되며(`HostCall::SurfaceCompletion`,
 `hook.rs`), `kind` 는 위 표의 값을 그대로 싣는다 — 호스트의 `AttentionStore` 가
@@ -586,9 +588,34 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 참고).
 
 `UserPromptSubmit`은 child가 2번째 이후 prompt를 받을 때 직전 `Stop` hook이 남긴 `idle=true` 잔재를 지우는 데 필수다 — 미등록 시 실제로는 active인 child를 idle로 오보고하는 상태 버그가 생긴다.
-`PreToolUse`/`PostToolUse`만 matcher `AskUserQuestion`으로 좁혀 등록돼 그 툴 호출에만 발생한다(나머지 7개는 matcher `""`로 이벤트 전체를 받는다) — 실측(실제 Claude Code를 띄워 hook stdin payload를 덤프해 확인) 결과 `AskUserQuestion` 답변은 `UserPromptSubmit`을 발생시키지 않으므로(질문/답변이 같은 prompt turn 안의 tool 상호작용이라 새 프롬프트로 집계되지 않음), 기존 `UserPromptSubmit`(→active)만으로는 이 케이스의 needs_input 해제 시점을 잡을 수 없다.
+`PreToolUse`/`PostToolUse`만 matcher `AskUserQuestion`으로 좁혀 등록돼 그 툴 호출에만 발생한다(나머지 9개는 matcher `""`로 이벤트 전체를 받는다) — 실측(실제 Claude Code를 띄워 hook stdin payload를 덤프해 확인) 결과 `AskUserQuestion` 답변은 `UserPromptSubmit`을 발생시키지 않으므로(질문/답변이 같은 prompt turn 안의 tool 상호작용이라 새 프롬프트로 집계되지 않음), 기존 `UserPromptSubmit`(→active)만으로는 이 케이스의 needs_input 해제 시점을 잡을 수 없다.
 `PreToolUse`가 질문 UI가 뜨기 **전에** 발생해(`tool_input.questions` 포함) needs_input을 켜고, `PostToolUse`가 답변 즉시(관찰상 `duration_ms: 0`) 그 짝으로 active로 되돌린다 — `needs_input`은 이제 `Notification`과 `PreToolUse` 두 경로에서 나온다.
-질문 하나에 `PreToolUse`와 약 6초 뒤의 `Notification`(`permission_prompt`)이 함께 오므로, 플러그인은 `PreToolUse`에서 surface별 질문 대기 표지를 켜고 `PostToolUse`, 턴을 끝내는 `Stop`·`StopFailure`, `UserPromptSubmit`, `SessionEnd`에서 끈다. 백그라운드 작업을 기다리는 Stop·StopFailure와 게이트가 idle을 보류한 Stop은 표지를 끄지 않고 처리를 마친다. 그래서 질문이 답 없이 끝난 턴 뒤에는 표지를 끄는 다음 이벤트가 올 때까지 표지가 남는다. 표지가 켜진 동안 온 입력 대기 Notification은 상태만 `needs_input`으로 두고 `needs-input` 발화와 `needs_input` 화면 알림을 다시 보내지 않는다.
+질문 하나에 `PreToolUse`와 약 6초 뒤의 `Notification`(`permission_prompt`)이 함께 오므로, 플러그인은 `PreToolUse`에서 surface별 질문 대기 표지를 켜고 아래 "입력 대기가 풀리는 때"의 질문 행에 적힌 이벤트에서 끈다. 백그라운드 작업을 기다리는 Stop·StopFailure는 표지를 끄지 않고 처리를 마치며, 게이트가 idle을 보류한 Stop은 턴 종료로 확정될 때 끈다. 그래서 질문이 답 없이 끝나고 백그라운드 작업이 남은 턴 뒤에는 표지를 끄는 다음 이벤트가 올 때까지 표지가 남는다. 표지가 켜진 동안 온 입력 대기 Notification은 상태만 `needs_input`으로 두고 `needs-input` 발화와 `needs_input` 화면 알림을 다시 보내지 않는다.
+
+##### 입력 대기가 풀리는 때
+
+권한 요청이 승인·거절됐음을 바로 알리는 Claude Code 훅은 없다. 그래서 플러그인은 surface별로 대기의 원인을 기록하고, 원인이 모두 풀렸을 때만 `active`를 보낸다. 아래 순서는 Claude Code 2.1.358에서 실측했다.
+
+| 원인 | 여는 것 | 닫는 것 |
+|---|---|---|
+| 질문 | `PreToolUse`(`AskUserQuestion`) | `PostToolUse`(`AskUserQuestion`), 메인의 `PostToolBatch`, 턴 경계 |
+| 권한 | `permission_prompt`와 유형이 없는 알림 | 권한을 요청한 쪽(메인·서브에이전트)이 모두 `PostToolBatch`나 `SubagentStop`을 보냄, 턴 경계 |
+| 턴까지 남는 대기 | 그 밖의 `needs_input` 알림 | 턴 경계, `quota_auto_resume_fired` |
+
+턴 경계는 턴을 끝내는 `Stop`·`StopFailure`, `UserPromptSubmit`, `SessionStart`(압축 제외), `SessionEnd`다.
+
+- `permission_prompt`는 대화상자가 약 6초 동안 답 없이 떠 있을 때 온다. 그 전에 답한 요청은 상태를 바꾸지 않는다.
+- `PostToolBatch`는 한 번에 요청한 도구가 모두 끝난 뒤 한 번 온다. 도구가 하나여도 오고, 규칙이나 서브에이전트에서의 거절이 섞여도 온다. 도구마다 오는 `PostToolUse`와 달리 같은 묶음의 다른 도구가 아직 승인을 기다릴 때는 오지 않는다.
+- 권한 알림에는 `agent_id`가 없다. 서브에이전트의 대화상자가 떠 있는 동안에도 메인은 도구를 계속 쓰므로, `agent_id`가 실리는 `PermissionRequest`로 요청한 쪽을 기록해 메인의 묶음 종료가 서브에이전트의 대기를 지우지 않게 한다.
+- `PermissionRequest`·`PostToolBatch` 훅은 `"async": true`로 설치해 Claude Code를 기다리게 하지 않는다. 닫을 대기가 없으면 상태를 보내지 않으므로, 늦게 와도 `idle`을 덮지 않는다.
+
+한계:
+
+- 승인한 도구가 끝날 때까지는 `needs_input`이 남는다.
+- 메인 턴의 권한 요청을 거절하면 Claude Code가 턴을 중단하고 `PostToolBatch`도 `Stop`도 보내지 않는다. 다음 프롬프트까지 `needs_input`이 남는다.
+- 백그라운드 작업을 기다리는 Stop·StopFailure는 요청한 쪽이 `PermissionRequest`로 기록된 권한 대기가 열려 있으면 상태를 바꾸지 않는다. 그 밖에는 `active`를 보고하므로, 요청 기록이 없는 권한 대기, 질문, 턴까지 남는 대기는 답이 없어도 `active`로 보인다.
+- 기록은 메모리에만 있다. 대기 중에 플러그인을 다시 시작하면 다음 턴 경계까지 `needs_input`이 남는다.
+- 이 훅들을 받으려면 기존 사용자는 `tasty claude install`을 다시 실행해야 한다.
 
 #### 작업 표시 보고
 
@@ -601,7 +628,7 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 | `needs_input` 또는 상태 변경 없음 | 보내지 않는다. 입력을 기다리는 동안에도 턴은 끝나지 않았으므로 앞선 보고가 남는다 |
 
 - 호스트는 surface와 플러그인마다 마지막 값 하나만 둔다. 훅 횟수를 세지 않으므로 턴 도중에 프롬프트를 더 넣어도 마지막 Stop 하나로 해제된다.
-- 백그라운드 작업을 기다리는 Stop·StopFailure와 게이트가 보류한 Stop은 `active`이므로 해제하지 않는다. 작업 중인 현재 세션이 있는 surface에 다른 세션의 종료가 와도 해제하지 않는다.
+- 백그라운드 작업을 기다리는 Stop·StopFailure와 게이트가 보류한 Stop은 `active`를 보내거나 상태를 바꾸지 않으므로 해제하지 않는다. 작업 중인 현재 세션이 있는 surface에 다른 세션의 종료가 와도 해제하지 않는다.
 - 첫 프롬프트를 Tasty가 거절해 `idle`을 따로 보고할 때도 해제한다.
 - 응답의 `busy`는 전경 프로세스와 다른 플러그인의 보고까지 합친 값이다. `false`를 보낸 뒤 `true`가 와도 다시 보내지 않는다.
 - 보고 실패는 훅을 중단시키지 않고 `host_call_failures`에도 세지 않는다. 닫힌 surface와 원격 mirror는 호스트가 거절한다.
@@ -627,17 +654,17 @@ if [ -n "$TASTY_SURFACE_ID" ]; then tasty claude hook <token> || true; fi
 
 | 유형 | 상태 | 이유 |
 |---|---|---|
-| `permission_prompt` | `needs_input` | 도구 사용 승인 대기 |
+| `permission_prompt` | `needs_input` | 도구 사용 승인 대기. 약 6초 넘게 답이 없을 때 나가며, 요청한 쪽의 도구 묶음이 끝나면 `active`로 돌아간다(위 "입력 대기가 풀리는 때") |
 | `elicitation_dialog` | `needs_input` | MCP 서버의 입력 폼 대기 |
 | `elicitation_url_dialog` | `needs_input` | MCP 서버의 URL 열기 요청 대기 |
 | `quota_auto_resume_stale` | `needs_input` | 사용량 한도가 풀린 뒤 `Enter`를 기다린다 |
 | `agent_needs_input` | `needs_input` | agent view의 다른 백그라운드 세션이 기다리는 경우와 auto mode의 classifier 요금 안내(약 6초 동안 입력이 없을 때)도 이 유형이지만, payload로 teammate 설정 질문과 구분할 수 없어 이 세션의 대기로 본다 |
-| `worker_permission_prompt` | `needs_input` | 팀 리더 세션이 worker의 권한 요청 대화상자를 띄우도록 요청한 뒤 보낸다. worker는 리더의 응답을 기다린다. 요청 묶음을 처리하기 시작할 때 리더 입력 상태의 `isLoading`이 참이거나 다른 대화상자가 보이면 보내지 않는다(`isLoading`의 정확한 뜻은 확인하지 못했다). 승인 뒤 상태를 되돌리는 훅은 없어 다음 이벤트(`UserPromptSubmit` 등)까지 `needs_input`이 남는다 |
+| `worker_permission_prompt` | `needs_input` | 팀 리더 세션이 worker의 권한 요청 대화상자를 띄우도록 요청한 뒤 보낸다. worker는 리더의 응답을 기다린다. 요청 묶음을 처리하기 시작할 때 리더 입력 상태의 `isLoading`이 참이거나 다른 대화상자가 보이면 보내지 않는다(`isLoading`의 정확한 뜻은 확인하지 못했다). worker의 승인을 알리는 훅은 없어 턴 경계까지 `needs_input`이 남는다 |
 | `quota_auto_resume_fired` | `active` | 사용량 한도로 멈췄던 작업을 이어 간다 |
 | `idle_prompt` | 변경 없음 | 응답을 마친 지 약 60초 뒤의 재알림이다. 턴 종료는 `Stop`이 이미 기록했다 |
 | `auth_success` | 변경 없음 | 인증 완료. 입력 대기가 아니다 |
 | `agent_completed` | 변경 없음 | 다른 백그라운드 세션의 종료다 |
-| `elicitation_complete` | 변경 없음 | 대기가 풀렸다는 알림이다. `needs_input`의 원인을 기록하지 않으므로 `active`로 바꾸면 겹친 다른 대기까지 지운다 |
+| `elicitation_complete` | 변경 없음 | 대기가 풀렸다는 알림이다. 어느 대화상자가 풀렸는지와 오는 순서를 실측하지 못해 대기를 닫지 않는다 |
 | `elicitation_response` | 변경 없음 | `elicitation_complete`와 같다 |
 | `quota_auto_resume_disabled` | 변경 없음 | 사용량 한도 대기를 이어 가지 않고 끝냈다. 입력 대기가 아니다 |
 | `push_notification` | 변경 없음 | 모델이 보내는 자유 문구 알림이다. 사용자가 자리에 없을 때만 나가며 입력 대기를 뜻하지 않는다 |
@@ -681,7 +708,7 @@ Meta를 먼저 쓴 뒤 이벤트를 보내며 새 턴(`prompt-submit`/`session-s
 - 끝: `UserPromptSubmit`의 `prompt`가 `<task-notification>`으로 시작하면 그 안의 `<task-id>` 작업을 지운다.
 - `Stop`의 `background_tasks`를 읽을 수 있으면 기록을 그 목록의 끝나지 않은 항목으로 바꾼다.
   `SessionStart`(압축 뒤의 `compact`는 제외)·`SessionEnd`는 기록을 버린다.
-- 기록이 남은 채 `StopFailure`가 오면(남은 기록이 모두 Monitor인 경우는 아래) 대기 StopFailure다. 대기 Stop과 같이 `active`와 `claude-background-wait`를 보내고,
+- 기록이 남은 채 `StopFailure`가 오면(남은 기록이 모두 Monitor인 경우는 아래) 대기 StopFailure다. 대기 Stop과 같이 `active`(요청한 쪽이 기록된 권한 대기가 열려 있으면 생략)와 `claude-background-wait`를 보내고,
   `claude-last-stop-failure`를 기록한 뒤 `claude-stop-failure`만 fire한다. 두 meta는 이벤트보다 먼저 기록한다.
   `claude-idle`·`surface.completion`·telemetry `wall_time_ms`·자동 재개 처리는 하지 않는다.
   작업이 끝나 열린 턴의 `Stop`이 idle을 기록한다.
@@ -704,7 +731,7 @@ Meta를 먼저 쓴 뒤 이벤트를 보내며 새 턴(`prompt-submit`/`session-s
 있는지로 대기 여부를 판정한다.
 끝난 항목은 `status`가 `completed`·`failed`·`cancelled`·`canceled`·`killed`·`stopped`·`error`·`done` 중 하나(대소문자 무관)인 항목이며, 그 밖의 값이나 `status`가 없는
 항목은 끝나지 않은 것으로 센다. 끝나지 않은 항목이 하나 이상이고 모두 Monitor(아래 "Monitor 기록")면 대기가 아니다. Monitor만 남기고 턴을 끝낸 자식은 쉬는 것으로 보기 때문이다. Monitor와 셸·서브에이전트가 섞이면 대기다. 대기 Stop이면 상태를
-`active`로만 보고하고 `claude-idle`·`surface.completion`·telemetry `wall_time_ms`·자동 재개의
+`active`로만 보고하고(요청한 쪽이 기록된 권한 대기가 열려 있으면 상태를 바꾸지 않는다. 위 "입력 대기가 풀리는 때") `claude-idle`·`surface.completion`·telemetry `wall_time_ms`·자동 재개의
 성공 처리를 하지 않는다. `background_tasks`가 없거나 해석할 수 없거나 배열이 아니면 대기가 아니다.
 대기가 아닌 Stop은 Stop 게이트가 붙은 세션이면 판정이 모일 때까지 `active`로 두고(아래 "Stop 게이트와 idle"), 그 밖에는 턴 종료로 처리한다.
 대기 Stop은 surface meta `claude-background-wait`에 대기 시작 시각(`since_ms`, Unix ms)·끝나지 않은 작업 수(`tasks`)·
@@ -754,24 +781,25 @@ Claude Code는 한 Stop의 훅을 병렬로 실행하므로 상태 훅(`claude h
 - 보류 중에 같은 세션의 새 턴(`prompt-submit`·`session-start`·`active`, 압축 뒤의 `session-start`는 제외)이 오면 보류한 Stop에서 턴이 끝난 것이므로
   새 턴의 `active`보다 먼저 idle을 기록한다. 판정이 모이기 전에 다음 Stop이 오면 앞 Stop은 block된 것으로 확정한다.
   `session-end`는 보류 기록을 버린다.
-- 백그라운드 작업을 기다리는 Stop도 게이트가 판정한다. 그 판정은 연속 block 수에만 쓰고 상태는 이미 보고한 `active`다.
+- 백그라운드 작업을 기다리는 Stop도 게이트가 판정한다. 그 판정은 연속 block 수에만 쓰고 상태는 그 Stop이 이미 정한 대로 둔다(위 "입력 대기가 풀리는 때"의 권한 대기가 없으면 `active`).
 - block으로 확정된 Stop도 대기가 아닌 Stop이므로 `claude-background-wait` 기록과 meta를 지운다.
 - 표는 메모리에만 있다. 보류 중에 플러그인이 다시 시작되면 그 Stop의 idle은 기록되지 않고 다음 훅이 상태를 정한다.
 
-`SubagentStop`은 서브에이전트가 끝났다는 신호이며 메인 턴의 끝이 아니다. 상태·`claude-idle`·
-`surface.completion`·telemetry `wall_time_ms`를 만들지 않고 로그만 남긴다. Claude Code 2.1.283은
+`SubagentStop`은 서브에이전트가 끝났다는 신호이며 메인 턴의 끝이 아니다. `claude-idle`·
+`surface.completion`·telemetry `wall_time_ms`를 만들지 않는다. 그 서브에이전트의 권한 대기가 열려 있었으면
+풀고(위 "입력 대기가 풀리는 때"), 그 밖에는 상태를 바꾸지 않고 로그만 남긴다. Claude Code 2.1.283은
 사용자가 띄운 서브에이전트 외에 `agent_type`이 빈 내부 에이전트의 종료도 이 훅으로 보내며,
 메인 턴 도중에도 보낸다(격리 인스턴스 실측). 이 훅을 idle로 보면 spawn·tell 대기 노드가
-자식 작업 도중 끝난다. 이미 설치된 설정과 호환되도록 등록은 유지한다.
+자식 작업 도중 끝난다.
 
 서브에이전트의 `stop-failure`는 메인 턴의 상태·알림·meta를 바꾸지 않고 로그만 남긴다.
 Payload에 `agent_id`가 있는지로 구분한다. 메인 턴은 서브에이전트 실패를 도구 결과로 받고
 계속 진행할 수 있기 때문이다. 이 필드 구분은 Claude Code 2.1.280의 payload 조립부를
 확인한 근거이며 모든 버전의 외부 동작을 보장한다는 뜻은 아니다.
 
-install이 심는 훅은 이 10개 항목뿐이다 — 위 matcher 밖의 `PreToolUse`/`PostToolUse` 호출이나 `PreCompact` 등 다른 Claude Code 이벤트는 걸지 않는다. `install.rs`의 `install_preserves_other_hooks` 테스트가 사용자가 직접 추가한(matcher가 다른) `PreToolUse` entry를 tasty의 `AskUserQuestion`-matcher entry와 분리해 그대로 보존함을 검증한다.
+install이 심는 훅은 이 12개 항목뿐이다 — 위 matcher 밖의 `PreToolUse`/`PostToolUse` 호출이나 `PreCompact` 등 다른 Claude Code 이벤트는 걸지 않는다. `install.rs`의 `install_preserves_other_hooks` 테스트가 사용자가 직접 추가한(matcher가 다른) `PreToolUse` entry를 tasty의 `AskUserQuestion`-matcher entry와 분리해 그대로 보존함을 검증한다.
 
-install은 marker substring(`tasty claude hook <token>`)으로 자기 entry를 식별해 멱등하게 동작한다 — marker가 일치하는 기존 entry는 명령 문자열만 최신 형태로 덮어쓰고(옛 버전이 심은 잘못된 명령이 남는 회귀 방지), 사용자가 직접 추가한 다른 entry는 건드리지 않는다. `PreToolUse`/`PostToolUse`처럼 matcher가 있는 이벤트는 marker 일치만으로는 matcher 값까지 보증되지 않으므로, install이 matcher도 canonical 값(`AskUserQuestion`, `Bash|Agent|Task`)으로 함께 갱신한다.
+install은 marker substring(`tasty claude hook <token>`)으로 자기 entry를 식별해 멱등하게 동작한다 — marker가 일치하는 기존 entry는 명령 문자열과 `async`를 최신 형태로 덮어쓰고(옛 버전이 심은 잘못된 명령이 남는 회귀 방지), 사용자가 직접 추가한 다른 entry는 건드리지 않는다. `PreToolUse`/`PostToolUse`처럼 matcher가 있는 이벤트는 marker 일치만으로는 matcher 값까지 보증되지 않으므로, install이 matcher도 canonical 값(`AskUserQuestion`, `Bash|Agent|Task`)으로 함께 갱신한다.
 
 이 플러그인이 fire하는 surface hook 이벤트는 `claude-idle`/`needs-input`/`claude-stop-failure`/`claude-error`/`claude-error-stalled`/`claude-quiet-released` 6개이며, 매니페스트 `contributes.hook_events`로 선언한다 — host가 (내장 ∪ 활성 plugin 선언) 집합으로 `hook.set` 등록을 검증하므로([hooks](https://github.com/tasty-terminal/tasty/blob/develop/docs/features/hooks/index.md)), 이 플러그인이 비활성이면 저 6개 키로의 hook 등록도 거부된다.
 **이 6개가 전부 위 설치 훅에서 나오는 건 아니다** — `claude-idle`은 위 `apply_hook`(Stop/StopFailure/SessionEnd)에서, `claude-stop-failure`는 `StopFailure`에서, `needs-input`은 `Notification`(`needs_input` 유형)과 `PreToolUse`(matcher `AskUserQuestion`) 두 경로에서 나오지만, `claude-error`/`claude-error-stalled`는 이 훅 메커니즘과 무관한 별도 producer다: `error_scan.rs`가 surface 출력 텍스트를 패턴 매칭해 매치 시 직접 `surface.fire_hook`으로 보낸다(정지 판정은 아래 절). `claude-quiet-released`도 별도 producer로, 무출력 알림 선언이 끝나 묶음이 생기면 선언 종료 처리(`error_scan/quiet.rs`)가 직접 보낸다(아래 "무출력 알림 선언" 절).

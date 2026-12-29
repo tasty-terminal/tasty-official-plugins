@@ -537,7 +537,7 @@ help = "再開前に子の既存セッションプロファイルを解除（パ
 help = "子の権限モード：acceptEdits|auto|bypassPermissions|manual|dontAsk|plan。--permission-mode で渡し、今回だけ default_permission_mode より優先します。省略時はその設定を使用し、inherit または未設定ならフラグを付けず Claude Code の設定に従います。保存された値が不明な場合は無視せず、エラーで呼び出しを終えます。明示したモードは permissions.defaultMode を設定する --profile/--profile-file と併用できません。"
 
 [claude.cli.arg.hook_args.event]
-help = "フックイベント名（例：stop、stop-failure、notification、session-end、prompt-submit、session-start、subagent-stop、pre-tool-use、post-tool-use、background-start）"
+help = "フックイベント名（例：stop、stop-failure、notification、session-end、prompt-submit、session-start、subagent-stop、pre-tool-use、post-tool-use、background-start、permission-request、tool-batch）"
 
 [claude.cli.arg.hook_args.surface]
 help = "フック対象サーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"
