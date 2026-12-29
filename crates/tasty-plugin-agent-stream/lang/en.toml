@@ -21,28 +21,28 @@ serve_bind_failed = "cannot bind the SSE endpoint on {addr}: {detail} — free t
 serve_not_running = "The SSE endpoint is not running."
 
 [agent_stream.cli.sub.watch]
-description = "Start reading the agent session transcript for a surface. The session ID must be present in surface metadata."
+description = "Start reading the agent session transcript for a surface. The session ID must be present in surface metadata. Output: JSON object; the surface ID is in `surface_id`, the session ID in `session_id` and the state in `status`."
 
 [agent_stream.cli.sub.turn-start]
-description = "Open a turn on a watched surface and tag its events with the caller's request_id. In a webhook IpcSequence, call this before claude.tell. Rejects unwatched surfaces and overlapping turns."
+description = "Open a turn on a watched surface and tag its events with the caller's request_id. In a webhook IpcSequence, call this before claude.tell. Rejects unwatched surfaces and overlapping turns. Output: JSON object; the surface ID is in `surface_id` and the request ID in `request_id`."
 
 [agent_stream.cli.sub.unwatch]
-description = "Stop tailing a surface. Emits a final turn_end{reason=stream:unwatched} event."
+description = "Stop tailing a surface. Emits a final turn_end{reason=stream:unwatched} event. Output: JSON object; the result is in `unwatched` and the surface ID in `surface_id`."
 
 [agent_stream.cli.sub.list]
-description = "List every surface currently being tailed with its session id, transcript path, byte offset and status"
+description = "List every surface currently being tailed with its session id, transcript path, byte offset and status. Output: JSON object; the list is in `watches` and each item has its surface ID in `surface_id`."
 
 [agent_stream.cli.sub.poll]
-description = "Read collected stream events by sequence cursor (non-destructive). Events are text / thinking / tool_use / turn_end."
+description = "Read collected stream events by sequence cursor (non-destructive). Events are text / thinking / tool_use / turn_end. Output: JSON object; the list is in `events` and each item has its sequence number in `seq` and its surface ID in `surface_id`. Pass the value in `next_seq` to `--after-seq` to read on."
 
 [agent_stream.cli.sub.serve]
-description = "Open the SSE endpoint (GET /events) so an external consumer can subscribe. The port is required — there is no automatic fallback. Calling it again rebinds with the new settings."
+description = "Open the SSE endpoint (GET /events) so an external consumer can subscribe. The port is required — there is no automatic fallback. Calling it again rebinds with the new settings. Output: JSON object; whether the endpoint is running is in `running`, the endpoint URL in `url` and the subscriber list in `subscribers`. Each item has its subscriber ID in `id`."
 
 [agent_stream.cli.sub.serve-stop]
-description = "Close the SSE endpoint and end every open subscription"
+description = "Close the SSE endpoint and end every open subscription. Output: JSON object; the result is in `stopped`."
 
 [agent_stream.cli.sub.serve-info]
-description = "Report endpoint status and counters for each subscriber. The token is never included."
+description = "Report endpoint status and counters for each subscriber. The token is never included. Output: JSON object; whether the endpoint is running is in `running`, the endpoint URL in `url` and the subscriber list in `subscribers`. Each item has its subscriber ID in `id`. When there is no endpoint instance, only `running` is present, without `url` and `subscribers`: no endpoint has been started, it was stopped with `serve-stop`, a `serve` call that failed to bind closed it, or the saved endpoint could not be reopened after the plugin restarted; a listener that stopped on an error still has them, with `running` false."
 
 [agent_stream.cli.arg.watch_args.surface]
 help = "Surface ID running the agent (defaults to caller's TASTY_SURFACE_ID)"

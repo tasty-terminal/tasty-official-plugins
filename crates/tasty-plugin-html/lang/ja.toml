@@ -30,7 +30,7 @@ url_hint = "https://…"
 desc = "HTML ビューアコマンド"
 
 [html.cli.sub.open]
-description = "既存の HTML surface の URL を変更する"
+description = "既存の HTML surface の URL を変更する。出力: JSON オブジェクト。結果は `ok`、サーフェス ID は `surface_id` にある。"
 
 [html.cli.arg.open_args.url]
 help = "URL（http://、https://、file://）またはローカルファイルのパス。相対パスは現在のディレクトリを基準に解決します。"

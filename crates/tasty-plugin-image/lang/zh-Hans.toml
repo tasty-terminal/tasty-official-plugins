@@ -56,22 +56,22 @@ file = "文件"
 file_hint = "图像文件路径"
 
 [image.cli.sub.save]
-description = "将当前图像 Surface 以 PNG 格式保存到磁盘"
+description = "将当前图像 Surface 以 PNG 格式保存到磁盘。输出: JSON 对象。结果在 `ok` 中，文件路径在 `path` 中。"
 
 [image.cli.sub.export]
-description = "将当前图像 Surface 导出到指定 PNG 路径"
+description = "将当前图像 Surface 导出到指定 PNG 路径。输出: JSON 对象。结果在 `ok` 中，文件路径在 `path` 中。"
 
 [image.cli.sub.next]
-description = "转到同一目录中的下一张图像"
+description = "转到同一目录中的下一张图像。输出: JSON 对象。结果在 `ok` 中，文件路径在 `path` 中。"
 
 [image.cli.sub.prev]
-description = "转到同一目录中的上一张图像"
+description = "转到同一目录中的上一张图像。输出: JSON 对象。结果在 `ok` 中，文件路径在 `path` 中。"
 
 [image.cli.sub.paste]
-description = "将剪贴板图像粘贴为浮动选区"
+description = "将剪贴板图像粘贴为浮动选区。输出: JSON 对象。结果在 `ok` 中，Surface ID 在 `surface_id` 中。"
 
 [image.cli.sub.reload]
-description = "从磁盘重新读取文件（编辑会话处于活动状态时延后执行）"
+description = "从磁盘重新读取文件（编辑会话处于活动状态时延后执行）。输出: JSON 对象。是否已立即应用文件在 `applied` 中，Surface ID 在 `surface_id` 中。"
 
 [image.cli.arg.save_args.surface]
 help = "目标 Surface ID"

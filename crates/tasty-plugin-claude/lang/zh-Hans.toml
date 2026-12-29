@@ -226,106 +226,106 @@ no_active_session = "Surface {} 上没有活动的 Claude 会话（未设置 cla
 claude = "Claude Code"
 
 [claude.cli.sub.launch]
-description = "在新工作区中启动 Claude Code"
+description = "在新工作区中启动 Claude Code。输出: JSON 对象。工作区 ID 在 `workspace_id` 中，Surface ID 在 `surface_id` 中。"
 
 [claude.cli.sub.spawn]
-description = "在工作区中 Spawn 一个子 Claude 实例。立即返回；子实例结束其开始的轮次时写一行，每次等待输入时写一行（措辞与轮次结束不同），退出时写一行到调用方 Surface。此后子实例自行开启的轮次以及未开始工作的状态变化不写行。带 --prompt 时也会注册 idle 检查（参见 'claude idle-check'）。"
+description = "在工作区中 Spawn 一个子 Claude 实例。立即返回；子实例结束其开始的轮次时写一行，每次等待输入时写一行（措辞与轮次结束不同），退出时写一行到调用方 Surface。此后子实例自行开启的轮次以及未开始工作的状态变化不写行。带 --prompt 时也会注册 idle 检查（参见 'claude idle-check'）。输出: JSON 对象。子实例的 Surface ID 在 `child_surface_id` 中，子实例索引在 `child_index` 中。"
 
 [claude.cli.sub.children]
-description = "列出指定 Claude 父实例的子实例"
+description = "列出指定 Claude 父实例的子实例。输出: 默认为表格，每个子实例一行，Surface ID 在 `id` 列中，子实例索引在 `index` 列中。使用 `--format json` 时为 JSON 数组，每项的 Surface ID 在 `child_surface_id` 中，子实例索引在 `index` 中。"
 
 [claude.cli.sub.parent]
-description = "显示指定 Claude 子实例的父实例"
+description = "显示指定 Claude 子实例的父实例。输出: JSON 对象。父 Surface 的 ID 在 `parent_surface_id` 中。"
 
 [claude.cli.sub.state]
-description = "查询单个子实例的状态：idle、needs_input、active 或 exited（与实际存续的 Surface 交叉核对）"
+description = "查询单个子实例的状态：idle、needs_input、active 或 exited（与实际存续的 Surface 交叉核对）。输出: JSON 对象。状态在 `state` 中，Surface ID 在 `surface_id` 中。"
 
 [claude.cli.sub.tell]
-description = "向 Claude 实例发送消息（支持多行，在末尾提交）。立即返回；此消息开始的轮次结束时写一行，每次等待输入时写一行（措辞与轮次结束不同），退出时写一行到调用方 Surface。此后目标自行开启的轮次以及未开始工作的状态变化不写行。发送给正在运行或等待输入的目标的 tell，为了不漏掉消息在下一轮处理的情况，轮次结束行可能出现两次。同时注册 idle 检查：若目标未结束处理此消息的轮次且 120 秒内未处于 active，会再写一行；对正在运行的目标，进行中的那一轮结束不计入；发送给等待输入的目标的回复，在它所延续的那一轮结束时结束检查（参见 'claude idle-check'）。"
+description = "向 Claude 实例发送消息（支持多行，在末尾提交）。立即返回；此消息开始的轮次结束时写一行，每次等待输入时写一行（措辞与轮次结束不同），退出时写一行到调用方 Surface。此后目标自行开启的轮次以及未开始工作的状态变化不写行。发送给正在运行或等待输入的目标的 tell，为了不漏掉消息在下一轮处理的情况，轮次结束行可能出现两次。同时注册 idle 检查：若目标未结束处理此消息的轮次且 120 秒内未处于 active，会再写一行；对正在运行的目标，进行中的那一轮结束不计入；发送给等待输入的目标的回复，在它所延续的那一轮结束时结束检查（参见 'claude idle-check'）。输出: JSON 对象。结果在 `sent` 中，Surface ID 在 `surface_id` 中。对于远程镜像工作区中的子实例，请使用 `surface` 中的 Surface ID；此时 `surface_id` 是服务器端的 ID。"
 
 [claude.cli.sub.broadcast]
-description = "向 Claude 父实例的所有子实例广播文本"
+description = "向 Claude 父实例的所有子实例广播文本。输出: JSON 对象。被选为发送目标的子实例数在 `sent_count` 中，其 Surface ID 列表在 `children` 中；这两项并不确认每个子实例确实收到了文本。"
 
 [claude.cli.sub.kill]
-description = "按子实例索引终止 Claude 子实例"
+description = "按子实例索引终止 Claude 子实例。输出: JSON 对象。子实例索引在 `child_index` 中。在此处确认已关闭时 `killed` 为 true，且仅在此时子实例的 Surface ID 在 `killed_surface_id` 中；否则 `killed` 为 false。请求被转交给另一台机器、`forwarded` 为 true 的响应中，子实例的 Surface ID 在 `surface_id` 中。"
 
 [claude.cli.sub.codex-returns]
-description = "列出以 Codex 为父实例、尚未能将轮次结果交给 Codex 插件的子实例轮次结果，同时显示接收方、正文和重试状态。--retry 将所有列出的结果重新排入立即发送的队列，包括已停止自动重试的结果，并立即返回，不等待发送。"
+description = "列出以 Codex 为父实例、尚未能将轮次结果交给 Codex 插件的子实例轮次结果，同时显示接收方、正文和重试状态。--retry 将所有列出的结果重新排入立即发送的队列，包括已停止自动重试的结果，并立即返回，不等待发送。输出: JSON 对象。列表在 `pending` 中，重新排队的数量在 `requeued` 中。每项的结果 ID 在 `request.completion_key` 中，子实例的 Surface ID 在 `request.child_surface` 中。"
 
 [claude.cli.sub.remote-results]
-description = "列出远程附加子实例返回给 Surface 父实例（Claude 会话或 Shell）的轮次结果，或显示单个结果及其正文。每个结果均先存储，再将其 ID 写入父实例的完成日志；子实例关闭后结果仍保留。"
+description = "列出远程附加子实例返回给 Surface 父实例（Claude 会话或 Shell）的轮次结果，或显示单个结果及其正文。每个结果均先存储，再将其 ID 写入父实例的完成日志；子实例关闭后结果仍保留。输出: JSON 对象。列表在 `results` 中，每项的 ID 在 `id` 中。指定 ID 时，结果在 `result` 中，正文在其中的 `body` 中。"
 
 [claude.cli.sub.respawn]
-description = "Respawn 一个 Claude 子实例。旧会话的 idle 检查结束；带 --prompt 时为父注册新的检查（参见 'claude idle-check'）。"
+description = "Respawn 一个 Claude 子实例。旧会话的 idle 检查结束；带 --prompt 时为父注册新的检查（参见 'claude idle-check'）。输出: JSON 对象。子实例的 Surface ID 在 `child_surface_id` 中，子实例索引在 `child_index` 中。"
 
 [claude.cli.sub.reboot]
-description = "重新启动 Surface 中的 Claude 实例并恢复同一会话（延迟终止 + claude -r）。将此调用作为一轮的最后一个操作——延迟结束后的所有操作都会被中断。"
+description = "重新启动 Surface 中的 Claude 实例并恢复同一会话（延迟终止 + claude -r）。将此调用作为一轮的最后一个操作——延迟结束后的所有操作都会被中断。输出: JSON 对象。Surface ID 在 `surface_id` 中，会话 ID 在 `session_id` 中。"
 
 [claude.cli.sub.child-profile]
-description = "将持久化 Claude 会话配置档附加到子实例（将 --child 解析为其 Surface，然后在其上执行与 'claude reboot --profile' 相同的操作序列）。与 Reboot 不同，此操作不会中断调用方的当前轮次——仅重新启动子实例。重启本身不写行；子实例下次结束其开始的轮次时写一行，每次等待输入时写一行，退出时写一行到调用方 Surface。"
+description = "将持久化 Claude 会话配置档附加到子实例（将 --child 解析为其 Surface，然后在其上执行与 'claude reboot --profile' 相同的操作序列）。与 Reboot 不同，此操作不会中断调用方的当前轮次——仅重新启动子实例。重启本身不写行；子实例下次结束其开始的轮次时写一行，每次等待输入时写一行，退出时写一行到调用方 Surface。输出: JSON 对象。子实例的 Surface ID 在 `child_surface_id` 中，子实例索引在 `child_index` 中，会话 ID 在 `session_id` 中。"
 
 [claude.cli.sub.install]
-description = "安装或更新 Tasty 钩子和受管理的 Claude 通知模组；保留现有用户钩子和插件路径。--skip-permissions on|off 还会设置 Claude Code 是否在启动时跳过权限确认。--shell-integration on|off 安装或移除 Tasty 终端的 claude shell 函数。响应包含 installed 和 updated 钩子事件、mod_updated、skip_permissions（Claude 设置中的当前状态）、shell_integration（函数文件是否存在）以及说明如何更改 skip_permissions 的 note。"
+description = "安装或更新 Tasty 钩子和受管理的 Claude 通知模组；保留现有用户钩子和插件路径。--skip-permissions on|off 还会设置 Claude Code 是否在启动时跳过权限确认。--shell-integration on|off 安装或移除 Tasty 终端的 claude shell 函数。输出: JSON 对象。新增的钩子事件在 `installed` 中，已更新的在 `updated` 中，模组是否有变化在 `mod_updated` 中，Claude 设置中的当前状态在 `skip_permissions` 中，函数文件的有无在 `shell_integration` 中，更改 skip_permissions 的方法在 `note` 中。"
 
 [claude.cli.sub.uninstall]
-description = "移除 Tasty 钩子以及受管理的通知模组路径和资源，保留其他用户设置。"
+description = "移除 Tasty 钩子以及受管理的通知模组路径和资源，保留其他用户设置。输出: JSON 对象。已移除项的列表在 `uninstalled` 中。"
 
 [claude.cli.sub.hook]
-description = "Claude Code 钩子集成。由 Claude Code 钩子系统调用时，从 stdin 读取 JSON 载荷（session_id, cwd, prompt_id, message, notification_type, error, agent_id, background_tasks, tool_name, tool_response, prompt, source, reason, last_assistant_message）。"
+description = "Claude Code 钩子集成。由 Claude Code 钩子系统调用时，从 stdin 读取 JSON 载荷（session_id, cwd, prompt_id, message, notification_type, error, agent_id, background_tasks, tool_name, tool_response, prompt, source, reason, last_assistant_message）。输出: JSON 对象。结果在 `ok` 中，忽略事件的原因在 `ignored` 中。"
 
 [claude.cli.sub.checklist-hook]
-description = "Stop 钩子的 Gate 判定。从 stdin 读取 JSON 载荷（session_id, prompt_id, stop_hook_active, last_assistant_message）；--gate 选择用于判定的已注册 Gate（默认：continue-checklist）。"
+description = "Stop 钩子的 Gate 判定。从 stdin 读取 JSON 载荷（session_id, prompt_id, stop_hook_active, last_assistant_message）；--gate 选择用于判定的已注册 Gate（默认：continue-checklist）。输出: JSON 对象。Gate 阻止时，判定在 `decision` 中，后续要做的内容在 `reason` 中。否则为空对象。"
 
 [claude.cli.sub.checklist-enable]
-description = "启用 Stop 钩子的 Gate（创建其启用标记）。默认为内置的 continue-checklist Gate。"
+description = "启用 Stop 钩子的 Gate（创建其启用标记）。默认为内置的 continue-checklist Gate。输出: JSON 对象。Gate 是否开启在 `enabled` 中。"
 
 [claude.cli.sub.checklist-disable]
-description = "禁用 Stop 钩子的 Gate（移除其启用标记）。即使已禁用也会成功。"
+description = "禁用 Stop 钩子的 Gate（移除其启用标记）。即使已禁用也会成功。输出: JSON 对象。Gate 是否开启在 `enabled` 中。"
 
 [claude.cli.sub.checklist-status]
-description = "显示 Stop 钩子的 Gate 当前是否启用。使用 'claude gate-list' 一次查看所有 Gate 的启用或禁用状态。"
+description = "显示 Stop 钩子的 Gate 当前是否启用。使用 'claude gate-list' 一次查看所有 Gate 的启用或禁用状态。输出: JSON 对象。Gate 是否开启在 `enabled` 中，Gate 的有无在 `registered` 中。"
 
 [claude.cli.sub.notify-stop-failure]
-description = "内部使用：子实例的一轮因 API 错误结束，但仍因后台工作而等待时，向调用方的通知日志写入一行。如果该轮直接结束，则不写入任何内容，因为完成行已指明错误。用作 claude-stop-failure 的 hook.set 命令。"
+description = "内部使用：子实例的一轮因 API 错误结束，但仍因后台工作而等待时，向调用方的通知日志写入一行。如果该轮直接结束，则不写入任何内容，因为完成行已指明错误。用作 claude-stop-failure 的 hook.set 命令。输出: JSON 对象。是否决定写入一行在 `written` 中；即使写入日志失败，它仍为 true。"
 
 [claude.cli.sub.notify-error]
-description = "内部使用：子实例的输出长时间没有变化时，通知调用方该子实例可能已停滞。用作 claude-error-stalled 的 hook.set 命令。不更改子实例状态，也不移除或重新注册完成钩子。"
+description = "内部使用：子实例的输出长时间没有变化时，通知调用方该子实例可能已停滞。用作 claude-error-stalled 的 hook.set 命令。不更改子实例状态，也不移除或重新注册完成钩子。输出: JSON 对象。因 idle 检查已覆盖而未写入行时，原因在 `skipped` 中。否则为空对象。"
 
 [claude.cli.sub.quiet]
-description = "声明子实例预计无输出的时间，范围为整个 Surface 或一个后台任务（--task）。--secs N（正数）会暂存这段时间内的无输出通知，--secs -1 会丢弃这些通知。声明在以下情况结束：超时（仅限正数）、--clear、重新声明（正数改为正数只会延后结束时间）、指定 --task 时任务结束、错误通知、没有完成行的追踪结束（release、kill、关闭 Surface）。暂存的通知在声明结束时合并为一行发送；但因错误通知而结束时附在错误行之后，因追踪结束而结束时只附在 60 秒内到达的错误完成行之后，未到达则丢弃。状态变化和错误通知照常发送。不带 --task 的 --clear 会结束该 Surface 的所有声明。"
+description = "声明子实例预计无输出的时间，范围为整个 Surface 或一个后台任务（--task）。--secs N（正数）会暂存这段时间内的无输出通知，--secs -1 会丢弃这些通知。声明在以下情况结束：超时（仅限正数）、--clear、重新声明（正数改为正数只会延后结束时间）、指定 --task 时任务结束、错误通知、没有完成行的追踪结束（release、kill、关闭 Surface）。暂存的通知在声明结束时合并为一行发送；但因错误通知而结束时附在错误行之后，因追踪结束而结束时只附在 60 秒内到达的错误完成行之后，未到达则丢弃。状态变化和错误通知照常发送。不带 --task 的 --clear 会结束该 Surface 的所有声明。输出: JSON 对象。Surface ID 在 `surface` 中，结束时间在 `until_ms` 中（--secs -1 时为 null）。使用 --clear 时，已结束的声明数在 `cleared` 中。"
 
 [claude.cli.sub.notify-quiet-release]
-description = "内部使用：将已结束的无输出通知声明所暂存的通知批次写入调用方的通知日志。每个批次对每个调用方只写一次。用作 claude-quiet-released 的 hook.set 命令。"
+description = "内部使用：将已结束的无输出通知声明所暂存的通知批次写入调用方的通知日志。每个批次对每个调用方只写一次。用作 claude-quiet-released 的 hook.set 命令。输出: JSON 对象。取出待写入的通知数在 `written` 中；写入日志失败的通知也计入。"
 
 [claude.cli.sub.notify-done]
-description = "内部使用：判定一个 spawn/tell 完成钩子，并向调用方通知日志写一行。--event 表示运行的钩子：idle 仅在达到 --done-from 的新活动之后写一次轮次结束行（发送给正在运行或等待输入的目标的 tell 注册的 idle-twice 会在下一轮结束时再写一次）；input 在目标仍在等待时写等待输入行；exit 总是写退出行。若仍能找到目标 Surface，则只以同一 --arm 重新注册自身事件的钩子（通知轮次结束后不再注册 idle 钩子），同一 --arm 的其他钩子保持不变。被之后 spawn/tell 的新注册替换的钩子不写任何内容，并删除自身 --arm 的剩余钩子；目标 Surface 不存在时也删除剩余钩子。没有 --event 的钩子（升级前注册）按目标状态决定行。用作 claude-idle/needs-input/process-exit 的 hook.set 命令。"
+description = "内部使用：判定一个 spawn/tell 完成钩子，并向调用方通知日志写一行。--event 表示运行的钩子：idle 仅在达到 --done-from 的新活动之后写一次轮次结束行（发送给正在运行或等待输入的目标的 tell 注册的 idle-twice 会在下一轮结束时再写一次）；input 在目标仍在等待时写等待输入行；exit 总是写退出行。若仍能找到目标 Surface，则只以同一 --arm 重新注册自身事件的钩子（通知轮次结束后不再注册 idle 钩子），同一 --arm 的其他钩子保持不变。被之后 spawn/tell 的新注册替换的钩子不写任何内容，并删除自身 --arm 的剩余钩子；目标 Surface 不存在时也删除剩余钩子。没有 --event 的钩子（升级前注册）按目标状态决定行。用作 claude-idle/needs-input/process-exit 的 hook.set 命令。输出: JSON 对象。是否决定写入一行在 `written` 中；即使写入日志失败，它仍为 true。"
 
 [claude.cli.sub.profile-register]
-description = "按名称注册 Claude 会话配置档（将文件复制到插件私有存储；重新注册同名配置档会更新其内容）"
+description = "按名称注册 Claude 会话配置档（将文件复制到插件私有存储；重新注册同名配置档会更新其内容）。输出: JSON 对象。配置档 ID 在 `id` 中。传给命令的是 ID 中斜杠后面的名称。"
 
 [claude.cli.sub.profile-unregister]
-description = "移除已注册的 Claude 会话配置档"
+description = "移除已注册的 Claude 会话配置档。输出: JSON 对象。配置档 ID 在 `id` 中。"
 
 [claude.cli.sub.profile-list]
-description = "列出所有可按名称附加的内容——已注册的 Claude 会话配置档和 Stop 钩子的 Gate——以及始终安装的内置钩子"
+description = "列出所有可按名称附加的内容——已注册的 Claude 会话配置档和 Stop 钩子的 Gate——以及始终安装的内置钩子。输出: JSON 对象。列表在 `profiles` 中，每项的 ID 在 `id` 中。传给命令的是 ID 中斜杠后面的名称。"
 
 [claude.cli.sub.profile-show]
-description = "显示按名称附加的内容——已注册 Claude 会话配置档的原始设置 JSON，或为 Gate 生成的 Stop 钩子片段"
+description = "显示按名称附加的内容——已注册 Claude 会话配置档的原始设置 JSON，或为 Gate 生成的 Stop 钩子片段。输出: JSON 对象。配置档 ID 在 `id` 中，内容在 `content` 中。"
 
 [claude.cli.sub.profile-current]
-description = "显示附加到 Surface 的 Claude 会话配置档（如有），以及始终安装的内置钩子"
+description = "显示附加到 Surface 的 Claude 会话配置档（如有），以及始终安装的内置钩子。输出: JSON 对象。已附加的名称在 `attached_names` 中，Surface ID 在 `surface_id` 中。"
 
 [claude.cli.sub.gate-register]
-description = "按名称注册 Stop 钩子的 Gate（将正文文件复制到插件私有存储；重新注册同名 Gate 会替换正文和定义）"
+description = "按名称注册 Stop 钩子的 Gate（将正文文件复制到插件私有存储；重新注册同名 Gate 会替换正文和定义）。输出: JSON 对象。Gate ID 在 `id` 中。传给命令的是 ID 中斜杠后面的名称。"
 
 [claude.cli.sub.gate-unregister]
-description = "移除已注册的 Stop 钩子 Gate（删除其定义和正文副本）"
+description = "移除已注册的 Stop 钩子 Gate（删除其定义和正文副本）。输出: JSON 对象。Gate ID 在 `id` 中。"
 
 [claude.cli.sub.gate-list]
-description = "列出已注册及内置的 Stop 钩子 Gate，以及各 Gate 的实际生效标记、轮数上限和启用或禁用状态"
+description = "列出已注册及内置的 Stop 钩子 Gate，以及各 Gate 的实际生效标记、轮数上限和启用或禁用状态。输出: JSON 对象。列表在 `gates` 中，每项的 ID 在 `id` 中。传给命令的是 ID 中斜杠后面的名称。"
 
 [claude.cli.sub.gate-show]
-description = "显示 Stop 钩子 Gate 的定义和正文"
+description = "显示 Stop 钩子 Gate 的定义和正文。输出: JSON 对象。Gate ID 在 `id` 中，正文在 `body` 中。"
 
 [claude.cli.arg.launch_args.workspace]
 help = "要创建的工作区名称（默认为 \"claude\"）"
@@ -658,7 +658,7 @@ not_claude = "Surface {} 不是 Claude Surface（没有 Claude 会话、监视�
 self_target = "Surface {} 不能给自己注册 idle 检查；请用 --surface 指定子实例"
 
 [claude.cli.sub.idle-check]
-description = "只为子 Claude 注册 idle 检查，不向其发送任何内容。注册后每次看到 active 状态都会重新计 120 秒。若子实例没有报告轮次结束且 120 秒内未处于 active，则向调用方 Surface 写一行警告并结束检查。轮次结束（结束轮次的 Stop·StopFailure，包括 Gate 允许结束的情况，以及会话结束）会结束检查且不写行；等待后台任务的 Stop、被 Gate 阻止的 Stop 以及子代理结束不会结束检查。对同一调用方和子实例重新注册会替换为新的 120 秒检查。tell 以及带 --prompt 的 spawn/respawn 也会注册检查。"
+description = "只为子 Claude 注册 idle 检查，不向其发送任何内容。注册后每次看到 active 状态都会重新计 120 秒。若子实例没有报告轮次结束且 120 秒内未处于 active，则向调用方 Surface 写一行警告并结束检查。轮次结束（结束轮次的 Stop·StopFailure，包括 Gate 允许结束的情况，以及会话结束）会结束检查且不写行；等待后台任务的 Stop、被 Gate 阻止的 Stop 以及子代理结束不会结束检查。对同一调用方和子实例重新注册会替换为新的 120 秒检查。tell 以及带 --prompt 的 spawn/respawn 也会注册检查。输出: JSON 对象。检查是否已登记在 `registered` 中，子实例的 Surface ID 在 `target_surface` 中。"
 
 [claude.cli.arg.idle_check_args.surface]
 help = "要监视的子 Claude Surface（必填）"
@@ -680,7 +680,7 @@ no_option = "插件进程找到的 claude（{path}）的 --help 输出中没有 
 control_failed = "已安装的 claude 没有以权限模式错误拒绝对照值 {value}，因此无法信任它对保存值的回答：{reason}"
 
 [claude.cli.sub.settings-check]
-description = "在不修改设置的情况下检查 default_permission_mode 设置。以 JSON 输出该项的状态、插件进程找到的 claude 是否接受，以及能否保存。--proposed 检查保存给定设置 JSON 对象之后的状态。"
+description = "在不修改设置的情况下检查 default_permission_mode 设置。--proposed 检查保存给定设置 JSON 对象之后的状态。输出: JSON 对象。结果在 `ok` 中，能否保存在 `save_allowed` 中。列表在 `items` 中，每项的状态在 `status` 中，用插件进程找到的 claude 检查的结果在 `installed` 中。"
 
 [claude.cli.arg.settings_check_args.proposed]
 help = "按已保存来检查的设置键和值的 JSON 对象（例如 '{\"default_permission_mode\":\"plan\"}'）"
@@ -739,7 +739,7 @@ bad_param = "account-run 的值缺失或无效：{}"
 line_invalid = "{} 的值含有控制字符，无法放入命令行。未启动 Claude。"
 
 [claude.cli.sub.account-run]
-description = "内部：确定账户 helper 启动的 Claude 运行所用的账户。对于已注册账户，检查 helper 是否看到同一个共享 Claude 文件夹、账户状态、共享链接以及会取代登录的设置，然后输出含账户主目录的 JSON；System default 时 home 为 null。成功时在界面上记录此次运行。失败时显示一条通知，helper 不启动 claude。"
+description = "内部：确定账户 helper 启动的 Claude 运行所用的账户。对于已注册账户，检查 helper 是否看到同一个共享 Claude 文件夹、账户状态、共享链接以及会取代登录的设置。成功时在界面上记录此次运行。失败时显示一条通知，helper 不启动 claude。输出: JSON 对象。账户主目录在 `home` 中，System default 时为 null。"
 
 [claude.cli.arg.account_run_args.account]
 help = "账户 ID；System default 用 'system'"
@@ -766,31 +766,31 @@ help = "helper 的 Claude 文件夹不可用的原因：empty、relative 或 no-
 help = "传给 claude 的 --settings 值，JSON 字符串数组"
 
 [claude.cli.sub.account-list]
-description = "列出已注册的 Claude 账户及其状态（ready、unreadable、unknown）和默认账户。'system' 是 System default，即 Tasty 自身使用的 Claude 文件夹。"
+description = "列出已注册的 Claude 账户及其状态（ready、unreadable、unknown）和默认账户。'system' 是 System default，即 Tasty 自身使用的 Claude 文件夹。输出: JSON 对象。列表在 `rows` 中，每项的 ID 在 `id` 中。默认账户 ID 在 `default` 中。"
 
 [claude.cli.sub.account-add]
-description = "添加 Claude 账户：打开一个终端，用新的账户主目录运行 'claude auth login'。返回登录任务；只有登录成功且生成凭据文件后账户才会出现在列表中。"
+description = "添加 Claude 账户：打开一个终端，用新的账户主目录运行 'claude auth login'。只有登录成功且生成凭据文件后账户才会出现在列表中。输出: JSON 对象。登录任务 ID 在 `job` 中，登录终端的 Surface ID 在 `surface_id` 中。"
 
 [claude.cli.sub.account-reauth]
-description = "在新终端中重新登录已注册账户。新登录成功前保留原有凭据。"
+description = "在新终端中重新登录已注册账户。新登录成功前保留原有凭据。输出: JSON 对象。登录任务 ID 在 `job` 中，登录终端的 Surface ID 在 `surface_id` 中。"
 
 [claude.cli.sub.account-login-status]
-description = "显示登录任务的状态：signing_in、done、cancelled、failed 或 deferred（Tasty 重启前的任务，其登录可能仍在运行）。"
+description = "显示登录任务的状态：signing_in、done、cancelled、failed 或 deferred（Tasty 重启前的任务，其登录可能仍在运行）。输出: JSON 对象。状态在 `state` 中，登录任务 ID 在 `job` 中。"
 
 [claude.cli.sub.account-login-cancel]
-description = "取消登录任务：关闭其终端并丢弃登录写入的内容。正在添加的账户不会列出；重新认证则保留原有凭据。"
+description = "取消登录任务：关闭其终端并丢弃登录写入的内容。正在添加的账户不会列出；重新认证则保留原有凭据。输出: JSON 对象。状态在 `state` 中，登录任务 ID 在 `job` 中。"
 
 [claude.cli.sub.account-default]
-description = "设置新 Claude 运行的默认账户，也适用于在 Tasty 终端中直接输入的 'claude'。'system' 表示以 System default 为默认。"
+description = "设置新 Claude 运行的默认账户，也适用于在 Tasty 终端中直接输入的 'claude'。'system' 表示以 System default 为默认。输出: JSON 对象。默认账户 ID 在 `default` 中。"
 
 [claude.cli.sub.account-delete]
-description = "删除已注册账户及其主目录。默认账户不能删除，请先设置其他默认账户。"
+description = "删除已注册账户及其主目录。默认账户不能删除，请先设置其他默认账户。输出: JSON 对象。已删除的账户 ID 在 `deleted` 中。"
 
 [claude.cli.sub.account-restart-all]
-description = "使用默认账户重新启动本地终端中等待输入的 Claude 会话。正在工作的会话会被跳过。是否继续其他账户的对话，由 Claude Code 在每个终端中询问。"
+description = "使用默认账户重新启动本地终端中等待输入的 Claude 会话。正在工作的会话会被跳过。是否继续其他账户的对话，由 Claude Code 在每个终端中询问。输出: JSON 对象。已重启的 Surface ID 在 `restarted` 中，因工作中而跳过的在 `busy` 中，失败的在 `failed` 中。"
 
 [claude.cli.sub.account-login-report]
-description = "内部：登录 helper 报告其启动（并获取要登录的主目录）、'claude auth login' 的进程 ID 及其退出码。"
+description = "内部：登录 helper 报告其启动（并获取要登录的主目录）、'claude auth login' 的进程 ID 及其退出码。输出: JSON 对象。报告启动时，要登录的主目录在 `home` 中；报告结束时，登录状态在 `state` 中。报告 pid 时为空对象。"
 
 [claude.cli.arg.account_add_args.name]
 help = "新账户的显示名称（忽略大小写，须与其他名称不同）"
@@ -820,10 +820,10 @@ help = "'claude auth login' 的退出码，按 32 位无符号值传递（end）
 help = "无法启动 'claude auth login'（end）"
 
 [claude.cli.sub.account-resume-targets]
-description = "显示 surface 中 Claude 会话使用的账户，以及可用于恢复该会话的账户（'claude account-resume-with'）。"
+description = "显示 surface 中 Claude 会话使用的账户，以及可用于恢复该会话的账户（'claude account-resume-with'）。输出: JSON 对象。当前账户在 `current` 中。列表在 `choices` 中，每项的账户 ID 在 `account` 中。"
 
 [claude.cli.sub.account-resume-with]
-description = "用另一个账户恢复 surface 中的 Claude 会话（与 'claude reboot --account' 相同）。对话历史保持不变，之后会话使用此账户。"
+description = "用另一个账户恢复 surface 中的 Claude 会话（与 'claude reboot --account' 相同）。对话历史保持不变，之后会话使用此账户。输出: JSON 对象。Surface ID 在 `surface_id` 中，会话 ID 在 `session_id` 中。"
 
 [claude.cli.arg.launch_args.account]
 help = "运行 Claude 的账户：账户 ID（见 'claude account-list'）或表示 System default 的 'system'。省略时使用默认账户"

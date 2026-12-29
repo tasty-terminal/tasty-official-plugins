@@ -34,7 +34,7 @@
 
 ## 명령
 
-`tasty pi <명령>`의 인자와 설명은 매니페스트 `[[contributes.cli]]`가 정본이다. 여기에는 인자 표를 옮기지 않는다. `tasty pi <명령> --help`로 본다. 각 명령이 가는 IPC 메서드는 `src/main.rs`의 `route`·`dispatch`와 시험 `each_declared_command_reaches_its_fixed_host_method`가 고정한다.
+`tasty pi <명령>`의 인자와 설명은 매니페스트 `[[contributes.cli]]`가 정본이다. 여기에는 인자 표를 옮기지 않는다. `tasty pi <명령> --help`로 본다. 각 명령이 가는 IPC 메서드는 `src/main.rs`의 `route`·`dispatch`와 시험 `each_declared_command_reaches_its_fixed_host_method`가 고정한다. 명령마다 `--help`의 `Output:` 절(번역문은 `출력:` 등)이 출력 형식과 다음 명령에 넘길 필드를 적는다. 정본은 매니페스트의 `description`이다.
 
 | 명령 | 하는 일 |
 |---|---|

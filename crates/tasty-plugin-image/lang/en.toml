@@ -56,22 +56,22 @@ file = "File"
 file_hint = "path to image file"
 
 [image.cli.sub.save]
-description = "Save the current image surface to disk (PNG)"
+description = "Save the current image surface to disk (PNG). Output: JSON object; the result is in `ok` and the file path in `path`."
 
 [image.cli.sub.export]
-description = "Export the current image surface to the given PNG path"
+description = "Export the current image surface to the given PNG path. Output: JSON object; the result is in `ok` and the file path in `path`."
 
 [image.cli.sub.next]
-description = "Step to the next image in the same directory"
+description = "Step to the next image in the same directory. Output: JSON object; the result is in `ok` and the file path in `path`."
 
 [image.cli.sub.prev]
-description = "Step to the previous image in the same directory"
+description = "Step to the previous image in the same directory. Output: JSON object; the result is in `ok` and the file path in `path`."
 
 [image.cli.sub.paste]
-description = "Paste a clipboard image as a floating selection"
+description = "Paste a clipboard image as a floating selection. Output: JSON object; the result is in `ok` and the surface ID in `surface_id`."
 
 [image.cli.sub.reload]
-description = "Re-read the file from disk (deferred while an edit session is active)"
+description = "Re-read the file from disk (deferred while an edit session is active). Output: JSON object; whether the file was applied now is in `applied` and the surface ID in `surface_id`."
 
 [image.cli.arg.save_args.surface]
 help = "Target surface ID"

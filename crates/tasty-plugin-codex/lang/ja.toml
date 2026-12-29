@@ -105,49 +105,49 @@ encode_failed = "codex 設定を TOML に変換できませんでした: {detail
 write_failed = "codex 設定ファイルを書き込めませんでした: {detail}"
 
 [codex.cli.sub.launch]
-description = "新しいワークスペースを作成しターミナルでCodexを起動"
+description = "新しいワークスペースを作成しターミナルでCodexを起動。出力: JSON オブジェクト。ワークスペース ID は `workspace_id`、サーフェス ID は `surface_id` にあります。"
 
 [codex.cli.sub.spawn]
-description = "子 Codex インスタンスを分割 surface に作成します。ホストの応答を待って返り、子の作業完了は待ちません。Codex の会話から呼び出すと、子のターンが終わるたびに結果をその会話へ返します。それ以外では、子が始めたターンを終えると1行、承認待ちのたびに1行（ターン終了と別の文言）、終了すると1行を親 surface に残します。その後子が自ら開いたターンは行を残しません。"
+description = "子 Codex インスタンスを分割 surface に作成します。ホストの応答を待って返り、子の作業完了は待ちません。Codex の会話から呼び出すと、子のターンが終わるたびに結果をその会話へ返します。それ以外では、子が始めたターンを終えると1行、承認待ちのたびに1行（ターン終了と別の文言）、終了すると1行を親 surface に残します。その後子が自ら開いたターンは行を残しません。出力: JSON オブジェクト。子のサーフェス ID は `child_surface_id`、子インデックスは `child_index` にあります。"
 
 [codex.cli.sub.children]
-description = "指定したCodex親の子を一覧表示"
+description = "指定したCodex親の子を一覧表示。出力: 既定は表で、子ごとに 1 行です。サーフェス ID は `id` 列、子インデックスは `index` 列にあります。`--format json` では JSON オブジェクトで、一覧は `children`、各項目のサーフェス ID は `surface_id`、子インデックスは `index` にあります。"
 
 [codex.cli.sub.parent]
-description = "指定した子サーフェスの親CodexサーフェスIDを返す"
+description = "指定した子サーフェスの親CodexサーフェスIDを返す。出力: JSON オブジェクト。親のサーフェス ID は `parent_surface_id` にある。"
 
 [codex.cli.sub.state]
-description = "子一つの状態を照会：idle、needs_input、active、exited（実際のサーフェスと照合）"
+description = "子一つの状態を照会：idle、needs_input、active、exited（実際のサーフェスと照合）。出力: JSON オブジェクト。状態は `state`、サーフェス ID は `surface_id` にあります。"
 
 [codex.cli.sub.tell]
-description = "改行を維持してメッセージを送り、確定します。ホストの応答を待って返り、作業完了は待ちません。Codex の会話から呼び出すと、対象のターン結果をその会話へ返します。それ以外では呼び出し元 surface が指定されていれば、このメッセージで始まったターンが終わると1行、対象が承認待ちのたびに1行（ターン終了と別の文言）、終了すると1行を残します。その後対象が自ら開いたターンは行を残しません。進行中または承認待ちの対象に送った tell は、メッセージが次のターンで処理される場合を見逃さないよう、ターン終了行が2回出ることがあります。"
+description = "改行を維持してメッセージを送り、確定します。ホストの応答を待って返り、作業完了は待ちません。Codex の会話から呼び出すと、対象のターン結果をその会話へ返します。それ以外では呼び出し元 surface が指定されていれば、このメッセージで始まったターンが終わると1行、対象が承認待ちのたびに1行（ターン終了と別の文言）、終了すると1行を残します。その後対象が自ら開いたターンは行を残しません。進行中または承認待ちの対象に送った tell は、メッセージが次のターンで処理される場合を見逃さないよう、ターン終了行が2回出ることがあります。出力: JSON オブジェクト。結果は `sent`、サーフェス ID は `surface_id` にあります。リモートミラーワークスペースの子では `surface` のサーフェス ID を使います。このとき `surface_id` はサーバー側の ID です。"
 
 [codex.cli.sub.notify-caller]
-description = "内部用：spawn/tell の完了フック一つを判定し、呼び出し元の通知ログに1行を書きます。--event は実行されたフックです。idle は --done-from 以上の新しい活動の後に一度だけターン終了行を（進行中または承認待ちの対象に送った tell が登録した idle-twice は次のターン終了でもう一度）、input は対象がまだ待っていれば承認待ち行を、exit は常に終了行を書きます。対象 surface を確認できれば、自分のイベントのフックだけを同じ --arm で再登録します（ターン終了を通知した後は idle フックなし）。同じ --arm の他のフックはそのまま残します。後の spawn/tell の新しい登録に置き換えられたフックは何も書かず、自分の --arm の残りのフックを削除します。対象 surface がなくなったときも残りのフックを削除します。--event のないフック（アップグレード前の登録）は対象の状態で行を決めます。spawn/tell のフックから呼び出し、直接は使用しません。"
+description = "内部用：spawn/tell の完了フック一つを判定し、呼び出し元の通知ログに1行を書きます。--event は実行されたフックです。idle は --done-from 以上の新しい活動の後に一度だけターン終了行を（進行中または承認待ちの対象に送った tell が登録した idle-twice は次のターン終了でもう一度）、input は対象がまだ待っていれば承認待ち行を、exit は常に終了行を書きます。対象 surface を確認できれば、自分のイベントのフックだけを同じ --arm で再登録します（ターン終了を通知した後は idle フックなし）。同じ --arm の他のフックはそのまま残します。後の spawn/tell の新しい登録に置き換えられたフックは何も書かず、自分の --arm の残りのフックを削除します。対象 surface がなくなったときも残りのフックを削除します。--event のないフック（アップグレード前の登録）は対象の状態で行を決めます。spawn/tell のフックから呼び出し、直接は使用しません。出力: JSON オブジェクト。行を書くことにしたかどうかは `written` にあり、ログへの書き込みに失敗しても true のままです。"
 
 [codex.cli.sub.broadcast]
-description = "親Codexインスタンスの全ての子へテキストを一斉送信"
+description = "親Codexインスタンスの全ての子へテキストを一斉送信。出力: JSON オブジェクト。送信対象に選んだ子の数は `sent_count`、そのサーフェス ID の一覧は `children` にあります。各子が実際に受け取ったことを確認した値ではありません。"
 
 [codex.cli.sub.kill]
-description = "子インデックスでCodexインスタンスを終了"
+description = "子インデックスでCodexインスタンスを終了。出力: JSON オブジェクト。子インデックスは常に `child_index` にあります。ここで終了を確認できたときだけ、子のサーフェス ID が `killed_surface_id` にあり、確認できないときはこのフィールドがありません。別のマシンへ渡した要求で `forwarded` が true の応答では、子のサーフェス ID は `surface_id` にあります。"
 
 [codex.cli.sub.respawn]
-description = "子Codexインスタンスを再生成"
+description = "子Codexインスタンスを再生成。出力: JSON オブジェクト。子のサーフェス ID は `child_surface_id`、子インデックスは `child_index` にあります。"
 
 [codex.cli.sub.settings-check]
-description = "承認・サンドボックス・auto_bypass の設定を変更せずに検査します。項目ごとの状態、プラグインプロセスで見つけた codex が受け付けるか、保存してよいかを JSON で出力します。--proposed は指定した設定 JSON オブジェクトを保存した後の状態を検査します。"
+description = "承認・サンドボックス・auto_bypass の設定を変更せずに検査します。--proposed は指定した設定 JSON オブジェクトを保存した後の状態を検査します。出力: JSON オブジェクト。結果は `ok`、保存してよいかは `save_allowed` にあります。一覧は `items`、各項目の状態は `status`、プラグインプロセスで見つけた codex で検査した結果は `installed` にあります。"
 
 [codex.cli.sub.reboot]
-description = "サーフェスのCodexを再起動し同じセッションを再開（遅延終了 + codex resume）。ターンの最後の操作として呼び出してください。遅延後の処理は中断されます。"
+description = "サーフェスのCodexを再起動し同じセッションを再開（遅延終了 + codex resume）。ターンの最後の操作として呼び出してください。遅延後の処理は中断されます。出力: JSON オブジェクト。サーフェス ID は `surface_id`、セッション ID は `session_id` にあります。"
 
 [codex.cli.sub.install]
-description = "Codex CLI設定にTastyフックをインストール"
+description = "Codex CLI設定にTastyフックをインストール。出力: JSON オブジェクト。結果は `installed`、ファイルパスは `path` にあります。"
 
 [codex.cli.sub.uninstall]
-description = "Codex CLI設定からTastyフックを削除"
+description = "Codex CLI設定からTastyフックを削除。出力: JSON オブジェクト。結果は `uninstalled`、ファイルパスは `path` にあります。"
 
 [codex.cli.sub.hook]
-description = "Codexフック連携（Codex CLIのフックシステムから呼び出し）。呼び出し時にstdinからJSONペイロード（session_id、prompt、last_assistant_message、model、turn_id、tool_response）を読み取ります。"
+description = "Codexフック連携（Codex CLIのフックシステムから呼び出し）。呼び出し時にstdinからJSONペイロード（session_id、prompt、last_assistant_message、model、turn_id、tool_response）を読み取ります。出力: JSON オブジェクト。失敗したホスト呼び出しの数は `host_call_failures`、イベントを無視した理由は `ignored` にあります。"
 
 [codex.cli.arg.launch_args.workspace]
 help = "作成するワークスペース名（既定値：\"codex\"）"
@@ -348,13 +348,13 @@ help = "送信されたプロンプト。UserPromptSubmitフックのstdin JSON�
 help = "ターンの最後のassistantメッセージ。Stopフックのstdin JSONの 'last_assistant_message' から自動設定。このsurfaceがTastyのagent taskを実行中なら、そのターンの最終回答として報告"
 
 [codex.cli.sub.result]
-description = "この Codex の会話へ返された子の結果を読みます。参照メッセージを受け取った Codex セッションで実行します。読んでも結果は削除されません。"
+description = "この Codex の会話へ返された子の結果を読みます。参照メッセージを受け取った Codex セッションで実行します。読んでも結果は削除されません。出力: JSON オブジェクト。結果 ID は `event_id`、本文は `body`、子のサーフェス ID は `child_surface` にあります。"
 
 [codex.cli.sub.remote-results]
-description = "リモート attach Codex 子が surface 親（Claude セッションやシェル）に返したターン結果を一覧表示するか、1件を本文とともに表示します。Codex 会話に戻った結果を読む codex result とは別です。結果は親の完了ログに ID を書く前に保存され、子が閉じた後も残ります。"
+description = "リモート attach Codex 子が surface 親（Claude セッションやシェル）に返したターン結果を一覧表示するか、1件を本文とともに表示します。Codex 会話に戻った結果を読む codex result とは別です。結果は親の完了ログに ID を書く前に保存され、子が閉じた後も残ります。出力: JSON オブジェクト。一覧は `results`、各項目の ID は `id` にあります。ID を指定すると、結果は `result`、その本文はその中の `body` にあります。"
 
 [codex.cli.sub.session-open]
-description = "内部用：ターミナルで実行中の Codex セッション helper の新しい世代を登録します。直接は使用しません。"
+description = "内部用：ターミナルで実行中の Codex セッション helper の新しい世代を登録します。直接は使用しません。出力: JSON オブジェクト。セッションの世代は `gen` にあります。"
 
 [codex.cli.arg.result_args.event]
 help = "参照メッセージのイベント ID"
@@ -432,7 +432,7 @@ ambiguous_workspace = "この Codex の会話の子が複数の workspace にあ
 help = "内部用: 復元時に保持する対話実行オプション"
 
 [codex.cli.sub.session-bind]
-description = "内部用: TUI で選択した会話を登録"
+description = "内部用: TUI で選択した会話を登録。出力: JSON オブジェクト。失敗したホスト呼び出しの数は `host_call_failures` にあります。"
 
 [codex.cli.arg.spawn_args.model]
 help = "この子セッションだけに適用するモデル。利用可否はCodexが判断します"
@@ -460,31 +460,31 @@ accepted = "プラグインプロセスで見つけた codex（{path}）が受�
 unchecked = "インストール済みの codex で確認できませんでした: {reason}"
 
 [codex.cli.sub.account-list]
-description = "Codex アカウントを一覧表示します。既定のアカウント、各アカウントの状態、そのホームが Tasty のフック設定を共有しているか、そのアカウントでフックを確認したかを示します"
+description = "Codex アカウントを一覧表示します。既定のアカウント、各アカウントの状態、そのホームが Tasty のフック設定を共有しているか、そのアカウントでフックを確認したかを示します。出力: JSON オブジェクト。一覧は `rows`、各項目の ID は `id` にあります。既定のアカウント ID は `default` にあります。"
 
 [codex.cli.sub.account-add]
-description = "Codex アカウントを追加します。新しいアカウントホームで公式の codex login を実行し、ジョブ ID を返します。アカウントはログインが成功した後にだけ account-list に表示されます"
+description = "Codex アカウントを追加します。新しいアカウントホームで公式の codex login を実行します。アカウントはログインが成功した後にだけ account-list に表示されます。出力: JSON オブジェクト。ログインジョブ ID は `job_id` にあります。"
 
 [codex.cli.sub.account-reauth]
-description = "Codex アカウントに再ログインします。認証は新しいログインが成功したときだけ変わります。ジョブ ID を返します"
+description = "Codex アカウントに再ログインします。認証は新しいログインが成功したときだけ変わります。出力: JSON オブジェクト。ログインジョブ ID は `job_id` にあります。"
 
 [codex.cli.sub.account-login-status]
-description = "アカウントのログインジョブの状態を表示します：signing_in、cancelled、failed、done"
+description = "アカウントのログインジョブの状態を表示します：signing_in、cancelled、failed、done。出力: JSON オブジェクト。状態は `state`、ログインジョブ ID は `job_id` にあります。アカウント ID は `account` にあり、アカウントの追加では状態が done になった後に、既存アカウントの再ログインではどの状態でも入ります。"
 
 [codex.cli.sub.account-login-cancel]
-description = "アカウントのログインジョブを取り消します。ログインプロセスは終了し、何も追加・変更しません"
+description = "アカウントのログインジョブを取り消します。ログインプロセスは終了し、何も追加・変更しません。出力: JSON オブジェクト。ログインジョブ ID は `job_id` にあります。"
 
 [codex.cli.sub.account-default]
-description = "新しいセッションの既定の Codex アカウントを設定します（アカウント ID、またはシェルの Codex ホームを使う system）"
+description = "新しいセッションの既定の Codex アカウントを設定します（アカウント ID、またはシェルの Codex ホームを使う system）。出力: JSON オブジェクト。既定のアカウント ID は `default` にあります。"
 
 [codex.cli.sub.account-delete]
-description = "Codex アカウントとその認証を削除します。既定のアカウントは削除できません。共有したスキル・設定・会話は残ります"
+description = "Codex アカウントとその認証を削除します。既定のアカウントは削除できません。共有したスキル・設定・会話は残ります。出力: JSON オブジェクト。削除したアカウント ID は `deleted` にあります。"
 
 [codex.cli.sub.account-resume-targets]
-description = "surface で実行中の Codex セッションのアカウントと、再開時に選べるアカウント (system と追加したすべてのアカウント) を表示します"
+description = "surface で実行中の Codex セッションのアカウントと、再開時に選べるアカウント (system と追加したすべてのアカウント) を表示します。出力: JSON オブジェクト。現在のアカウントは `current` にあります。一覧は `choices`、各項目のアカウント ID は `account` にあります。"
 
 [codex.cli.sub.account-resume]
-description = "Codex surface の会話を別のアカウントで再開します。reboot と同じように Codex を再起動し、選んだアカウントで同じ会話を開きます"
+description = "Codex surface の会話を別のアカウントで再開します。reboot と同じように Codex を再起動し、選んだアカウントで同じ会話を開きます。出力: JSON オブジェクト。サーフェス ID は `surface_id`、セッション ID は `session_id` にあります。"
 
 [codex.cli.arg.account_resume_targets_args.surface]
 help = "Codex surface ID (既定: 呼び出し元の TASTY_SURFACE_ID)"

@@ -121,10 +121,10 @@ zoom_suffix = "%"
 allow_remote = "Allow remote content"
 
 [markdown.cli.sub.reload]
-description = "Reload the local file or request the remote document again"
+description = "Reload the local file or request the remote document again. Output: JSON object; the result is in `ok` and the surface ID in `surface_id`."
 
 [markdown.cli.sub.recent]
-description = "List recently opened markdown files (newest first, up to 10)"
+description = "List recently opened markdown files (newest first, up to 10). Output: JSON object; the list is in `recent` and each item has its file path in `path`."
 
 [markdown.cli.arg.reload_args.surface]
 help = "Target surface ID"

@@ -21,28 +21,28 @@ serve_bind_failed = "SSE エンドポイントを {addr} に bind できませ�
 serve_not_running = "SSE エンドポイントは起動していません。"
 
 [agent_stream.cli.sub.watch]
-description = "サーフェスのエージェントセッション記録を追跡します。セッション ID がサーフェスのメタデータに必要です。"
+description = "サーフェスのエージェントセッション記録を追跡します。セッション ID がサーフェスのメタデータに必要です。出力: JSON オブジェクト。サーフェス ID は `surface_id`、セッション ID は `session_id`、状態は `status` にあります。"
 
 [agent_stream.cli.sub.turn-start]
-description = "追跡中のサーフェスにターンを開き、イベントに呼び出し元の request_id を付けます。webhook の IpcSequence では claude.tell より先に呼び出します。未追跡のサーフェスやターンの重複は拒否します。"
+description = "追跡中のサーフェスにターンを開き、イベントに呼び出し元の request_id を付けます。webhook の IpcSequence では claude.tell より先に呼び出します。未追跡のサーフェスやターンの重複は拒否します。出力: JSON オブジェクト。サーフェス ID は `surface_id`、リクエスト ID は `request_id` にあります。"
 
 [agent_stream.cli.sub.unwatch]
-description = "サーフェスの追跡を停止。最後にturn_end{reason=stream:unwatched}イベントを発行"
+description = "サーフェスの追跡を停止。最後にturn_end{reason=stream:unwatched}イベントを発行。出力: JSON オブジェクト。結果は `unwatched`、サーフェス ID は `surface_id` にあります。"
 
 [agent_stream.cli.sub.list]
-description = "追跡中の全サーフェスのセッションID・記録パス・バイト位置・状態を一覧表示"
+description = "追跡中の全サーフェスのセッションID・記録パス・バイト位置・状態を一覧表示。出力: JSON オブジェクト。一覧は `watches`、各項目のサーフェス ID は `surface_id` にあります。"
 
 [agent_stream.cli.sub.poll]
-description = "シーケンスカーソルで収集済みイベントを読み取る（非破壊）。イベント種別：text / thinking / tool_use / turn_end"
+description = "シーケンスカーソルで収集済みイベントを読み取る（非破壊）。イベント種別：text / thinking / tool_use / turn_end。出力: JSON オブジェクト。一覧は `events`、各項目の連番は `seq`、サーフェス ID は `surface_id` にある。続きを読むには `next_seq` の値を `--after-seq` に渡す。"
 
 [agent_stream.cli.sub.serve]
-description = "外部から購読できるSSEエンドポイント（GET /events）を開く。ポートは必須で自動フォールバックなし。再呼び出しすると新設定で再バインド"
+description = "外部から購読できるSSEエンドポイント（GET /events）を開く。ポートは必須で自動フォールバックなし。再呼び出しすると新設定で再バインド。出力: JSON オブジェクト。エンドポイントが開いているかどうかは `running`、エンドポイントの URL は `url`、購読者の一覧は `subscribers` にある。各項目の購読者 ID は `id` にある。"
 
 [agent_stream.cli.sub.serve-stop]
-description = "SSEエンドポイントを閉じ全ての購読を終了"
+description = "SSEエンドポイントを閉じ全ての購読を終了。出力: JSON オブジェクト。結果は `stopped` にあります。"
 
 [agent_stream.cli.sub.serve-info]
-description = "エンドポイントの状態と購読者ごとの集計値を表示します。トークンは表示しません。"
+description = "エンドポイントの状態と購読者ごとの集計値を表示します。トークンは表示しません。出力: JSON オブジェクト。エンドポイントが開いているかどうかは `running`、エンドポイントの URL は `url`、購読者の一覧は `subscribers` にあります。各項目の購読者 ID は `id` にあります。エンドポイントのインスタンスがないときは `running` だけがあり、`url` と `subscribers` はありません。エンドポイントを開いたことがないとき、`serve-stop` で閉じたとき、`serve` が新しいアドレスを開けず既存のエンドポイントが閉じたとき、プラグインの再起動後に保存済みのエンドポイントを開き直せなかったときです。エラーで止まったエンドポイントでは `running` が false になり、`url` と `subscribers` はそのまま残ります。"
 
 [agent_stream.cli.arg.watch_args.surface]
 help = "エージェント実行中のサーフェスID（既定値：呼び出し元のTASTY_SURFACE_ID）"

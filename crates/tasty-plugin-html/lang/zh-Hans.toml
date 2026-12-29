@@ -30,7 +30,7 @@ url_hint = "https://…"
 desc = "HTML 查看器命令"
 
 [html.cli.sub.open]
-description = "设置现有 HTML Surface 的 URL"
+description = "设置现有 HTML Surface 的 URL。输出: JSON 对象。结果在 `ok` 中，Surface ID 在 `surface_id` 中。"
 
 [html.cli.arg.open_args.url]
 help = "URL（http://、https:// 或 file://）或本地文件路径。相对路径以当前目录为基准解析。"

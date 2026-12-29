@@ -5,34 +5,34 @@ desc = "pi 编码代理 IPC 命名空间"
 desc = "pi 编码代理集成（launch、spawn、tell、result、children、parent、state、install、uninstall、kill）"
 
 [pi.cli.sub.launch]
-description = "在新工作区中启动 pi"
+description = "在新工作区中启动 pi。输出: JSON 对象。工作区 ID 在 `workspace_id` 中，Surface ID 在 `surface_id` 中，会话 ID 在 `session_id` 中。如果新工作区没有返回 Surface，则 `surface_id` 和 `session_id` 为 null。"
 
 [pi.cli.sub.spawn]
-description = "在父 Surface 下的工作区中创建子 pi 实例。立即返回，并附带子实例的会话 ID；子实例结束其开始的回合时、每次等待输入时以及其终端 shell 退出时，父 Surface 各收到一行。从 pi 对话中调用时，子实例每结束一个回合还会写入一行结果 ID（用 tasty pi result 读取最终回答）；从 Codex 对话中调用时，最终回答会送回该对话，而不写入这些行"
+description = "在父 Surface 下的工作区中创建子 pi 实例。立即返回；子实例结束其开始的回合时、每次等待输入时以及其终端 shell 退出时，父 Surface 各收到一行。从 pi 对话中调用时，子实例每结束一个回合还会写入一行结果 ID（用 tasty pi result 读取最终回答）；从 Codex 对话中调用时，最终回答会送回该对话，而不写入这些行。输出: JSON 对象。子实例的 Surface ID 在 `child_surface_id` 中，子实例索引在 `child_index` 中，会话 ID 在 `session_id` 中。"
 
 [pi.cli.sub.tell]
-description = "向 pi 实例发送消息。立即返回；如有调用方 Surface，目标结束此消息开始的回合时、每次等待输入时以及其终端 shell 退出时，该 Surface 各收到一行。发给正在运行或等待输入的目标的 tell 可能再写一行回合结束。从 pi 对话中调用时，目标每结束一个回合还会写入一行结果 ID（用 tasty pi result 读取最终回答）；从 Codex 对话中调用时，目标必须是该对话的子实例，最终回答会送回该对话。其他调用方执行 tell 会停止之前的结果返回"
+description = "向 pi 实例发送消息。立即返回；如有调用方 Surface，目标结束此消息开始的回合时、每次等待输入时以及其终端 shell 退出时，该 Surface 各收到一行。发给正在运行或等待输入的目标的 tell 可能再写一行回合结束。从 pi 对话中调用时，目标每结束一个回合还会写入一行结果 ID（用 tasty pi result 读取最终回答）；从 Codex 对话中调用时，目标必须是该对话的子实例，最终回答会送回该对话。其他调用方执行 tell 会停止之前的结果返回。输出: JSON 对象。结果在 `sent` 中，Surface ID 在 `surface_id` 中。"
 
 [pi.cli.sub.result]
-description = "读取由 pi 对话启动或指示的子实例已保存的回合结果。指定 ID 时返回该结果及其正文；省略时列出不含正文的结果。结果保留 7 天；已保存的结果超过 1024 条时，会从最旧的开始提前删除"
+description = "读取由 pi 对话启动或指示的子实例已保存的回合结果。指定 ID 时返回该结果及其正文；省略时列出不含正文的结果。结果保留 7 天；已保存的结果超过 1024 条时，会从最旧的开始提前删除。输出: JSON 对象。列表在 `results` 中，每项的 ID 在 `id` 中。指定 ID 时，结果在 `result` 中，正文在其中的 `body` 中。"
 
 [pi.cli.sub.children]
-description = "列出父 Surface 的子实例"
+description = "列出父 Surface 的子实例。输出: 默认为表格，每个子实例一行，Surface ID 在 `id` 列中，子实例索引在 `index` 列中。使用 `--format json` 时为 JSON 对象，列表在 `children` 中，每项的 Surface ID 在 `surface_id` 中，子实例索引在 `index` 中。"
 
 [pi.cli.sub.parent]
-description = "返回子 Surface 的父 Surface ID"
+description = "返回子 Surface 的父 Surface ID。输出: JSON 对象。父 Surface 的 ID 在 `parent_surface_id` 中。"
 
 [pi.cli.sub.state]
-description = "查询单个 Surface 的状态：idle、needs_input、active、stale（已回到 shell）、unknown（远程子实例已断开）或 exited"
+description = "查询单个 Surface 的状态：idle、needs_input、active、stale（已回到 shell）、unknown（远程子实例已断开）或 exited。输出: JSON 对象。状态在 `state` 中，Surface ID 在 `surface_id` 中。"
 
 [pi.cli.sub.kill]
-description = "按子实例索引关闭子 Surface"
+description = "按子实例索引关闭子 Surface。输出: JSON 对象。子实例索引始终在 `child_index` 中。仅在此处确认已关闭时，子实例的 Surface ID 才在 `killed_surface_id` 中；未经确认就转交给另一台机器的请求没有 `killed_surface_id`，`forwarded` 为 true，子实例的 Surface ID 在 `surface_id` 中。"
 
 [pi.cli.sub.install]
-description = "向 pi 注册 Tasty 扩展（pi install）；文件保存在 Tasty 插件数据目录中。响应列出包目录、写入的文件和 pi 的消息"
+description = "向 pi 注册 Tasty 扩展（pi install）；文件保存在 Tasty 插件数据目录中。输出: JSON 对象。包目录在 `path` 中，写入的文件在 `written` 中，pi 的消息在 `pi_stderr` 中。"
 
 [pi.cli.sub.uninstall]
-description = "从 pi 取消注册 Tasty 扩展（pi remove）并删除其包目录"
+description = "从 pi 取消注册 Tasty 扩展（pi remove）并删除其包目录。输出: JSON 对象。是否移除了注册在 `unregistered` 中，包目录在 `path` 中，已删除的文件在 `removed` 中。"
 
 [pi.cli.arg.launch_args.workspace]
 help = "要创建的工作区名称（默认为 \"pi\"）"
@@ -74,7 +74,7 @@ help = "Pi 思考级别：off、minimal、low、medium、high、xhigh、max"
 help = "缩小此 Pi 会话所选模型的上下文窗口（需要 Tasty Pi 扩展）"
 
 [pi.cli.sub.notify-done]
-description = "内部用：为 spawn/tell 完成钩子决定并写入调用方通知日志的一行"
+description = "内部用：为 spawn/tell 完成钩子决定并写入调用方通知日志的一行。输出: JSON 对象。是否写入了一行在 `written` 中。"
 
 [pi.cli.arg.tell_args.message]
 help = "要发送的消息文本。保留换行，消息会自动提交。"
@@ -107,7 +107,7 @@ help = "回合结束要计为完成必须达到的活动序号"
 help = "此钩子所属注册的 ID；同一调用方和目标的新注册会替换它"
 
 [pi.cli.sub.hook]
-description = "内部：将 pi 扩展发来的状态报告应用到其终端"
+description = "内部：将 pi 扩展发来的状态报告应用到其终端。输出: JSON 对象。事件在 `event` 中，忽略事件的原因在 `ignored` 中。"
 
 [pi.cli.arg.hook_args.event]
 help = "报告：session-start、turn-start、input-wait、input-done、settled 或 session-end"

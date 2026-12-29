@@ -5,25 +5,25 @@ desc = "OpenCode coding agent IPC namespace"
 desc = "OpenCode coding agent integration (launch, spawn, tell, children, parent, state, kill)"
 
 [opencode.cli.sub.launch]
-description = "Launch OpenCode in a new workspace"
+description = "Launch OpenCode in a new workspace. Output: JSON object; the workspace ID is in `workspace_id`, the surface ID in `surface_id` and the session ID in `session_id`. `session_id` has a value only with `--session`; for a new session it is null, and the ID can be read later from `state`."
 
 [opencode.cli.sub.spawn]
-description = "Spawn a child OpenCode instance into a workspace under a parent surface. Returns immediately; the parent surface gets one line when the child finishes the turn it started, one line each time it waits for input, and one line when its terminal shell exits"
+description = "Spawn a child OpenCode instance into a workspace under a parent surface. Returns immediately; the parent surface gets one line when the child finishes the turn it started, one line each time it waits for input, and one line when its terminal shell exits. Output: JSON object; the child's surface ID is in `child_surface_id`, the child index in `child_index` and the session ID in `session_id`. `session_id` has a value only with `--session`; for a new session it is null, and the ID can be read later from `state`."
 
 [opencode.cli.sub.tell]
-description = "Send a message to an OpenCode instance. Returns immediately; with a caller surface, that surface gets one line when the target finishes the turn this message started, one line each time it waits for input, and one line when its terminal shell exits. A tell to a target that is running or waiting for input may write a second finished-turn line"
+description = "Send a message to an OpenCode instance. Returns immediately; with a caller surface, that surface gets one line when the target finishes the turn this message started, one line each time it waits for input, and one line when its terminal shell exits. A tell to a target that is running or waiting for input may write a second finished-turn line. Output: JSON object; the result is in `sent` and the surface ID in `surface_id`."
 
 [opencode.cli.sub.children]
-description = "List the children of a parent surface"
+description = "List the children of a parent surface. Output: table by default, one row per child with its surface ID in `id` and its child index in `index`. With `--format json`, JSON object; the list is in `children` and each item has its surface ID in `surface_id` and its child index in `index`."
 
 [opencode.cli.sub.parent]
-description = "Return the parent surface ID of a child surface"
+description = "Return the parent surface ID of a child surface. Output: JSON object; the parent's surface ID is in `parent_surface_id`."
 
 [opencode.cli.sub.state]
-description = "Query the status of one surface: idle, needs_input, active, stale (back at a shell), unknown (remote child disconnected), or exited"
+description = "Query the status of one surface: idle, needs_input, active, stale (back at a shell), unknown (remote child disconnected), or exited. Output: JSON object; the state is in `state`, the surface ID in `surface_id` and the session ID in `session_id`. `session_id` is present only while a session is registered on the surface."
 
 [opencode.cli.sub.kill]
-description = "Close a child surface by child index"
+description = "Close a child surface by child index. Output: JSON object; the child index is always in `child_index`. The child's surface ID is in `killed_surface_id` only when the close is confirmed here; a request passed on to another machine without that confirmation has no `killed_surface_id`, has `forwarded` true, and has the child's surface ID in `surface_id`."
 
 [opencode.cli.arg.launch_args.workspace]
 help = "Workspace name to create (defaults to \"opencode\")"
@@ -56,7 +56,7 @@ help = "Role label attached to the child"
 help = "Display nickname shown on the tab"
 
 [opencode.cli.sub.notify-done]
-description = "Internal: decide and write one line of the caller's notification log for a spawn/tell completion hook"
+description = "Internal: decide and write one line of the caller's notification log for a spawn/tell completion hook. Output: JSON object; whether a line was written is in `written`."
 
 [opencode.cli.arg.tell_args.message]
 help = "Message text to send. Newlines are preserved; the message is submitted automatically."
@@ -86,7 +86,7 @@ help = "Activity sequence a turn end must reach to count as finished work"
 help = "Id of the registration this hook belongs to; a newer registration of the same caller and target replaces it"
 
 [opencode.cli.sub.hook]
-description = "Internal: apply a state report from the OpenCode adapter to its terminal"
+description = "Internal: apply a state report from the OpenCode adapter to its terminal. Output: JSON object; the event is in `event` and the reason an event was ignored in `ignored`."
 
 [opencode.cli.arg.hook_args.event]
 help = "Report: session-start, pending, restore, turn-start, turn-prompt, turn-rejected, turn-failed, input-wait, input-done, settled or session-end"

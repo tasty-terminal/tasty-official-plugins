@@ -105,49 +105,49 @@ encode_failed = "Codex 설정을 TOML로 변환하지 못했습니다: {detail}"
 write_failed = "Codex 설정 파일을 쓰지 못했습니다: {detail}"
 
 [codex.cli.sub.launch]
-description = "새 워크스페이스를 만들고 터미널에서 Codex 시작"
+description = "새 워크스페이스를 만들고 터미널에서 Codex 시작. 출력: JSON 객체. 워크스페이스 ID는 `workspace_id`에, 서피스 ID는 `surface_id`에 있습니다."
 
 [codex.cli.sub.spawn]
-description = "자식 Codex 인스턴스를 분할 surface에 만듭니다. 호스트 응답을 받은 뒤 반환하며 자식 작업 완료까지 기다리지는 않습니다. Codex 대화에서 호출하면 자식의 턴이 끝날 때마다 결과를 그 대화로 돌려보냅니다. 그 밖에는 자식이 시작한 턴을 끝내면 한 줄, 승인을 기다릴 때마다 한 줄(턴 종료와 다른 문구), 종료하면 한 줄을 부모 surface에 남깁니다. 그 뒤 자식이 스스로 연 턴은 줄을 남기지 않습니다."
+description = "자식 Codex 인스턴스를 분할 surface에 만듭니다. 호스트 응답을 받은 뒤 반환하며 자식 작업 완료까지 기다리지는 않습니다. Codex 대화에서 호출하면 자식의 턴이 끝날 때마다 결과를 그 대화로 돌려보냅니다. 그 밖에는 자식이 시작한 턴을 끝내면 한 줄, 승인을 기다릴 때마다 한 줄(턴 종료와 다른 문구), 종료하면 한 줄을 부모 surface에 남깁니다. 그 뒤 자식이 스스로 연 턴은 줄을 남기지 않습니다. 출력: JSON 객체. 자식의 서피스 ID는 `child_surface_id`에, 자식 인덱스는 `child_index`에 있습니다."
 
 [codex.cli.sub.children]
-description = "지정한 Codex 부모의 자식 나열"
+description = "지정한 Codex 부모의 자식 나열. 출력: 기본은 표이며 자식마다 한 행이고, 서피스 ID는 `id` 열에, 자식 인덱스는 `index` 열에 있습니다. `--format json`이면 JSON 객체이고, 목록은 `children`에, 항목마다 서피스 ID는 `surface_id`에, 자식 인덱스는 `index`에 있습니다."
 
 [codex.cli.sub.parent]
-description = "지정한 자식 서피스의 부모 Codex 서피스 ID 반환"
+description = "지정한 자식 서피스의 부모 Codex 서피스 ID 반환. 출력: JSON 객체. 부모의 서피스 ID는 `parent_surface_id`에 있습니다."
 
 [codex.cli.sub.state]
-description = "자식 하나의 상태 조회: idle, needs_input, active, exited(실제 서피스와 대조)"
+description = "자식 하나의 상태 조회: idle, needs_input, active, exited(실제 서피스와 대조). 출력: JSON 객체. 상태는 `state`에, 서피스 ID는 `surface_id`에 있습니다."
 
 [codex.cli.sub.tell]
-description = "줄바꿈을 유지해 메시지를 보내고 제출합니다. 호스트 응답을 받은 뒤 반환하며 작업 완료까지 기다리지는 않습니다. Codex 대화에서 호출하면 대상의 턴 결과를 그 대화로 돌려보냅니다. 그 밖에는 호출자 surface가 있을 때 이 메시지로 시작한 턴이 끝나면 한 줄, 대상이 승인을 기다릴 때마다 한 줄(턴 종료와 다른 문구), 종료하면 한 줄을 남깁니다. 그 뒤 대상이 스스로 연 턴은 줄을 남기지 않습니다. 진행 중이거나 승인을 기다리는 대상에 보낸 tell은, 메시지가 다음 턴에 처리되는 경우를 놓치지 않으려고 턴 종료 줄이 두 번 나올 수 있습니다."
+description = "줄바꿈을 유지해 메시지를 보내고 제출합니다. 호스트 응답을 받은 뒤 반환하며 작업 완료까지 기다리지는 않습니다. Codex 대화에서 호출하면 대상의 턴 결과를 그 대화로 돌려보냅니다. 그 밖에는 호출자 surface가 있을 때 이 메시지로 시작한 턴이 끝나면 한 줄, 대상이 승인을 기다릴 때마다 한 줄(턴 종료와 다른 문구), 종료하면 한 줄을 남깁니다. 그 뒤 대상이 스스로 연 턴은 줄을 남기지 않습니다. 진행 중이거나 승인을 기다리는 대상에 보낸 tell은, 메시지가 다음 턴에 처리되는 경우를 놓치지 않으려고 턴 종료 줄이 두 번 나올 수 있습니다. 출력: JSON 객체. 결과는 `sent`에, 서피스 ID는 `surface_id`에 있습니다. 원격 미러 워크스페이스의 자식이면 `surface`의 서피스 ID를 씁니다. 이때 `surface_id`는 서버 쪽 ID입니다."
 
 [codex.cli.sub.notify-caller]
-description = "내부용: spawn/tell 완료 훅 하나를 판정해 호출자 알림 로그에 한 줄을 씁니다. --event는 실행된 훅입니다. idle은 --done-from 이상의 새 활동 뒤에 한 번만 턴 종료 줄을(진행 중이거나 승인을 기다리는 대상에 보낸 tell이 건 idle-twice는 다음 턴 끝에 한 번 더), input은 대상이 아직 기다리면 승인 대기 줄을, exit는 항상 종료 줄을 씁니다. 대상 surface가 조회되면 자기 이벤트의 훅만 같은 --arm으로 다시 등록합니다(턴 종료를 알린 뒤에는 idle 훅 없이). 같은 --arm의 다른 훅은 그대로 둡니다. 이후 spawn/tell의 새 등록으로 바뀐 훅은 줄을 쓰지 않고 자기 --arm의 남은 훅을 지웁니다. 대상 surface가 사라졌을 때도 남은 훅을 지웁니다. --event가 없는 훅(업그레이드 전 등록)은 대상 상태로 줄을 정합니다. spawn/tell 훅에서 호출하며 직접 사용하지 않습니다."
+description = "내부용: spawn/tell 완료 훅 하나를 판정해 호출자 알림 로그에 한 줄을 씁니다. --event는 실행된 훅입니다. idle은 --done-from 이상의 새 활동 뒤에 한 번만 턴 종료 줄을(진행 중이거나 승인을 기다리는 대상에 보낸 tell이 건 idle-twice는 다음 턴 끝에 한 번 더), input은 대상이 아직 기다리면 승인 대기 줄을, exit는 항상 종료 줄을 씁니다. 대상 surface가 조회되면 자기 이벤트의 훅만 같은 --arm으로 다시 등록합니다(턴 종료를 알린 뒤에는 idle 훅 없이). 같은 --arm의 다른 훅은 그대로 둡니다. 이후 spawn/tell의 새 등록으로 바뀐 훅은 줄을 쓰지 않고 자기 --arm의 남은 훅을 지웁니다. 대상 surface가 사라졌을 때도 남은 훅을 지웁니다. --event가 없는 훅(업그레이드 전 등록)은 대상 상태로 줄을 정합니다. spawn/tell 훅에서 호출하며 직접 사용하지 않습니다. 출력: JSON 객체. 줄을 쓰기로 했는지는 `written`에 있으며, 로그에 쓰지 못했어도 true입니다."
 
 [codex.cli.sub.broadcast]
-description = "부모 Codex 인스턴스의 모든 자식에게 텍스트 일괄 전송"
+description = "부모 Codex 인스턴스의 모든 자식에게 텍스트 일괄 전송. 출력: JSON 객체. 전송 대상으로 고른 자식 수는 `sent_count`에, 그 서피스 ID 목록은 `children`에 있습니다. 각 자식이 실제로 받았는지 확인한 값은 아닙니다."
 
 [codex.cli.sub.kill]
-description = "자식 인덱스로 Codex 인스턴스 종료"
+description = "자식 인덱스로 Codex 인스턴스 종료. 출력: JSON 객체. 자식 인덱스는 항상 `child_index`에 있습니다. 여기서 닫힘을 확인했을 때만 자식의 서피스 ID가 `killed_surface_id`에 있고, 확인하지 못하면 이 필드가 없습니다. 다른 머신으로 넘긴 요청이라 `forwarded`가 true인 응답에서는 자식의 서피스 ID가 `surface_id`에 있습니다."
 
 [codex.cli.sub.respawn]
-description = "자식 Codex 인스턴스 재생성"
+description = "자식 Codex 인스턴스 재생성. 출력: JSON 객체. 자식의 서피스 ID는 `child_surface_id`에, 자식 인덱스는 `child_index`에 있습니다."
 
 [codex.cli.sub.settings-check]
-description = "승인·샌드박스·auto_bypass 설정을 바꾸지 않고 검사합니다. 항목별 상태, 플러그인 프로세스에서 찾은 codex가 받는지, 저장해도 되는지를 JSON으로 출력합니다. --proposed는 주어진 설정 JSON 객체를 저장한 뒤의 상태를 검사합니다."
+description = "승인·샌드박스·auto_bypass 설정을 바꾸지 않고 검사합니다. --proposed는 주어진 설정 JSON 객체를 저장한 뒤의 상태를 검사합니다. 출력: JSON 객체. 결과는 `ok`에, 저장해도 되는지는 `save_allowed`에 있습니다. 목록은 `items`에 있고, 항목마다 상태는 `status`에, 플러그인 프로세스에서 찾은 codex로 검사한 결과는 `installed`에 있습니다."
 
 [codex.cli.sub.reboot]
-description = "서피스의 Codex를 재시작하고 같은 세션 재개(지연 종료 + codex resume). 턴의 마지막 동작으로 호출하세요. 지연 이후 작업은 중단됩니다."
+description = "서피스의 Codex를 재시작하고 같은 세션 재개(지연 종료 + codex resume). 턴의 마지막 동작으로 호출하세요. 지연 이후 작업은 중단됩니다. 출력: JSON 객체. 서피스 ID는 `surface_id`에, 세션 ID는 `session_id`에 있습니다."
 
 [codex.cli.sub.install]
-description = "Codex CLI 설정에 Tasty 훅 설치"
+description = "Codex CLI 설정에 Tasty 훅 설치. 출력: JSON 객체. 결과는 `installed`에, 파일 경로는 `path`에 있습니다."
 
 [codex.cli.sub.uninstall]
-description = "Codex CLI 설정에서 Tasty 훅 제거"
+description = "Codex CLI 설정에서 Tasty 훅 제거. 출력: JSON 객체. 결과는 `uninstalled`에, 파일 경로는 `path`에 있습니다."
 
 [codex.cli.sub.hook]
-description = "Codex 훅 연동(Codex CLI 훅 시스템에서 호출). 호출 시 stdin에서 JSON payload(session_id, prompt, last_assistant_message, model, turn_id, tool_response)를 읽습니다."
+description = "Codex 훅 연동(Codex CLI 훅 시스템에서 호출). 호출 시 stdin에서 JSON payload(session_id, prompt, last_assistant_message, model, turn_id, tool_response)를 읽습니다. 출력: JSON 객체. 실패한 호스트 호출 수는 `host_call_failures`에, 이벤트를 무시한 이유는 `ignored`에 있습니다."
 
 [codex.cli.arg.launch_args.workspace]
 help = "생성할 워크스페이스 이름(기본값: \"codex\")"
@@ -348,13 +348,13 @@ help = "제출된 프롬프트. UserPromptSubmit 훅의 stdin JSON 'prompt'에�
 help = "턴의 마지막 assistant 메시지. Stop 훅의 stdin JSON 'last_assistant_message'에서 자동 입력. 이 surface가 Tasty agent task를 실행 중이면 그 턴의 최종 답변으로 보고"
 
 [codex.cli.sub.result]
-description = "이 Codex 대화로 돌아온 자식 결과를 읽습니다. 참조 메시지를 받은 Codex 세션에서 실행합니다. 읽어도 결과는 지워지지 않습니다."
+description = "이 Codex 대화로 돌아온 자식 결과를 읽습니다. 참조 메시지를 받은 Codex 세션에서 실행합니다. 읽어도 결과는 지워지지 않습니다. 출력: JSON 객체. 결과 ID는 `event_id`에, 본문은 `body`에, 자식의 서피스 ID는 `child_surface`에 있습니다."
 
 [codex.cli.sub.remote-results]
-description = "원격 attach Codex 자식이 surface 부모(Claude 세션이나 셸)에게 돌려준 턴 결과 목록을 보여 주거나, 한 건을 본문과 함께 보여 줍니다. Codex 대화로 돌아온 결과를 읽는 codex result와 다릅니다. 결과는 부모의 완료 로그에 ID를 쓰기 전에 저장되며 자식이 닫힌 뒤에도 남습니다."
+description = "원격 attach Codex 자식이 surface 부모(Claude 세션이나 셸)에게 돌려준 턴 결과 목록을 보여 주거나, 한 건을 본문과 함께 보여 줍니다. Codex 대화로 돌아온 결과를 읽는 codex result와 다릅니다. 결과는 부모의 완료 로그에 ID를 쓰기 전에 저장되며 자식이 닫힌 뒤에도 남습니다. 출력: JSON 객체. 목록은 `results`에 있고, 항목마다 ID는 `id`에 있습니다. ID를 주면 결과는 `result`에, 그 본문은 그 안의 `body`에 있습니다."
 
 [codex.cli.sub.session-open]
-description = "내부용: 터미널에서 실행 중인 Codex 세션 helper의 새 세대를 등록합니다. 직접 사용하지 않습니다."
+description = "내부용: 터미널에서 실행 중인 Codex 세션 helper의 새 세대를 등록합니다. 직접 사용하지 않습니다. 출력: JSON 객체. 세션 세대는 `gen`에 있습니다."
 
 [codex.cli.arg.result_args.event]
 help = "참조 메시지의 이벤트 ID"
@@ -432,7 +432,7 @@ ambiguous_workspace = "이 Codex 대화의 자식이 여러 workspace에 있습�
 help = "내부용: 복원 시 유지할 대화형 실행 옵션"
 
 [codex.cli.sub.session-bind]
-description = "내부용: TUI에서 선택한 대화 등록"
+description = "내부용: TUI에서 선택한 대화 등록. 출력: JSON 객체. 실패한 호스트 호출 수는 `host_call_failures`에 있습니다."
 
 [codex.cli.arg.spawn_args.model]
 help = "이 자식 세션에만 적용할 모델. 사용 가능 여부는 Codex가 판단합니다"
@@ -460,31 +460,31 @@ accepted = "플러그인 프로세스에서 찾은 codex({path})가 받았습니
 unchecked = "설치된 codex로 확인하지 못했습니다: {reason}"
 
 [codex.cli.sub.account-list]
-description = "Codex 계정 목록을 보여 줍니다: 기본 계정, 계정마다 상태, 그 홈이 Tasty 훅 설정을 공유하는지, 그 계정에서 훅을 검토했는지"
+description = "Codex 계정 목록을 보여 줍니다: 기본 계정, 계정마다 상태, 그 홈이 Tasty 훅 설정을 공유하는지, 그 계정에서 훅을 검토했는지. 출력: JSON 객체. 목록은 `rows`에 있고, 항목마다 ID는 `id`에 있습니다. 기본 계정 ID는 `default`에 있습니다."
 
 [codex.cli.sub.account-add]
-description = "Codex 계정을 추가합니다. 새 계정 홈에서 공식 codex login을 실행하고 작업 ID를 돌려줍니다. 계정은 로그인이 성공한 뒤에만 account-list에 나옵니다"
+description = "Codex 계정을 추가합니다. 새 계정 홈에서 공식 codex login을 실행합니다. 계정은 로그인이 성공한 뒤에만 account-list에 나옵니다. 출력: JSON 객체. 로그인 작업 ID는 `job_id`에 있습니다."
 
 [codex.cli.sub.account-reauth]
-description = "Codex 계정에 다시 로그인합니다. 인증은 새 로그인이 성공할 때만 바뀝니다. 작업 ID를 돌려줍니다"
+description = "Codex 계정에 다시 로그인합니다. 인증은 새 로그인이 성공할 때만 바뀝니다. 출력: JSON 객체. 로그인 작업 ID는 `job_id`에 있습니다."
 
 [codex.cli.sub.account-login-status]
-description = "계정 로그인 작업의 상태를 보여 줍니다: signing_in, cancelled, failed, done"
+description = "계정 로그인 작업의 상태를 보여 줍니다: signing_in, cancelled, failed, done. 출력: JSON 객체. 상태는 `state`에, 로그인 작업 ID는 `job_id`에 있습니다. 계정 ID는 `account`에 있으며, 계정 추가는 상태가 done이 된 뒤에, 기존 계정의 재로그인은 모든 상태에서 들어 있습니다."
 
 [codex.cli.sub.account-login-cancel]
-description = "계정 로그인 작업을 취소합니다. 로그인 프로세스가 끝나고 아무것도 추가·변경하지 않습니다"
+description = "계정 로그인 작업을 취소합니다. 로그인 프로세스가 끝나고 아무것도 추가·변경하지 않습니다. 출력: JSON 객체. 로그인 작업 ID는 `job_id`에 있습니다."
 
 [codex.cli.sub.account-default]
-description = "새 세션의 기본 Codex 계정을 정합니다(계정 ID, 또는 셸의 Codex 홈을 쓰는 system)"
+description = "새 세션의 기본 Codex 계정을 정합니다(계정 ID, 또는 셸의 Codex 홈을 쓰는 system). 출력: JSON 객체. 기본 계정 ID는 `default`에 있습니다."
 
 [codex.cli.sub.account-delete]
-description = "Codex 계정과 그 인증을 지웁니다. 기본 계정은 지울 수 없습니다. 공유한 스킬·설정·대화는 남습니다"
+description = "Codex 계정과 그 인증을 지웁니다. 기본 계정은 지울 수 없습니다. 공유한 스킬·설정·대화는 남습니다. 출력: JSON 객체. 지운 계정 ID는 `deleted`에 있습니다."
 
 [codex.cli.sub.account-resume-targets]
-description = "surface에서 실행 중인 Codex 세션의 계정과, 재개할 때 고를 수 있는 계정(system과 추가한 계정 전부)을 보여줍니다"
+description = "surface에서 실행 중인 Codex 세션의 계정과, 재개할 때 고를 수 있는 계정(system과 추가한 계정 전부)을 보여줍니다. 출력: JSON 객체. 지금 계정은 `current`에 있습니다. 목록은 `choices`에 있고, 항목마다 계정 ID는 `account`에 있습니다."
 
 [codex.cli.sub.account-resume]
-description = "Codex surface의 대화를 다른 계정으로 재개합니다. reboot처럼 Codex를 다시 시작하고 고른 계정으로 같은 대화를 엽니다"
+description = "Codex surface의 대화를 다른 계정으로 재개합니다. reboot처럼 Codex를 다시 시작하고 고른 계정으로 같은 대화를 엽니다. 출력: JSON 객체. 서피스 ID는 `surface_id`에, 세션 ID는 `session_id`에 있습니다."
 
 [codex.cli.arg.account_resume_targets_args.surface]
 help = "Codex surface ID(기본값: 호출한 곳의 TASTY_SURFACE_ID)"

@@ -56,22 +56,22 @@ file = "ファイル"
 file_hint = "画像ファイルのパス"
 
 [image.cli.sub.save]
-description = "現在の画像サーフェスをディスクにPNGで保存"
+description = "現在の画像サーフェスをディスクにPNGで保存。出力: JSON オブジェクト。結果は `ok`、ファイルパスは `path` にあります。"
 
 [image.cli.sub.export]
-description = "現在の画像サーフェスを指定PNGパスへ書き出す"
+description = "現在の画像サーフェスを指定PNGパスへ書き出す。出力: JSON オブジェクト。結果は `ok`、ファイルパスは `path` にある。"
 
 [image.cli.sub.next]
-description = "同じディレクトリの次の画像へ移動"
+description = "同じディレクトリの次の画像へ移動。出力: JSON オブジェクト。結果は `ok`、ファイルパスは `path` にあります。"
 
 [image.cli.sub.prev]
-description = "同じディレクトリの前の画像へ移動"
+description = "同じディレクトリの前の画像へ移動。出力: JSON オブジェクト。結果は `ok`、ファイルパスは `path` にあります。"
 
 [image.cli.sub.paste]
-description = "クリップボード画像を浮動選択範囲として貼り付け"
+description = "クリップボード画像を浮動選択範囲として貼り付け。出力: JSON オブジェクト。結果は `ok`、サーフェス ID は `surface_id` にあります。"
 
 [image.cli.sub.reload]
-description = "ディスクからファイルを再読み込み（編集セッション中は延期）"
+description = "ディスクからファイルを再読み込み（編集セッション中は延期）。出力: JSON オブジェクト。ファイルを今すぐ反映したかどうかは `applied`、サーフェス ID は `surface_id` にあります。"
 
 [image.cli.arg.save_args.surface]
 help = "対象サーフェス ID"

@@ -120,10 +120,10 @@ zoom_suffix = "%"
 allow_remote = "リモートコンテンツを許可"
 
 [markdown.cli.sub.reload]
-description = "ローカルファイルを再読み込みするか、リモート文書を再取得します"
+description = "ローカルファイルを再読み込みするか、リモート文書を再取得します。出力: JSON オブジェクト。結果は `ok`、サーフェス ID は `surface_id` にあります。"
 
 [markdown.cli.sub.recent]
-description = "最近開いたMarkdownファイルを一覧表示（新しい順、最大10件）"
+description = "最近開いたMarkdownファイルを一覧表示（新しい順、最大10件）。出力: JSON オブジェクト。一覧は `recent`、各項目のファイルパスは `path` にあります。"
 
 [markdown.cli.arg.reload_args.surface]
 help = "対象サーフェス ID"

@@ -21,28 +21,28 @@ serve_bind_failed = "无法在 {addr} 绑定 SSE 端点：{detail}，释放端�
 serve_not_running = "SSE 端点未运行。"
 
 [agent_stream.cli.sub.watch]
-description = "开始读取 Surface 的智能体会话记录。Surface 元数据中必须包含会话 ID。"
+description = "开始读取 Surface 的智能体会话记录。Surface 元数据中必须包含会话 ID。输出: JSON 对象。Surface ID 在 `surface_id` 中，会话 ID 在 `session_id` 中，状态在 `status` 中。"
 
 [agent_stream.cli.sub.turn-start]
-description = "在受监视的 Surface 上开启轮次，并用调用方的 request_id 标记其事件。在 webhook IpcSequence 中，在 claude.tell 之前调用此操作。拒绝未受监视的 Surface 和重叠的轮次。"
+description = "在受监视的 Surface 上开启轮次，并用调用方的 request_id 标记其事件。在 webhook IpcSequence 中，在 claude.tell 之前调用此操作。拒绝未受监视的 Surface 和重叠的轮次。输出: JSON 对象。Surface ID 在 `surface_id` 中，请求 ID 在 `request_id` 中。"
 
 [agent_stream.cli.sub.unwatch]
-description = "停止持续跟踪 Surface。发出最后一个 turn_end{reason=stream:unwatched} 事件。"
+description = "停止持续跟踪 Surface。发出最后一个 turn_end{reason=stream:unwatched} 事件。输出: JSON 对象。结果在 `unwatched` 中，Surface ID 在 `surface_id` 中。"
 
 [agent_stream.cli.sub.list]
-description = "列出当前持续跟踪的每个 Surface 及其会话 ID、会话记录路径、字节偏移量和状态"
+description = "列出当前持续跟踪的每个 Surface 及其会话 ID、会话记录路径、字节偏移量和状态。输出: JSON 对象。列表在 `watches` 中，每项的 Surface ID 在 `surface_id` 中。"
 
 [agent_stream.cli.sub.poll]
-description = "按序列游标读取已收集的流事件（非破坏性）。事件为 text / thinking / tool_use / turn_end。"
+description = "按序列游标读取已收集的流事件（非破坏性）。事件为 text / thinking / tool_use / turn_end。输出: JSON 对象。列表在 `events` 中，每项的序号在 `seq` 中，Surface ID 在 `surface_id` 中。要继续读取，请将 `next_seq` 的值传给 `--after-seq`。"
 
 [agent_stream.cli.sub.serve]
-description = "开启 SSE 端点（GET /events），供外部消费方订阅。必须指定端口，不会自动回退。再次调用时使用新设置重新绑定。"
+description = "开启 SSE 端点（GET /events），供外部消费方订阅。必须指定端口，不会自动回退。再次调用时使用新设置重新绑定。输出: JSON 对象。端点是否正在运行在 `running` 中，端点 URL 在 `url` 中，订阅方列表在 `subscribers` 中。每项的订阅方 ID 在 `id` 中。"
 
 [agent_stream.cli.sub.serve-stop]
-description = "关闭 SSE 端点并结束所有已开启的订阅"
+description = "关闭 SSE 端点并结束所有已开启的订阅。输出: JSON 对象。结果在 `stopped` 中。"
 
 [agent_stream.cli.sub.serve-info]
-description = "报告端点状态和每个订阅方的计数器。始终不包含令牌。"
+description = "报告端点状态和每个订阅方的计数器。始终不包含令牌。输出: JSON 对象。端点是否正在运行在 `running` 中，端点 URL 在 `url` 中，订阅方列表在 `subscribers` 中。每项的订阅方 ID 在 `id` 中。没有端点实例时只有 `running`，没有 `url` 和 `subscribers`：从未开启端点、已用 `serve-stop` 关闭、`serve` 未能绑定新地址而导致原有端点关闭，或插件重启后未能重新打开已保存的端点；因错误停止的端点仍有这两项，且 `running` 为 false。"
 
 [agent_stream.cli.arg.watch_args.surface]
 help = "运行智能体的 Surface ID（默认为调用方的 TASTY_SURFACE_ID）"

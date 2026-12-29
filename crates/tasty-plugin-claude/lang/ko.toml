@@ -225,106 +225,106 @@ no_active_session = "surface {}에 활성 Claude 세션이 없습니다(claude-s
 claude = "Claude Code"
 
 [claude.cli.sub.launch]
-description = "새 워크스페이스에서 Claude Code 시작"
+description = "새 워크스페이스에서 Claude Code 시작. 출력: JSON 객체. 워크스페이스 ID는 `workspace_id`에, 서피스 ID는 `surface_id`에 있습니다."
 
 [claude.cli.sub.spawn]
-description = "워크스페이스에 자식 Claude 생성. 즉시 반환합니다. 자식이 시작한 턴을 끝내면 한 줄, 입력을 기다릴 때마다 한 줄(턴 종료와 다른 문구), 종료하면 한 줄을 호출자 서피스에 남깁니다. 그 뒤 자식이 스스로 연 턴과 일을 시작하지 않은 상태 변화는 줄을 남기지 않습니다. --prompt를 주면 idle 체크도 등록합니다('claude idle-check' 참고)."
+description = "워크스페이스에 자식 Claude 생성. 즉시 반환합니다. 자식이 시작한 턴을 끝내면 한 줄, 입력을 기다릴 때마다 한 줄(턴 종료와 다른 문구), 종료하면 한 줄을 호출자 서피스에 남깁니다. 그 뒤 자식이 스스로 연 턴과 일을 시작하지 않은 상태 변화는 줄을 남기지 않습니다. --prompt를 주면 idle 체크도 등록합니다('claude idle-check' 참고). 출력: JSON 객체. 자식의 서피스 ID는 `child_surface_id`에, 자식 인덱스는 `child_index`에 있습니다."
 
 [claude.cli.sub.children]
-description = "지정한 Claude 부모의 자식 나열"
+description = "지정한 Claude 부모의 자식 나열. 출력: 기본은 표이며 자식마다 한 행이고, 서피스 ID는 `id` 열에, 자식 인덱스는 `index` 열에 있습니다. `--format json`이면 JSON 배열이고, 항목마다 서피스 ID는 `child_surface_id`에, 자식 인덱스는 `index`에 있습니다."
 
 [claude.cli.sub.parent]
-description = "지정한 Claude 자식의 부모 표시"
+description = "지정한 Claude 자식의 부모 표시. 출력: JSON 객체. 부모의 서피스 ID는 `parent_surface_id`에 있습니다."
 
 [claude.cli.sub.state]
-description = "자식 하나의 상태 조회: idle, needs_input, active, exited(실제 서피스와 대조)"
+description = "자식 하나의 상태 조회: idle, needs_input, active, exited(실제 서피스와 대조). 출력: JSON 객체. 상태는 `state`에, 서피스 ID는 `surface_id`에 있습니다."
 
 [claude.cli.sub.tell]
-description = "Claude 인스턴스에 여러 줄 메시지 전송(끝에서 제출). 즉시 반환합니다. 이 메시지로 시작한 턴이 끝나면 한 줄, 입력을 기다릴 때마다 한 줄(턴 종료와 다른 문구), 종료하면 한 줄을 호출자 서피스에 남깁니다. 그 뒤 대상이 스스로 연 턴과 일을 시작하지 않은 상태 변화는 줄을 남기지 않습니다. 진행 중이거나 입력을 기다리는 대상에 보낸 tell은, 메시지가 다음 턴에 처리되는 경우를 놓치지 않으려고 턴 종료 줄이 두 번 나올 수 있습니다. idle 체크도 등록합니다. 대상이 이 메시지를 처리하는 턴을 끝내지 않고 120초 동안 active로 보이지 않으면 한 줄을 더 남깁니다. 실행 중인 대상에서 진행 중이던 턴의 끝은 세지 않고, 입력을 기다리던 대상에 보낸 답은 그 답이 이어 간 턴의 끝에서 체크를 끝냅니다('claude idle-check' 참고)."
+description = "Claude 인스턴스에 여러 줄 메시지 전송(끝에서 제출). 즉시 반환합니다. 이 메시지로 시작한 턴이 끝나면 한 줄, 입력을 기다릴 때마다 한 줄(턴 종료와 다른 문구), 종료하면 한 줄을 호출자 서피스에 남깁니다. 그 뒤 대상이 스스로 연 턴과 일을 시작하지 않은 상태 변화는 줄을 남기지 않습니다. 진행 중이거나 입력을 기다리는 대상에 보낸 tell은, 메시지가 다음 턴에 처리되는 경우를 놓치지 않으려고 턴 종료 줄이 두 번 나올 수 있습니다. idle 체크도 등록합니다. 대상이 이 메시지를 처리하는 턴을 끝내지 않고 120초 동안 active로 보이지 않으면 한 줄을 더 남깁니다. 실행 중인 대상에서 진행 중이던 턴의 끝은 세지 않고, 입력을 기다리던 대상에 보낸 답은 그 답이 이어 간 턴의 끝에서 체크를 끝냅니다('claude idle-check' 참고). 출력: JSON 객체. 결과는 `sent`에, 서피스 ID는 `surface_id`에 있습니다. 원격 미러 워크스페이스의 자식이면 `surface`의 서피스 ID를 씁니다. 이때 `surface_id`는 서버 쪽 ID입니다."
 
 [claude.cli.sub.broadcast]
-description = "부모 Claude 인스턴스의 모든 자식에게 텍스트 일괄 전송"
+description = "부모 Claude 인스턴스의 모든 자식에게 텍스트 일괄 전송. 출력: JSON 객체. 전송 대상으로 고른 자식 수는 `sent_count`에, 그 서피스 ID 목록은 `children`에 있습니다. 각 자식이 실제로 받았는지 확인한 값은 아닙니다."
 
 [claude.cli.sub.kill]
-description = "자식 인덱스로 Claude 인스턴스 종료"
+description = "자식 인덱스로 Claude 인스턴스 종료. 출력: JSON 객체. 자식 인덱스는 `child_index`에 있습니다. 여기서 닫힘을 확인하면 `killed`가 true이고, 그때만 자식의 서피스 ID가 `killed_surface_id`에 있습니다. 그렇지 않으면 `killed`가 false입니다. 다른 머신으로 넘긴 요청이라 `forwarded`가 true인 응답에서는 자식의 서피스 ID가 `surface_id`에 있습니다."
 
 [claude.cli.sub.codex-returns]
-description = "Codex 부모를 둔 자식의 턴 결과 중 아직 Codex 플러그인에 넘기지 못한 것을 수신처·본문·재시도 상태와 함께 보여 줍니다. --retry는 자동 재시도를 멈춘 것을 포함해 목록의 결과를 모두 지금 보낼 차례로 돌리고, 송신을 기다리지 않고 바로 돌아옵니다."
+description = "Codex 부모를 둔 자식의 턴 결과 중 아직 Codex 플러그인에 넘기지 못한 것을 수신처·본문·재시도 상태와 함께 보여 줍니다. --retry는 자동 재시도를 멈춘 것을 포함해 목록의 결과를 모두 지금 보낼 차례로 돌리고, 송신을 기다리지 않고 바로 돌아옵니다. 출력: JSON 객체. 목록은 `pending`에, 다시 보낼 차례로 돌린 수는 `requeued`에 있습니다. 항목마다 결과 ID는 `request.completion_key`에, 자식의 서피스 ID는 `request.child_surface`에 있습니다."
 
 [claude.cli.sub.remote-results]
-description = "surface 부모(Claude 세션이나 셸)에게 돌아온 원격 attach 자식의 턴 결과 목록을 보여 주거나, 한 건을 본문과 함께 보여 줍니다. 결과는 부모의 완료 로그에 ID를 쓰기 전에 저장되며 자식이 닫힌 뒤에도 남습니다."
+description = "surface 부모(Claude 세션이나 셸)에게 돌아온 원격 attach 자식의 턴 결과 목록을 보여 주거나, 한 건을 본문과 함께 보여 줍니다. 결과는 부모의 완료 로그에 ID를 쓰기 전에 저장되며 자식이 닫힌 뒤에도 남습니다. 출력: JSON 객체. 목록은 `results`에 있고, 항목마다 ID는 `id`에 있습니다. ID를 주면 결과는 `result`에, 그 본문은 그 안의 `body`에 있습니다."
 
 [claude.cli.sub.respawn]
-description = "자식 Claude 인스턴스 재생성. 앞 세션의 idle 체크는 끝나고, --prompt를 주면 부모에게 새 체크를 등록합니다('claude idle-check' 참고)."
+description = "자식 Claude 인스턴스 재생성. 앞 세션의 idle 체크는 끝나고, --prompt를 주면 부모에게 새 체크를 등록합니다('claude idle-check' 참고). 출력: JSON 객체. 자식의 서피스 ID는 `child_surface_id`에, 자식 인덱스는 `child_index`에 있습니다."
 
 [claude.cli.sub.reboot]
-description = "서피스의 Claude를 재시작하고 같은 세션 재개(지연 종료 + claude -r). 턴의 마지막 동작으로 호출하세요. 지연 이후 작업은 중단됩니다."
+description = "서피스의 Claude를 재시작하고 같은 세션 재개(지연 종료 + claude -r). 턴의 마지막 동작으로 호출하세요. 지연 이후 작업은 중단됩니다. 출력: JSON 객체. 서피스 ID는 `surface_id`에, 세션 ID는 `session_id`에 있습니다."
 
 [claude.cli.sub.child-profile]
-description = "자식 인스턴스에 지속되는 Claude 세션 프로필 부착(--child의 서피스를 찾아 'claude reboot --profile'과 같은 순서 실행). 자식만 재시작하므로 reboot와 달리 호출자의 턴은 중단하지 않습니다. 재시작 자체는 줄을 남기지 않습니다. 자식이 다음에 시작한 턴을 끝내면 한 줄, 입력을 기다릴 때마다 한 줄, 종료하면 한 줄을 호출자 서피스에 남깁니다."
+description = "자식 인스턴스에 지속되는 Claude 세션 프로필 부착(--child의 서피스를 찾아 'claude reboot --profile'과 같은 순서 실행). 자식만 재시작하므로 reboot와 달리 호출자의 턴은 중단하지 않습니다. 재시작 자체는 줄을 남기지 않습니다. 자식이 다음에 시작한 턴을 끝내면 한 줄, 입력을 기다릴 때마다 한 줄, 종료하면 한 줄을 호출자 서피스에 남깁니다. 출력: JSON 객체. 자식의 서피스 ID는 `child_surface_id`에, 자식 인덱스는 `child_index`에, 세션 ID는 `session_id`에 있습니다."
 
 [claude.cli.sub.install]
-description = "Tasty 훅과 Claude 완료 알림 mod를 설치하거나 갱신합니다. 기존 사용자 훅과 플러그인 경로를 보존합니다. --skip-permissions on|off는 Claude Code를 권한 확인 없이 시작할지도 정합니다. --shell-integration on|off는 Tasty 터미널의 claude 셸 함수를 설치하거나 지웁니다. 응답에는 installed·updated 훅 이벤트, mod_updated, skip_permissions(지금 Claude 설정의 상태), shell_integration(함수 파일이 있는지)과 skip_permissions를 바꾸는 방법을 적은 note가 나옵니다."
+description = "Tasty 훅과 Claude 완료 알림 mod를 설치하거나 갱신합니다. 기존 사용자 훅과 플러그인 경로를 보존합니다. --skip-permissions on|off는 Claude Code를 권한 확인 없이 시작할지도 정합니다. --shell-integration on|off는 Tasty 터미널의 claude 셸 함수를 설치하거나 지웁니다. 출력: JSON 객체. 추가한 훅 이벤트는 `installed`에, 갱신한 것은 `updated`에, mod가 바뀌었는지는 `mod_updated`에, 지금 Claude 설정의 상태는 `skip_permissions`에, 함수 파일이 있는지는 `shell_integration`에, skip_permissions를 바꾸는 방법은 `note`에 있습니다."
 
 [claude.cli.sub.uninstall]
-description = "Tasty 훅과 관리되는 완료 알림 mod 경로·파일을 제거하고 다른 사용자 설정은 보존합니다."
+description = "Tasty 훅과 관리되는 완료 알림 mod 경로·파일을 제거하고 다른 사용자 설정은 보존합니다. 출력: JSON 객체. 제거한 항목의 목록은 `uninstalled`에 있습니다."
 
 [claude.cli.sub.hook]
-description = "Claude Code 훅 연동. Claude Code 훅 시스템이 호출하면 stdin에서 JSON payload(session_id, cwd, prompt_id, message, notification_type, error, agent_id, background_tasks, tool_name, tool_response, prompt, source, reason, last_assistant_message)를 읽습니다."
+description = "Claude Code 훅 연동. Claude Code 훅 시스템이 호출하면 stdin에서 JSON payload(session_id, cwd, prompt_id, message, notification_type, error, agent_id, background_tasks, tool_name, tool_response, prompt, source, reason, last_assistant_message)를 읽습니다. 출력: JSON 객체. 결과는 `ok`에, 이벤트를 무시한 이유는 `ignored`에 있습니다."
 
 [claude.cli.sub.checklist-hook]
-description = "Stop 훅 게이트 판정. stdin에서 JSON(session_id, prompt_id, stop_hook_active, last_assistant_message)을 읽습니다. --gate로 판정할 등록 게이트 선택(기본값: continue-checklist)."
+description = "Stop 훅 게이트 판정. stdin에서 JSON(session_id, prompt_id, stop_hook_active, last_assistant_message)을 읽습니다. --gate로 판정할 등록 게이트 선택(기본값: continue-checklist). 출력: JSON 객체. 게이트가 막으면 판정은 `decision`에, 이어서 할 일을 적은 글은 `reason`에 있습니다. 막지 않으면 빈 객체입니다."
 
 [claude.cli.sub.checklist-enable]
-description = "Stop 훅 게이트 활성화(활성 마커 생성). 기본값은 내장 continue-checklist 게이트"
+description = "Stop 훅 게이트 활성화(활성 마커 생성). 기본값은 내장 continue-checklist 게이트. 출력: JSON 객체. 게이트가 켜져 있는지는 `enabled`에 있습니다."
 
 [claude.cli.sub.checklist-disable]
-description = "Stop 훅 게이트 비활성화(활성 마커 제거). 이미 꺼져 있어도 성공"
+description = "Stop 훅 게이트 비활성화(활성 마커 제거). 이미 꺼져 있어도 성공. 출력: JSON 객체. 게이트가 켜져 있는지는 `enabled`에 있습니다."
 
 [claude.cli.sub.checklist-status]
-description = "Stop 훅 게이트 활성 상태 표시. 모든 게이트를 한 번에 보려면 'claude gate-list' 사용"
+description = "Stop 훅 게이트 활성 상태 표시. 모든 게이트를 한 번에 보려면 'claude gate-list' 사용. 출력: JSON 객체. 게이트가 켜져 있는지는 `enabled`에, 게이트가 있는지는 `registered`에 있습니다."
 
 [claude.cli.sub.notify-stop-failure]
-description = "내부용: 자식의 턴이 API 오류로 끝났지만 백그라운드 작업 때문에 계속 대기할 때 호출자의 알림 로그에 한 줄을 남깁니다. 턴이 그대로 끝났으면 완료 줄이 오류를 적으므로 아무것도 남기지 않습니다. claude-stop-failure의 hook.set 명령으로 사용합니다."
+description = "내부용: 자식의 턴이 API 오류로 끝났지만 백그라운드 작업 때문에 계속 대기할 때 호출자의 알림 로그에 한 줄을 남깁니다. 턴이 그대로 끝났으면 완료 줄이 오류를 적으므로 아무것도 남기지 않습니다. claude-stop-failure의 hook.set 명령으로 사용합니다. 출력: JSON 객체. 줄을 쓰기로 했는지는 `written`에 있으며, 로그에 쓰지 못했어도 true입니다."
 
 [claude.cli.sub.notify-error]
-description = "내부용: 자식의 출력이 오래 변하지 않아 작업이 멈췄을 가능성을 호출자에게 알립니다. claude-error-stalled의 hook.set 명령으로 사용합니다. 자식 상태를 바꾸거나 완료 훅을 제거·재등록하지 않습니다."
+description = "내부용: 자식의 출력이 오래 변하지 않아 작업이 멈췄을 가능성을 호출자에게 알립니다. claude-error-stalled의 hook.set 명령으로 사용합니다. 자식 상태를 바꾸거나 완료 훅을 제거·재등록하지 않습니다. 출력: JSON 객체. idle 체크가 대신하여 줄을 쓰지 않았으면 이유는 `skipped`에 있습니다. 그 밖에는 빈 객체입니다."
 
 [claude.cli.sub.quiet]
-description = "자식의 출력이 없을 것으로 예상되는 시간을 서피스 전체 또는 백그라운드 작업 하나(--task)에 선언합니다. --secs N(양수)이면 그동안 생기는 무출력 알림을 보류하고, --secs -1이면 버립니다. 선언은 시간 만료(양수만), --clear, 재선언(양수를 양수로 다시 선언하면 끝 시각만 늦춥니다), --task를 지정했으면 작업 종료, 오류 알림, 완료 줄 없는 추적 종료(release·kill·서피스 닫힘) 때 끝납니다. 보류한 알림은 선언이 끝날 때 한 줄로 보냅니다. 다만 오류 알림으로 끝나면 오류 줄 뒤에 붙이고, 추적 종료로 끝나면 60초 안에 오는 오류 완료 줄에만 붙이며 오지 않으면 버립니다. 상태 변경과 오류 알림은 그대로 보냅니다. --task 없이 --clear하면 서피스의 모든 선언을 끝냅니다."
+description = "자식의 출력이 없을 것으로 예상되는 시간을 서피스 전체 또는 백그라운드 작업 하나(--task)에 선언합니다. --secs N(양수)이면 그동안 생기는 무출력 알림을 보류하고, --secs -1이면 버립니다. 선언은 시간 만료(양수만), --clear, 재선언(양수를 양수로 다시 선언하면 끝 시각만 늦춥니다), --task를 지정했으면 작업 종료, 오류 알림, 완료 줄 없는 추적 종료(release·kill·서피스 닫힘) 때 끝납니다. 보류한 알림은 선언이 끝날 때 한 줄로 보냅니다. 다만 오류 알림으로 끝나면 오류 줄 뒤에 붙이고, 추적 종료로 끝나면 60초 안에 오는 오류 완료 줄에만 붙이며 오지 않으면 버립니다. 상태 변경과 오류 알림은 그대로 보냅니다. --task 없이 --clear하면 서피스의 모든 선언을 끝냅니다. 출력: JSON 객체. 서피스 ID는 `surface`에, 끝 시각은 `until_ms`에 있습니다(--secs -1이면 null). --clear면 끝낸 선언 수가 `cleared`에 있습니다."
 
 [claude.cli.sub.notify-quiet-release]
-description = "내부용: 끝난 무출력 알림 선언이 보류한 알림 묶음을 호출자 알림 로그에 씁니다. 묶음 하나는 호출자마다 한 번만 씁니다. claude-quiet-released의 hook.set 명령으로 사용합니다."
+description = "내부용: 끝난 무출력 알림 선언이 보류한 알림 묶음을 호출자 알림 로그에 씁니다. 묶음 하나는 호출자마다 한 번만 씁니다. claude-quiet-released의 hook.set 명령으로 사용합니다. 출력: JSON 객체. 쓰려고 꺼낸 알림 수는 `written`에 있으며, 로그에 쓰지 못한 알림도 셉니다."
 
 [claude.cli.sub.notify-done]
-description = "내부용: spawn/tell 완료 훅 하나를 판정해 호출자 알림 로그에 한 줄을 씁니다. --event는 실행된 훅입니다. idle은 --done-from 이상의 새 활동 뒤에 한 번만 턴 종료 줄을(진행 중이거나 입력을 기다리는 대상에 보낸 tell이 건 idle-twice는 다음 턴 끝에 한 번 더), input은 대상이 아직 기다리면 입력 대기 줄을, exit는 항상 종료 줄을 씁니다. 대상 surface가 조회되면 자기 이벤트의 훅만 같은 --arm으로 다시 등록합니다(턴 종료를 알린 뒤에는 idle 훅 없이). 같은 --arm의 다른 훅은 그대로 둡니다. 이후 spawn/tell의 새 등록으로 바뀐 훅은 줄을 쓰지 않고 자기 --arm의 남은 훅을 지웁니다. 대상 surface가 사라졌을 때도 남은 훅을 지웁니다. --event가 없는 훅(업그레이드 전 등록)은 대상 상태로 줄을 정합니다. claude-idle/needs-input/process-exit의 hook.set 명령으로 사용합니다."
+description = "내부용: spawn/tell 완료 훅 하나를 판정해 호출자 알림 로그에 한 줄을 씁니다. --event는 실행된 훅입니다. idle은 --done-from 이상의 새 활동 뒤에 한 번만 턴 종료 줄을(진행 중이거나 입력을 기다리는 대상에 보낸 tell이 건 idle-twice는 다음 턴 끝에 한 번 더), input은 대상이 아직 기다리면 입력 대기 줄을, exit는 항상 종료 줄을 씁니다. 대상 surface가 조회되면 자기 이벤트의 훅만 같은 --arm으로 다시 등록합니다(턴 종료를 알린 뒤에는 idle 훅 없이). 같은 --arm의 다른 훅은 그대로 둡니다. 이후 spawn/tell의 새 등록으로 바뀐 훅은 줄을 쓰지 않고 자기 --arm의 남은 훅을 지웁니다. 대상 surface가 사라졌을 때도 남은 훅을 지웁니다. --event가 없는 훅(업그레이드 전 등록)은 대상 상태로 줄을 정합니다. claude-idle/needs-input/process-exit의 hook.set 명령으로 사용합니다. 출력: JSON 객체. 줄을 쓰기로 했는지는 `written`에 있으며, 로그에 쓰지 못했어도 true입니다."
 
 [claude.cli.sub.profile-register]
-description = "이름으로 Claude 세션 프로필 등록(plugin 전용 저장소에 파일 복사, 같은 이름 재등록은 내용 갱신)"
+description = "이름으로 Claude 세션 프로필 등록(plugin 전용 저장소에 파일 복사, 같은 이름 재등록은 내용 갱신). 출력: JSON 객체. 프로필 ID는 `id`에 있습니다. 명령에는 ID에서 슬래시 뒤의 이름을 넘깁니다."
 
 [claude.cli.sub.profile-unregister]
-description = "등록된 Claude 세션 프로필 제거"
+description = "등록된 Claude 세션 프로필 제거. 출력: JSON 객체. 프로필 ID는 `id`에 있습니다."
 
 [claude.cli.sub.profile-list]
-description = "이름으로 부착 가능한 세션 프로필·Stop 훅 게이트와 항상 설치된 내장 훅 나열"
+description = "이름으로 부착 가능한 세션 프로필·Stop 훅 게이트와 항상 설치된 내장 훅 나열. 출력: JSON 객체. 목록은 `profiles`에 있고, 항목마다 ID는 `id`에 있습니다. 명령에는 ID에서 슬래시 뒤의 이름을 넘깁니다."
 
 [claude.cli.sub.profile-show]
-description = "이름으로 부착할 내용 표시: 등록된 세션 프로필의 원시 settings JSON 또는 게이트에서 생성한 Stop 훅 조각"
+description = "이름으로 부착할 내용 표시: 등록된 세션 프로필의 원시 settings JSON 또는 게이트에서 생성한 Stop 훅 조각. 출력: JSON 객체. 프로필 ID는 `id`에, 내용은 `content`에 있습니다."
 
 [claude.cli.sub.profile-current]
-description = "서피스에 부착된 Claude 세션 프로필(있는 경우)과 항상 설치된 내장 훅 표시"
+description = "서피스에 부착된 Claude 세션 프로필(있는 경우)과 항상 설치된 내장 훅 표시. 출력: JSON 객체. 부착한 이름은 `attached_names`에, 서피스 ID는 `surface_id`에 있습니다."
 
 [claude.cli.sub.gate-register]
-description = "이름으로 Stop 훅 게이트 등록(plugin 전용 저장소에 본문 복사, 같은 이름 재등록은 본문과 정의 모두 교체)"
+description = "이름으로 Stop 훅 게이트 등록(plugin 전용 저장소에 본문 복사, 같은 이름 재등록은 본문과 정의 모두 교체). 출력: JSON 객체. 게이트 ID는 `id`에 있습니다. 명령에는 ID에서 슬래시 뒤의 이름을 넘깁니다."
 
 [claude.cli.sub.gate-unregister]
-description = "등록된 Stop 훅 게이트 제거(정의 및 본문 사본 삭제)"
+description = "등록된 Stop 훅 게이트 제거(정의 및 본문 사본 삭제). 출력: JSON 객체. 게이트 ID는 `id`에 있습니다."
 
 [claude.cli.sub.gate-list]
-description = "등록 및 내장 Stop 훅 게이트의 유효 완료 표식·회차 제한·활성 상태 나열"
+description = "등록 및 내장 Stop 훅 게이트의 유효 완료 표식·회차 제한·활성 상태 나열. 출력: JSON 객체. 목록은 `gates`에 있고, 항목마다 ID는 `id`에 있습니다. 명령에는 ID에서 슬래시 뒤의 이름을 넘깁니다."
 
 [claude.cli.sub.gate-show]
-description = "Stop 훅 게이트 정의 및 본문 표시"
+description = "Stop 훅 게이트 정의 및 본문 표시. 출력: JSON 객체. 게이트 ID는 `id`에, 본문은 `body`에 있습니다."
 
 [claude.cli.arg.launch_args.workspace]
 help = "생성할 워크스페이스 이름(기본값: \"claude\")"
@@ -657,7 +657,7 @@ not_claude = "서피스 {}는 Claude 서피스가 아닙니다(Claude 세션, �
 self_target = "서피스 {}는 자기 자신에게 idle 체크를 걸 수 없습니다. --surface로 자식을 지정하세요"
 
 [claude.cli.sub.idle-check]
-description = "자식 Claude에 아무것도 보내지 않고 idle 체크만 등록합니다. 등록 뒤 active 상태를 볼 때마다 120초 타이머를 다시 셉니다. 자식이 턴 종료를 보고하지 않고 120초 동안 active로 보이지 않으면 호출자 서피스에 경고 한 줄을 남기고 체크를 끝냅니다. 턴 종료(게이트가 끝을 허용한 경우를 포함해 턴을 끝내는 Stop·StopFailure, 세션 종료)는 줄 없이 체크를 끝냅니다. 백그라운드 작업을 기다리는 Stop, 게이트가 막은 Stop, 서브에이전트 종료는 체크를 끝내지 않습니다. 같은 호출자·자식으로 다시 등록하면 새 120초 체크로 바뀝니다. tell과 --prompt를 준 spawn/respawn도 체크를 등록합니다."
+description = "자식 Claude에 아무것도 보내지 않고 idle 체크만 등록합니다. 등록 뒤 active 상태를 볼 때마다 120초 타이머를 다시 셉니다. 자식이 턴 종료를 보고하지 않고 120초 동안 active로 보이지 않으면 호출자 서피스에 경고 한 줄을 남기고 체크를 끝냅니다. 턴 종료(게이트가 끝을 허용한 경우를 포함해 턴을 끝내는 Stop·StopFailure, 세션 종료)는 줄 없이 체크를 끝냅니다. 백그라운드 작업을 기다리는 Stop, 게이트가 막은 Stop, 서브에이전트 종료는 체크를 끝내지 않습니다. 같은 호출자·자식으로 다시 등록하면 새 120초 체크로 바뀝니다. tell과 --prompt를 준 spawn/respawn도 체크를 등록합니다. 출력: JSON 객체. 체크가 걸려 있는지는 `registered`에, 자식의 서피스 ID는 `target_surface`에 있습니다."
 
 [claude.cli.arg.idle_check_args.surface]
 help = "감시할 자식 Claude 서피스(필수)"
@@ -679,7 +679,7 @@ no_option = "플러그인 프로세스에서 찾은 claude({path})의 --help 출
 control_failed = "설치된 claude가 대조값 {value}을 권한 모드 오류로 거절하지 않아 저장값에 대한 답을 믿을 수 없습니다: {reason}"
 
 [claude.cli.sub.settings-check]
-description = "default_permission_mode 설정을 바꾸지 않고 검사합니다. 항목 상태, 플러그인 프로세스에서 찾은 claude가 받는지, 저장해도 되는지를 JSON으로 출력합니다. --proposed는 주어진 설정 JSON 객체를 저장한 뒤의 상태를 검사합니다."
+description = "default_permission_mode 설정을 바꾸지 않고 검사합니다. --proposed는 주어진 설정 JSON 객체를 저장한 뒤의 상태를 검사합니다. 출력: JSON 객체. 결과는 `ok`에, 저장해도 되는지는 `save_allowed`에 있습니다. 목록은 `items`에 있고, 항목마다 상태는 `status`에, 플러그인 프로세스에서 찾은 claude로 검사한 결과는 `installed`에 있습니다."
 
 [claude.cli.arg.settings_check_args.proposed]
 help = "저장한 것처럼 검사할 설정 키와 값의 JSON 객체(예: '{\"default_permission_mode\":\"plan\"}')"
@@ -738,7 +738,7 @@ bad_param = "account-run 값이 없거나 잘못됐습니다: {}"
 line_invalid = "{}의 값에 제어 문자가 있어 명령 줄에 넣을 수 없습니다. Claude를 실행하지 않았습니다."
 
 [claude.cli.sub.account-run]
-description = "내부용: 계정 helper가 시작한 Claude 실행의 계정을 확정합니다. 등록 계정이면 helper가 같은 공유 Claude 폴더를 보는지, 계정 상태, 공유 링크, 로그인을 대신할 설정을 확인한 뒤 계정 홈을 담은 JSON을 출력합니다. System default면 home이 null입니다. 성공하면 실행을 서피스에 기록합니다. 실패하면 알림 1건을 내고 helper는 claude를 실행하지 않습니다."
+description = "내부용: 계정 helper가 시작한 Claude 실행의 계정을 확정합니다. 등록 계정이면 helper가 같은 공유 Claude 폴더를 보는지, 계정 상태, 공유 링크, 로그인을 대신할 설정을 확인합니다. 성공하면 실행을 서피스에 기록합니다. 실패하면 알림 1건을 내고 helper는 claude를 실행하지 않습니다. 출력: JSON 객체. 계정 홈은 `home`에 있고, System default면 null입니다."
 
 [claude.cli.arg.account_run_args.account]
 help = "계정 ID, System default는 'system'"
@@ -765,31 +765,31 @@ help = "helper의 Claude 폴더를 쓸 수 없는 까닭: empty, relative, no-ho
 help = "claude에 준 --settings 값들의 JSON 문자열 배열"
 
 [claude.cli.sub.account-list]
-description = "등록된 Claude 계정과 상태(ready, unreadable, unknown), 기본 계정을 보입니다. 'system'은 System default, 곧 Tasty 자신이 쓰는 Claude 폴더입니다."
+description = "등록된 Claude 계정과 상태(ready, unreadable, unknown), 기본 계정을 보입니다. 'system'은 System default, 곧 Tasty 자신이 쓰는 Claude 폴더입니다. 출력: JSON 객체. 목록은 `rows`에 있고, 항목마다 ID는 `id`에 있습니다. 기본 계정 ID는 `default`에 있습니다."
 
 [claude.cli.sub.account-add]
-description = "Claude 계정 추가: 새 계정 홈으로 'claude auth login'을 실행하는 터미널을 엽니다. 로그인 작업을 돌려주며, 로그인이 성공하고 인증 파일이 생긴 뒤에만 목록에 올라갑니다."
+description = "Claude 계정 추가: 새 계정 홈으로 'claude auth login'을 실행하는 터미널을 엽니다. 로그인이 성공하고 인증 파일이 생긴 뒤에만 목록에 올라갑니다. 출력: JSON 객체. 로그인 작업 ID는 `job`에, 로그인 터미널의 서피스 ID는 `surface_id`에 있습니다."
 
 [claude.cli.sub.account-reauth]
-description = "등록 계정에 새 터미널에서 다시 로그인합니다. 새 로그인이 성공할 때까지 기존 인증은 그대로입니다."
+description = "등록 계정에 새 터미널에서 다시 로그인합니다. 새 로그인이 성공할 때까지 기존 인증은 그대로입니다. 출력: JSON 객체. 로그인 작업 ID는 `job`에, 로그인 터미널의 서피스 ID는 `surface_id`에 있습니다."
 
 [claude.cli.sub.account-login-status]
-description = "로그인 작업 상태를 보입니다: signing_in, done, cancelled, failed, deferred(Tasty 재시작 전 작업이며 로그인이 아직 돌 수 있음)."
+description = "로그인 작업 상태를 보입니다: signing_in, done, cancelled, failed, deferred(Tasty 재시작 전 작업이며 로그인이 아직 돌 수 있음). 출력: JSON 객체. 상태는 `state`에, 로그인 작업 ID는 `job`에 있습니다."
 
 [claude.cli.sub.account-login-cancel]
-description = "로그인 작업 취소: 터미널을 닫고 로그인이 쓴 것을 버립니다. 추가 중인 계정은 목록에 오르지 않고, 재인증이면 기존 인증이 남습니다."
+description = "로그인 작업 취소: 터미널을 닫고 로그인이 쓴 것을 버립니다. 추가 중인 계정은 목록에 오르지 않고, 재인증이면 기존 인증이 남습니다. 출력: JSON 객체. 상태는 `state`에, 로그인 작업 ID는 `job`에 있습니다."
 
 [claude.cli.sub.account-default]
-description = "새 Claude 실행의 기본 계정을 정합니다. Tasty 터미널에 직접 입력한 'claude'에도 적용됩니다. 'system'이면 System default가 기본입니다."
+description = "새 Claude 실행의 기본 계정을 정합니다. Tasty 터미널에 직접 입력한 'claude'에도 적용됩니다. 'system'이면 System default가 기본입니다. 출력: JSON 객체. 기본 계정 ID는 `default`에 있습니다."
 
 [claude.cli.sub.account-delete]
-description = "등록 계정과 그 홈을 지웁니다. 기본 계정은 지울 수 없으니 먼저 다른 기본을 정하세요."
+description = "등록 계정과 그 홈을 지웁니다. 기본 계정은 지울 수 없으니 먼저 다른 기본을 정하세요. 출력: JSON 객체. 지운 계정 ID는 `deleted`에 있습니다."
 
 [claude.cli.sub.account-restart-all]
-description = "로컬 터미널에서 입력을 기다리는 Claude 세션을 기본 계정으로 다시 시작합니다. 작업 중인 세션은 건너뜁니다. 다른 계정의 대화를 이을지는 터미널마다 Claude Code가 묻습니다."
+description = "로컬 터미널에서 입력을 기다리는 Claude 세션을 기본 계정으로 다시 시작합니다. 작업 중인 세션은 건너뜁니다. 다른 계정의 대화를 이을지는 터미널마다 Claude Code가 묻습니다. 출력: JSON 객체. 다시 시작한 서피스 ID는 `restarted`에, 작업 중이라 건너뛴 것은 `busy`에, 실패한 것은 `failed`에 있습니다."
 
 [claude.cli.sub.account-login-report]
-description = "내부용: 로그인 helper가 시작(로그인할 홈을 받음), 'claude auth login'의 pid, 종료 코드를 보고합니다."
+description = "내부용: 로그인 helper가 시작(로그인할 홈을 받음), 'claude auth login'의 pid, 종료 코드를 보고합니다. 출력: JSON 객체. 시작 보고면 로그인할 홈은 `home`에, 끝 보고면 로그인 상태는 `state`에 있습니다. pid 보고면 빈 객체입니다."
 
 [claude.cli.arg.account_add_args.name]
 help = "새 계정의 표시 이름(대소문자를 무시하고 다른 이름과 달라야 함)"
@@ -819,10 +819,10 @@ help = "'claude auth login'의 종료 코드를 32비트 부호 없는 값으로
 help = "'claude auth login'을 시작하지 못함(end)"
 
 [claude.cli.sub.account-resume-targets]
-description = "surface의 Claude 세션이 쓰는 계정과, 그 세션을 재개할 수 있는 계정을 보입니다('claude account-resume-with')."
+description = "surface의 Claude 세션이 쓰는 계정과, 그 세션을 재개할 수 있는 계정을 보입니다('claude account-resume-with'). 출력: JSON 객체. 지금 계정은 `current`에 있습니다. 목록은 `choices`에 있고, 항목마다 계정 ID는 `account`에 있습니다."
 
 [claude.cli.sub.account-resume-with]
-description = "surface의 Claude 세션을 다른 계정으로 재개합니다('claude reboot --account'와 같음). 대화 기록은 그대로이고, 그 뒤로 세션은 이 계정을 씁니다."
+description = "surface의 Claude 세션을 다른 계정으로 재개합니다('claude reboot --account'와 같음). 대화 기록은 그대로이고, 그 뒤로 세션은 이 계정을 씁니다. 출력: JSON 객체. 서피스 ID는 `surface_id`에, 세션 ID는 `session_id`에 있습니다."
 
 [claude.cli.arg.launch_args.account]
 help = "Claude를 실행할 계정: 계정 ID('claude account-list' 참고) 또는 System default를 뜻하는 'system'. 생략하면 기본 계정"

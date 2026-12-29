@@ -30,7 +30,7 @@ url_hint = "https://…"
 desc = "HTML viewer commands"
 
 [html.cli.sub.open]
-description = "Set the URL of an existing HTML surface"
+description = "Set the URL of an existing HTML surface. Output: JSON object; the result is in `ok` and the surface ID in `surface_id`."
 
 [html.cli.arg.open_args.url]
 help = "URL (http://, https:// or file://) or a local file path. A relative path is resolved against the current directory."

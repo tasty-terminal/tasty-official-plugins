@@ -1062,6 +1062,7 @@ opt-in 실서버 시험 셋은 시험 밖 준비가 있어야 격리 환경에�
 ## 인터페이스
 
 - **AI Agent / 사용자**: `tasty codex launch|spawn|tell|broadcast|kill|respawn|children|parent|result|hook|install …`.
+- 명령마다 `--help`의 `Output:` 절(번역문은 `출력:` 등)이 출력 형식과 다음 명령에 넘길 필드를 적는다. 정본은 매니페스트의 `description`이다.
 - 일반 흐름: `spawn --prompt "…"` → (선택) `tell` → 완료 알림 대기(caller의 completion-log 조회) → 출력 확인.
 - `-`로 시작하는 메시지는 `tell -- -x`·`broadcast -- -x`처럼 `--` 뒤에 쓰면 모든 Tasty에서 통한다. 위 [세션 실행](#세션-실행-전용-app-server)의 띄어 쓰는 형태와 같은 조건에서는 `tell -x`도 되지만, `tell --help`는 그때도 도움말을 보이므로 문자 그대로 보내려면 `tell -- --help`로 쓴다. `broadcast`는 `-`로 시작하는 문장을 늘 `--` 뒤에 받는다.
 

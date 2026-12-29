@@ -30,7 +30,7 @@ url_hint = "https://…"
 desc = "HTML 뷰어 명령어"
 
 [html.cli.sub.open]
-description = "기존 HTML 화면의 URL 변경"
+description = "기존 HTML 화면의 URL 변경. 출력: JSON 객체. 결과는 `ok`에, 서피스 ID는 `surface_id`에 있습니다."
 
 [html.cli.arg.open_args.url]
 help = "URL(http://, https://, file://) 또는 로컬 파일 경로. 상대 경로는 현재 디렉터리 기준으로 해석합니다."

@@ -225,106 +225,106 @@ no_active_session = "surface {} にアクティブな claude セッションが�
 claude = "Claude Code"
 
 [claude.cli.sub.launch]
-description = "新しいワークスペースでClaude Codeを起動"
+description = "新しいワークスペースでClaude Codeを起動。出力: JSON オブジェクト。ワークスペース ID は `workspace_id`、サーフェス ID は `surface_id` にあります。"
 
 [claude.cli.sub.spawn]
-description = "ワークスペースに子Claudeを作成。即時に戻ります。子が始めたターンを終えると1行、入力待ちのたびに1行（ターン終了と別の文言）、終了すると1行を呼び出し元サーフェスに残します。その後子が自ら開いたターンと、作業を始めない状態変化は行を残しません。 --prompt を指定すると idle チェックも登録します（'claude idle-check' を参照）。"
+description = "ワークスペースに子Claudeを作成。即時に戻ります。子が始めたターンを終えると1行、入力待ちのたびに1行（ターン終了と別の文言）、終了すると1行を呼び出し元サーフェスに残します。その後子が自ら開いたターンと、作業を始めない状態変化は行を残しません。 --prompt を指定すると idle チェックも登録します（'claude idle-check' を参照）。出力: JSON オブジェクト。子のサーフェス ID は `child_surface_id`、子インデックスは `child_index` にあります。"
 
 [claude.cli.sub.children]
-description = "指定したClaude親の子を一覧表示"
+description = "指定したClaude親の子を一覧表示。出力: 既定は表で、子ごとに 1 行です。サーフェス ID は `id` 列、子インデックスは `index` 列にあります。`--format json` では JSON 配列で、各項目のサーフェス ID は `child_surface_id`、子インデックスは `index` にあります。"
 
 [claude.cli.sub.parent]
-description = "指定したClaude子の親を表示"
+description = "指定したClaude子の親を表示。出力: JSON オブジェクト。親のサーフェス ID は `parent_surface_id` にあります。"
 
 [claude.cli.sub.state]
-description = "子一つの状態を照会：idle、needs_input、active、exited（実際のサーフェスと照合）"
+description = "子一つの状態を照会：idle、needs_input、active、exited（実際のサーフェスと照合）。出力: JSON オブジェクト。状態は `state`、サーフェス ID は `surface_id` にあります。"
 
 [claude.cli.sub.tell]
-description = "Claudeインスタンスに複数行メッセージを送信（末尾で確定）。即時に戻ります。このメッセージで始まったターンが終わると1行、入力待ちのたびに1行（ターン終了と別の文言）、終了すると1行を呼び出し元サーフェスに残します。その後対象が自ら開いたターンと、作業を始めない状態変化は行を残しません。進行中または入力待ちの対象に送った tell は、メッセージが次のターンで処理される場合を見逃さないよう、ターン終了行が2回出ることがあります。 idle チェックも登録します。対象がこのメッセージを処理するターンを終えずに120秒間 active に見えなければ、もう1行残します。実行中の対象で進行中だったターンの終わりは数えず、入力待ちの対象に送った返答は、その返答が続けたターンの終わりでチェックを終えます（'claude idle-check' を参照）。"
+description = "Claudeインスタンスに複数行メッセージを送信（末尾で確定）。即時に戻ります。このメッセージで始まったターンが終わると1行、入力待ちのたびに1行（ターン終了と別の文言）、終了すると1行を呼び出し元サーフェスに残します。その後対象が自ら開いたターンと、作業を始めない状態変化は行を残しません。進行中または入力待ちの対象に送った tell は、メッセージが次のターンで処理される場合を見逃さないよう、ターン終了行が2回出ることがあります。 idle チェックも登録します。対象がこのメッセージを処理するターンを終えずに120秒間 active に見えなければ、もう1行残します。実行中の対象で進行中だったターンの終わりは数えず、入力待ちの対象に送った返答は、その返答が続けたターンの終わりでチェックを終えます（'claude idle-check' を参照）。出力: JSON オブジェクト。結果は `sent`、サーフェス ID は `surface_id` にあります。リモートミラーワークスペースの子では `surface` のサーフェス ID を使います。このとき `surface_id` はサーバー側の ID です。"
 
 [claude.cli.sub.broadcast]
-description = "親Claudeインスタンスの全ての子へテキストを一斉送信"
+description = "親Claudeインスタンスの全ての子へテキストを一斉送信。出力: JSON オブジェクト。送信対象に選んだ子の数は `sent_count`、そのサーフェス ID の一覧は `children` にあります。各子が実際に受け取ったことを確認した値ではありません。"
 
 [claude.cli.sub.kill]
-description = "子インデックスでClaudeインスタンスを終了"
+description = "子インデックスでClaudeインスタンスを終了。出力: JSON オブジェクト。子インデックスは `child_index` にあります。ここで終了を確認できると `killed` は true で、そのときだけ子のサーフェス ID が `killed_surface_id` にあります。それ以外では `killed` は false です。別のマシンへ渡した要求で `forwarded` が true の応答では、子のサーフェス ID は `surface_id` にあります。"
 
 [claude.cli.sub.codex-returns]
-description = "Codex を親に持つ子のターン結果のうち、まだ Codex プラグインに渡せていないものを返送先・本文・再試行状態とともに表示します。--retry は自動再試行が止まったものも含めて一覧の結果をすべて今すぐ送る順番に戻し、送信を待たずに戻ります。"
+description = "Codex を親に持つ子のターン結果のうち、まだ Codex プラグインに渡せていないものを返送先・本文・再試行状態とともに表示します。--retry は自動再試行が止まったものも含めて一覧の結果をすべて今すぐ送る順番に戻し、送信を待たずに戻ります。出力: JSON オブジェクト。一覧は `pending`、送信待ちに戻した数は `requeued` にあります。各項目の結果 ID は `request.completion_key`、子のサーフェス ID は `request.child_surface` にあります。"
 
 [claude.cli.sub.remote-results]
-description = "surface 親（Claude セッションやシェル）に戻ってきたリモート attach 子のターン結果を一覧表示するか、1件を本文とともに表示します。結果は親の完了ログに ID を書く前に保存され、子が閉じた後も残ります。"
+description = "surface 親（Claude セッションやシェル）に戻ってきたリモート attach 子のターン結果を一覧表示するか、1件を本文とともに表示します。結果は親の完了ログに ID を書く前に保存され、子が閉じた後も残ります。出力: JSON オブジェクト。一覧は `results`、各項目の ID は `id` にあります。ID を指定すると、結果は `result`、その本文はその中の `body` にあります。"
 
 [claude.cli.sub.respawn]
-description = "子Claudeインスタンスを再生成。前のセッションの idle チェックは終了し、--prompt を指定すると親に新しいチェックを登録します（'claude idle-check' を参照）。"
+description = "子Claudeインスタンスを再生成。前のセッションの idle チェックは終了し、--prompt を指定すると親に新しいチェックを登録します（'claude idle-check' を参照）。出力: JSON オブジェクト。子のサーフェス ID は `child_surface_id`、子インデックスは `child_index` にあります。"
 
 [claude.cli.sub.reboot]
-description = "サーフェスのClaudeを再起動し同じセッションを再開（遅延終了 + claude -r）。ターンの最後の操作として呼び出してください。遅延後の処理は中断されます。"
+description = "サーフェスのClaudeを再起動し同じセッションを再開（遅延終了 + claude -r）。ターンの最後の操作として呼び出してください。遅延後の処理は中断されます。出力: JSON オブジェクト。サーフェス ID は `surface_id`、セッション ID は `session_id` にあります。"
 
 [claude.cli.sub.child-profile]
-description = "子インスタンスに永続的なClaudeセッションプロファイルを適用（--childのサーフェスを解決し 'claude reboot --profile' と同じ手順を実行）。子だけを再起動するためrebootと異なり呼び出し元のターンは中断しません。再起動そのものは行を残しません。子が次に始めたターンを終えると1行、入力待ちのたびに1行、終了すると1行を呼び出し元に残します。"
+description = "子インスタンスに永続的なClaudeセッションプロファイルを適用（--childのサーフェスを解決し 'claude reboot --profile' と同じ手順を実行）。子だけを再起動するためrebootと異なり呼び出し元のターンは中断しません。再起動そのものは行を残しません。子が次に始めたターンを終えると1行、入力待ちのたびに1行、終了すると1行を呼び出し元に残します。出力: JSON オブジェクト。子のサーフェス ID は `child_surface_id`、子インデックスは `child_index`、セッション ID は `session_id` にあります。"
 
 [claude.cli.sub.install]
-description = "Tasty フックと Claude 完了通知 mod をインストールまたは更新します。既存のユーザーフックとプラグインパスを保持します。--skip-permissions on|off は Claude Code を権限確認なしで起動するかどうかも設定します。--shell-integration on|off は Tasty ターミナルの claude シェル関数をインストールまたは削除します。応答には installed・updated フックイベント、mod_updated、skip_permissions（現在の Claude 設定の状態）、shell_integration（関数ファイルがあるかどうか）、skip_permissions の変更方法を示す note が含まれます。"
+description = "Tasty フックと Claude 完了通知 mod をインストールまたは更新します。既存のユーザーフックとプラグインパスを保持します。--skip-permissions on|off は Claude Code を権限確認なしで起動するかどうかも設定します。--shell-integration on|off は Tasty ターミナルの claude シェル関数をインストールまたは削除します。出力: JSON オブジェクト。追加したフックイベントは `installed`、更新したものは `updated`、mod が変わったかどうかは `mod_updated`、現在の Claude 設定の状態は `skip_permissions`、関数ファイルがあるかどうかは `shell_integration`、skip_permissions の変更方法は `note` にあります。"
 
 [claude.cli.sub.uninstall]
-description = "Tasty フックと管理対象の完了通知 mod パス・ファイルを削除し、他のユーザー設定を保持します。"
+description = "Tasty フックと管理対象の完了通知 mod パス・ファイルを削除し、他のユーザー設定を保持します。出力: JSON オブジェクト。削除した項目の一覧は `uninstalled` にあります。"
 
 [claude.cli.sub.hook]
-description = "Claude Codeフック連携。Claude Codeのフックシステムから呼び出されるとstdinからJSONペイロード（session_id、cwd、prompt_id、message、notification_type、error、agent_id、background_tasks、tool_name、tool_response、prompt、source、reason、last_assistant_message）を読み取ります。"
+description = "Claude Codeフック連携。Claude Codeのフックシステムから呼び出されるとstdinからJSONペイロード（session_id、cwd、prompt_id、message、notification_type、error、agent_id、background_tasks、tool_name、tool_response、prompt、source、reason、last_assistant_message）を読み取ります。出力: JSON オブジェクト。結果は `ok`、イベントを無視した理由は `ignored` にあります。"
 
 [claude.cli.sub.checklist-hook]
-description = "Stopフックゲートの判定。stdinからJSON（session_id、prompt_id、stop_hook_active、last_assistant_message）を読み取ります。--gateで判定する登録ゲートを選択（既定値：continue-checklist）。"
+description = "Stopフックゲートの判定。stdinからJSON（session_id、prompt_id、stop_hook_active、last_assistant_message）を読み取ります。--gateで判定する登録ゲートを選択（既定値：continue-checklist）。出力: JSON オブジェクト。ゲートがブロックすると、判定は `decision`、続けて行う内容は `reason` にあります。ブロックしなければ空のオブジェクトです。"
 
 [claude.cli.sub.checklist-enable]
-description = "Stopフックゲートを有効化（有効マーカーを作成）。既定値は組み込みcontinue-checklistゲート"
+description = "Stopフックゲートを有効化（有効マーカーを作成）。既定値は組み込みcontinue-checklistゲート。出力: JSON オブジェクト。ゲートが有効かどうかは `enabled` にあります。"
 
 [claude.cli.sub.checklist-disable]
-description = "Stopフックゲートを無効化（有効マーカーを削除）。既に無効でも成功"
+description = "Stopフックゲートを無効化（有効マーカーを削除）。既に無効でも成功。出力: JSON オブジェクト。ゲートが有効かどうかは `enabled` にあります。"
 
 [claude.cli.sub.checklist-status]
-description = "Stopフックゲートの有効状態を表示。全ゲートを一度に見るには 'claude gate-list' を使用"
+description = "Stopフックゲートの有効状態を表示。全ゲートを一度に見るには 'claude gate-list' を使用。出力: JSON オブジェクト。ゲートが有効かどうかは `enabled`、ゲートがあるかどうかは `registered` にあります。"
 
 [claude.cli.sub.notify-stop-failure]
-description = "内部用: 子のターンが API エラーで終わったものの、バックグラウンド作業のため待機を続けるときに、呼び出し元の通知ログへ 1 行書きます。ターンがそのまま終わった場合は完了行がエラーを示すため何も書きません。claude-stop-failure の hook.set コマンドとして使います。"
+description = "内部用: 子のターンが API エラーで終わったものの、バックグラウンド作業のため待機を続けるときに、呼び出し元の通知ログへ 1 行書きます。ターンがそのまま終わった場合は完了行がエラーを示すため何も書きません。claude-stop-failure の hook.set コマンドとして使います。出力: JSON オブジェクト。行を書くことにしたかどうかは `written` にあり、ログへの書き込みに失敗しても true のままです。"
 
 [claude.cli.sub.notify-error]
-description = "内部用：子の出力が長時間変わらず、処理が止まっている可能性を呼び出し元に通知します。claude-error-stalled の hook.set コマンドで使用します。子の状態は変更せず、完了フックの削除・再登録もしません。"
+description = "内部用：子の出力が長時間変わらず、処理が止まっている可能性を呼び出し元に通知します。claude-error-stalled の hook.set コマンドで使用します。子の状態は変更せず、完了フックの削除・再登録もしません。出力: JSON オブジェクト。idle チェックが代わりに扱うため行を書かなかった場合、理由は `skipped` にあります。それ以外は空のオブジェクトです。"
 
 [claude.cli.sub.quiet]
-description = "子の出力がないと見込まれる時間を、サーフェス全体またはバックグラウンドタスク一つ（--task）に宣言します。--secs N（正の数）ではその間に発生する無出力通知を保留し、--secs -1 では破棄します。宣言は、時間切れ（正の数のみ）、--clear、再宣言（正の数から正の数への再宣言は終了時刻を延ばすだけです）、--task 指定時のタスク終了、エラー通知、完了行のない追跡終了（release・kill・サーフェスを閉じる）で終了します。保留した通知は宣言の終了時に 1 行で送ります。ただし、エラー通知で終了した場合はエラー行の後ろに付け、追跡終了で終了した場合は 60 秒以内に届くエラー完了行にだけ付け、届かなければ破棄します。状態変化とエラーの通知は通常どおり送ります。--task なしの --clear はサーフェスのすべての宣言を終了します。"
+description = "子の出力がないと見込まれる時間を、サーフェス全体またはバックグラウンドタスク一つ（--task）に宣言します。--secs N（正の数）ではその間に発生する無出力通知を保留し、--secs -1 では破棄します。宣言は、時間切れ（正の数のみ）、--clear、再宣言（正の数から正の数への再宣言は終了時刻を延ばすだけです）、--task 指定時のタスク終了、エラー通知、完了行のない追跡終了（release・kill・サーフェスを閉じる）で終了します。保留した通知は宣言の終了時に 1 行で送ります。ただし、エラー通知で終了した場合はエラー行の後ろに付け、追跡終了で終了した場合は 60 秒以内に届くエラー完了行にだけ付け、届かなければ破棄します。状態変化とエラーの通知は通常どおり送ります。--task なしの --clear はサーフェスのすべての宣言を終了します。出力: JSON オブジェクト。サーフェス ID は `surface`、終了時刻は `until_ms` にあります（--secs -1 では null）。--clear では終了した宣言の数が `cleared` にあります。"
 
 [claude.cli.sub.notify-quiet-release]
-description = "内部用：終了した無出力通知宣言が保留した通知のまとまりを、呼び出し元の通知ログに書きます。まとまり一つは呼び出し元ごとに一度だけ書きます。claude-quiet-released の hook.set コマンドとして使います。"
+description = "内部用：終了した無出力通知宣言が保留した通知のまとまりを、呼び出し元の通知ログに書きます。まとまり一つは呼び出し元ごとに一度だけ書きます。claude-quiet-released の hook.set コマンドとして使います。出力: JSON オブジェクト。書くために取り出した通知の数は `written` にあり、ログへの書き込みに失敗した通知も数えます。"
 
 [claude.cli.sub.notify-done]
-description = "内部用：spawn/tell の完了フック一つを判定し、呼び出し元の通知ログに1行を書きます。--event は実行されたフックです。idle は --done-from 以上の新しい活動の後に一度だけターン終了行を（進行中または入力待ちの対象に送った tell が登録した idle-twice は次のターン終了でもう一度）、input は対象がまだ待っていれば入力待ち行を、exit は常に終了行を書きます。対象 surface を確認できれば、自分のイベントのフックだけを同じ --arm で再登録します（ターン終了を通知した後は idle フックなし）。同じ --arm の他のフックはそのまま残します。後の spawn/tell の新しい登録に置き換えられたフックは何も書かず、自分の --arm の残りのフックを削除します。対象 surface がなくなったときも残りのフックを削除します。--event のないフック（アップグレード前の登録）は対象の状態で行を決めます。claude-idle/needs-input/process-exit の hook.set コマンドで使用します。"
+description = "内部用：spawn/tell の完了フック一つを判定し、呼び出し元の通知ログに1行を書きます。--event は実行されたフックです。idle は --done-from 以上の新しい活動の後に一度だけターン終了行を（進行中または入力待ちの対象に送った tell が登録した idle-twice は次のターン終了でもう一度）、input は対象がまだ待っていれば入力待ち行を、exit は常に終了行を書きます。対象 surface を確認できれば、自分のイベントのフックだけを同じ --arm で再登録します（ターン終了を通知した後は idle フックなし）。同じ --arm の他のフックはそのまま残します。後の spawn/tell の新しい登録に置き換えられたフックは何も書かず、自分の --arm の残りのフックを削除します。対象 surface がなくなったときも残りのフックを削除します。--event のないフック（アップグレード前の登録）は対象の状態で行を決めます。claude-idle/needs-input/process-exit の hook.set コマンドで使用します。出力: JSON オブジェクト。行を書くことにしたかどうかは `written` にあり、ログへの書き込みに失敗しても true のままです。"
 
 [claude.cli.sub.profile-register]
-description = "名前でClaudeセッションプロファイルを登録（plugin専用領域にファイルを複製。同名の再登録は内容を更新）"
+description = "名前でClaudeセッションプロファイルを登録（plugin専用領域にファイルを複製。同名の再登録は内容を更新）。出力: JSON オブジェクト。プロファイル ID は `id` にあります。コマンドには ID のスラッシュより後ろの名前を渡します。"
 
 [claude.cli.sub.profile-unregister]
-description = "登録済みClaudeセッションプロファイルを削除"
+description = "登録済みClaudeセッションプロファイルを削除。出力: JSON オブジェクト。プロファイル ID は `id` にあります。"
 
 [claude.cli.sub.profile-list]
-description = "名前で適用可能なセッションプロファイル・Stopフックゲートと常設の組み込みフックを一覧表示"
+description = "名前で適用可能なセッションプロファイル・Stopフックゲートと常設の組み込みフックを一覧表示。出力: JSON オブジェクト。一覧は `profiles`、各項目の ID は `id` にあります。コマンドには ID のスラッシュより後ろの名前を渡します。"
 
 [claude.cli.sub.profile-show]
-description = "名前で適用する内容を表示：登録済みプロファイルの生のsettings JSON、またはゲートから生成したStopフック断片"
+description = "名前で適用する内容を表示：登録済みプロファイルの生のsettings JSON、またはゲートから生成したStopフック断片。出力: JSON オブジェクト。プロファイル ID は `id`、内容は `content` にあります。"
 
 [claude.cli.sub.profile-current]
-description = "サーフェスに適用されたClaudeセッションプロファイル（存在する場合）と常設の組み込みフックを表示"
+description = "サーフェスに適用されたClaudeセッションプロファイル（存在する場合）と常設の組み込みフックを表示。出力: JSON オブジェクト。アタッチした名前は `attached_names`、サーフェス ID は `surface_id` にあります。"
 
 [claude.cli.sub.gate-register]
-description = "名前でStopフックゲートを登録（plugin専用領域に本文を複製。同名の再登録は本文と定義を両方置換）"
+description = "名前でStopフックゲートを登録（plugin専用領域に本文を複製。同名の再登録は本文と定義を両方置換）。出力: JSON オブジェクト。ゲート ID は `id` にあります。コマンドには ID のスラッシュより後ろの名前を渡します。"
 
 [claude.cli.sub.gate-unregister]
-description = "登録済みStopフックゲートを削除（定義と本文の複製を削除）"
+description = "登録済みStopフックゲートを削除（定義と本文の複製を削除）。出力: JSON オブジェクト。ゲート ID は `id` にあります。"
 
 [claude.cli.sub.gate-list]
-description = "登録済みおよび組み込みStopフックゲートの有効完了マーカー・回数制限・有効状態を一覧表示"
+description = "登録済みおよび組み込みStopフックゲートの有効完了マーカー・回数制限・有効状態を一覧表示。出力: JSON オブジェクト。一覧は `gates`、各項目の ID は `id` にあります。コマンドには ID のスラッシュより後ろの名前を渡します。"
 
 [claude.cli.sub.gate-show]
-description = "Stopフックゲートの定義と本文を表示"
+description = "Stopフックゲートの定義と本文を表示。出力: JSON オブジェクト。ゲート ID は `id`、本文は `body` にあります。"
 
 [claude.cli.arg.launch_args.workspace]
 help = "作成するワークスペース名（既定値：\"claude\"）"
@@ -657,7 +657,7 @@ not_claude = "サーフェス {} は Claude サーフェスではありません
 self_target = "サーフェス {} は自分自身に idle チェックを登録できません。--surface で子を指定してください"
 
 [claude.cli.sub.idle-check]
-description = "子Claudeに何も送らずに idle チェックだけを登録。登録後、active 状態を見るたびに120秒のタイマーを数え直します。子がターン終了を報告せず120秒間 active に見えなければ、呼び出し元サーフェスに警告を1行残してチェックを終えます。ターン終了（ゲートが終了を許可した場合を含めターンを終える Stop・StopFailure、セッション終了）は行を残さずにチェックを終えます。バックグラウンド作業を待つ Stop、ゲートがブロックした Stop、サブエージェントの終了ではチェックを終えません。同じ呼び出し元・子で再登録すると新しい120秒のチェックに置き換わります。tell と --prompt 付きの spawn/respawn もチェックを登録します。"
+description = "子Claudeに何も送らずに idle チェックだけを登録。登録後、active 状態を見るたびに120秒のタイマーを数え直します。子がターン終了を報告せず120秒間 active に見えなければ、呼び出し元サーフェスに警告を1行残してチェックを終えます。ターン終了（ゲートが終了を許可した場合を含めターンを終える Stop・StopFailure、セッション終了）は行を残さずにチェックを終えます。バックグラウンド作業を待つ Stop、ゲートがブロックした Stop、サブエージェントの終了ではチェックを終えません。同じ呼び出し元・子で再登録すると新しい120秒のチェックに置き換わります。tell と --prompt 付きの spawn/respawn もチェックを登録します。出力: JSON オブジェクト。チェックが登録されているかどうかは `registered`、子のサーフェス ID は `target_surface` にあります。"
 
 [claude.cli.arg.idle_check_args.surface]
 help = "監視する子Claudeサーフェス（必須）"
@@ -679,7 +679,7 @@ no_option = "プラグインプロセスで見つけた claude（{path}）の --
 control_failed = "インストール済みの claude が対照値 {value} を権限モードのエラーで拒否しなかったため、保存値への応答を信頼できません: {reason}"
 
 [claude.cli.sub.settings-check]
-description = "default_permission_mode の設定を変更せずに検査します。項目の状態、プラグインプロセスで見つけた claude が受け付けるか、保存してよいかを JSON で出力します。--proposed は指定した設定 JSON オブジェクトを保存した後の状態を検査します。"
+description = "default_permission_mode の設定を変更せずに検査します。--proposed は指定した設定 JSON オブジェクトを保存した後の状態を検査します。出力: JSON オブジェクト。結果は `ok`、保存してよいかは `save_allowed` にあります。一覧は `items`、各項目の状態は `status`、プラグインプロセスで見つけた claude で検査した結果は `installed` にあります。"
 
 [claude.cli.arg.settings_check_args.proposed]
 help = "保存したものとして検査する設定キーと値の JSON オブジェクト（例: '{\"default_permission_mode\":\"plan\"}'）"
@@ -738,7 +738,7 @@ bad_param = "account-run の値がないか不正です: {}"
 line_invalid = "{} の値に制御文字が含まれ、コマンド行に入れられません。Claude は起動していません。"
 
 [claude.cli.sub.account-run]
-description = "内部用: アカウント helper が開始した Claude 実行のアカウントを確定します。登録アカウントなら、helper が同じ共有 Claude フォルダーを見ているか、アカウントの状態、共有リンク、ログインを置き換える設定を確認し、アカウントホームを含む JSON を出力します。System default なら home は null です。成功すると実行をサーフェスに記録します。失敗すると通知を 1 件出し、helper は claude を起動しません。"
+description = "内部用: アカウント helper が開始した Claude 実行のアカウントを確定します。登録アカウントなら、helper が同じ共有 Claude フォルダーを見ているか、アカウントの状態、共有リンク、ログインを置き換える設定を確認します。成功すると実行をサーフェスに記録します。失敗すると通知を 1 件出し、helper は claude を起動しません。出力: JSON オブジェクト。アカウントホームは `home` にあり、System default なら null です。"
 
 [claude.cli.arg.account_run_args.account]
 help = "アカウント ID。System default は 'system'"
@@ -765,31 +765,31 @@ help = "helper の Claude フォルダーを使えない理由: empty、relative
 help = "claude に渡した --settings の値の JSON 文字列配列"
 
 [claude.cli.sub.account-list]
-description = "登録済みの Claude アカウントと状態 (ready、unreadable、unknown)、既定のアカウントを表示します。'system' は System default、つまり Tasty 自身が使う Claude フォルダーです。"
+description = "登録済みの Claude アカウントと状態 (ready、unreadable、unknown)、既定のアカウントを表示します。'system' は System default、つまり Tasty 自身が使う Claude フォルダーです。出力: JSON オブジェクト。一覧は `rows`、各項目の ID は `id` にあります。既定のアカウント ID は `default` にあります。"
 
 [claude.cli.sub.account-add]
-description = "Claude アカウントの追加: 新しいアカウントホームで 'claude auth login' を実行するターミナルを開きます。ログインジョブを返し、ログインが成功して認証ファイルができた後にだけ一覧に載ります。"
+description = "Claude アカウントの追加: 新しいアカウントホームで 'claude auth login' を実行するターミナルを開きます。ログインが成功して認証ファイルができた後にだけ一覧に載ります。出力: JSON オブジェクト。ログインジョブ ID は `job`、ログインターミナルのサーフェス ID は `surface_id` にあります。"
 
 [claude.cli.sub.account-reauth]
-description = "登録済みアカウントに新しいターミナルで再ログインします。新しいログインが成功するまで既存の認証はそのままです。"
+description = "登録済みアカウントに新しいターミナルで再ログインします。新しいログインが成功するまで既存の認証はそのままです。出力: JSON オブジェクト。ログインジョブ ID は `job`、ログインターミナルのサーフェス ID は `surface_id` にあります。"
 
 [claude.cli.sub.account-login-status]
-description = "ログインジョブの状態を表示します: signing_in、done、cancelled、failed、deferred (Tasty 再起動前のジョブで、ログインがまだ動いている可能性があるもの)。"
+description = "ログインジョブの状態を表示します: signing_in、done、cancelled、failed、deferred (Tasty 再起動前のジョブで、ログインがまだ動いている可能性があるもの)。出力: JSON オブジェクト。状態は `state`、ログインジョブ ID は `job` にあります。"
 
 [claude.cli.sub.account-login-cancel]
-description = "ログインジョブのキャンセル: ターミナルを閉じ、ログインが書いたものを破棄します。追加中のアカウントは一覧に載らず、再認証なら既存の認証が残ります。"
+description = "ログインジョブのキャンセル: ターミナルを閉じ、ログインが書いたものを破棄します。追加中のアカウントは一覧に載らず、再認証なら既存の認証が残ります。出力: JSON オブジェクト。状態は `state`、ログインジョブ ID は `job` にあります。"
 
 [claude.cli.sub.account-default]
-description = "新しい Claude 実行の既定アカウントを設定します。Tasty ターミナルで直接入力した 'claude' にも適用されます。'system' なら System default が既定になります。"
+description = "新しい Claude 実行の既定アカウントを設定します。Tasty ターミナルで直接入力した 'claude' にも適用されます。'system' なら System default が既定になります。出力: JSON オブジェクト。既定のアカウント ID は `default` にあります。"
 
 [claude.cli.sub.account-delete]
-description = "登録済みアカウントとそのホームを削除します。既定のアカウントは削除できないので、先に別の既定を設定してください。"
+description = "登録済みアカウントとそのホームを削除します。既定のアカウントは削除できないので、先に別の既定を設定してください。出力: JSON オブジェクト。削除したアカウント ID は `deleted` にあります。"
 
 [claude.cli.sub.account-restart-all]
-description = "ローカルターミナルで入力を待っている Claude セッションを既定のアカウントで再起動します。作業中のセッションはスキップします。別のアカウントの会話を続けるかどうかは、ターミナルごとに Claude Code が確認します。"
+description = "ローカルターミナルで入力を待っている Claude セッションを既定のアカウントで再起動します。作業中のセッションはスキップします。別のアカウントの会話を続けるかどうかは、ターミナルごとに Claude Code が確認します。出力: JSON オブジェクト。再起動したサーフェス ID は `restarted`、作業中でスキップしたものは `busy`、失敗したものは `failed` にあります。"
 
 [claude.cli.sub.account-login-report]
-description = "内部用: ログイン helper が開始 (ログイン先のホームを受け取る)、'claude auth login' の pid、終了コードを報告します。"
+description = "内部用: ログイン helper が開始 (ログイン先のホームを受け取る)、'claude auth login' の pid、終了コードを報告します。出力: JSON オブジェクト。開始の報告ではログイン先のホームは `home`、終了の報告ではログインの状態は `state` にあります。pid の報告では空のオブジェクトです。"
 
 [claude.cli.arg.account_add_args.name]
 help = "新しいアカウントの表示名 (大文字小文字を区別せず他の名前と異なること)"
@@ -819,10 +819,10 @@ help = "'claude auth login' の終了コード (符号なし 32 ビット値、e
 help = "'claude auth login' を開始できなかった (end)"
 
 [claude.cli.sub.account-resume-targets]
-description = "surface の Claude セッションが使うアカウントと、そのセッションを再開できるアカウントを表示します ('claude account-resume-with')。"
+description = "surface の Claude セッションが使うアカウントと、そのセッションを再開できるアカウントを表示します ('claude account-resume-with')。出力: JSON オブジェクト。現在のアカウントは `current` にあります。一覧は `choices`、各項目のアカウント ID は `account` にあります。"
 
 [claude.cli.sub.account-resume-with]
-description = "surface の Claude セッションを別のアカウントで再開します ('claude reboot --account' と同じ)。会話履歴はそのままで、以後セッションはこのアカウントを使います。"
+description = "surface の Claude セッションを別のアカウントで再開します ('claude reboot --account' と同じ)。会話履歴はそのままで、以後セッションはこのアカウントを使います。出力: JSON オブジェクト。サーフェス ID は `surface_id`、セッション ID は `session_id` にあります。"
 
 [claude.cli.arg.launch_args.account]
 help = "Claude を実行するアカウント: アカウント ID ('claude account-list' を参照) または System default を表す 'system'。省略すると既定のアカウント"

@@ -1,7 +1,7 @@
 manifest_version = 1
 id = "com.tasty.html"
 name = "HTML Viewer"
-version = "0.2.35"
+version = "0.2.36"
 description = "HTML viewer surface. Uses tasty's native WebView overlay toolkit."
 api_version = "1"
 lang_dir = "lang"
@@ -72,7 +72,7 @@ help_group = "files"
 description = "HTML viewer commands"
 description_i18n_key = "html.cli.desc"
 subcommands = [
-    { name = "open", ipc_method = "html.open", args = "open_args", description = "Set the URL of an existing HTML surface", description_i18n_key = "html.cli.sub.open.description" },
+    { name = "open", ipc_method = "html.open", args = "open_args", description = "Set the URL of an existing HTML surface. Output: JSON object; the result is in `ok` and the surface ID in `surface_id`.", description_i18n_key = "html.cli.sub.open.description" },
 ]
 
 [contributes.cli.arg_groups.open_args]

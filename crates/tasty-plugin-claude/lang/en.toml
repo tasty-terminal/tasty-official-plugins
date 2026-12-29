@@ -226,106 +226,106 @@ no_active_session = "no active claude session on surface {} (claude-session-id m
 claude = "Claude Code"
 
 [claude.cli.sub.launch]
-description = "Launch Claude Code in a new workspace"
+description = "Launch Claude Code in a new workspace. Output: JSON object; the workspace ID is in `workspace_id` and the surface ID in `surface_id`."
 
 [claude.cli.sub.spawn]
-description = "Spawn a child Claude instance into a workspace. Returns immediately; the caller surface gets one line when the child finishes the turn it started, one line each time it waits for input (worded apart from a finished turn), and one line when it exits. Turns the child opens on its own after that and state changes that start no work write nothing. With --prompt it also registers an idle check (see 'claude idle-check')."
+description = "Spawn a child Claude instance into a workspace. Returns immediately; the caller surface gets one line when the child finishes the turn it started, one line each time it waits for input (worded apart from a finished turn), and one line when it exits. Turns the child opens on its own after that and state changes that start no work write nothing. With --prompt it also registers an idle check (see 'claude idle-check'). Output: JSON object; the child's surface ID is in `child_surface_id` and the child index in `child_index`."
 
 [claude.cli.sub.children]
-description = "List children of the specified Claude parent"
+description = "List children of the specified Claude parent. Output: table by default, one row per child with its surface ID in `id` and its child index in `index`. With `--format json`, JSON array; each item has its surface ID in `child_surface_id` and its child index in `index`."
 
 [claude.cli.sub.parent]
-description = "Show the parent of the specified Claude child"
+description = "Show the parent of the specified Claude child. Output: JSON object; the parent's surface ID is in `parent_surface_id`."
 
 [claude.cli.sub.state]
-description = "Query a single child's status: idle, needs_input, active, or exited (live-surface cross-checked)"
+description = "Query a single child's status: idle, needs_input, active, or exited (live-surface cross-checked). Output: JSON object; the state is in `state` and the surface ID in `surface_id`."
 
 [claude.cli.sub.tell]
-description = "Send a message to a Claude instance (multi-line, submits at end). Returns immediately; the caller surface gets one line when the target finishes the turn this message started, one line each time it waits for input (worded apart from a finished turn), and one line when it exits. Turns the target opens on its own after that and state changes that start no work write nothing. A tell to a target that is running or waiting for input may write a second finished-turn line, so a message handled in the next turn is not missed. It also registers an idle check: if the target is not seen active for 120 seconds without finishing the turn that handles this message, one more line says so; on a running target the end of the turn already under way does not count, and a reply to a target waiting for input ends the check at the end of the turn it continues (see 'claude idle-check')."
+description = "Send a message to a Claude instance (multi-line, submits at end). Returns immediately; the caller surface gets one line when the target finishes the turn this message started, one line each time it waits for input (worded apart from a finished turn), and one line when it exits. Turns the target opens on its own after that and state changes that start no work write nothing. A tell to a target that is running or waiting for input may write a second finished-turn line, so a message handled in the next turn is not missed. It also registers an idle check: if the target is not seen active for 120 seconds without finishing the turn that handles this message, one more line says so; on a running target the end of the turn already under way does not count, and a reply to a target waiting for input ends the check at the end of the turn it continues (see 'claude idle-check'). Output: JSON object; the result is in `sent` and the surface ID in `surface_id`. For a child in a remote mirror workspace, use the surface ID in `surface`; `surface_id` is the ID on the server."
 
 [claude.cli.sub.broadcast]
-description = "Broadcast text to all children of a parent Claude instance"
+description = "Broadcast text to all children of a parent Claude instance. Output: JSON object; the number of children chosen as targets is in `sent_count` and their surface IDs in `children`; neither confirms that each child received the text."
 
 [claude.cli.sub.kill]
-description = "Kill a child Claude instance by child index"
+description = "Kill a child Claude instance by child index. Output: JSON object; the child index is in `child_index`. `killed` is true when the close is confirmed here, and only then the child's surface ID is in `killed_surface_id`; otherwise `killed` is false, and a response with `forwarded` true (the request was passed on to another machine) has the child's surface ID in `surface_id`."
 
 [claude.cli.sub.codex-returns]
-description = "List turn results of Codex-parented children that could not be handed to the Codex plugin yet, with their receiver, body and retry state. --retry puts every listed result back in line to be sent now, including ones whose automatic retry stopped, and returns without waiting for the sending."
+description = "List turn results of Codex-parented children that could not be handed to the Codex plugin yet, with their receiver, body and retry state. --retry puts every listed result back in line to be sent now, including ones whose automatic retry stopped, and returns without waiting for the sending. Output: JSON object; the list is in `pending` and the number put back in line in `requeued`. Each item has its result ID in `request.completion_key` and the child's surface ID in `request.child_surface`."
 
 [claude.cli.sub.remote-results]
-description = "List turn results of remote attach children that came back for a surface parent (a Claude session or shell), or show one with its body. Each result is stored before its id is written to the parent's completion log, and stays after the child closes."
+description = "List turn results of remote attach children that came back for a surface parent (a Claude session or shell), or show one with its body. Each result is stored before its id is written to the parent's completion log, and stays after the child closes. Output: JSON object; the list is in `results` and each item has its ID in `id`. With an ID, the result is in `result` and its text in `body` there."
 
 [claude.cli.sub.respawn]
-description = "Respawn a child Claude instance. Idle checks of the old session end; with --prompt a new one is registered for the parent (see 'claude idle-check')."
+description = "Respawn a child Claude instance. Idle checks of the old session end; with --prompt a new one is registered for the parent (see 'claude idle-check'). Output: JSON object; the child's surface ID is in `child_surface_id` and the child index in `child_index`."
 
 [claude.cli.sub.reboot]
-description = "Restart the Claude instance in a surface and resume the same session (delayed kill + claude -r). Call this as the LAST action of a turn — anything after the delay is cut off."
+description = "Restart the Claude instance in a surface and resume the same session (delayed kill + claude -r). Call this as the LAST action of a turn — anything after the delay is cut off. Output: JSON object; the surface ID is in `surface_id` and the session ID in `session_id`."
 
 [claude.cli.sub.child-profile]
-description = "Attach a persistent Claude session profile to a CHILD instance (resolves --child to its surface, then runs the same sequence as 'claude reboot --profile' on it). Unlike reboot, this does NOT cut off the caller's turn — only the child restarts. The restart itself writes no line; the caller surface gets one line when the child next finishes a turn it started, one line each time it waits for input, and one line when it exits."
+description = "Attach a persistent Claude session profile to a CHILD instance (resolves --child to its surface, then runs the same sequence as 'claude reboot --profile' on it). Unlike reboot, this does NOT cut off the caller's turn — only the child restarts. The restart itself writes no line; the caller surface gets one line when the child next finishes a turn it started, one line each time it waits for input, and one line when it exits. Output: JSON object; the child's surface ID is in `child_surface_id`, the child index in `child_index` and the session ID in `session_id`."
 
 [claude.cli.sub.install]
-description = "Install or update Tasty hooks and the managed Claude notification mod; preserve existing user hooks and plugin paths. --skip-permissions on|off also sets whether Claude Code starts without permission prompts. --shell-integration on|off installs or removes the claude shell function of Tasty terminals. The response includes installed and updated hook events, mod_updated, skip_permissions (the state now in the Claude settings), shell_integration (whether the function file exists) and a note on how to change skip_permissions."
+description = "Install or update Tasty hooks and the managed Claude notification mod; preserve existing user hooks and plugin paths. --skip-permissions on|off also sets whether Claude Code starts without permission prompts. --shell-integration on|off installs or removes the claude shell function of Tasty terminals. Output: JSON object; the hook events added are in `installed`, those updated in `updated`, whether the mod changed in `mod_updated`, the state now in the Claude settings in `skip_permissions`, whether the function file exists in `shell_integration` and how to change skip_permissions in `note`."
 
 [claude.cli.sub.uninstall]
-description = "Remove Tasty hooks and the managed notification mod path/assets, preserving other user settings."
+description = "Remove Tasty hooks and the managed notification mod path/assets, preserving other user settings. Output: JSON object; the list of what was removed is in `uninstalled`."
 
 [claude.cli.sub.hook]
-description = "Claude Code hook integration. Reads JSON payload from stdin (session_id, cwd, prompt_id, message, notification_type, error, agent_id, background_tasks, tool_name, tool_response, prompt, source, reason, last_assistant_message) when invoked by Claude Code's hook system."
+description = "Claude Code hook integration. Reads JSON payload from stdin (session_id, cwd, prompt_id, message, notification_type, error, agent_id, background_tasks, tool_name, tool_response, prompt, source, reason, last_assistant_message) when invoked by Claude Code's hook system. Output: JSON object; the result is in `ok` and the reason an event was ignored in `ignored`."
 
 [claude.cli.sub.checklist-hook]
-description = "Stop-hook gate decision. Reads JSON payload from stdin (session_id, prompt_id, stop_hook_active, last_assistant_message); --gate selects which registered gate decides (default: continue-checklist)."
+description = "Stop-hook gate decision. Reads JSON payload from stdin (session_id, prompt_id, stop_hook_active, last_assistant_message); --gate selects which registered gate decides (default: continue-checklist). Output: JSON object; when the gate blocks, the decision is in `decision` and the text to go on with in `reason`. Otherwise the object is empty."
 
 [claude.cli.sub.checklist-enable]
-description = "Turn on a Stop-hook gate (creates its enabled marker). Defaults to the built-in continue-checklist gate."
+description = "Turn on a Stop-hook gate (creates its enabled marker). Defaults to the built-in continue-checklist gate. Output: JSON object; whether the gate is on is in `enabled`."
 
 [claude.cli.sub.checklist-disable]
-description = "Turn off a Stop-hook gate (removes its enabled marker). Succeeds even if it was already off."
+description = "Turn off a Stop-hook gate (removes its enabled marker). Succeeds even if it was already off. Output: JSON object; whether the gate is on is in `enabled`."
 
 [claude.cli.sub.checklist-status]
-description = "Show whether a Stop-hook gate is currently on. Use 'claude gate-list' to see every gate's on/off at once."
+description = "Show whether a Stop-hook gate is currently on. Use 'claude gate-list' to see every gate's on/off at once. Output: JSON object; whether the gate is on is in `enabled` and whether the gate exists in `registered`."
 
 [claude.cli.sub.notify-stop-failure]
-description = "Internal: when a child's turn ended on an API error while background work keeps it waiting, write one line to the caller's notification log. Writes nothing when the turn simply ended, since the completion line already names the error. Used as the hook.set command for claude-stop-failure."
+description = "Internal: when a child's turn ended on an API error while background work keeps it waiting, write one line to the caller's notification log. Writes nothing when the turn simply ended, since the completion line already names the error. Used as the hook.set command for claude-stop-failure. Output: JSON object; whether a line was to be written is in `written`; it stays true when writing it to the log failed."
 
 [claude.cli.sub.notify-error]
-description = "Internal: notify the caller that a child may be stalled after a long period without output changes. Used as the hook.set command for claude-error-stalled. Does not change child state or remove or re-register completion hooks."
+description = "Internal: notify the caller that a child may be stalled after a long period without output changes. Used as the hook.set command for claude-error-stalled. Does not change child state or remove or re-register completion hooks. Output: JSON object; when no line was written because an idle check covers it, the reason is in `skipped`. Otherwise the object is empty."
 
 [claude.cli.sub.quiet]
-description = "Declare how long a child's no-output notices are expected, for the whole surface or one background task (--task). With --secs N (positive) the no-output notices of that time are held and sent as one line when the declaration ends (time up, task ended or --clear); with --secs -1 they are dropped until the task ends or --clear. Notices of state changes and errors are sent as usual, and an error ends every declaration of the surface. --clear without --task ends every declaration of the surface."
+description = "Declare how long a child's no-output notices are expected, for the whole surface or one background task (--task). With --secs N (positive) the no-output notices of that time are held and sent as one line when the declaration ends (time up, task ended or --clear); with --secs -1 they are dropped until the task ends or --clear. Notices of state changes and errors are sent as usual, and an error ends every declaration of the surface. --clear without --task ends every declaration of the surface. Output: JSON object; the surface ID is in `surface` and the end time in `until_ms` (null with --secs -1). With --clear, the number of declarations ended is in `cleared`."
 
 [claude.cli.sub.notify-quiet-release]
-description = "Internal: write the held no-output notices of quiet declarations that ended to the caller's notification log, once per caller. Used as the hook.set command for claude-quiet-released."
+description = "Internal: write the held no-output notices of quiet declarations that ended to the caller's notification log, once per caller. Used as the hook.set command for claude-quiet-released. Output: JSON object; the number of notices taken to write is in `written`; one whose log write failed is counted too."
 
 [claude.cli.sub.notify-done]
-description = "Internal: decide and write one line of the caller's notification log for a spawn/tell completion hook. --event says which hook ran: idle writes a finished-turn line once, only after new activity at or above --done-from (idle-twice, armed by a tell to a running target or one waiting for input, writes one more at the next turn end); input writes an input-wait line while the target still waits; exit always writes an exit line. If the target surface can still be found, sets again only the hook of its own event under the same --arm (not the idle hook once the turn end was noticed); the other hooks of the arm stay. A run whose arm was replaced by a later spawn/tell writes nothing and removes the remaining hooks of its arm, as does a run whose target surface is gone. Without --event (hooks registered before an upgrade) the line follows the target state. Used as the hook.set command for claude-idle/needs-input/process-exit."
+description = "Internal: decide and write one line of the caller's notification log for a spawn/tell completion hook. --event says which hook ran: idle writes a finished-turn line once, only after new activity at or above --done-from (idle-twice, armed by a tell to a running target or one waiting for input, writes one more at the next turn end); input writes an input-wait line while the target still waits; exit always writes an exit line. If the target surface can still be found, sets again only the hook of its own event under the same --arm (not the idle hook once the turn end was noticed); the other hooks of the arm stay. A run whose arm was replaced by a later spawn/tell writes nothing and removes the remaining hooks of its arm, as does a run whose target surface is gone. Without --event (hooks registered before an upgrade) the line follows the target state. Used as the hook.set command for claude-idle/needs-input/process-exit. Output: JSON object; whether a line was to be written is in `written`; it stays true when writing it to the log failed."
 
 [claude.cli.sub.profile-register]
-description = "Register a Claude session profile under a name (copies the file into plugin-private storage; re-registering the same name updates its content)"
+description = "Register a Claude session profile under a name (copies the file into plugin-private storage; re-registering the same name updates its content). Output: JSON object; the profile ID is in `id`. Commands take the name after the slash of the ID."
 
 [claude.cli.sub.profile-unregister]
-description = "Remove a registered Claude session profile"
+description = "Remove a registered Claude session profile. Output: JSON object; the profile ID is in `id`."
 
 [claude.cli.sub.profile-list]
-description = "List everything attachable by name — registered Claude session profiles and Stop-hook gates — plus the always-installed built-in hooks"
+description = "List everything attachable by name — registered Claude session profiles and Stop-hook gates — plus the always-installed built-in hooks. Output: JSON object; the list is in `profiles` and each item has its ID in `id`. Commands take the name after the slash of the ID."
 
 [claude.cli.sub.profile-show]
-description = "Show what a name attaches — the raw settings JSON of a registered Claude session profile, or the generated Stop-hook fragment of a gate"
+description = "Show what a name attaches — the raw settings JSON of a registered Claude session profile, or the generated Stop-hook fragment of a gate. Output: JSON object; the profile ID is in `id` and its content in `content`."
 
 [claude.cli.sub.profile-current]
-description = "Show which Claude session profile (if any) is attached to a surface, plus the always-installed built-in hooks"
+description = "Show which Claude session profile (if any) is attached to a surface, plus the always-installed built-in hooks. Output: JSON object; the attached names is in `attached_names` and the surface ID in `surface_id`."
 
 [claude.cli.sub.gate-register]
-description = "Register a Stop-hook gate under a name (copies the body file into plugin-private storage; re-registering the same name replaces both the body and the definition)"
+description = "Register a Stop-hook gate under a name (copies the body file into plugin-private storage; re-registering the same name replaces both the body and the definition). Output: JSON object; the gate ID is in `id`. Commands take the name after the slash of the ID."
 
 [claude.cli.sub.gate-unregister]
-description = "Remove a registered Stop-hook gate (deletes both its definition and its body copy)"
+description = "Remove a registered Stop-hook gate (deletes both its definition and its body copy). Output: JSON object; the gate ID is in `id`."
 
 [claude.cli.sub.gate-list]
-description = "List registered Stop-hook gates plus the built-in ones, with each gate's effective sentinel, round limit and on/off state"
+description = "List registered Stop-hook gates plus the built-in ones, with each gate's effective sentinel, round limit and on/off state. Output: JSON object; the list is in `gates` and each item has its ID in `id`. Commands take the name after the slash of the ID."
 
 [claude.cli.sub.gate-show]
-description = "Show a Stop-hook gate's definition and body text"
+description = "Show a Stop-hook gate's definition and body text. Output: JSON object; the gate ID is in `id` and its body text in `body`."
 
 [claude.cli.arg.launch_args.workspace]
 help = "Workspace name to create (defaults to \"claude\")"
@@ -658,7 +658,7 @@ not_claude = "surface {} is not a Claude surface (no Claude session, scan record
 self_target = "surface {} cannot register an idle check on itself; give the child with --surface"
 
 [claude.cli.sub.idle-check]
-description = "Register an idle check on a child Claude without sending it anything. From then on every active state seen restarts a 120-second timer; if the child reports no finished turn and is not seen active for 120 seconds, the caller surface gets one warning line and the check ends. A finished turn (a Stop or StopFailure that ends the turn, including one a gate lets end, or the session ending) ends the check without a line; a Stop that waits for background work or that a gate blocks, and a subagent ending, do not. Registering again for the same caller and child replaces the check with a fresh 120 seconds. tell, and spawn/respawn with --prompt, register one too."
+description = "Register an idle check on a child Claude without sending it anything. From then on every active state seen restarts a 120-second timer; if the child reports no finished turn and is not seen active for 120 seconds, the caller surface gets one warning line and the check ends. A finished turn (a Stop or StopFailure that ends the turn, including one a gate lets end, or the session ending) ends the check without a line; a Stop that waits for background work or that a gate blocks, and a subagent ending, do not. Registering again for the same caller and child replaces the check with a fresh 120 seconds. tell, and spawn/respawn with --prompt, register one too. Output: JSON object; whether the check is now running is in `registered` and the child's surface ID in `target_surface`."
 
 [claude.cli.arg.idle_check_args.surface]
 help = "Child Claude surface to watch (required)"
@@ -680,7 +680,7 @@ no_option = "the --help output of the claude found from the plugin process ({pat
 control_failed = "the installed claude did not refuse the control value {value} with a permission mode error, so its answer for the saved value cannot be trusted: {reason}"
 
 [claude.cli.sub.settings-check]
-description = "Check the default_permission_mode setting without changing it. Prints JSON: the item's status, whether the claude found from the plugin process accepts it, and whether saving would be allowed. --proposed checks the state after saving the given JSON object of settings."
+description = "Check the default_permission_mode setting without changing it. --proposed checks the state after saving the given JSON object of settings. Output: JSON object; the result is in `ok` and whether saving would be allowed in `save_allowed`. The list is in `items`, and each item has its status in `status` and the outcome of the check with the claude found from the plugin process in `installed`."
 
 [claude.cli.arg.settings_check_args.proposed]
 help = "JSON object of setting keys and values to check as if saved, e.g. '{\"default_permission_mode\":\"plan\"}'"
@@ -739,7 +739,7 @@ bad_param = "Invalid or missing account-run value: {}"
 line_invalid = "The value of {} contains a control character and cannot be put on the command line. Claude was not started."
 
 [claude.cli.sub.account-run]
-description = "Internal: resolve the account of a Claude run started by the account helper. For a registered account, checks that the helper sees the same shared Claude folder, the account state, the shared links and the settings that would override the login, then prints JSON with the account home; for the System default it prints a null home. On success records the run on the surface. On failure it shows one notification and the helper does not start claude."
+description = "Internal: resolve the account of a Claude run started by the account helper. For a registered account, checks that the helper sees the same shared Claude folder, the account state, the shared links and the settings that would override the login. On success records the run on the surface. On failure it shows one notification and the helper does not start claude. Output: JSON object; the account home is in `home`, null for the System default."
 
 [claude.cli.arg.account_run_args.account]
 help = "Account ID, or 'system' for the System default"
@@ -766,31 +766,31 @@ help = "Why the helper's Claude folder is not usable: empty, relative or no-home
 help = "The --settings values given to claude, as a JSON array of strings"
 
 [claude.cli.sub.account-list]
-description = "List the registered Claude accounts with their state (ready, unreadable, unknown) and the default account. 'system' is the System default: the Claude folder Tasty itself uses."
+description = "List the registered Claude accounts with their state (ready, unreadable, unknown) and the default account. 'system' is the System default: the Claude folder Tasty itself uses. Output: JSON object; the list is in `rows` and each item has its ID in `id`. The default account ID is in `default`."
 
 [claude.cli.sub.account-add]
-description = "Add a Claude account: opens a terminal that runs 'claude auth login' with a new account home. Returns the login job; the account is listed only after the login succeeds and its credentials file exists."
+description = "Add a Claude account: opens a terminal that runs 'claude auth login' with a new account home. The account is listed only after the login succeeds and its credentials file exists. Output: JSON object; the login job ID is in `job` and the login terminal's surface ID in `surface_id`."
 
 [claude.cli.sub.account-reauth]
-description = "Log in to a registered account again in a new terminal. The old credentials stay until the new login succeeds."
+description = "Log in to a registered account again in a new terminal. The old credentials stay until the new login succeeds. Output: JSON object; the login job ID is in `job` and the login terminal's surface ID in `surface_id`."
 
 [claude.cli.sub.account-login-status]
-description = "Show the state of a login job: signing_in, done, cancelled, failed, or deferred (a job from before Tasty restarted whose login may still run)."
+description = "Show the state of a login job: signing_in, done, cancelled, failed, or deferred (a job from before Tasty restarted whose login may still run). Output: JSON object; the state is in `state` and the login job ID in `job`."
 
 [claude.cli.sub.account-login-cancel]
-description = "Cancel a login job: closes its terminal and discards what the login wrote. An added account is not listed; a reauthentication keeps the old credentials."
+description = "Cancel a login job: closes its terminal and discards what the login wrote. An added account is not listed; a reauthentication keeps the old credentials. Output: JSON object; the state is in `state` and the login job ID in `job`."
 
 [claude.cli.sub.account-default]
-description = "Set the default account for new Claude runs, including 'claude' typed in a Tasty terminal. 'system' makes the System default the default."
+description = "Set the default account for new Claude runs, including 'claude' typed in a Tasty terminal. 'system' makes the System default the default. Output: JSON object; the default account ID is in `default`."
 
 [claude.cli.sub.account-delete]
-description = "Delete a registered account and its home. The default account cannot be deleted; set another default first."
+description = "Delete a registered account and its home. The default account cannot be deleted; set another default first. Output: JSON object; the deleted account ID is in `deleted`."
 
 [claude.cli.sub.account-restart-all]
-description = "Restart the idle Claude sessions in local terminals with the default account. Working sessions are skipped. Claude Code asks in each terminal whether to continue a conversation of another account."
+description = "Restart the idle Claude sessions in local terminals with the default account. Working sessions are skipped. Claude Code asks in each terminal whether to continue a conversation of another account. Output: JSON object; the surface IDs restarted are in `restarted`, those skipped as busy in `busy` and the failures in `failed`."
 
 [claude.cli.sub.account-login-report]
-description = "Internal: the login helper reports its start (and gets the home to log in to), the pid of 'claude auth login', and its exit code."
+description = "Internal: the login helper reports its start (and gets the home to log in to), the pid of 'claude auth login', and its exit code. Output: JSON object; the home to log in to is in `home` for the start report and the login state in `state` for the end report. The pid report prints an empty object."
 
 [claude.cli.arg.account_add_args.name]
 help = "Display name of the new account (must differ from the other names, case ignored)"
@@ -820,10 +820,10 @@ help = "Exit code of 'claude auth login' as an unsigned 32-bit value (end)"
 help = "'claude auth login' could not be started (end)"
 
 [claude.cli.sub.account-resume-targets]
-description = "Show the account the Claude session in a surface runs with and the accounts it can be resumed with ('claude account-resume-with')."
+description = "Show the account the Claude session in a surface runs with and the accounts it can be resumed with ('claude account-resume-with'). Output: JSON object; the current account is in `current`. The list is in `choices` and each item has its account ID in `account`."
 
 [claude.cli.sub.account-resume-with]
-description = "Resume the Claude session in a surface with another account (same as 'claude reboot --account'). The conversation history stays; the session keeps this account afterwards."
+description = "Resume the Claude session in a surface with another account (same as 'claude reboot --account'). The conversation history stays; the session keeps this account afterwards. Output: JSON object; the surface ID is in `surface_id` and the session ID in `session_id`."
 
 [claude.cli.arg.launch_args.account]
 help = "Account to run Claude with: an account ID (see 'claude account-list') or 'system' for the System default. Defaults to the default account"

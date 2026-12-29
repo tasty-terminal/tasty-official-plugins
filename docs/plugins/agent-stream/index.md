@@ -118,6 +118,8 @@ thinking, tool_use, turn_end 등 여러 이벤트가 나올 수 있으므로 UUI
 | `tasty agent-stream serve-stop` | `agent_stream.serve_stop` | 엔드포인트를 닫고 열린 구독을 전부 끊는다 |
 | `tasty agent-stream serve-info` | `agent_stream.serve_info` | 엔드포인트 상태 + 구독자별 카운터. **토큰은 싣지 않는다** |
 
+명령마다 `--help`의 `Output:` 절(번역문은 `출력:` 등)이 출력 형식과 다음 명령에 넘길 필드를 적는다. 정본은 매니페스트의 `description`이다.
+
 `watch` 는 **surface_id 를 명시적으로 지정**하는 것만 지원한다 — "전부 watch" 와일드카드가 없다. 같은 surface 를 다시 `watch` 하면 이전 등록을 교체하고(`replaced: true`) 그 등록에 `turn_end{reason=stream:rewatched}` 를 남긴다.
 
 **`--from-start` 의 예외** — `--from-start` 없이 등록했더라도, 등록 시점에 transcript 파일이 아직 없었다면(`awaiting_transcript`) 나중에 파일을 찾은 순간 **처음부터** 읽는다. "현재 파일 끝부터"의 기준이 될 파일이 애초에 없었으므로 그 세션의 전부가 대상이다. 세션 전환으로 파일이 바뀌는 경우도 같다.

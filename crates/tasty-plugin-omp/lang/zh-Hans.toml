@@ -5,25 +5,25 @@ desc = "omp 编码代理 IPC 命名空间"
 desc = "omp 编码代理集成（launch、spawn、tell、children、parent、state、kill）"
 
 [omp.cli.sub.launch]
-description = "在新工作区中启动 OMP"
+description = "在新工作区中启动 OMP。输出: JSON 对象。工作区 ID 在 `workspace_id` 中，Surface ID 在 `surface_id` 中，会话 ID 在 `session_id` 中。"
 
 [omp.cli.sub.spawn]
-description = "在父 Surface 下的工作区中创建子 OMP 实例。立即返回；子实例结束其开始的回合时、每次等待输入时以及其终端 shell 退出时，父 Surface 各收到一行"
+description = "在父 Surface 下的工作区中创建子 OMP 实例。立即返回；子实例结束其开始的回合时、每次等待输入时以及其终端 shell 退出时，父 Surface 各收到一行。输出: JSON 对象。子实例的 Surface ID 在 `child_surface_id` 中，子实例索引在 `child_index` 中，会话 ID 在 `session_id` 中。"
 
 [omp.cli.sub.tell]
-description = "向 OMP 实例发送消息。立即返回；如有调用方 Surface，目标结束此消息开始的回合时、每次等待输入时以及其终端 shell 退出时，该 Surface 各收到一行。发给正在运行或等待输入的目标的 tell 可能再写一行回合结束"
+description = "向 OMP 实例发送消息。立即返回；如有调用方 Surface，目标结束此消息开始的回合时、每次等待输入时以及其终端 shell 退出时，该 Surface 各收到一行。发给正在运行或等待输入的目标的 tell 可能再写一行回合结束。输出: JSON 对象。结果在 `sent` 中，Surface ID 在 `surface_id` 中。"
 
 [omp.cli.sub.children]
-description = "列出父 Surface 的子实例"
+description = "列出父 Surface 的子实例。输出: 默认为表格，每个子实例一行，Surface ID 在 `id` 列中，子实例索引在 `index` 列中。使用 `--format json` 时为 JSON 对象，列表在 `children` 中，每项的 Surface ID 在 `surface_id` 中，子实例索引在 `index` 中。"
 
 [omp.cli.sub.parent]
-description = "返回子 Surface 的父 Surface ID"
+description = "返回子 Surface 的父 Surface ID。输出: JSON 对象。父 Surface 的 ID 在 `parent_surface_id` 中。"
 
 [omp.cli.sub.state]
-description = "查询单个 Surface 的状态：idle、needs_input、active、stale（已回到 shell）、unknown（远程子实例已断开）或 exited"
+description = "查询单个 Surface 的状态：idle、needs_input、active、stale（已回到 shell）、unknown（远程子实例已断开）或 exited。输出: JSON 对象。状态在 `state` 中，Surface ID 在 `surface_id` 中，会话 ID 在 `session_id` 中。仅当 Surface 上已注册会话时才包含 `session_id`。"
 
 [omp.cli.sub.kill]
-description = "按子实例索引关闭子 Surface"
+description = "按子实例索引关闭子 Surface。输出: JSON 对象。子实例索引始终在 `child_index` 中。仅在此处确认已关闭时，子实例的 Surface ID 才在 `killed_surface_id` 中；未经确认就转交给另一台机器的请求没有 `killed_surface_id`，`forwarded` 为 true，子实例的 Surface ID 在 `surface_id` 中。"
 
 [omp.cli.arg.launch_args.workspace]
 help = "要创建的工作区名称（默认为 \"omp\"）"
@@ -56,7 +56,7 @@ help = "附加到子实例的角色标签"
 help = "在标签页上显示的昵称"
 
 [omp.cli.sub.notify-done]
-description = "内部用：为 spawn/tell 完成钩子决定并写入调用方通知日志的一行"
+description = "内部用：为 spawn/tell 完成钩子决定并写入调用方通知日志的一行。输出: JSON 对象。是否写入了一行在 `written` 中。"
 
 [omp.cli.arg.tell_args.message]
 help = "要发送的消息文本。保留换行，消息会自动提交。"
@@ -86,7 +86,7 @@ help = "回合结束要计为完成必须达到的活动序号"
 help = "此钩子所属注册的 ID；同一调用方和目标的新注册会替换它"
 
 [omp.cli.sub.hook]
-description = "内部：将 OMP 扩展发来的状态报告应用到其终端"
+description = "内部：将 OMP 扩展发来的状态报告应用到其终端。输出: JSON 对象。事件在 `event` 中，忽略事件的原因在 `ignored` 中。"
 
 [omp.cli.arg.hook_args.event]
 help = "报告：session-start、pending、restore、turn-start、turn-prompt、turn-rejected、turn-failed、input-wait、input-done、settled 或 session-end"

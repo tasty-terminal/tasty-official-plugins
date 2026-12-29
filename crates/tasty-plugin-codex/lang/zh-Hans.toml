@@ -105,49 +105,49 @@ encode_failed = "无法将 Codex 配置编码为 TOML：{detail}"
 write_failed = "无法写入 Codex 配置文件：{detail}"
 
 [codex.cli.sub.launch]
-description = "启动新工作区并在其终端中启动 Codex"
+description = "启动新工作区并在其终端中启动 Codex。输出: JSON 对象。工作区 ID 在 `workspace_id` 中，Surface ID 在 `surface_id` 中。"
 
 [codex.cli.sub.spawn]
-description = "在拆分的 Surface 中创建子 Codex 实例。等待宿主响应后返回，不等待子任务完成。从 Codex 对话中调用时，子实例每轮完成后的结果都会返回该对话；否则，子实例结束其开始的轮次时写一行，每次等待批准时写一行（措辞与轮次结束不同），退出时写一行到父 Surface。此后子实例自行开启的轮次不写行。"
+description = "在拆分的 Surface 中创建子 Codex 实例。等待宿主响应后返回，不等待子任务完成。从 Codex 对话中调用时，子实例每轮完成后的结果都会返回该对话；否则，子实例结束其开始的轮次时写一行，每次等待批准时写一行（措辞与轮次结束不同），退出时写一行到父 Surface。此后子实例自行开启的轮次不写行。输出: JSON 对象。子实例的 Surface ID 在 `child_surface_id` 中，子实例索引在 `child_index` 中。"
 
 [codex.cli.sub.children]
-description = "列出指定 Codex 父实例的子实例"
+description = "列出指定 Codex 父实例的子实例。输出: 默认为表格，每个子实例一行，Surface ID 在 `id` 列中，子实例索引在 `index` 列中。使用 `--format json` 时为 JSON 对象，列表在 `children` 中，每项的 Surface ID 在 `surface_id` 中，子实例索引在 `index` 中。"
 
 [codex.cli.sub.parent]
-description = "返回指定子 Surface 的父 Codex Surface ID"
+description = "返回指定子 Surface 的父 Codex Surface ID。输出: JSON 对象。父 Surface 的 ID 在 `parent_surface_id` 中。"
 
 [codex.cli.sub.state]
-description = "查询单个子实例的状态：idle、needs_input、active 或 exited（与实际运行的 Surface 交叉核对）"
+description = "查询单个子实例的状态：idle、needs_input、active 或 exited（与实际运行的 Surface 交叉核对）。输出: JSON 对象。状态在 `state` 中，Surface ID 在 `surface_id` 中。"
 
 [codex.cli.sub.tell]
-description = "保留换行符发送消息并提交。等待宿主响应后返回，不等待任务完成。从 Codex 对话中调用时，目标每轮完成后的结果都会返回该对话；否则，在提供调用方 Surface 时，此消息开始的轮次结束时写一行，目标每次等待批准时写一行（措辞与轮次结束不同），退出时写一行。此后目标自行开启的轮次不写行。发送给正在运行或等待批准的目标的 tell，为了不漏掉消息在下一轮处理的情况，轮次结束行可能出现两次。"
+description = "保留换行符发送消息并提交。等待宿主响应后返回，不等待任务完成。从 Codex 对话中调用时，目标每轮完成后的结果都会返回该对话；否则，在提供调用方 Surface 时，此消息开始的轮次结束时写一行，目标每次等待批准时写一行（措辞与轮次结束不同），退出时写一行。此后目标自行开启的轮次不写行。发送给正在运行或等待批准的目标的 tell，为了不漏掉消息在下一轮处理的情况，轮次结束行可能出现两次。输出: JSON 对象。结果在 `sent` 中，Surface ID 在 `surface_id` 中。对于远程镜像工作区中的子实例，请使用 `surface` 中的 Surface ID；此时 `surface_id` 是服务器端的 ID。"
 
 [codex.cli.sub.notify-caller]
-description = "内部使用：判定一个 spawn/tell 完成钩子，并向调用方通知日志写一行。--event 表示运行的钩子：idle 仅在达到 --done-from 的新活动之后写一次轮次结束行（发送给正在运行或等待批准的目标的 tell 注册的 idle-twice 会在下一轮结束时再写一次）；input 在目标仍在等待时写等待批准行；exit 总是写退出行。若仍能找到目标 Surface，则只以同一 --arm 重新注册自身事件的钩子（通知轮次结束后不再注册 idle 钩子），同一 --arm 的其他钩子保持不变。被之后 spawn/tell 的新注册替换的钩子不写任何内容，并删除自身 --arm 的剩余钩子；目标 Surface 不存在时也删除剩余钩子。没有 --event 的钩子（升级前注册）按目标状态决定行。由 spawn/tell 钩子调用，不供直接使用。"
+description = "内部使用：判定一个 spawn/tell 完成钩子，并向调用方通知日志写一行。--event 表示运行的钩子：idle 仅在达到 --done-from 的新活动之后写一次轮次结束行（发送给正在运行或等待批准的目标的 tell 注册的 idle-twice 会在下一轮结束时再写一次）；input 在目标仍在等待时写等待批准行；exit 总是写退出行。若仍能找到目标 Surface，则只以同一 --arm 重新注册自身事件的钩子（通知轮次结束后不再注册 idle 钩子），同一 --arm 的其他钩子保持不变。被之后 spawn/tell 的新注册替换的钩子不写任何内容，并删除自身 --arm 的剩余钩子；目标 Surface 不存在时也删除剩余钩子。没有 --event 的钩子（升级前注册）按目标状态决定行。由 spawn/tell 钩子调用，不供直接使用。输出: JSON 对象。是否决定写入一行在 `written` 中；即使写入日志失败，它仍为 true。"
 
 [codex.cli.sub.broadcast]
-description = "向父 Codex 实例的所有子实例广播文本"
+description = "向父 Codex 实例的所有子实例广播文本。输出: JSON 对象。被选为发送目标的子实例数在 `sent_count` 中，其 Surface ID 列表在 `children` 中；这两项并不确认每个子实例确实收到了文本。"
 
 [codex.cli.sub.kill]
-description = "按子实例索引终止子 Codex 实例"
+description = "按子实例索引终止子 Codex 实例。输出: JSON 对象。子实例索引始终在 `child_index` 中。仅在此处确认已关闭时，子实例的 Surface ID 才在 `killed_surface_id` 中，否则不含该字段；请求被转交给另一台机器、`forwarded` 为 true 的响应中，子实例的 Surface ID 在 `surface_id` 中。"
 
 [codex.cli.sub.respawn]
-description = "Respawn 子 Codex 实例"
+description = "Respawn 子 Codex 实例。输出: JSON 对象。子实例的 Surface ID 在 `child_surface_id` 中，子实例索引在 `child_index` 中。"
 
 [codex.cli.sub.settings-check]
-description = "在不修改设置的情况下检查批准、沙箱和 auto_bypass 设置。以 JSON 输出每项的状态、插件进程找到的 codex 是否接受，以及能否保存。--proposed 检查保存给定设置 JSON 对象之后的状态。"
+description = "在不修改设置的情况下检查批准、沙箱和 auto_bypass 设置。--proposed 检查保存给定设置 JSON 对象之后的状态。输出: JSON 对象。结果在 `ok` 中，能否保存在 `save_allowed` 中。列表在 `items` 中，每项的状态在 `status` 中，用插件进程找到的 codex 检查的结果在 `installed` 中。"
 
 [codex.cli.sub.reboot]
-description = "重启 Surface 中的 Codex 实例并恢复同一会话（延迟终止 + codex resume）。将此调用作为本轮的最后一个操作，延迟结束后的所有操作都会被中断。"
+description = "重启 Surface 中的 Codex 实例并恢复同一会话（延迟终止 + codex resume）。将此调用作为本轮的最后一个操作，延迟结束后的所有操作都会被中断。输出: JSON 对象。Surface ID 在 `surface_id` 中，会话 ID 在 `session_id` 中。"
 
 [codex.cli.sub.install]
-description = "将 Tasty 钩子安装到 Codex CLI 配置中"
+description = "将 Tasty 钩子安装到 Codex CLI 配置中。输出: JSON 对象。结果在 `installed` 中，文件路径在 `path` 中。"
 
 [codex.cli.sub.uninstall]
-description = "从 Codex CLI 配置中卸载 Tasty 钩子"
+description = "从 Codex CLI 配置中卸载 Tasty 钩子。输出: JSON 对象。结果在 `uninstalled` 中，文件路径在 `path` 中。"
 
 [codex.cli.sub.hook]
-description = "Codex 钩子集成（由 Codex CLI 的钩子系统调用）。由 Codex 钩子系统调用时，从 stdin 读取 JSON 载荷（session_id, prompt, last_assistant_message, model, turn_id, tool_response）。"
+description = "Codex 钩子集成（由 Codex CLI 的钩子系统调用）。由 Codex 钩子系统调用时，从 stdin 读取 JSON 载荷（session_id, prompt, last_assistant_message, model, turn_id, tool_response）。输出: JSON 对象。失败的宿主调用数在 `host_call_failures` 中，忽略事件的原因在 `ignored` 中。"
 
 [codex.cli.arg.launch_args.workspace]
 help = "要创建的工作区名称（默认为 \"codex\"）"
@@ -348,13 +348,13 @@ help = "已提交的提示词。在 UserPromptSubmit 钩子中，从 stdin JSON 
 help = "助手在本轮的最终消息。在 Stop 钩子中，从 stdin JSON 的 'last_assistant_message' 自动填充。当 Surface 运行 Tasty 智能体任务时，将其报告为该轮的最终回答。"
 
 [codex.cli.sub.result]
-description = "读取返回到此 Codex 对话的子实例结果。在收到引用消息的 Codex 会话中运行；读取不会删除结果。"
+description = "读取返回到此 Codex 对话的子实例结果。在收到引用消息的 Codex 会话中运行；读取不会删除结果。输出: JSON 对象。结果 ID 在 `event_id` 中，正文在 `body` 中，子实例的 Surface ID 在 `child_surface` 中。"
 
 [codex.cli.sub.remote-results]
-description = "列出远程附加的 Codex 子实例返回给父 Surface（Claude 会话或 Shell）的轮次结果，或显示单条结果及其正文。此命令与读取返回到 Codex 对话的结果的 codex result 不同。每条结果都会在其 ID 写入父实例完成日志前存储，并在子实例关闭后保留。"
+description = "列出远程附加的 Codex 子实例返回给父 Surface（Claude 会话或 Shell）的轮次结果，或显示单条结果及其正文。此命令与读取返回到 Codex 对话的结果的 codex result 不同。每条结果都会在其 ID 写入父实例完成日志前存储，并在子实例关闭后保留。输出: JSON 对象。列表在 `results` 中，每项的 ID 在 `id` 中。指定 ID 时，结果在 `result` 中，正文在其中的 `body` 中。"
 
 [codex.cli.sub.session-open]
-description = "内部使用：为终端中运行的 Codex 会话辅助程序注册新一代会话。不供直接使用。"
+description = "内部使用：为终端中运行的 Codex 会话辅助程序注册新一代会话。不供直接使用。输出: JSON 对象。会话世代在 `gen` 中。"
 
 [codex.cli.arg.result_args.event]
 help = "引用消息中的事件 ID"
@@ -432,7 +432,7 @@ ambiguous_workspace = "此 Codex 对话的子实例分布在多个工作区中�
 help = "内部使用：恢复时保留的原生交互选项"
 
 [codex.cli.sub.session-bind]
-description = "内部使用：注册原生 TUI 选定的对话"
+description = "内部使用：注册原生 TUI 选定的对话。输出: JSON 对象。失败的宿主调用数在 `host_call_failures` 中。"
 
 [codex.cli.arg.spawn_args.model]
 help = "仅用于此子会话的模型；由 Codex 检查可用性"
@@ -460,31 +460,31 @@ accepted = "插件进程找到的 codex（{path}）接受了它。PATH 找到其
 unchecked = "无法用已安装的 codex 确认：{reason}"
 
 [codex.cli.sub.account-list]
-description = "列出 Codex 账户：默认账户、每个账户的状态、其主目录是否共享 Tasty 钩子配置，以及是否已在该账户中审核钩子"
+description = "列出 Codex 账户：默认账户、每个账户的状态、其主目录是否共享 Tasty 钩子配置，以及是否已在该账户中审核钩子。输出: JSON 对象。列表在 `rows` 中，每项的 ID 在 `id` 中。默认账户 ID 在 `default` 中。"
 
 [codex.cli.sub.account-add]
-description = "添加 Codex 账户：在新的账户主目录中运行官方 codex login 并返回任务 ID。只有登录成功后账户才会出现在 account-list 中"
+description = "添加 Codex 账户：在新的账户主目录中运行官方 codex login。只有登录成功后账户才会出现在 account-list 中。输出: JSON 对象。登录任务 ID 在 `job_id` 中。"
 
 [codex.cli.sub.account-reauth]
-description = "重新登录 Codex 账户。只有新的登录成功时凭据才会改变。返回任务 ID"
+description = "重新登录 Codex 账户。只有新的登录成功时凭据才会改变。输出: JSON 对象。登录任务 ID 在 `job_id` 中。"
 
 [codex.cli.sub.account-login-status]
-description = "显示账户登录任务的状态：signing_in、cancelled、failed 或 done"
+description = "显示账户登录任务的状态：signing_in、cancelled、failed 或 done。输出: JSON 对象。状态在 `state` 中，登录任务 ID 在 `job_id` 中。账户 ID 在 `account` 中：添加账户时在状态变为 done 后才有，重新登录现有账户时在任何状态下都有。"
 
 [codex.cli.sub.account-login-cancel]
-description = "取消账户登录任务。登录进程结束，不会添加或更改任何内容"
+description = "取消账户登录任务。登录进程结束，不会添加或更改任何内容。输出: JSON 对象。登录任务 ID 在 `job_id` 中。"
 
 [codex.cli.sub.account-default]
-description = "设置新会话的默认 Codex 账户（账户 ID，或使用 shell 的 Codex 主目录的 system）"
+description = "设置新会话的默认 Codex 账户（账户 ID，或使用 shell 的 Codex 主目录的 system）。输出: JSON 对象。默认账户 ID 在 `default` 中。"
 
 [codex.cli.sub.account-delete]
-description = "删除 Codex 账户及其凭据。默认账户不能删除。共享的技能、设置和对话会保留"
+description = "删除 Codex 账户及其凭据。默认账户不能删除。共享的技能、设置和对话会保留。输出: JSON 对象。已删除的账户 ID 在 `deleted` 中。"
 
 [codex.cli.sub.account-resume-targets]
-description = "显示 surface 中 Codex 会话的账户，以及恢复时可选择的账户（system 和所有已添加的账户）"
+description = "显示 surface 中 Codex 会话的账户，以及恢复时可选择的账户（system 和所有已添加的账户）。输出: JSON 对象。当前账户在 `current` 中。列表在 `choices` 中，每项的账户 ID 在 `account` 中。"
 
 [codex.cli.sub.account-resume]
-description = "使用其他账户恢复 Codex surface 的对话：像 reboot 一样重启 Codex，并用所选账户打开同一对话"
+description = "使用其他账户恢复 Codex surface 的对话：像 reboot 一样重启 Codex，并用所选账户打开同一对话。输出: JSON 对象。Surface ID 在 `surface_id` 中，会话 ID 在 `session_id` 中。"
 
 [codex.cli.arg.account_resume_targets_args.surface]
 help = "Codex surface ID（默认：调用方的 TASTY_SURFACE_ID）"
