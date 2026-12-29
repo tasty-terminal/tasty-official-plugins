@@ -8656,10 +8656,9 @@ fn an_unreadable_root_manifest_side_is_undecidable() {
         .find(|g| g.is_file())
         .expect("git on PATH");
     let stub = tempfile::tempdir().expect("stub dir");
-    write(
-        stub.path(),
-        "git",
-        &format!(
+    support::write_executable(
+        &stub.path().join("git"),
+        format!(
             "#!/usr/bin/env bash
              if [ \"$1\" = show ] && [ \"$2\" = \"$FAIL_SHOW\" ]; then
                n=$(( $(cat \"$FAIL_COUNT\" 2>/dev/null || echo 0) + 1 )); echo \"$n\" > \"$FAIL_COUNT\"
@@ -8669,12 +8668,8 @@ fn an_unreadable_root_manifest_side_is_undecidable() {
 ",
             real_git.display()
         ),
-    );
-    fs::set_permissions(
-        stub.path().join("git"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
     )
-    .expect("chmod");
+    .expect("write git");
     let f = PinFixture::new();
     f.edit_root("opt-level = 3", "opt-level = 2");
     f.git(&["commit", "--quiet", "-am", "change the release profile"]);
@@ -8797,9 +8792,8 @@ fn padded_wc_path(dir: &Path) -> String {
         .map(|d| d.join("wc"))
         .find(|w| w.is_file())
         .expect("a wc on PATH");
-    fs::create_dir_all(dir).expect("wc dir");
     let wc = dir.join("wc");
-    fs::write(
+    support::write_executable(
         &wc,
         format!(
             "#!/bin/sh\nout=$('{}' \"$@\") || exit\nprintf '       %s\\n' \"$out\"\n",
@@ -8807,8 +8801,6 @@ fn padded_wc_path(dir: &Path) -> String {
         ),
     )
     .expect("write wc");
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&wc, fs::Permissions::from_mode(0o755)).expect("chmod wc");
     format!("{}:{path}", dir.display())
 }
 
@@ -9500,10 +9492,9 @@ impl ExtFixture {
                 .find(|c| c.is_file())
                 .expect("a cargo on PATH");
         }
-        write(
-            &bin,
-            "cargo",
-            &format!(
+        support::write_executable(
+            &bin.join("cargo"),
+            format!(
                 "#!/bin/sh\n\
                  key=$(printf '%s\\n' \"$*\" | cksum | cut -d' ' -f1)\n\
                  t='{tape}'\n\
@@ -9518,10 +9509,8 @@ impl ExtFixture {
                 tape = tape.display(),
                 real = real.display()
             ),
-        );
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(bin.join("cargo"), fs::Permissions::from_mode(0o755))
-            .expect("chmod cargo");
+        )
+        .expect("write cargo");
         let mut cmd = gate_command(&script(), &self.repo);
         cmd.env("CARGO_HOME", &self.cargo_home)
             .env("CARGO_TAPE", mode)

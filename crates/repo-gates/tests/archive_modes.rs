@@ -1265,9 +1265,8 @@ fn fake_od(dir: &Path) -> PathBuf {
     let real = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     assert!(out.status.success() && !real.is_empty(), "no od");
     let bin = dir.join("od-bin");
-    fs::create_dir_all(&bin).expect("mkdir");
     let od = bin.join("od");
-    fs::write(
+    support::write_executable(
         &od,
         format!(
             "#!/bin/sh\n\
@@ -1282,7 +1281,6 @@ fn fake_od(dir: &Path) -> PathBuf {
         ),
     )
     .expect("write od");
-    fs::set_permissions(&od, fs::Permissions::from_mode(0o755)).expect("chmod od");
     bin
 }
 

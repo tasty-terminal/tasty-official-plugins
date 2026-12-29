@@ -9,11 +9,10 @@
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 mod support;
 
-use support::{git_env, repo_file};
+use support::{git_env, repo_file, write_executable};
 
 fn git_out(dir: &Path, args: &[&str]) -> String {
     let out = git_env::command("git")
@@ -497,15 +496,11 @@ fn amend_hook_failure_leaves_a_clean_tree_and_recovers_with_rerun_and_continue()
     // The pre-commit that runs during the amend fails.
     let hooks = tempfile::tempdir().expect("temp dir");
     let hook = hooks.path().join("pre-commit");
-    fs::write(
+    write_executable(
         &hook,
         "#!/bin/sh\necho 'fixture hook refuses' >&2\nexit 1\n",
     )
     .expect("write the hook");
-    Command::new("chmod")
-        .args(["+x", hook.to_str().expect("UTF-8 path")])
-        .status()
-        .expect("chmod");
     git(
         d,
         &[
