@@ -353,3 +353,29 @@ fn an_unreadable_store_names_the_cause_in_the_message() {
     assert!(!err.message.contains("{detail}"), "{}", err.message);
     assert!(err.message.contains("Corrupt"), "{}", err.message);
 }
+
+/// 계정 창 페이지의 요청은 계정 명령과 같은 저장소에 닿고, 재시작은 없다.
+#[test]
+fn the_accounts_page_signs_in_cancels_and_selects_but_never_restarts() {
+    use tasty_account_picker::Request;
+    let f = fixture("ok", Some(&hooked_config()), Vec::new());
+    let id = add(&f.accounts, "Work");
+    std::fs::write(f.codex.dir.path().join("mode"), "hang").unwrap();
+    let page = |request: Request| f.accounts.handle_page(&request, &tr());
+
+    let started = page(Request::Add("New".into())).unwrap();
+    let job = started["job_id"].as_str().unwrap().to_owned();
+    let status = page(Request::Status(job.clone())).unwrap();
+    assert_eq!(status["state"], "signing_in");
+    page(Request::Cancel(job.clone())).unwrap();
+    wait_done(&f.accounts, &job);
+    let status = page(Request::Status(job)).unwrap();
+    assert_eq!(status["state"], "cancelled");
+    let list = page(Request::List).unwrap();
+    assert_eq!(list["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(list["default"], "system");
+
+    page(Request::Select(id.clone())).unwrap();
+    assert_eq!(page(Request::List).unwrap()["default"], id.as_str());
+    assert!(page(Request::Restart).is_err());
+}

@@ -290,6 +290,25 @@ fn store_mode_supported(root: &Path, managed: &[PathBuf]) -> bool {
 
 impl Accounts {
     /// `codex.accounts_list`.
+    /// 계정 창 페이지의 요청. 계정 명령과 같은 처리를 쓴다.
+    pub(crate) fn handle_page(
+        self: &Arc<Self>,
+        request: &tasty_account_picker::Request,
+        tr: &Translator,
+    ) -> Result<Value, IpcMethodError> {
+        use tasty_account_picker::Request;
+        match request {
+            Request::List => self.handle_list(tr),
+            Request::Select(id) => self.handle_set_default(&json!({ "account": id }), tr),
+            Request::Add(name) => self.handle_login(&json!({ "name": name }), tr),
+            Request::Reauth(id) => self.handle_login(&json!({ "account": id }), tr),
+            // 이 페이지는 재시작 버튼을 보이지 않는다.
+            Request::Restart => Err(IpcMethodError::not_found("accounts.restart")),
+            Request::Status(job) => self.handle_login_status(&json!({ "job": job }), tr),
+            Request::Cancel(job) => self.handle_login_cancel(&json!({ "job": job }), tr),
+        }
+    }
+
     pub(crate) fn handle_list(&self, tr: &Translator) -> Result<Value, IpcMethodError> {
         let list = self
             .store

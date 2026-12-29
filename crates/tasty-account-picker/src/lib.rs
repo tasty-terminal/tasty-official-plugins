@@ -1,24 +1,24 @@
-//! Local account selection. Only labels, stable IDs and status strings enter the UI.
+//! The account page of the host accounts window. Only labels, stable IDs and status strings enter the UI.
 pub mod banner;
 
 use serde_json::Value;
 use std::time::{Duration, Instant};
 use tasty_plugin_sdk::{
     EguiMeshPopup, HostHandle, IpcMethodError, LogicalPx, PopupDeclSpec, PopupInstances,
-    PopupKeyboard, PopupOutsideClick, PopupScopeKind, PopupSetContextCtx, PopupSize, Translator,
+    PopupKeyboard, PopupScopeKind, PopupSetContextCtx, PopupSize, Translator,
 };
 use tasty_type_appearance::theme::Theme;
 use tasty_ui_widgets::{Button, ButtonVariant, ControlSize};
 
-const ID: &str = "accounts";
+/// 계정 페이지를 그리는 팝업의 id. 매니페스트 `[[contributes.account_pages]]`의 `popup_id`와 같다.
+pub const ID: &str = "accounts";
 const POLL: Duration = Duration::from_millis(500);
 
+/// 계정 페이지를 그릴 팝업을 선언한다. 계정 창은 자기 페이지 영역의 크기를 보내므로 이 크기는 쓰이지 않는다.
 pub fn declare(host: &HostHandle) {
     let spec = PopupDeclSpec {
         instances: Some(PopupInstances::Single),
         keyboard: Some(PopupKeyboard::Text),
-        outside_click: Some(PopupOutsideClick::Close),
-        covers_scope: Some(true),
         ..PopupDeclSpec::new(
             PopupScopeKind::Window,
             PopupSize {
@@ -28,7 +28,7 @@ pub fn declare(host: &HostHandle) {
         )
     };
     if let Err(error) = host.declare_popup(ID, spec) {
-        tracing::warn!("Account popup declaration failed: {error}");
+        tracing::warn!("Account page declaration failed: {error}");
     }
 }
 
@@ -65,6 +65,40 @@ struct Model {
 }
 
 impl Model {
+    /// 페이지가 새로 열렸다. 닫힌 사이의 변화를 보이도록 목록을 다시 읽는다.
+    fn opened(&mut self) {
+        self.refresh = true;
+    }
+
+    /// 페이지가 닫혔다. 로그인은 플러그인에서 계속되므로 작업과 목록은 남긴다.
+    fn closed(&mut self) {
+        self.name = None;
+        self.error = None;
+        self.note = None;
+    }
+
+    /// 그리기 전에 할 조회: 다시 읽을 목록과 기한이 된 로그인 상태.
+    fn tick(
+        &mut self,
+        now: Instant,
+        tr: &Translator,
+        request: &mut impl FnMut(&Request) -> Result<Value, IpcMethodError>,
+    ) {
+        if self.refresh {
+            let prior = self.error.take();
+            self.respond(&Request::List, request(&Request::List), tr);
+            if self.error.is_none() {
+                self.error = prior;
+            }
+        }
+        if let Some((job, next)) = &self.job
+            && now >= *next
+        {
+            let req = Request::Status(job.clone());
+            self.respond(&req, request(&req), tr);
+        }
+    }
+
     fn load(&mut self, data: &Value) {
         self.current = data["default"].as_str().unwrap_or_default().to_owned();
         self.rows = data["rows"]
@@ -143,7 +177,7 @@ pub struct Picker {
 }
 
 impl Picker {
-    /// 실행 중인 세션의 재시작 버튼이 있는 메뉴.
+    /// 실행 중인 세션의 재시작 버튼이 있는 페이지.
     pub fn with_restart() -> Self {
         Self {
             model: Model {
@@ -161,10 +195,23 @@ impl Picker {
             .is_some_and(|popup| popup.instance_id() == id)
         {
             self.popup = None;
-            self.model.name = None;
-            self.model.error = None;
-            self.model.note = None;
+            self.model.closed();
         }
+    }
+
+    /// 이 인스턴스의 페이지. 처음 보는 인스턴스면 새로 연다.
+    fn page(&mut self, id: u64) -> (&mut EguiMeshPopup, &mut Model) {
+        if self.popup.as_ref().is_some_and(|p| p.instance_id() != id) {
+            self.popup = None;
+        }
+        let model = &mut self.model;
+        let popup = self.popup.get_or_insert_with(|| {
+            let popup = EguiMeshPopup::new(id);
+            install_fonts(popup.context());
+            model.opened();
+            popup
+        });
+        (popup, model)
     }
 
     pub fn paint(
@@ -176,32 +223,9 @@ impl Picker {
         let Some(wire) = &ctx.params.theme else {
             return;
         };
-        let id = ctx.params.instance_id;
         let theme = Theme::with_colors_and_zoom(wire.colors.clone(), wire.is_light, wire.ui_zoom);
-        if self.popup.as_ref().is_none_or(|p| p.instance_id() != id) {
-            let popup = EguiMeshPopup::new(id);
-            install_fonts(popup.context());
-            self.popup = Some(popup);
-            self.model.refresh = true;
-        }
-        let Some(popup) = self.popup.as_mut() else {
-            return;
-        };
-        let model = &mut self.model;
-        if model.refresh {
-            let prior = model.error.take();
-            model.respond(&Request::List, request(&Request::List), tr);
-            if model.error.is_none() {
-                model.error = prior;
-            }
-        }
-        if let Some((job, next)) = &model.job
-            && Instant::now() >= *next
-        {
-            let req = Request::Status(job.clone());
-            model.respond(&req, request(&req), tr);
-        }
-        let mut close = false;
+        let (popup, model) = self.page(ctx.params.instance_id);
+        model.tick(Instant::now(), tr, &mut request);
         let mut action = None;
         let result = popup.paint(&ctx.host, &ctx.params, |egui_ctx| {
             tasty_egui_theme::apply_theme_to_egui(&theme, egui_ctx);
@@ -217,17 +241,8 @@ impl Picker {
                     .show(root_ui, |ui| {
                         ui.spacing_mut().item_spacing =
                             egui::Vec2::splat(theme.account_gap().value());
-                        ui.horizontal(|ui| {
-                            ui.heading(tr.t("picker.title"));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    close |= button(ui, &theme, tr.t("picker.close"));
-                                },
-                            );
-                        });
-                        ui.separator();
                         egui::ScrollArea::vertical()
+                            .auto_shrink(false)
                             .scroll_source(egui::scroll_area::ScrollSource {
                                 drag: egui::scroll_area::DragScroll::Always,
                                 ..Default::default()
@@ -245,17 +260,10 @@ impl Picker {
             }
         });
         if let Err(error) = result {
-            tracing::warn!("Account popup paint failed: {error}");
+            tracing::warn!("Account page paint failed: {error}");
             return;
         }
-        if close {
-            if let Err(error) = ctx
-                .host
-                .call("popup.close", serde_json::json!({"instance_id":id}))
-            {
-                tracing::warn!("Account popup close failed: {error}");
-            }
-        } else if let Some(req) = action {
+        if let Some(req) = action {
             model.respond(&req, request(&req), tr);
         }
     }

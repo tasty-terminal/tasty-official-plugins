@@ -523,8 +523,6 @@ impl Plugin for ClaudePlugin {
     }
 
     fn paint_popup(&mut self, ctx: tasty_plugin_sdk::PopupSetContextCtx) {
-        use serde_json::json;
-        use tasty_account_picker::Request;
         let tr = &self.translator;
         if self.setup.owns(ctx.params.instance_id) {
             let labels = tasty_setup_panel::Labels {
@@ -544,22 +542,9 @@ impl Plugin for ClaudePlugin {
         let host = ctx.host.clone();
         let dir = self.plugin_data_dir.as_deref();
         let (accounts, rebooting) = (&self.accounts, &self.rebooting);
-        self.account_picker.paint(ctx, tr, |request| match request {
-            Request::List => accounts.list(&host, dir, tr),
-            Request::Select(id) => {
-                let set = accounts.set_default(&json!({"account": id}), dir, tr)?;
-                dir.inspect(|dir| account_run::shell_env::sync(dir));
-                Ok(set)
-            }
-            Request::Add(name) => {
-                accounts.begin_login(&host, &json!({"name": name}), false, dir, tr)
-            }
-            Request::Reauth(id) => {
-                accounts.begin_login(&host, &json!({"account": id}), true, dir, tr)
-            }
-            Request::Restart => account_run::restart_all::restart_all(rebooting, &host, dir, tr),
-            Request::Status(job) => accounts.status(&host, &json!({"job": job}), dir, tr),
-            Request::Cancel(job) => accounts.cancel(&host, &json!({"job": job}), dir, tr),
+        let sync = account_run::shell_env::sync;
+        self.account_picker.paint(ctx, tr, |request| {
+            account_run::page::request(request, accounts, rebooting, &host, dir, sync, tr)
         });
     }
 

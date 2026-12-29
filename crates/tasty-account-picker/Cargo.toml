@@ -3,7 +3,7 @@ name = "tasty-account-picker"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Account selection popup shared by the Tasty CLI plugins"
+description = "Account page shared by the Tasty CLI plugins"
 
 [dependencies]
 tasty-plugin-sdk = { workspace = true, features = ["egui-mesh"] }

@@ -23,6 +23,16 @@ const SAME_AS_ENGLISH_ALLOWLIST: &[(&str, &[&str], &str)] = &[
         "number slots and unit signs (× px)",
     ),
     (
+        "claude.accounts.page_title",
+        &["ko", "ja", "zh-Hans"],
+        "product name (Claude Code)",
+    ),
+    (
+        "codex.accounts.page_title",
+        &["ko", "ja", "zh-Hans"],
+        "product name (Codex)",
+    ),
+    (
         "settings.subtab.claude",
         &["ko", "ja", "zh-Hans"],
         "product name (Claude Code)",

@@ -1,9 +1,9 @@
 manifest_version = 1
 id = "com.tasty.codex"
 name = "Codex"
-version = "0.3.100"
+version = "0.3.101"
 description = "Codex CLI integration for Tasty"
-api_version = "1"
+api_version = "1.2"
 lang_dir = "lang"
 min_tasty_version = "0.18.0"
 
@@ -376,10 +376,10 @@ flags = [
     { name = "model", type = "string", flag = "--model", required = false, stdin_field = "model", help = "Model of the session. Auto-populated from stdin JSON 'model'. Kept so that restoring the session uses the same model.", help_i18n_key = "codex.cli.arg.hook_args.model.help" },
 ]
 
-[[contributes.tool]]
+[[contributes.account_pages]]
 id = "accounts"
-label_i18n_key = "codex.accounts.menu_label"
-action = { kind = "open_popup", popup_id = "com.tasty.codex/accounts" }
+title_key = "codex.accounts.page_title"
+popup_id = "accounts"
 
 [[contributes.tool]]
 id = "setup"

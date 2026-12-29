@@ -689,7 +689,7 @@ help = "JSON object of setting keys and values to check as if saved, e.g. '{\"de
 help = "Skip running the installed claude; check only the values this plugin accepts"
 
 [claude.accounts]
-menu_label = "Claude Code accounts"
+page_title = "Claude Code"
 remote_unsupported = "The Claude plugin on the attached server does not support choosing an account. Update the plugin on that server. Nothing was started."
 remote_mirror = "This mirrored surface was not started by this Tasty, so the server cannot tell which Claude session it is. Its account cannot be shown or changed from here; the server's account list is shown instead."
 remote_only = "This method only takes calls from an attached Tasty. Use 'claude spawn --account' here."
@@ -863,7 +863,6 @@ help = "Install or remove the claude shell function of Tasty terminals (on/off).
 
 [picker]
 restart_running = "Restart running Claude with the default account"
-title = "Claude Code accounts"
 system_default = "System default"
 system_default_desc = "Uses the sign-in already on this computer"
 default_tag = "Default"
@@ -875,7 +874,7 @@ name_label = "Name"
 sign_in = "Sign in"
 cancel = "Cancel"
 close = "Close"
-signing_in = "Waiting for the official CLI sign-in to finish."
+signing_in = "Finish signing in in the terminal. You can close this window; sign-in continues, and the result is here when you open it again."
 sign_in_failed = "Sign-in failed. No account was added."
 try_again = "Try again"
 status_expired = "Sign-in expired"

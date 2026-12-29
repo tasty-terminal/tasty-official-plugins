@@ -75,7 +75,7 @@ archive and needs a patch bump of every plugin, once per release. A change of
 
 ## Pinned tasty commit
 
-`2a97af53c7a9148e8b435db1c94933160c068014`
+`84a80ba2f613a798ba76912e2c14f1ff2f165218`
 
 The plugin crates are workspace members (`members = ["crates/*"]`) and are not pinned.
 The tasty crates that stay in tasty come from this one commit: the plugin SDK, protocol,

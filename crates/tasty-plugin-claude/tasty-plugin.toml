@@ -1,9 +1,9 @@
 manifest_version = 1
 id = "com.tasty.claude"
 name = "Claude Code"
-version = "0.3.92"
+version = "0.3.93"
 description = "Claude Code CLI integration for Tasty"
-api_version = "1"
+api_version = "1.2"
 lang_dir = "lang"
 min_tasty_version = "0.18.0"
 event_subscribe = ["surface.focused"]
@@ -573,10 +573,10 @@ storage_key = "auto_resume_max_attempts"
 default = 5.0
 min = 1.0
 
-[[contributes.tool]]
+[[contributes.account_pages]]
 id = "accounts"
-label_i18n_key = "claude.accounts.menu_label"
-action = { kind = "open_popup", popup_id = "com.tasty.claude/accounts" }
+title_key = "claude.accounts.page_title"
+popup_id = "accounts"
 
 [[contributes.tool]]
 id = "setup"

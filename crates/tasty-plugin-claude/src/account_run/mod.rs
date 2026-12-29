@@ -17,6 +17,7 @@ pub(crate) mod line;
 pub(crate) mod login;
 pub(crate) mod meta;
 pub(crate) mod mismatch;
+pub(crate) mod page;
 pub(crate) mod remote;
 pub(crate) mod resolve;
 pub(crate) mod restart_all;

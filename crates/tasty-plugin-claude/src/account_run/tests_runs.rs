@@ -1434,3 +1434,46 @@ fn a_session_is_compared_with_the_default_account_by_email() {
     login(elsewhere.path(), "mine@x.io");
     assert_eq!(start(elsewhere.path()), pair("mine@x.io"));
 }
+
+/// 계정 창 페이지의 요청은 계정 명령과 같은 저장소에 닿는다.
+#[test]
+fn the_accounts_page_signs_in_cancels_selects_and_restarts() {
+    use tasty_account_picker::Request;
+    let rig = Rig::new();
+    let accounts = super::commands::Accounts::with_root(rig.root.path().to_path_buf());
+    let synced = std::cell::Cell::new(0);
+    let page = |request: Request| {
+        let sync = |_: &Path| synced.set(synced.get() + 1);
+        super::page::request(
+            &request,
+            &accounts,
+            &Arc::default(),
+            &rig.host,
+            rig.data(),
+            sync,
+            &tr(),
+        )
+        .unwrap()
+    };
+    let rows = || page(Request::List)["rows"].as_array().unwrap().len();
+    let before = rows();
+
+    let job = page(Request::Add("New".into()))["job"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(rig.host.count("workspace.create"), 1);
+    assert_eq!(page(Request::Status(job.clone()))["state"], "signing_in");
+    page(Request::Cancel(job.clone()));
+    assert_eq!(page(Request::Status(job))["state"], "cancelled");
+    assert_eq!(rows(), before);
+
+    assert_eq!(page(Request::List)["default"], rig.b.as_str());
+    assert_eq!(synced.get(), 0);
+    page(Request::Select(rig.a.as_str().to_owned()));
+    assert_eq!(page(Request::List)["default"], rig.a.as_str());
+    assert_eq!(synced.get(), 1);
+
+    let restarted = page(Request::Restart);
+    assert!(restarted["message"].as_str().is_some_and(|m| !m.is_empty()));
+}

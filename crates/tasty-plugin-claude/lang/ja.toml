@@ -688,7 +688,7 @@ help = "保存したものとして検査する設定キーと値の JSON オブ
 help = "インストール済みの claude を実行せず、このプラグインが受け付ける値だけを検査します"
 
 [claude.accounts]
-menu_label = "Claude Code のアカウント"
+page_title = "Claude Code"
 remote_unsupported = "接続したサーバーの Claude プラグインはアカウントの選択に対応していません。そのサーバーのプラグインを更新してください。何も起動していません。"
 remote_mirror = "この mirror surface はこの Tasty が起動したものではないため、サーバーはどの Claude セッションか判別できません。ここではアカウントを表示・変更できず、代わりにサーバーのアカウント一覧を表示します。"
 remote_only = "このメソッドは接続した Tasty からの呼び出しだけを受け付けます。ここでは 'claude spawn --account' を使ってください。"
@@ -862,7 +862,6 @@ help = "Tasty ターミナルの claude シェル関数をインストールま�
 
 [picker]
 restart_running = "実行中の Claude を既定のアカウントで再起動"
-title = "Claude Code のアカウント"
 system_default = "システムの既定"
 system_default_desc = "このコンピューターでログイン済みのアカウントを使用"
 default_tag = "既定"
@@ -874,7 +873,7 @@ name_label = "名前"
 sign_in = "ログイン"
 cancel = "キャンセル"
 close = "閉じる"
-signing_in = "公式 CLI でのログインが完了するまで待機しています。"
+signing_in = "ターミナルでログインを完了してください。このウィンドウを閉じてもログインは続き、もう一度開くと結果が表示されます。"
 sign_in_failed = "ログインに失敗しました。アカウントは追加されていません。"
 try_again = "再試行"
 status_expired = "ログイン期限切れ"

@@ -129,8 +129,6 @@ impl Plugin for CodexPlugin {
         Default::default()
     }
     fn paint_popup(&mut self, ctx: tasty_plugin_sdk::PopupSetContextCtx) {
-        use serde_json::json;
-        use tasty_account_picker::Request;
         if self.setup.owns(ctx.params.instance_id) {
             let tr = &self.translator;
             let labels = tasty_setup_panel::Labels {
@@ -164,16 +162,7 @@ impl Plugin for CodexPlugin {
             let accounts = accounts
                 .as_ref()
                 .ok_or_else(|| IpcMethodError::new(tr.t("codex.state.no_data_dir")))?;
-            match request {
-                Request::List => accounts.handle_list(tr),
-                Request::Select(id) => accounts.handle_set_default(&json!({"account":id}), tr),
-                Request::Add(name) => accounts.handle_login(&json!({"name":name}), tr),
-                Request::Reauth(id) => accounts.handle_login(&json!({"account":id}), tr),
-                // 이 메뉴는 재시작 버튼을 보이지 않는다.
-                Request::Restart => Err(IpcMethodError::not_found("accounts.restart")),
-                Request::Status(job) => accounts.handle_login_status(&json!({"job":job}), tr),
-                Request::Cancel(job) => accounts.handle_login_cancel(&json!({"job":job}), tr),
-            }
+            accounts.handle_page(request, tr)
         });
     }
 
