@@ -1646,7 +1646,6 @@ mod tests {
     #[test]
     fn only_the_tui_gets_herdr_env_and_only_when_it_is_unset() {
         use std::os::unix::ffi::{OsStrExt, OsStringExt};
-        use std::os::unix::fs::PermissionsExt;
         const NAME: &str =
             "session::helper::tests::only_the_tui_gets_herdr_env_and_only_when_it_is_unset";
         const CHILD_ENV: &str = "TASTY_TEST_HERDR_CHILD";
@@ -1706,7 +1705,7 @@ mod tests {
             let codex = bin.join("codex");
             let out = dir.path().join("out");
             std::fs::create_dir(&out).unwrap();
-            std::fs::write(
+            tasty_test_support::write_executable(
                 &codex,
                 format!(
                     "#!/bin/sh\nfor last; do :; done\nf={out}/\"$last\"\n\
@@ -1717,7 +1716,6 @@ mod tests {
                 ),
             )
             .unwrap();
-            std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
             let mut path = std::ffi::OsString::from(&bin);
             path.push(":");
             path.push(std::env::var_os("PATH").unwrap_or_default());

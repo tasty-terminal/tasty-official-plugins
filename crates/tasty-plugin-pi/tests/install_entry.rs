@@ -8,12 +8,14 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+
+#[path = "../src/test_support.rs"]
+mod test_support;
 
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -273,8 +275,7 @@ esac
 "#
         );
         let pi = self.root().join("bin").join("pi");
-        std::fs::write(&pi, script).unwrap();
-        std::fs::set_permissions(&pi, std::fs::Permissions::from_mode(0o755)).unwrap();
+        test_support::write_executable(&pi, script).unwrap();
     }
 
     /// The fake pi's records, one block per call.

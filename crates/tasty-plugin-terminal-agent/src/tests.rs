@@ -1,7 +1,7 @@
 use super::*;
 use std::{cell::RefCell, collections::HashMap};
 #[cfg(unix)]
-use std::{os::unix::fs::PermissionsExt, process::Command};
+use std::{path::Path, process::Command};
 use tasty_plugin_sdk::PluginError;
 
 #[derive(Default)]
@@ -166,6 +166,37 @@ fn spawn_rejects_unsupported_or_malformed_options_before_creating_a_surface() {
     });
 }
 
+/// Writes an executable file. Use this, not `fs::write` and a chmod, for a file that the test
+/// runs by its path.
+///
+/// A child process writes the file. If this process had it open for writing, a child that
+/// another test thread starts at that moment would hold a copy of the descriptor until its
+/// own exec, and running the file in that time fails with ETXTBSY ("Text file busy").
+#[cfg(unix)]
+fn write_executable(path: &Path, body: impl AsRef<[u8]>) -> std::io::Result<()> {
+    use std::io::{Error, Write};
+    use std::process::Stdio;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()?;
+    // The temporary drops the pipe, so that cat sees the end of the body.
+    let sent = child
+        .stdin
+        .take()
+        .expect("stdin is piped")
+        .write_all(body.as_ref());
+    let status = child.wait()?;
+    if !status.success() {
+        return Err(Error::other(format!("write {}: {status}", path.display())));
+    }
+    sent
+}
+
 // Runs the built command lines with sh and stand-in executables.
 #[cfg(unix)]
 #[test]
@@ -180,7 +211,7 @@ fn spawn_and_successive_restores_forward_options_without_shell_expansion() {
         }
         for name in ["omp", "node"] {
             let path = dir.join(name);
-            std::fs::write(
+            write_executable(
                 &path,
                 concat!(
                     "#!/bin/sh\n",
@@ -192,7 +223,6 @@ fn spawn_and_successive_restores_forward_options_without_shell_expansion() {
                 ),
             )
             .unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         let run = |line: &str| {
             let mut paths = vec![dir.to_path_buf()];

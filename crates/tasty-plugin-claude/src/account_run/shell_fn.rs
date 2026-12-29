@@ -324,7 +324,6 @@ mod tests {
     /// Sources the script twice in a shell whose stdin is not a terminal, then runs `claude`.
     #[cfg(unix)]
     fn typed(shell: &str, before: &str) -> Option<String> {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let bin = tmp.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
@@ -333,8 +332,7 @@ mod tests {
             ("helper", "echo helper \"$@\""),
         ] {
             let path = bin.join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            tasty_test_support::write_executable(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         }
         let file = tmp.path().join(FILE);
         let helper = bin.join("helper");

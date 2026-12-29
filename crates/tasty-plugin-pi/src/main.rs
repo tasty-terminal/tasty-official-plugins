@@ -163,3 +163,5 @@ mod notify_tests;
 mod result_tests;
 #[cfg(test)]
 mod start_tests;
+#[cfg(all(test, unix))]
+mod test_support;

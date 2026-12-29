@@ -5,7 +5,6 @@
 #[path = "../src/account_run/word.rs"]
 mod word;
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -83,8 +82,7 @@ fn has(shell: &str, home: &Path) -> bool {
 }
 
 fn script(path: &Path, body: &str) {
-    std::fs::write(path, body).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    tasty_test_support::write_executable(path, body).unwrap();
 }
 
 #[test]
@@ -104,7 +102,9 @@ fn every_shell_hands_the_same_argv_to_claude_through_the_helper() {
     let plugin_dir = dir.path().join("plug 'in\\ $dir");
     std::fs::create_dir(&plugin_dir).unwrap();
     let helper = plugin_dir.join("tasty-plugin-claude");
-    std::fs::copy(env!("CARGO_BIN_EXE_tasty-plugin-claude"), &helper).unwrap();
+    // `fs::copy`를 쓰지 않는다. 시험 프로세스가 실행할 파일을 쓰기로 열면 그 실행이 "Text file busy"로 거절될 수 있다.
+    let built = std::fs::read(env!("CARGO_BIN_EXE_tasty-plugin-claude")).unwrap();
+    tasty_test_support::write_executable(&helper, built).unwrap();
     let helper = helper.to_str().unwrap();
     let mut words = vec![
         word::shell_word(helper).unwrap(),

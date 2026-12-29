@@ -23,7 +23,7 @@ impl FakeCodex {
     pub(crate) fn new(mode: &str) -> FakeCodex {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("codex");
-        std::fs::write(
+        tasty_test_support::write_executable(
             &script,
             format!(
                 "#!/bin/sh\nD='{d}'\nprintf '%s\\n' \"CODEX_HOME=$CODEX_HOME\" \"$@\" >> \"$D/calls\"\nprintf -- '--\\n' >> \"$D/calls\"\ncase \"$(cat \"$D/mode\")\" in\nok) printf '{{}}' > \"$CODEX_HOME/auth.json\"; exit 0;;\nnoauth) exit 0;;\nfail) exit 3;;\nhang) exec sleep 600;;\nesac\n",
@@ -31,10 +31,6 @@ impl FakeCodex {
             ),
         )
         .unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
         std::fs::write(dir.path().join("mode"), mode).unwrap();
         FakeCodex { dir }
     }

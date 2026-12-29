@@ -43,8 +43,7 @@ impl Run {
 const CHECK_MARK: &str = "STAND-IN-CHECK:";
 
 fn script(path: &Path, body: &str) {
-    std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    tasty_test_support::write_executable(path, format!("#!/bin/sh\n{body}")).unwrap();
 }
 
 /// 셸이 사용자 시작 설정을 읽지 않게 한다. 시작 설정이 PATH 앞에 다른 `claude`를 두면 대역 대신 그것이
@@ -152,8 +151,7 @@ fn check(shell: &str, path: &str, stand_in: &str) -> String {
 
 /// 가짜 claude가 `exit_code`로 끝나게 하고, `prelude`를 실행한 셸에서 줄을 실행한다. 줄 끝의 CR은 대화형
 /// 셸의 제출 키이므로 하나만 떼고 넘긴다. `after`면 줄 뒤에 바깥 셸의 변수를 기록하고 줄의 종료 상태로
-/// 끝낸다(POSIX 셸 전용). 실행은 한 번에 하나씩 한다: 가짜 스크립트를 쓰는 동안 다른 시험이 띄운 자식이 그
-/// 쓰기 fd 사본을 쥐면 스크립트 실행이 "Text file busy"로 거절된다.
+/// 끝낸다(POSIX 셸 전용).
 fn run(shell: &str, prelude: &str, line: &str, exit_code: i32, after: bool) -> Run {
     run_with_env(shell, &[], prelude, line, exit_code, after)
 }
@@ -168,10 +166,6 @@ fn run_with_env(
     exit_code: i32,
     after: bool,
 ) -> Run {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _serial = LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let body = line.strip_suffix('\r').expect("one trailing CR");
     assert!(!body.ends_with('\r'), "a second CR: {line:?}");
     let dir = tempfile::tempdir().unwrap();
