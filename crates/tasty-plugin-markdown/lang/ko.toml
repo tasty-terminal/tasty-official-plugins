@@ -101,8 +101,8 @@ quote = "인용"
 # 각주 참조/backlink 앵커의 aria-label — render.rs::rewrite_footnote_event 가 조회.
 [markdown.footnote]
 ref_aria = "{}번 각주로 이동"
-backlink_aria = "각주 {}에서 본문으로 돌아가기"
-backlink_aria_nth = "각주 {0}의 {1}번째 참조로 돌아가기"
+backlink_aria = "{}번 각주에서 본문으로 돌아가기"
+backlink_aria_nth = "{0}번 각주의 {1}번째 참조로 돌아가기"
 
 [markdown.copy]
 label = "코드 복사"
