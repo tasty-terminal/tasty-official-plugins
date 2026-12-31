@@ -397,9 +397,9 @@ the index.
   The ten patterns look for:
   - `todo-number`: a TODO followed by a number, in any case, or a number with the
     Korean ordinal suffix `번` before the TODO.
-  - `conductor-ticket`: a numbered ticket of a local agent work list.
-  - `workspace-subdir`: a path from the local work folder into its TODO, plan, or
-    agent work sub folders.
+  - `work-list-ticket`: a numbered ticket in a named TODO list.
+  - `workspace-subdir`: a path from the local work folder into its TODO or plan
+    subfolders.
   - `dated-slug`: a design changelog slug, a date and a word joined by hyphens.
   - `anchor-number`: a TODO number inside a `#` anchor.
   - `local-folder`: a mention of the local agent folders. The shorter name counts only

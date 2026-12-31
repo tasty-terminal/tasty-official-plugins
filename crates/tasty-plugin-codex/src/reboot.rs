@@ -781,7 +781,7 @@ mod tests {
         );
         assert!(
             crate::handlers::require_target_surface(
-                &json!({ "surface": "conductor" }),
+                &json!({ "surface": "invalid" }),
                 &test_translator_for("en")
             )
             .is_err()

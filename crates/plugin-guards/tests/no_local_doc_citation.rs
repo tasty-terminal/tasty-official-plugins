@@ -4,7 +4,7 @@
 //! same check on the plugin files before they moved here.
 //!
 //! The ten patterns are listed in PATTERNS, and each find function describes its shape:
-//! numbered TODO citations, numbered conductor tickets, paths into the local work folder,
+//! numbered TODO citations, numbered work list tickets, paths into the local work folder,
 //! dated design changelog slugs, TODO numbers in anchors, mentions of the local agent
 //! folders, TODO in prose, zero-padded split numbers, dotted plan coordinates, and review
 //! round numbers. The first six ignore case. Prose TODO is not checked in Markdown, so
@@ -78,9 +78,9 @@ type Finder = fn(&str) -> Option<String>;
 const PATTERNS: &[(&str, &str, Finder)] = &[
     ("todo-number", "numbered TODO citation", find_todo_number),
     (
-        "conductor-ticket",
-        "numbered conductor ticket",
-        find_conductor_ticket,
+        "work-list-ticket",
+        "numbered work list ticket",
+        find_work_list_ticket,
     ),
     (
         "workspace-subdir",
@@ -161,7 +161,7 @@ fn is_pruned_dir(path: &Path, name: &str) -> bool {
 }
 
 /// Sub folders of the local work folder that the path pattern reports.
-const FORBIDDEN_SUBDIRS: &[&str] = &["todo-conductor", "todo", "plans", "conductor"];
+const FORBIDDEN_SUBDIRS: &[&str] = &["todo", "plans"];
 
 /// Home prefixes right before the folder name, one path separator run stripped.
 const HOME_PREFIXES: &[&str] = &["~", "$home", "%userprofile%"];
@@ -257,19 +257,23 @@ fn korean_ordinal_start(line: &str, todo_at: usize) -> Option<usize> {
     (num_start < digits.len()).then_some(num_start)
 }
 
-/// `todo-conductor` in any case, a run of separators, and a number.
-fn find_conductor_ticket(line: &str) -> Option<String> {
+/// Match numbered tickets in named work lists without depending on a specific list name.
+fn find_work_list_ticket(line: &str) -> Option<String> {
     let lower = line.to_ascii_lowercase();
     let bytes = lower.as_bytes();
-    let needle = "todo-conductor";
-    let mut from = 0;
-    while let Some(pos) = lower[from..].find(needle) {
-        let start = from + pos;
-        let i = skip_run(bytes, start + needle.len(), b" \t/_-");
-        if let Some(end) = digits_end(bytes, i) {
-            return Some(line[start..end].to_string());
+    for (start, prefix) in lower.match_indices("todo-") {
+        let name = start + prefix.len();
+        let mut end = name;
+        while bytes.get(end).is_some_and(u8::is_ascii_alphabetic) {
+            end += 1;
         }
-        from = start + needle.len();
+        let number = skip_run(bytes, end, b" \t/_-");
+        if end > name
+            && number > end
+            && let Some(stop) = digits_end(bytes, number)
+        {
+            return Some(line[start..stop].to_string());
+        }
     }
     None
 }
@@ -1154,7 +1158,7 @@ macro_rules! fx {
 /// The ten pattern ids, in table order.
 const IDS: &[&str] = &[
     "todo-number",
-    "conductor-ticket",
+    "work-list-ticket",
     "workspace-subdir",
     "dated-slug",
     "anchor-number",
@@ -1171,10 +1175,7 @@ const IDS: &[&str] = &[
 fn lines_by_pattern() -> Vec<(&'static str, String)> {
     let mut lines = vec![
         ("todo-number", fx!("see todo", " 7391").to_string()),
-        (
-            "conductor-ticket",
-            fx!("todo-conductor", "/6047").to_string(),
-        ),
+        ("work-list-ticket", fx!("todo-list", "/6047").to_string()),
         // The identifier prefix keeps the folder mention pattern out of this line.
         (
             "workspace-subdir",
@@ -1304,29 +1305,23 @@ fn todo_number_catches_bracketed_numbers() {
 }
 
 #[test]
-fn conductor_ticket_catches_numbered_tickets() {
+fn work_list_ticket_catches_numbered_tickets() {
     let cases: &[(&str, Option<&str>)] = &[
         (
-            fx!("todo-conductor", "/6047 here"),
-            Some(fx!("todo-conductor", "/6047")),
+            fx!("todo-list", "/6047 here"),
+            Some(fx!("todo-list", "/6047")),
         ),
-        (
-            fx!("TODO-CONDUCTOR", " 6047"),
-            Some(fx!("TODO-CONDUCTOR", " 6047")),
-        ),
-        (
-            fx!("todo-conductor", "//6047"),
-            Some(fx!("todo-conductor", "//6047")),
-        ),
-        (
-            fx!("todo-conductor", "  6047"),
-            Some(fx!("todo-conductor", "  6047")),
-        ),
-        ("todo-conductor folder", None),
-        (fx!("todo-conductor", "#6047"), None),
+        (fx!("TODO-LIST", " 6047"), Some(fx!("TODO-LIST", " 6047"))),
+        (fx!("todo-list", "//6047"), Some(fx!("todo-list", "//6047"))),
+        (fx!("todo-list", "  6047"), Some(fx!("todo-list", "  6047"))),
+        (fx!("todo-queue", "-12"), Some(fx!("todo-queue", "-12"))),
+        ("todo-list folder", None),
+        ("todo-list2", None),
+        ("todo-/42", None),
+        (fx!("todo-list", "#6047"), None),
     ];
     for (line, want) in cases {
-        assert_eq!(find_conductor_ticket(line).as_deref(), *want, "{line}");
+        assert_eq!(find_work_list_ticket(line).as_deref(), *want, "{line}");
     }
 }
 
@@ -1371,10 +1366,7 @@ fn anchor_number_catches_numbers_in_anchors() {
     assert!(find_anchor_number(fx!("[link](x.md#a-todo", "-7391-b)")).is_some());
     assert!(find_anchor_number(fx!("[link](x.md#a-TODO", "-7391-b)")).is_some());
     assert!(find_anchor_number(fx!("[link](x.md#a-todo", "--7391)")).is_some());
-    assert_eq!(
-        find_anchor_number("[link](x.md#todo-conductor-guide)"),
-        None
-    );
+    assert_eq!(find_anchor_number("[link](x.md#todo-list-guide)"), None);
     assert_eq!(find_anchor_number(fx!("[link](x.md#todo", "7391)")), None);
     assert_eq!(find_anchor_number("# a plain heading"), None);
 }

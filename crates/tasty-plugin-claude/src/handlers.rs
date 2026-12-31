@@ -1778,7 +1778,7 @@ mod tests {
         );
 
         // ③ 숫자가 아니다 — 거부하고, "missing" 이라고 답하지 않는다.
-        let e = require_target_surface(&json!({ "surface_id": "conductor" }), &tr).unwrap_err();
+        let e = require_target_surface(&json!({ "surface_id": "invalid" }), &tr).unwrap_err();
         let m = format!("{e:?}");
         assert!(m.contains("32 bits"), "{m}");
         assert!(!m.contains("Missing"), "값이 왔는데 없다고 답한다: {m}");

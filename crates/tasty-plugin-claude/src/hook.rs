@@ -5497,7 +5497,7 @@ mod tests {
     #[test]
     fn a_non_numeric_surface_is_rejected_and_does_not_fall_back_to_env() {
         for bad in [
-            json!({ "surface": "conductor" }),
+            json!({ "surface": "invalid" }),
             json!({ "surface_id": "7x" }),
         ] {
             let err = resolve_surface_id_from(&bad, Some("42"), &test_translator())

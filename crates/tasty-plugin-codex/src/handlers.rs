@@ -1714,10 +1714,10 @@ mod tests {
             u32::MAX
         );
 
-        let e = require_u32(&json!({ "surface": "conductor" }), "surface", &tr).unwrap_err();
+        let e = require_u32(&json!({ "surface": "invalid" }), "surface", &tr).unwrap_err();
         let m = e.message.clone();
         assert!(
-            m.contains(&malformed_msg(&tr, "surface", "\"conductor\"")),
+            m.contains(&malformed_msg(&tr, "surface", "\"invalid\"")),
             "{m}"
         );
         assert!(

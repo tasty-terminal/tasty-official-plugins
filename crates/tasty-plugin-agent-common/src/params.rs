@@ -148,7 +148,7 @@ mod tests {
             })
         );
         assert!(matches!(
-            u32_field(&json!({ "child": "conductor" }), "child"),
+            u32_field(&json!({ "child": "invalid" }), "child"),
             Err(U32FieldError::Malformed { .. })
         ));
     }
