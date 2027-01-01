@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 pub mod fake_gh;
+#[cfg(unix)]
 pub mod gate_env;
 pub mod git_env;
 
