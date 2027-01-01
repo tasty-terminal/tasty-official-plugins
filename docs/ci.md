@@ -604,7 +604,12 @@ script on each commit and push.
   ignoring the query and commit fragment. When several repositories supply the same
   name, only plugins that link the changed copy need a bump. If either lock file lists
   the same name twice for one repository URL, the check is undecidable when any plugin
-  links that name. A crate at the root
+  links that name. If a plugin links a package from a new URL at a commit already
+  locked for that package, the check prints a note and requires no bump for the pin.
+  The note reports a move from a specific URL only when exactly one previous URL for
+  that commit disappears from the package's lock entries and exactly one new URL
+  appears at that commit. Otherwise it lists all the URLs that previously supplied
+  the commit for that package. A crate at the root
   of its git repository is compared as the whole repository (`judge_pin_moves`). A pin
   move whose changed paths git cannot list is undecidable, and a changed submodule or
   link without its target counts as changed (`pin_package_changed`). Its tests, benches,
@@ -762,7 +767,8 @@ script on each commit and push.
   crate on every commit, and a move to crates.io once per release, as above. When the
   lock rows of the patched package stay the same, no bump is needed. A git package that
   moves to another repository at another commit counts as new in `Cargo.lock`. The same
-  commit at another URL is no move. An edition inherited from the
+  commit at another URL is no pin move and gets the note described above when a
+  plugin links the package. An edition inherited from the
   workspace is read from the nearest manifest above the crate that has a `[workspace]`
   table; at a move of the same url, an edition that the new commit inherits from another
   manifest stops the check unless both commits take it from the root manifest of the

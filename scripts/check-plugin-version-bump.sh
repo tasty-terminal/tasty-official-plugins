@@ -2725,6 +2725,7 @@ PIN_SUMMARY=""
 judge_pin_moves() {
     local before_lock="$BEFORE_REV:Cargo.lock" after_lock key url old new name side versions
     local dirs_old dirs_new d_old d_new rc reason vb va label plugins p e_new
+    local kind ver sha from
     exists_at "$before_lock" || die "cannot read Cargo.lock at $BEFORE_REV."
     exists_at "$(after_ref Cargo.lock)" \
         || die "cannot read Cargo.lock at ${AFTER_PREFIX:-the index}."
@@ -2734,9 +2735,11 @@ judge_pin_moves() {
     # Pair by name and URL, ignoring the reference query and commit fragment. A new
     # URL at a previously locked commit of the same name is no move. Otherwise the
     # package is new at that URL, so there is no old commit to read there.
+    # Report a change from one URL to another only for a unique replacement.
     # Each move carries the URL, old and new commits, name and both lock versions.
     : > "$WORK/pin.dups" || die "cannot write the work directory."
-    DUPS="$WORK/pin.dups" awk -F '\t' '
+    : > "$WORK/pin.relocated" || die "cannot write the work directory."
+    DUPS="$WORK/pin.dups" RELOCATED="$WORK/pin.relocated" awk -F '\t' '
         BEGIN { OFS = "\t" }
         $3 ~ /^git\+/ {
             url = $3; sub(/^git\+/, "", url); sub(/[?#].*$/, "", url)
@@ -2748,18 +2751,46 @@ judge_pin_moves() {
 
             key = $1 SUBSEP url
             if (side == "before") {
+                if (!listed[$1, sha, url]++) {
+                    urls = same[$1, sha]
+                    same[$1, sha] = urls (urls == "" ? "" : OFS) url
+                }
                 old[key] = sha
                 version[key] = $2
-                same[$1, sha] = 1
-            } else if (key in old) {
+                next
+            }
+            after[key] = 1
+            if (key in old) {
                 if (old[key] != sha) print url, old[key], sha, $1, version[key], $2
             } else if (!(($1, sha) in same)) {
                 print url, "-", sha, $1, "<none>", $2
+            } else {
+                candidate[++nc] = $1 OFS $2 OFS sha OFS url
+                newcount[$1, sha]++
             }
         }
         END {
             for (i = 1; i <= n; i++)
                 print duplicate[i], versions[duplicate[i]] > ENVIRON["DUPS"]
+
+            for (i = 1; i <= nc; i++) {
+                split(candidate[i], fields, OFS)
+                name = fields[1]; sha = fields[3]
+                urls = same[name, sha]
+                total = split(urls, before, OFS)
+                gone = 0
+                for (j = 1; j <= total; j++) {
+                    if ((name, before[j]) in after) continue
+                    from = before[j]
+                    gone++
+                }
+                if (gone == 1 && newcount[name, sha] == 1)
+                    print "moved", candidate[i], from > ENVIRON["RELOCATED"]
+                else {
+                    gsub(OFS, ", ", urls)
+                    print "same", candidate[i], urls > ENVIRON["RELOCATED"]
+                }
+            }
         }' "$WORK/lock.before" "$WORK/lock.after" | sort > "$WORK/pin.moves" \
         || die "cannot compare the git sources in Cargo.lock."
 
@@ -2769,6 +2800,17 @@ judge_pin_moves() {
         plugins_linking "$name"
         [ -z "$LINKED" ] || die "Cargo.lock ($side) locks $name from $url more than once (versions: $versions); judge the plugin versions by hand."
     done < "$WORK/pin.dups"
+
+    sort -o "$WORK/pin.relocated" "$WORK/pin.relocated" || die "cannot sort the git source changes."
+    while IFS=$'\t' read -r kind name ver sha url from; do
+        plugins_linking_source "$name" "$url"
+        [ -n "$LINKED" ] || continue
+        if [ "$kind" = moved ]; then
+            note "$name $ver: source moved from $from to $url at the same commit ${sha:0:8}; no bump needed for it."
+        else
+            note "$name $ver: Cargo.lock (after) locks commit ${sha:0:8} from $url, a URL new for this package; Cargo.lock (before) has that commit from $from; no bump needed for it."
+        fi
+    done < "$WORK/pin.relocated"
 
     # Moves are sorted by repository and commit pair. Open each pair once,
     # on the first package linked from that repository by a plugin.

@@ -2006,20 +2006,40 @@ mod pin_sources {
         );
     }
 
+    impl PinFixture {
+        fn clone_url(&self, src: &str, dest: &str) -> String {
+            run_git(self._tmp.path(), &["clone", "-q", src, dest]);
+            format!("file://{}", self._tmp.path().join(dest).display())
+        }
+
+        fn relocate_second_source(&self) -> String {
+            let (other, url) = self.with_second_source("0.2.0", false, false);
+            let rev = git_out(&other, &["rev-parse", "HEAD"]);
+            let clone = self.clone_url("tasty-other", "tasty-clone");
+            self.edit_root(&url, &clone);
+            self.cargo(&["metadata", "--format-version", "1"]);
+            let lock = fs::read_to_string(self.repo.join("Cargo.lock")).expect("lock");
+            assert!(lock.contains(&clone), "{lock}");
+            format!(
+                "tasty-a 0.2.0: source moved from {url} to {clone} at the same commit {}",
+                &rev[..8]
+            )
+        }
+
+        fn link_mirror(&self) -> String {
+            let mirror = self.clone_url("tasty", "mirror");
+            self.link_from_beta("tasty-a-other", &mirror, &self.pinned_rev());
+            let lock = fs::read_to_string(self.repo.join("Cargo.lock")).expect("lock");
+            assert_eq!(lock.matches("name = \"tasty-a\"").count(), 2, "{lock}");
+            mirror
+        }
+    }
+
     #[test]
     fn a_second_source_at_the_same_commit_of_another_url_moves_no_pin() {
         let f = PinFixture::new();
-        let (_, url) = f.with_second_source("0.2.0", false, false);
-        run_git(
-            f._tmp.path(),
-            &["clone", "-q", "tasty-other", "tasty-clone"],
-        );
-        let clone = format!("file://{}", f._tmp.path().join("tasty-clone").display());
-        f.edit_root(&url, &clone);
-        f.cargo(&["metadata", "--format-version", "1"]);
+        let note = f.relocate_second_source();
         f.commit("get the second copy at the same commit from a clone");
-        let lock = fs::read_to_string(f.repo.join("Cargo.lock")).expect("lock");
-        assert!(lock.contains(&clone), "{lock}");
         let (code, text) = f.check(&HEAD_RANGE);
         assert_eq!(code, 1, "{text}");
         assert!(
@@ -2030,12 +2050,123 @@ mod pin_sources {
             assert!(has_entry_reason(&text, p, "tasty-a-other"), "{text}");
             assert_eq!(reasons_of(&text, p).len(), 1, "{text}");
         }
+        assert_eq!(text.matches(&note).count(), 1, "{text}");
+        assert_eq!(text.matches("source moved from").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn staged_mode_notes_a_same_commit_url_change() {
+        let f = PinFixture::new();
+        let note = f.relocate_second_source();
+        f.git(&["add", "-A"]);
+        let (_, text) = f.check(&["--staged"]);
+        assert_eq!(text.matches(&note).count(), 1, "{text}");
+    }
+
+    #[test]
+    fn a_copy_added_at_an_already_locked_commit_names_no_move() {
+        let f = PinFixture::new();
+        let mirror = f.link_mirror();
+        let (_, text) = f.check(&HEAD_RANGE);
+        assert!(!text.contains("source moved from"), "{text}");
+        assert!(!text.contains("new in Cargo.lock"), "{text}");
+        let commit = &f.pinned_rev()[..8];
+        assert!(
+            text.contains(&format!("locks commit {commit} from {mirror}")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("has that commit from {}", f.tasty_url())),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn two_sources_at_one_commit_that_both_change_url_are_not_paired() {
+        let f = PinFixture::new();
+        let mirror = f.link_mirror();
+        let first = f.clone_url("tasty", "c1");
+        let second = f.clone_url("tasty", "c2");
+        let original = f.tasty_url();
+        f.edit_root(&mirror, &second);
+        f.edit_tasty_a_entry(|line| line.replace(&original, &first));
+        f.commit("use two new URLs for tasty-a");
+
+        // Check each ambiguity separately as well as both together.
+        let commit = &f.pinned_rev()[..8];
+        let both = format!("{mirror}, {original}");
+        let check_urls = |base: &str, previous: &str, urls: &[&str]| {
+            let (_, text) = f.check(&["--range", base, "HEAD"]);
+            assert!(!text.contains("source moved from"), "{text}");
+            assert!(!text.contains("new in Cargo.lock"), "{text}");
+            assert!(!text.contains("cannot read"), "{text}");
+            for url in urls {
+                let new = format!("locks commit {commit} from {url}");
+                let old = format!("has that commit from {previous}");
+                assert!(
+                    text.lines().any(|l| l.contains(&new) && l.contains(&old)),
+                    "{text}"
+                );
+            }
+        };
+        check_urls("HEAD^", &both, &[&first, &second]);
+        check_urls("HEAD~2", &original, &[&first, &second]);
+
+        f.edit_root(&second, &first);
+        f.cargo(&["metadata", "--format-version", "1"]);
+        f.commit("share a single new URL for tasty-a");
+        check_urls("HEAD~2", &both, &[&first]);
+    }
+
+    fn relocate_helper_dependency() -> PinFixture {
+        let f = PinFixture::new();
+        let mirror = f.clone_url("tasty", "mirror");
+        let clone = f.clone_url("tasty", "clone");
+        let helper = "crates/helper/Cargo.toml";
+        let rev = f.pinned_rev();
+        f.write(
+            helper,
+            &format!(
+                "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+                 [dependencies]\ntasty-a = {{ git = \"{mirror}\", rev = \"{rev}\" }}\n"
+            ),
+        );
+        f.write("crates/helper/src/lib.rs", "pub fn helper() {}\n");
+        f.cargo(&["metadata", "--format-version", "1"]);
+        f.commit("only a non-plugin uses the mirror");
+        f.edit_file(helper, &mirror, &clone);
+        f.cargo(&["metadata", "--format-version", "1"]);
+        f.commit("switch the helper to a clone");
+        let lock = fs::read_to_string(f.repo.join("Cargo.lock")).expect("lock");
+        assert!(lock.contains(&clone) && !lock.contains(&mirror), "{lock}");
+        f
+    }
+
+    #[test]
+    fn a_same_commit_url_change_no_plugin_links_prints_no_note() {
+        let f = relocate_helper_dependency();
+        let (code, text) = f.check(&HEAD_RANGE);
+        assert_eq!(code, 0, "{text}");
+        assert!(!text.contains("at the same commit"), "{text}");
+        assert!(!text.contains("a URL new for this package"), "{text}");
     }
 
     fn check_edited_tree(edit: &str) -> (i32, String) {
         let f = PinFixture::new();
         f.move_second_source("0.2.0", false, false);
         f.commit("move the second source");
+        check_tree_with_edit(&f, edit)
+    }
+
+    #[test]
+    fn a_same_commit_url_change_with_an_unknown_tree_source_is_undecidable() {
+        let f = relocate_helper_dependency();
+        let out = check_tree_with_edit(&f, "/^tasty-a /s|/tasty?|/unknown-source?|g");
+        assert_undecidable_with(&out, "Cargo.lock (after) has no git source");
+        assert!(out.1.contains("unknown-source"), "{}", out.1);
+    }
+
+    fn check_tree_with_edit(f: &PinFixture, edit: &str) -> (i32, String) {
         let bin = f._tmp.path().join("bin");
         support::write_executable(
             &bin.join("cargo"),
@@ -10010,6 +10141,17 @@ fn the_same_commit_at_another_url_is_no_move() {
     let (code, text) = f.check(&HEAD_RANGE);
     assert_eq!(code, 0, "{text}");
     assert!(!text.contains("shipped content changed"), "{text}");
+    let note = format!(
+        "source moved from {} to {} at the same commit {}",
+        f.side_url("patch-src"),
+        f.side_url("patch-clone"),
+        &rev[..8]
+    );
+    assert_eq!(text.matches(&note).count(), 1, "{text}");
+    assert!(
+        text.contains("note: [patch] crates-io.ext changed; judged through Cargo.lock"),
+        "{text}"
+    );
 
     let next = f.side_commit(
         "patch-clone",
@@ -10019,6 +10161,7 @@ fn the_same_commit_at_another_url_is_no_move() {
     f.commit("one more commit in the clone");
     let (code, text) = f.check(&["--range", "HEAD~2", "HEAD"]);
     assert_eq!(code, 1, "{text}");
+    assert!(!text.contains("at the same commit"), "{text}");
     for p in ["alpha", "beta"] {
         let reasons = reasons_of(&text, p);
         assert!(
