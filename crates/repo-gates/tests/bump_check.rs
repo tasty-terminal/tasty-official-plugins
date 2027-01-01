@@ -1998,12 +1998,8 @@ mod pin_sources {
                 && r.contains("new in Cargo.lock")),
             "{text}"
         );
-        assert!(
-            !reasons_of(&text, "alpha")
-                .iter()
-                .any(|r| r.contains("new in Cargo.lock")),
-            "{text}"
-        );
+        assert!(!text.contains("crates/tasty-plugin-alpha:"), "{text}");
+        assert_eq!(reasons_of(&text, "beta").len(), 1, "{text}");
     }
 
     impl PinFixture {
@@ -2041,17 +2037,14 @@ mod pin_sources {
         let note = f.relocate_second_source();
         f.commit("get the second copy at the same commit from a clone");
         let (code, text) = f.check(&HEAD_RANGE);
-        assert_eq!(code, 1, "{text}");
-        assert!(
-            !text.contains("cannot read") && !text.contains("new in Cargo.lock"),
-            "{text}"
-        );
+        assert!(!text.contains("cannot read"), "{text}");
+        assert!(!text.contains("new in Cargo.lock"), "{text}");
         for p in ["alpha", "beta"] {
-            assert!(has_entry_reason(&text, p, "tasty-a-other"), "{text}");
-            assert_eq!(reasons_of(&text, p).len(), 1, "{text}");
+            assert!(!has_entry_reason(&text, p, "tasty-a-other"), "{text}");
         }
         assert_eq!(text.matches(&note).count(), 1, "{text}");
         assert_eq!(text.matches("source moved from").count(), 1, "{text}");
+        assert_same_commit((code, text), "tasty-a-other");
     }
 
     #[test]
@@ -2059,8 +2052,9 @@ mod pin_sources {
         let f = PinFixture::new();
         let note = f.relocate_second_source();
         f.git(&["add", "-A"]);
-        let (_, text) = f.check(&["--staged"]);
-        assert_eq!(text.matches(&note).count(), 1, "{text}");
+        let out = f.check(&["--staged"]);
+        assert_eq!(out.1.matches(&note).count(), 1, "{}", out.1);
+        assert_same_commit(out, "tasty-a-other");
     }
 
     #[test]
@@ -2202,6 +2196,429 @@ mod pin_sources {
             "beta",
             "tasty-a 0.2.0 → 0.2.0 (tasty-other ",
         );
+    }
+
+    fn assert_same_commit((code, text): (i32, String), key: &str) {
+        assert_eq!(code, 0, "{text}");
+        let entry = format!("Cargo.toml [workspace.dependencies] {key}:");
+        assert!(
+            text.lines()
+                .any(|l| l.contains(&entry) && l.contains("locked at the same commit")),
+            "{text}"
+        );
+    }
+
+    impl PinFixture {
+        fn set_source(&self, key: &str, url: &str, spec: &str) {
+            let root = fs::read_to_string(self.repo.join("Cargo.toml")).expect("read");
+            let line = root
+                .lines()
+                .find(|l| l.starts_with(&format!("{key} = ")))
+                .expect("dependency");
+            let tail = if spec.is_empty() {
+                String::new()
+            } else {
+                format!(", {spec}")
+            };
+            self.edit_root(line, &format!("{key} = {{ git = \"{url}\"{tail} }}"));
+            self.cargo(&["metadata", "--format-version", "1"]);
+        }
+
+        fn reference(&self, kind: &str, name: &str, sha: &str) -> String {
+            if kind == "rev" {
+                let rev = if name == "same" { &sha[..12] } else { sha };
+                return format!("rev = \"{rev}\"");
+            }
+            run_git(&self.tasty, &[kind, name, sha]);
+            format!("{kind} = \"{name}\"")
+        }
+
+        fn lock(&self) -> String {
+            fs::read_to_string(self.repo.join("Cargo.lock")).expect("read")
+        }
+    }
+
+    fn check_reference(kind: &str) {
+        let f = PinFixture::new();
+        let url = f.tasty_url();
+        let seed = f.pinned_rev();
+        if kind != "rev" {
+            let spec = f.reference(kind, "first", &seed);
+            f.set_source("tasty-a", &url, &spec);
+            f.set_source("tasty-b", &url, &spec);
+            f.commit("name the first commit");
+        }
+        let base = git_out(&f.repo, &["rev-parse", "HEAD"]);
+        f.tasty_write("README.md", "read me\n");
+        let docs = f.tasty_commit("change only documentation");
+        f.tasty_write(A_LIB, "pub fn a() -> u32 { 3 }\n");
+        let changed = f.tasty_commit("change only tasty-a");
+        for (name, rev) in [("same", seed), ("docs", docs), ("changed", changed)] {
+            let spec = f.reference(kind, name, &rev);
+            f.set_source("tasty-a", &url, &spec);
+            f.set_source("tasty-b", &url, &spec);
+            f.commit(name);
+            let out = f.check(&["--range", &base, "HEAD"]);
+            if name == "same" {
+                assert_same_commit(out, "tasty-a");
+                continue;
+            }
+            assert_eq!(
+                out.1.matches("judged as a pin move").count(),
+                2,
+                "{}",
+                out.1
+            );
+            if name == "docs" {
+                assert_eq!(out.0, 0, "{}", out.1);
+            } else {
+                assert_only_pin(out, "alpha", "tasty-a 0.1.0 → 0.1.0 (tasty ");
+            }
+        }
+    }
+
+    #[test]
+    fn a_rev_change_is_judged_by_the_locked_commit() {
+        check_reference("rev");
+    }
+
+    #[test]
+    fn a_tag_change_is_judged_by_the_locked_commit() {
+        check_reference("tag");
+    }
+
+    #[test]
+    fn a_branch_change_is_judged_by_the_locked_commit() {
+        check_reference("branch");
+    }
+
+    #[test]
+    fn switching_rev_to_a_tag_and_then_the_default_branch_keeps_the_commit() {
+        let f = PinFixture::new();
+        let (url, rev) = (f.tasty_url(), f.pinned_rev());
+        let tag = f.reference("tag", "v1", &rev);
+        for (spec, query) in [(tag.as_str(), "?tag=v1"), ("", "")] {
+            f.set_source("tasty-a", &url, spec);
+            assert!(f.lock().contains(&format!("git+{url}{query}#{rev}")));
+            f.commit("change the reference kind");
+            let out = f.check(&HEAD_RANGE);
+            assert!(!out.1.contains("source moved"), "{}", out.1);
+            assert_same_commit(out, "tasty-a");
+        }
+    }
+
+    #[test]
+    fn switching_rev_to_a_branch_at_a_changed_commit_flags_the_closure() {
+        let f = PinFixture::new();
+        f.tasty_write(A_LIB, "pub fn a() -> u32 { 3 }\n");
+        let branch = f.reference("branch", "next", &f.tasty_commit("change a"));
+        f.set_source("tasty-a", &f.tasty_url(), &branch);
+        f.commit("switch to the branch");
+        assert_only_pin(
+            f.check(&HEAD_RANGE),
+            "alpha",
+            "tasty-a 0.1.0 → 0.1.0 (tasty ",
+        );
+    }
+
+    #[test]
+    fn a_tag_with_special_characters_is_resolved() {
+        let f = PinFixture::new();
+        let tag = f.reference("tag", "v1+x#y", &f.pinned_rev());
+        f.set_source("tasty-a", &f.tasty_url(), &tag);
+        assert!(f.lock().contains("?tag=v1%2Bx%23y#"));
+        f.commit("use an encoded tag");
+        assert_same_commit(f.check(&HEAD_RANGE), "tasty-a");
+    }
+
+    #[test]
+    fn a_same_commit_source_move_only_needs_a_bump_with_another_field_change() {
+        for other in ["", ", default-features = false"] {
+            let f = PinFixture::new();
+            let clone = f.clone_url("tasty", "mirror");
+            let spec = format!("rev = \"{}\"{other}", f.pinned_rev());
+            f.set_source("tasty-b", &clone, &spec);
+            assert!(f.lock().contains(&format!("git+{clone}?rev=")));
+            f.commit("use the mirror");
+            let out = f.check(&HEAD_RANGE);
+            assert!(out.1.contains("source moved from"), "{}", out.1);
+            if other.is_empty() {
+                assert_same_commit(out, "tasty-b");
+            } else {
+                assert_eq!(out.0, 1, "{}", out.1);
+                assert!(has_entry_reason(&out.1, "beta", "tasty-b"), "{}", out.1);
+                assert!(out.1.contains("default-features = false"), "{}", out.1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_source_move_to_another_commit_is_judged_as_new() {
+        let f = PinFixture::new();
+        let clone = f.clone_url("tasty", "mirror");
+        let dir = f._tmp.path().join("mirror");
+        init_repo(&dir);
+        write(&dir, "README.md", "a new commit\n");
+        commit_all(&dir, "same crate");
+        let rev = git_out(&dir, &["rev-parse", "HEAD"]);
+        f.set_source("tasty-b", &clone, &format!("rev = \"{rev}\""));
+        f.commit("use a new commit in the mirror");
+        let out = f.check(&HEAD_RANGE);
+        assert!(out.1.contains("judged as a pin move"), "{}", out.1);
+        assert!(out.1.contains("new in Cargo.lock"), "{}", out.1);
+        assert_only_pin(out, "beta", "tasty-b <none> → 0.1.0 (mirror (new)");
+    }
+
+    #[test]
+    fn a_spelling_change_of_a_shared_source_passes_with_a_note() {
+        let f = PinFixture::new();
+        let lock = f.lock();
+        let spec = format!("rev = \"{}\"", f.pinned_rev());
+        f.set_source("tasty-b", &format!("{}/", f.tasty_url()), &spec);
+        assert_eq!(f.lock(), lock);
+        f.commit("spell one shared URL differently");
+        assert_same_commit(f.check(&HEAD_RANGE), "tasty-b");
+    }
+
+    #[test]
+    fn a_stale_lock_is_undecidable_for_url_tag_and_rev_changes() {
+        for kind in ["url", "tag", "rev"] {
+            let f = PinFixture::new();
+            let lock = f.lock();
+            if kind == "url" {
+                let clone = f.clone_url("tasty", "mirror");
+                f.set_source("tasty-a", &clone, &format!("rev = \"{}\"", f.pinned_rev()));
+            } else {
+                f.tasty_write(A_LIB, "pub fn a() -> u32 { 3 }\n");
+                let spec = f.reference(kind, "next", &f.tasty_commit("change a"));
+                f.set_source("tasty-a", &f.tasty_url(), &spec);
+            }
+            // Fetch the new source for offline tree, then commit just the manifest.
+            assert_ne!(f.lock(), lock);
+            f.write("Cargo.lock", &lock);
+            f.commit("forget to update the lock");
+            assert_undecidable_with(
+                &f.check(&HEAD_RANGE),
+                "Cargo.lock does not resolve [workspace.dependencies] tasty-a",
+            );
+        }
+    }
+
+    #[test]
+    fn a_stale_before_reference_cannot_establish_the_old_commit() {
+        let f = PinFixture::new();
+        let (url, rev) = (f.tasty_url(), f.pinned_rev());
+        let lock = f.lock();
+        f.set_source("tasty-a", &url, &f.reference("tag", "v1", &rev));
+        f.write("Cargo.lock", &lock);
+        f.commit("forget the first tag in the lock");
+        f.set_source("tasty-a", &url, &f.reference("tag", "v2", &rev));
+        f.commit("lock the second tag");
+        assert_undecidable_with(
+            &f.check(&HEAD_RANGE),
+            "Cargo.lock (before) does not resolve",
+        );
+    }
+
+    #[test]
+    fn two_different_unreadable_references_do_not_cancel_out() {
+        let f = PinFixture::new();
+        for tag in ["v1", "v2"] {
+            let spec = f.reference("tag", tag, &f.pinned_rev());
+            f.set_source("tasty-a", &f.tasty_url(), &spec.replace('v', "\\u0076"));
+            f.commit(tag);
+        }
+        assert_undecidable_with(&f.check(&HEAD_RANGE), "git source cannot be read");
+    }
+
+    #[test]
+    fn a_reference_that_another_dependency_already_locks_is_undecidable() {
+        let f = PinFixture::new();
+        f.add_second_reference();
+        let lock = f.lock();
+        let (url, rev) = (f.tasty_url(), f.pinned_rev());
+        // Even selecting the first row by reference would hide the ambiguity.
+        f.edit_root(
+            &format!("tasty-a = {{ git = \"{url}\""),
+            &format!("tasty-a = {{ git = \"{url}/\""),
+        );
+        assert_eq!(f.lock(), lock);
+        f.commit("change the spelling of the first source");
+        assert_undecidable_with(
+            &f.check(&HEAD_RANGE),
+            "Cargo.lock does not resolve [workspace.dependencies] tasty-a",
+        );
+
+        let next = git_out(&f.tasty, &["rev-parse", "HEAD"]);
+        // The offline tree for the spelling check can rewrite the working lock.
+        f.write("Cargo.lock", &lock);
+        f.edit_root(
+            &format!("tasty-a = {{ git = \"{url}/\", rev = \"{rev}\" }}"),
+            &format!("tasty-a = {{ git = \"{url}\", rev = \"{next}\" }}"),
+        );
+        f.commit("move to the reference already locked by beta");
+        assert_eq!(
+            git_out(&f.repo, &["diff", "HEAD^", "HEAD", "--", "Cargo.lock"]),
+            ""
+        );
+        assert_undecidable_with(
+            &f.check(&HEAD_RANGE),
+            "Cargo.lock does not resolve [workspace.dependencies] tasty-a",
+        );
+    }
+
+    #[test]
+    fn switching_to_a_different_commit_already_locked_for_beta_cannot_pass() {
+        let f = PinFixture::new();
+        let (other, url) = f.with_second_source("0.2.0", false, false);
+        let rev = git_out(&other, &["rev-parse", "HEAD"]);
+        let before = f.lock();
+        f.set_source("tasty-a", &url, &format!("rev = \"{rev}\""));
+        assert_ne!(f.lock(), before);
+        f.commit("use beta's copy of tasty-a for alpha too");
+        assert_undecidable_with(&f.check(&HEAD_RANGE), "already locked");
+    }
+
+    #[test]
+    fn staged_mode_reads_the_index_lock_for_a_tag_or_url_change() {
+        for mirror in [false, true] {
+            let f = PinFixture::new();
+            let rev = f.pinned_rev();
+            let tag = f.reference("tag", "v1", &rev);
+            f.set_source("tasty-a", &f.tasty_url(), &tag);
+            f.commit("start with a tag");
+            f.tasty_write("README.md", "unstaged commit");
+            let next = f.tasty_commit("advance HEAD");
+            let (url, spec) = if mirror {
+                (f.clone_url("tasty", "mirror"), tag)
+            } else {
+                (f.tasty_url(), f.reference("tag", "v1b", &rev))
+            };
+            f.set_source("tasty-a", &url, &spec);
+            f.git(&["add", "-A"]);
+            f.set_source("tasty-a", &url, &format!("rev = \"{next}\""));
+            assert!(f.lock().contains(&format!("#{next}")));
+            let out = f.check(&["--staged"]);
+            assert_eq!(out.1.contains("source moved from"), mirror, "{}", out.1);
+            assert_same_commit(out, "tasty-a");
+        }
+    }
+
+    #[test]
+    fn rev_and_tag_between_other_fields_are_removed_the_same_way() {
+        let f = PinFixture::new();
+        f.with_features();
+        f.edit_tasty_a_entry(|line| {
+            line.replace("{ git", "{ default-features = false, git")
+                .replace(" }", ", features = [\"x\"] }")
+        });
+        f.commit("set fields around the reference");
+        let rev = f.pinned_rev();
+        let tag = f.reference("tag", "v1", &rev);
+        f.edit_tasty_a_entry(|line| line.replace(&format!("rev = \"{rev}\""), &tag));
+        f.commit("change only the reference");
+        assert_same_commit(f.check(&HEAD_RANGE), "tasty-a");
+    }
+
+    #[test]
+    fn fields_that_only_mention_rev_are_still_compared() {
+        for field in ["xrev = \"one\"", "extra = 'rev = \"one\"'"] {
+            let f = PinFixture::new();
+            f.edit_tasty_a_entry(|line| line.replace(" }", &format!(", {field} }}")));
+            f.commit("add another field");
+            f.edit_root(field, &field.replace("one", "two"));
+            f.commit("change the other field");
+            f.assert_only_alpha_flagged(field);
+        }
+    }
+
+    #[test]
+    fn dotted_keys_and_subtables_judge_the_tag_separately_from_other_fields() {
+        for dotted in [true, false] {
+            let f = PinFixture::new();
+            let (url, rev) = (f.tasty_url(), f.pinned_rev());
+            let tag = f.reference("tag", "v1", &rev);
+            f.set_source("tasty-a", &url, &tag);
+            let prefix = if dotted {
+                f.edit_tasty_a_entry(|_| format!("tasty-a.git = '{url}'\ntasty-a.{tag}"));
+                "tasty-a."
+            } else {
+                f.tasty_a_as_subtable("tasty-a");
+                ""
+            };
+            f.commit("use a tag");
+            let other = f.reference("tag", "v1b", &rev);
+            f.edit_root(&tag, &other);
+            f.cargo(&["metadata", "--format-version", "1"]);
+            f.commit("use another tag");
+            assert_same_commit(f.check(&HEAD_RANGE), "tasty-a");
+
+            let clone = f.clone_url("tasty", "mirror");
+            let quote = if dotted { "'" } else { "\"" };
+            f.edit_root(
+                &format!("git = {quote}{url}{quote}\n"),
+                &format!("git = '{clone}'\n{prefix}default-features = false\n"),
+            );
+            f.cargo(&["metadata", "--format-version", "1"]);
+            f.commit("switch URL and turn off default features");
+            let (code, text) = f.check(&HEAD_RANGE);
+            assert_eq!(code, 1, "{text}");
+            assert!(has_entry_reason(&text, "alpha", "tasty-a"), "{text}");
+            assert!(text.contains("default-features = false"), "{text}");
+        }
+    }
+
+    #[test]
+    fn adding_or_removing_a_source_only_entry_is_judged() {
+        let f = PinFixture::new();
+        let url = f.tasty_url();
+        let tag = f.reference("tag", "v1", &f.pinned_rev());
+        let inline = format!("tasty-a = {{ git = '{url}', {tag} }}");
+        // Keep alpha linked even when the workspace entry is absent.
+        f.edit_file(
+            "crates/tasty-plugin-alpha/Cargo.toml",
+            "tasty-a.workspace = true",
+            &inline,
+        );
+        f.edit_tasty_a_entry(|_| String::new());
+        f.commit("link tasty-a directly");
+        for entry in [
+            inline,
+            format!("tasty-a.git = '{url}'\ntasty-a.{tag}"),
+            format!("[workspace.dependencies.tasty-a]\ngit = '{url}'\n{tag}"),
+        ] {
+            f.add_entry(&entry);
+            f.commit("add the workspace entry");
+            f.assert_only_alpha_flagged(&entry);
+            f.edit_root(&entry, "");
+            f.commit("remove the workspace entry");
+            f.assert_only_alpha_flagged(&entry);
+        }
+    }
+
+    #[test]
+    fn a_git_to_registry_switch_keeping_the_version_needs_a_bump() {
+        let f = ExtFixture::new();
+        release_at(&f.repo);
+        let (url, rev) = f.patch_source();
+        let root = fs::read_to_string(f.repo.join("Cargo.toml")).expect("read");
+        let registry = root.replace("ext = \"1\"", "ext = { version = \"1\" }");
+        let git = registry.replace(
+            "version = \"1\"",
+            &format!("version = \"1\", git = \"{url}\", rev = \"{rev}\""),
+        );
+        write(&f.repo, "Cargo.toml", &git);
+        f.cargo(&["metadata", "--format-version", "1"]);
+        f.bump("beta", "0.1.1");
+        f.commit("link git ext and bump beta above the release");
+        write(&f.repo, "Cargo.toml", &registry);
+        f.cargo(&["metadata", "--offline", "--format-version", "1"]);
+        f.commit("return to crates.io");
+        let (code, text) = f.check(&HEAD_RANGE);
+        assert_eq!(code, 1, "{text}");
+        for plugin in ["alpha", "beta"] {
+            assert!(has_entry_reason(&text, plugin, "ext"), "{text}");
+        }
     }
 }
 
@@ -6502,8 +6919,12 @@ fn a_rev_only_change_of_a_renamed_entry_is_not_an_entry_change() {
 
     let (code, text) = f.check(&HEAD_RANGE);
     assert_eq!(code, 0, "{text}");
+    assert!(text.contains("nothing to judge"), "{text}");
     assert!(
-        !text.contains("Cargo.toml [workspace.dependencies] alias:"),
+        text.lines().any(|line| {
+            line.contains("note: Cargo.toml [workspace.dependencies] alias:")
+                && line.contains("judged as a pin move")
+        }),
         "{text}"
     );
 }

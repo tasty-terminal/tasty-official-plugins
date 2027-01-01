@@ -2887,7 +2887,7 @@ judge_pin_moves() {
 # ── Root build inputs ────────────────────────────────────────────────────────
 # The plugins declare their dependencies in the root [workspace.dependencies], and their
 # external crates are locked in the root Cargo.lock, so these files can change a plugin's
-# build output without touching its directory.
+# build output without touching its directory. Git references are judged through Cargo.lock.
 
 NOTES=""
 note() { NOTES="$NOTES
@@ -3094,48 +3094,64 @@ toml_lines_body() {
         }'
 }
 
-# The entries of [workspace.dependencies] as "key<TAB>value" with any rev removed. Dotted
-# keys (`name.features = [...]`) and [workspace.dependencies.<name>] tables are folded into
-# the value of <name>. Table names are split as TOML keys, so quotes and spaces around the
-# dots do not matter. A line whose key cannot be read, and a line of a table that
-# judge_root_manifest hands over as [workspace.dependencies] but that is neither of the two
-# shapes, comes out under the key <unparsed>; the name of an entry with such a line (when its
-# key can be read) is <unreadable>.
-# The package name of each entry goes to <names file> as "key<TAB>name", read from the
-# value as written (before rev is removed): a field "package" of an inline table, a dotted
-# key name.package, or a line package = ... of the entry table. Without one the name is
-# the key; one that cannot be read (an escape, a value that is not a string, an inline
-# table whose fields cannot be split) is <unreadable>.
-dep_entries() {  # <toml_lines file> <names file>
-    : > "$2" || return 1
-    NAMES="$2" awk -F '\t' "$TOML_KEY_AWK"'
-        function add(k, sub_key, v) {
-            if (sub_key == "rev") return
-            seen[k] = 1
-            if (sub_key == "") plain[k] = v
-            else tab[k] = tab[k] " " sub_key " = " v ","
-        }
-        # A package name written as a string: single quotes as they are, double quotes
-        # only without a backslash (escapes are not decoded).
-        function set_name(k, v) {
-            if (k in pkg) { badname[k] = 1; return }
-            pkg[k] = ""
-            if (v ~ /^\047[^\047]*\047$/ || v ~ /^"[^"\\]*"$/) pkg[k] = substr(v, 2, length(v) - 2)
-            else badname[k] = 1
-        }
-        function note_name(k, sub_key, raw,    items, n, j, e, f, np, kq) {
-            raw = trim(raw)
-            if (sub_key == "package") { set_name(k, raw); return }
-            if (sub_key != "" || substr(raw, 1, 1) != "{") return
-            n = inline_items(raw, items)
-            if (n < 0) { badname[k] = 1; return }
-            for (j = 1; j <= n; j++) {
-                e = eq_at(items[j]); if (!e) { badname[k] = 1; return }
-                f = substr(items[j], 1, e - 1)
-                if (index(f, "\\")) { badname[k] = 1; return }
-                np = split_key(f, kq)
-                if (np == 1 && kq[1] == "package") set_name(k, trim(substr(items[j], e + 1)))
+# Read [workspace.dependencies] once. Compare each entry with its git URL masked
+# and its reference omitted. Keep the git field itself so a switch to another kind
+# of source still changes the entry. Fold dotted keys and subtables into the value.
+# Write the package name (defaulting to the key) and git source separately. A source
+# row is key<TAB>URL<TAB>reference, with an empty reference for the default branch.
+# Keep unreadable lines under <unparsed> and mark unreadable names and sources so
+# a change cannot disappear behind a placeholder.
+dep_entries() {  # <toml_lines file> <names file> <sources file>
+    : > "$2" && : > "$3" || return 1
+    NAMES="$2" SOURCES="$3" awk -F '\t' "$TOML_KEY_AWK"'
+        # Single quotes are literal. Double quotes can hold escapes, which we do not read.
+        function plain_string(v) { return v ~ /^\047[^\047]*\047$/ || v ~ /^"[^"\\]*"$/ }
+        function field(k, name, v,    value) {
+            v = trim(v)
+            value = substr(v, 2, length(v) - 2)
+            if (name == "package") {
+                if (k in pkg || !plain_string(v)) badname[k] = 1
+                pkg[k] = value
             }
+            if (name !~ /^(git|rev|tag|branch)$/) return 0
+            if (!plain_string(v) || value == "" || index(value, "\t")) badsrc[k] = 1
+            if (name == "git") {
+                if (k in url) badsrc[k] = 1
+                url[k] = value
+            } else {
+                if (k in ref) badsrc[k] = 1
+                ref[k] = name "=" value
+            }
+            return 1
+        }
+        function inline_value(k, v,    items, n, j, e, f, parts, out, item) {
+            if (substr(v, 1, 1) != "{") return v
+            n = inline_items(v, items)
+            if (n < 0) { badname[k] = badsrc[k] = 1; return v }
+            out = ""
+            for (j = 1; j <= n; j++) {
+                item = items[j]
+                e = eq_at(item)
+                f = substr(item, 1, e - 1)
+                if (!e || index(f, "\\")) { badname[k] = badsrc[k] = 1; return v }
+                if (split_key(f, parts) == 1 && field(k, parts[1], substr(item, e + 1))) {
+                    if (parts[1] != "git") continue
+                    item = " git = *"
+                }
+                # A field next to a dropped reference can become the last field.
+                out = out (out == "" ? " " : ", ") trim(item)
+            }
+            return "{" out " }"
+        }
+        function add(k, sub_key, v) {
+            seen[k] = 1
+            raw[k] = raw[k] "\t" sub_key "=" v
+            if (sub_key == "") { plain[k] = inline_value(k, v); return }
+            if (field(k, sub_key, v)) {
+                if (sub_key != "git") return
+                v = "*"
+            }
+            tab[k] = tab[k] " " sub_key " = " v ","
         }
         {
             # The name judge_root_manifest reads: quotes and spaces dropped.
@@ -3165,8 +3181,6 @@ dep_entries() {  # <toml_lines file> <names file>
             lhs = substr(line, 1, RLENGTH - 1); val = substr(line, RLENGTH + 1)
             sub(/^[[:space:]]+/, "", val); gsub(/[[:space:]]/, "", lhs)
             key = lhs; sub(/\..*/, "", key)
-            note_name(key, substr(lhs, length(key) + 2), val)
-            gsub(/,?[[:space:]]*rev[[:space:]]*=[[:space:]]*"[^"]*"/, "", val)
             add(key, substr(lhs, length(key) + 2), val); next
         }
         shape == 2 {
@@ -3178,7 +3192,6 @@ dep_entries() {  # <toml_lines file> <names file>
             }
             lhs = substr(body, 1, RLENGTH - 1); val = substr(body, RLENGTH + 1)
             sub(/^[[:space:]]+/, "", val); gsub(/[[:space:]]/, "", lhs)
-            note_name(key, lhs, val)
             add(key, lhs, val); next
         }
         END {
@@ -3187,8 +3200,14 @@ dep_entries() {  # <toml_lines file> <names file>
                 if (k in tab) v = v (v == "" ? "" : " + ") "{" tab[k] " }"
                 print k "\t" v
                 print k "\t" ((k in badname) ? "<unreadable>" : (k in pkg) ? pkg[k] : k) > ENVIRON["NAMES"]
+                # Distinguish two different unreadable sources as well.
+                if (k in badsrc || (k in ref && !(k in url)))
+                    print k "\t<bad>" raw[k] > ENVIRON["SOURCES"]
+                else if (k in url)
+                    print k "\t" url[k] "\t" ref[k] > ENVIRON["SOURCES"]
             }
-        }' "$1" | sort
+        }' "$1" | sort || return 1
+    LC_ALL=C sort -o "$3" "$3"
 }
 
 # Whether a package named <name> is in Cargo.lock on either side of the range. The lock is
@@ -3712,6 +3731,15 @@ reject_path_patches() {
     Use git with the pinned rev, or pass the path with cargo --config as scripts/dev-bundle.sh --tasty does."
 }
 
+lock_rows_both() {  # <what changed>
+    local side
+    for side in before after; do
+        [ -f "$WORK/lock.$side" ] && continue
+        exists_at "$(side_ref "$side" Cargo.lock)" || die "$1 changed, but there is no Cargo.lock on the $side side."
+        lock_rows "$(side_ref "$side" Cargo.lock)" > "$WORK/lock.$side" || die "cannot read Cargo.lock ($side)."
+    done
+}
+
 # The [patch] entries of the root Cargo.toml that changed, checked against Cargo.lock: the
 # lock rules judge what the lock shows, so this only notes, or stops when the lock cannot
 # show it. The lock rows of judge_pin_moves are used, or read here.
@@ -3726,11 +3754,7 @@ $(grep -h '^<unparsed>' "$WORK/patch.before" "$WORK/patch.after" | cut -f3- | so
     comm -3 "$WORK/patch.before" "$WORK/patch.after" | awk '{ sub(/^\t/, ""); print }' \
         | cut -f1-2 | sort -u > "$WORK/patch.changed"
     [ -s "$WORK/patch.changed" ] || return 0
-    for side in before after; do
-        [ -f "$WORK/lock.$side" ] && continue
-        exists_at "$(side_ref "$side" Cargo.lock)" || die "[patch] changed, but there is no Cargo.lock on the $side side."
-        lock_rows "$(side_ref "$side" Cargo.lock)" > "$WORK/lock.$side" || die "cannot read Cargo.lock ($side)."
-    done
+    lock_rows_both "[patch]"
     while IFS="$TAB" read -r src name; do
         [ -n "$name" ] || continue
         # The whole value after the second tab: it may hold tabs.
@@ -3774,8 +3798,142 @@ $(grep -h '^<unparsed>' "$WORK/patch.before" "$WORK/patch.after" | cut -f3- | so
     done < "$WORK/patch.changed"
 }
 
+# Match the manifest to Cargo.lock. Only this lookup accepts alternate spellings
+# of the URL. The pin comparison still uses the repository URL as locked.
+locked_git_rows() {  # <side> <package> <url>
+    LC_ALL=C PKG="$2" URL="$3" awk -F '\t' '
+        function canon_git_url(u) {
+            sub(/\/$/, "", u)
+            if (tolower(u) ~ /^[^:]+:\/\/github\.com\//) u = tolower(u)
+            sub(/\.git$/, "", u)
+            return u
+        }
+        # Lock v4 percent-encodes reference names. Decode bytes, including UTF-8,
+        # without interpreting a literal plus sign as a space.
+        function decode(s,    out, hex, byte) {
+            out = ""
+            while (match(s, /%[[:xdigit:]][[:xdigit:]]/)) {
+                hex = toupper(substr(s, RSTART + 1, 2))
+                byte = (index(digits, substr(hex, 1, 1)) - 1) * 16 + index(digits, substr(hex, 2, 1)) - 1
+                if (byte < 32) return "<bad>"
+                out = out substr(s, 1, RSTART - 1) sprintf("%c", byte)
+                s = substr(s, RSTART + 3)
+            }
+            return out s
+        }
+        BEGIN { digits = "0123456789ABCDEF"; wanted = canon_git_url(ENVIRON["URL"]) }
+        $1 == ENVIRON["PKG"] && $3 ~ /^git\+/ {
+            url = substr($3, 5); sub(/[?#].*$/, "", url)
+            if (canon_git_url(url) != wanted) next
+            tail = substr($3, length(url) + 5)
+            sha = tail; sub(/^.*#/, "", sha)
+            if (tail !~ /#/ || length(sha) != 40 || sha ~ /[^0-9a-f]/) { print "<bad>"; next }
+            sub(/#[^#]*$/, "", tail)
+            if (tail != "" && tail !~ /^\?(rev|branch|tag)=/) { print "<bad>"; next }
+            print decode(substr(tail, 2)) "\t" sha "\t" url
+        }' "$WORK/lock.$1"
+}
+
+# Look up the value after the first tab, preserving tabs inside it.
+dep_value() {  # <key> <file>
+    K="$1" awk -F '\t' '$1 == ENVIRON["K"] { print substr($0, length($1) + 2) }' "$2"
+}
+
+# Set DEP_BEFORE and DEP_AFTER to the package names, empty for an absent entry.
+root_dep_names() {
+    local key="$1" side pkg
+    DEP_BEFORE=$(dep_value "$key" "$WORK/depnames.before") || die "cannot read the package of $key (before)."
+    DEP_AFTER=$(dep_value "$key" "$WORK/depnames.after") || die "cannot read the package of $key (after)."
+    for side in before after; do
+        if [ "$side" = before ]; then pkg="$DEP_BEFORE"; else pkg="$DEP_AFTER"; fi
+        [ "$pkg" != "<unreadable>" ] \
+            || die "[workspace.dependencies] $key changed in the root Cargo.toml, but the package name of the entry cannot be read on the $side side (an escape, or a line of the entry that is not read); judge the plugin versions by hand."
+    done
+}
+
+# A removed rename points at a different package. Check both names for entry changes.
+link_root_dep() {  # <key>
+    local key="$1" pb="$DEP_BEFORE" pa="$DEP_AFTER" linked=""
+    LINKED=""
+    # plugins_linking resets LINKED. Call it outside command substitution so die ends the check.
+    if [ -n "$pb" ]; then plugins_linking "$pb"; linked="$LINKED"; fi
+    if [ -n "$pa" ] && [ "$pa" != "$pb" ]; then plugins_linking "$pa"; linked="$linked $LINKED"; fi
+    # Plugin directories have no spaces, so word splitting is intended.
+    # shellcheck disable=SC2086
+    LINKED=$(printf '%s\n' $linked | sed -n '/./p' | sort -u | sed 's/^/ /' | tr -d '\n')
+    if [ -z "$LINKED" ]; then
+        # A crate that is locked but outside every plugin closure cannot change a plugin.
+        { [ -n "$pb" ] && in_either_lock "$pb"; } && return
+        { [ -n "$pa" ] && in_either_lock "$pa"; } && return
+        die "[workspace.dependencies] $key changed in the root Cargo.toml, but no package ${pa:-$pb} is in Cargo.lock; judge the plugin versions by hand."
+    fi
+}
+
+# A query match alone cannot disambiguate multiple revisions of the same
+# package in one repository. Require exactly one candidate on each side.
+judge_root_sources() {
+    local key sb sa side spec url ref rows locked sha old new label where old_url new_url
+    LC_ALL=C comm -3 "$WORK/depsrc.before" "$WORK/depsrc.after" | first_field | sort -u > "$WORK/depsrc.changed" \
+        || die "cannot compare [workspace.dependencies] sources."
+    while IFS= read -r key; do
+        sb=$(dep_value "$key" "$WORK/depsrc.before") || die "cannot read the source of $key (before)."
+        sa=$(dep_value "$key" "$WORK/depsrc.after") || die "cannot read the source of $key (after)."
+        root_dep_names "$key"
+        if [ "${sb%%"$TAB"*}" = "<bad>" ] || [ "${sa%%"$TAB"*}" = "<bad>" ]; then
+            die "[workspace.dependencies] $key changed, but its git source cannot be read."
+        fi
+        # Additions, removals and switches between git and other source kinds
+        # change the entry itself.
+        [ -n "$sb" ] && [ -n "$sa" ] || continue
+        [ "$DEP_BEFORE" = "$DEP_AFTER" ] || continue  # A rename changes the entry.
+        link_root_dep "$key"
+        [ -n "$LINKED" ] || continue
+        lock_rows_both "[workspace.dependencies] $key"
+        for side in after before; do
+            if [ "$side" = after ]; then spec=$sa; where=""; else spec=$sb; where=" (before)"; fi
+            url=${spec%%"$TAB"*}
+            ref=${spec#*"$TAB"}
+            rows=$(locked_git_rows "$side" "$DEP_AFTER" "$url") || die "cannot read Cargo.lock ($side)."
+            if [[ "$rows" != *"$TAB"* || "$rows" == *$'\n'* || "${rows%%"$TAB"*}" != "$ref" ]]; then
+                die "Cargo.lock$where does not resolve [workspace.dependencies] $key ($url ${ref:-default branch}); update the lock."
+            fi
+            locked=${rows#*"$TAB"}
+            sha=${locked%%"$TAB"*}
+            if [ "$side" = after ]; then
+                new=$sha
+                new_url=${locked#*"$TAB"}
+                label="$url ${ref:-default branch}"
+            else
+                old=$sha
+                old_url=${locked#*"$TAB"}
+                label="Cargo.toml [workspace.dependencies] $key: $url ${ref:-default branch} → $label"
+            fi
+        done
+        if [ "$old" = "$new" ]; then
+            note "$label, locked at the same commit ${new:0:8}; no bump needed for it."
+        else
+            outside_has Cargo.lock || die "[workspace.dependencies] $key resolves to a different commit, but Cargo.lock did not change."
+            # An entry can switch to another dependency's existing pin while
+            # Cargo.lock only loses the old row. The pin rule would compare
+            # against the other dependency or see no move at all.
+            if [ "$old_url" != "$new_url" ]; then
+                PKG="$DEP_AFTER" URL="$new_url" SHA="$new" awk '
+                    $1 == ENVIRON["PKG"] && $3 ~ /^git\+/ {
+                        u = substr($3, 5); sub(/[?#].*$/, "", u)
+                        s = $3; sub(/^.*#/, "", s)
+                        if (u == ENVIRON["URL"] || s == ENVIRON["SHA"]) exit 1
+                    }' "$WORK/lock.before" \
+                    || die "[workspace.dependencies] $key switched to a different commit whose URL or SHA was already locked for $DEP_AFTER; judge the plugin versions by hand."
+            fi
+            note "$label, ${old:0:8} → ${new:0:8}; judged as a pin move."
+        fi
+    done < "$WORK/depsrc.changed"
+}
+
+# Judge git URLs and references by the commits Cargo.lock resolves. Any other
+# field change or switch of source kind still counts as an entry change.
 judge_root_manifest() {
-    local before="$BEFORE_REV:Cargo.toml" after sec key pkg val_b val_a p pb pa linked side
+    local before="$BEFORE_REV:Cargo.toml" after sec key val_b val_a p
     after=$(after_ref Cargo.toml)
     if ! exists_at "$before" || ! exists_at "$after"; then
         die "the root Cargo.toml is missing on one side of the range."
@@ -3807,43 +3965,22 @@ $(cut -f1 "$WORK/root.before" "$WORK/root.after" | sort -u)
 EOF2
     [ "$profiles_changed" = 0 ] || judge_profiles
     judge_patch_entries
-    dep_entries "$WORK/root.before" "$WORK/depnames.before" > "$WORK/deps.before" \
+    dep_entries "$WORK/root.before" "$WORK/depnames.before" "$WORK/depsrc.before" > "$WORK/deps.before" \
         || die "cannot read [workspace.dependencies] at $BEFORE_REV."
-    dep_entries "$WORK/root.after" "$WORK/depnames.after" > "$WORK/deps.after" \
+    dep_entries "$WORK/root.after" "$WORK/depnames.after" "$WORK/depsrc.after" > "$WORK/deps.after" \
         || die "cannot read [workspace.dependencies] at ${AFTER_PREFIX:-the index}."
+    judge_root_sources
     while IFS= read -r key; do
         [ -n "$key" ] || continue
         if [ "$key" = "<unparsed>" ]; then
             die "cannot read a changed line of [workspace.dependencies] in the root Cargo.toml:
 $(awk -F '\t' '$1 == "<unparsed>"' "$WORK/deps.before" "$WORK/deps.after" | sort | uniq -u | cut -f2- | sed 's/^/    /')"
         fi
-        # The value is everything after the first tab: it may hold tabs.
-        val_b=$(K="$key" awk -F '\t' '$1 == ENVIRON["K"] { print substr($0, length($1) + 2) }' "$WORK/deps.before")
-        val_a=$(K="$key" awk -F '\t' '$1 == ENVIRON["K"] { print substr($0, length($1) + 2) }' "$WORK/deps.after")
-        # The package of each side, empty on a side without the entry. Both are judged, as
-        # for [patch]: a removed rename points at another package than before.
-        pb=$(K="$key" awk -F '\t' '$1 == ENVIRON["K"] { print substr($0, length($1) + 2) }' "$WORK/depnames.before")
-        pa=$(K="$key" awk -F '\t' '$1 == ENVIRON["K"] { print substr($0, length($1) + 2) }' "$WORK/depnames.after")
-        for side in before after; do
-            if [ "$side" = before ]; then pkg="$pb"; else pkg="$pa"; fi
-            [ "$pkg" != "<unreadable>" ] \
-                || die "[workspace.dependencies] $key changed in the root Cargo.toml, but the package name of the entry cannot be read on the $side side (an escape, or a line of the entry that is not read); judge the plugin versions by hand."
-        done
-        # plugins_linking resets LINKED, and is called outside command substitution so
-        # that die ends the check; the result of each call is kept.
-        linked=""
-        if [ -n "$pb" ]; then plugins_linking "$pb"; linked="$LINKED"; fi
-        if [ -n "$pa" ] && [ "$pa" != "$pb" ]; then plugins_linking "$pa"; linked="$linked $LINKED"; fi
-        # Plugin directories have no spaces, so word splitting is intended.
-        # shellcheck disable=SC2086
-        LINKED=$(printf '%s\n' $linked | sed -n '/./p' | sort -u | sed 's/^/ /' | tr -d '\n')
-        pkg="${pa:-$pb}"
-        if [ -z "$LINKED" ]; then
-            # A crate that is locked but outside every plugin closure cannot change a plugin.
-            { [ -n "$pb" ] && in_either_lock "$pb"; } && continue
-            { [ -n "$pa" ] && in_either_lock "$pa"; } && continue
-            die "[workspace.dependencies] $key changed in the root Cargo.toml, but no package $pkg is in Cargo.lock; judge the plugin versions by hand."
-        fi
+        val_b=$(dep_value "$key" "$WORK/deps.before")
+        val_a=$(dep_value "$key" "$WORK/deps.after")
+        root_dep_names "$key"
+        link_root_dep "$key"
+        [ -n "$LINKED" ] || continue
         for p in $LINKED; do
             add_dirty "$p" "Cargo.toml [workspace.dependencies] $key: ${val_b:-<none>} → ${val_a:-<none>}"
         done

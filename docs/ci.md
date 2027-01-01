@@ -597,10 +597,25 @@ script on each commit and push.
   git stores stays the same after rustfmt, a stored Rust file that is no UTF-8 stops the
   judge (undecidable), and a marker in an include path (`include_str!("$Id$.rs")`) or in a
   plugin manifest is not read.
-- Besides the plugin directories and their path dependencies, the check judges the root
-  build inputs. A tasty pin move or a changed `[workspace.dependencies]` entry needs a
-  bump of each plugin whose dependency closure holds a changed crate. For pin moves, the
-  check matches git packages across the two lock files by name and repository URL,
+- The check also reads the root `[workspace.dependencies]` entries. When only the git
+  URL or reference (`rev`, `tag`, `branch`, or the default branch) changes, the commits
+  in `Cargo.lock` decide. The same commit needs no bump and gets a note. A different
+  commit in the same repository goes through the usual pin comparison. Only plugins
+  whose dependency closure includes a crate with changed content need a bump. A move
+  to a new repository at a new commit counts as a new package. Adding or removing an
+  entry, switching between git and another source kind, or changing any other field
+  still requires a bump for plugins linking the package, even at the same commit.
+  A rename checks both package names.
+  For a linked name, each side of a git source change must have exactly one lock row
+  for the package and repository, with the reference as written. This lookup accepts
+  a trailing slash or `.git`, ignores case on GitHub and decodes percent escapes in
+  lock references. A stale lock, multiple matching rows or a different source selected
+  by a patch can make the check undecidable. This also applies to an unused entry
+  when a plugin links the same package name through a different reference. If both
+  repository and commit change and the destination URL or commit was already locked
+  for that name, the pin comparison cannot establish the change for this entry and
+  the check stops as undecidable.
+- For pin moves, the check matches git packages across the two lock files by name and repository URL,
   ignoring the query and commit fragment. When several repositories supply the same
   name, only plugins that link the changed copy need a bump. If either lock file lists
   the same name twice for one repository URL, the check is undecidable when any plugin
@@ -628,7 +643,9 @@ script on each commit and push.
   update can pass locally; the CI checkout fetches it on every run. `[workspace]` and
   unknown sections are undecidable, and so is a changed `[workspace.dependencies]` line
   that cannot be read or that no package in `Cargo.lock` answers to, or whose package
-  name cannot be read (`dep_entries`). The table names are
+  name cannot be read. `dep_entries` reads inline tables, dotted keys and subtables
+  and separates the package name and git source from the other fields. A changed git
+  source with an unreadable URL or reference is undecidable. The table names are
   read as TOML keys, so quotes and spaces around the dots do not matter (tabs are not
   supported); `dep_entries` in the script decides which tables it reads. A root `Cargo.toml`
   with a multi-line string (`"""` or `'''`), with unbalanced brackets, or with a backslash
