@@ -81,9 +81,10 @@
   `include_str!` and each font via `include_bytes!` at compile time — no network access happens
   when tasty runs. The CDN URLs above are only the one-time source they were pulled from, not a
   runtime dependency (Tasty's offline-first principle).
-- **Font offline delivery — data URI, not relative `file://` paths**: every other vendored asset
-  in this plugin (mermaid.js/highlight.js, and the whole rendered markdown document itself) is
-  fully self-contained inside the single HTML string handed to the host WebView — there is no
+- **Font offline delivery — data URI, not relative `file://` paths**: the plugin always embeds
+  highlight.js and KaTeX in the HTML string handed to the host WebView when needed. It embeds
+  mermaid.js there too unless it can register the script with the host and reference it
+  using the URL the host returns. Either way, there is no
   on-disk "plugin assets directory" the running document could resolve a relative font URL
   against at runtime (`include_str!`/`include_bytes!` bake the bytes into the compiled binary;
   nothing is written back out to disk). The document carries no `<base href>` for a relative URL
@@ -92,8 +93,8 @@
   `src:` list (originally `url(fonts/<name>.woff2) format("woff2"),url(fonts/<name>.woff)
   format("woff"),url(fonts/<name>.ttf) format("truetype")`) down to a single
   `url(data:font/woff2;base64,<...>) format("woff2")` entry, base64-encoding the vendored
-  `include_bytes!` font data directly — consistent with every other asset in this plugin already
-  being embedded, not referenced externally. Raw vendored footprint is ~254KB (20 `.woff2` files);
+  `include_bytes!` font data directly so the fonts need no relative or external URLs.
+  Raw vendored footprint is ~254KB (20 `.woff2` files);
   base64 inflates that by exactly 4/3 inside the generated CSS (see `docs/surfaces/markdown/screens/
   viewer.md`'s math section for the measured total document/binary impact).
 - To update: re-run the same jsdelivr fetch against a newer `katex@<version>` (JS, CSS, and every

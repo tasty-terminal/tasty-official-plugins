@@ -249,6 +249,34 @@ fn reload_webview_without_host_is_noop() {
     p.reload_webview(7, SetUrlKind::Plain); // host 없음 — panic 하지 않아야 한다.
 }
 
+#[test]
+fn reopening_or_destroying_a_surface_discards_its_mermaid_url() {
+    let mut p = MarkdownPlugin::new(Translator::default());
+    let host = mermaid_reg::tests::ScriptHost::default();
+    for sid in 1..=4 {
+        p.open_file_surface(sid, None);
+        let scripts = p.mermaid_scripts.get_mut();
+        assert!(scripts.resolve(&host, sid, true, true, "js").is_some());
+    }
+    assert_eq!(host.take().len(), 4);
+    p.open_file_surface(1, None);
+    p.open_remote_surface(2, "remote.md".into());
+    p.destroy_surface(3);
+
+    assert_eq!(p.resolve_mermaid(&host, 2, &p.docs[&2], true), None);
+    assert!(host.take().is_empty());
+    // 교체하거나 닫은 문서의 등록은 없어야 하고, 그대로인 4번 화면만 해제할 수 있다.
+    for sid in 1..=4 {
+        p.mermaid_scripts.get_mut().reset(&host, sid);
+    }
+    assert_eq!(
+        host.take(),
+        [json!({"surface_id": 4, "name": "mermaid.min.js", "source": null})]
+    );
+    assert!(p.resolve_mermaid(&host, 1, &p.docs[&1], true).is_some());
+    assert_eq!(host.take().len(), 1);
+}
+
 fn mirror_create(p: &mut MarkdownPlugin, surface_id: u32, file: &str) -> SurfaceResult {
     p.create_surface(SurfaceCreateCtx {
         surface_id,

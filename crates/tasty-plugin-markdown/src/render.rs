@@ -4,6 +4,7 @@
 //! Markdown 링크는 #tasty-nav 마커로 바꿔 호스트에 열기를 요청하며,
 //! 문서 안 앵커는 nav_script에서 스크롤한다. 마커 자체가 사용자 입력을 증명하지는 않는다.
 //! 테마 CSS와 플러그인이 제공하는 스크립트는 본문 정리 후 추가한다.
+//! Mermaid는 호스트에 등록한 주소가 있으면 참조하고, 없으면 HTML에 넣는다.
 //!
 //! 로컬 이미지는 inline_local_images에서 읽어 data URI로 바꾼다. <base href>는
 //! 넣지 않는다. file URL의 base를 넣으면 #slug도 다른 문서로 해석되기 때문이다.
@@ -143,7 +144,18 @@ pub struct RemoteView {
 pub(crate) fn render_document(input: DocumentInput) -> String {
     render_with_files(input, &[])
 }
+
+#[cfg(test)]
 pub(crate) fn render_with_files(input: DocumentInput<'_>, files: &[String]) -> String {
+    render_with_mermaid(input, files, |_| None)
+}
+
+/// 본문을 정리한 뒤 Mermaid가 필요한지 한 번 알린다. 상태 화면에서도 이전 등록을 해제할 수 있다.
+pub(crate) fn render_with_mermaid(
+    input: DocumentInput<'_>,
+    files: &[String],
+    resolve: impl FnOnce(bool) -> Option<String>,
+) -> String {
     let DocumentInput {
         theme,
         tr,
@@ -226,8 +238,10 @@ pub(crate) fn render_with_files(input: DocumentInput<'_>, files: &[String]) -> S
         toc_nav_html(tr, &headings)
     };
 
-    let mermaid = if body_html.contains("language-mermaid") {
-        mermaid_script(theme.is_light)
+    let needs_mermaid = needs_mermaid(&body_html);
+    let src = resolve(needs_mermaid);
+    let mermaid = if needs_mermaid {
+        mermaid_script(theme.is_light, src.as_deref())
     } else {
         String::new()
     };
@@ -1668,7 +1682,7 @@ closeBar();
 // ── mermaid ────────────────────────────────────────────────────────────────────
 
 /// 번들에 포함한 Mermaid 코드. 버전과 라이선스는 assets/NOTICE.md에 있다.
-const MERMAID_JS_RAW: &str = include_str!("../assets/mermaid.min.js");
+pub(crate) const MERMAID_JS_RAW: &str = include_str!("../assets/mermaid.min.js");
 
 /// HTML script 요소를 중간에 닫지 않도록 번들의 </script를 대소문자 구분 없이
 /// <\/script로 바꾼다. JS 문자열과 정규식 리터럴의 슬래시 escape에 사용한다.
@@ -1698,15 +1712,36 @@ fn mermaid_js_source() -> &'static str {
     ESCAPED.get_or_init(|| escape_script_close(MERMAID_JS_RAW))
 }
 
-/// Mermaid 번들과 실행 스크립트. Theme.is_light에
+/// 초기화 스크립트의 `code.language-mermaid`에 해당하는 요소만 찾는다.
+/// 정제된 본문의 일반 텍스트나 다른 태그에 같은 문자열이 있어도 번들을 보내지 않는다.
+fn needs_mermaid(body_html: &str) -> bool {
+    const CLASS: &str = "language-mermaid";
+    body_html.contains(CLASS)
+        && body_html.split("<code").skip(1).any(|tag| {
+            let Some((attrs, _)) = tag.split_once('>') else {
+                return false;
+            };
+            matches!(class_attr(attrs), ClassAttr::Value(value) if value.split_ascii_whitespace().any(|c| c == CLASS))
+        })
+}
+
+/// 등록한 번들도 인라인 번들과 같이 다음 초기화 스크립트보다 먼저 실행한다. Theme.is_light에
 /// 따라 default 또는 dark 테마를 사용한다. suppressErrors를 지정하고
 /// 초기화 예외와 run의 실패를 콘솔에 기록한다.
-fn mermaid_script(is_light: bool) -> String {
+fn mermaid_script(is_light: bool, src: Option<&str>) -> String {
+    let (attrs, js) = match src {
+        Some(url) => (
+            format!(
+                r#" src="{}" onerror="console.error('mermaid load failed')""#,
+                attr_escape(url)
+            ),
+            "",
+        ),
+        None => (String::new(), mermaid_js_source()),
+    };
     let mermaid_theme = if is_light { "default" } else { "dark" };
     format!(
-        r#"<script>{js}</script><script>(function(){{try{{mermaid.initialize({{startOnLoad:false,theme:'{mermaid_theme}'}});mermaid.run({{querySelector:'code.language-mermaid',suppressErrors:true}}).catch(function(e){{console.error('mermaid render failed',e);}});}}catch(e){{console.error('mermaid init failed',e);}}}})();</script>"#,
-        js = mermaid_js_source(),
-        mermaid_theme = mermaid_theme,
+        r#"<script{attrs}>{js}</script><script>(function(){{try{{mermaid.initialize({{startOnLoad:false,theme:'{mermaid_theme}'}});mermaid.run({{querySelector:'code.language-mermaid',suppressErrors:true}}).catch(function(e){{console.error('mermaid render failed',e);}});}}catch(e){{console.error('mermaid init failed',e);}}}})();</script>"#
     )
 }
 
@@ -2894,11 +2929,15 @@ mod tests {
     fn local_document(source: &str) -> String {
         let theme = Theme::with_colors_and_zoom(tasty_themes::mocha_fallback_colors(), false, 1.0);
         let tr = Translator::default();
-        render_document(DocumentInput {
+        render_document(local_input(&theme, &tr, source))
+    }
+
+    fn local_input<'a>(theme: &'a Theme, tr: &'a Translator, source: &'a str) -> DocumentInput<'a> {
+        DocumentInput {
             find_bindings: &[],
             address_bindings: &[],
-            theme: &theme,
-            tr: &tr,
+            theme,
+            tr,
             file_path: "/a/doc.md",
             source,
             load_error: None,
@@ -2906,7 +2945,7 @@ mod tests {
             recent: &[],
             remote: None,
             large_deferred: false,
-        })
+        }
     }
 
     /// 문서의 `#tasty-md-body` 안쪽 HTML.
@@ -3857,10 +3896,100 @@ mod tests {
         assert!(!without_mermaid.contains("mermaid.run"));
     }
 
+    const DIAGRAM: &str = "```mermaid\ngraph TD; A-->B;\n```\n";
+    const SCRIPT_URL: &str = "http://r1-token.tasty-host-document.invalid/mermaid.min.js";
+
+    #[test]
+    fn registered_mermaid_replaces_only_the_bundle_before_initialization() {
+        let tr = Translator::default();
+        let tag = format!(
+            r#"<script src="{SCRIPT_URL}" onerror="console.error('mermaid load failed')"></script>"#
+        );
+        for light in [false, true] {
+            let theme =
+                Theme::with_colors_and_zoom(tasty_themes::mocha_fallback_colors(), light, 1.0);
+            let input = || local_input(&theme, &tr, DIAGRAM);
+            let inline = render_document(input());
+            let html = render_with_mermaid(input(), &[], |needed| {
+                assert!(needed);
+                Some(SCRIPT_URL.to_owned())
+            });
+            assert!(!html.contains(&MERMAID_JS_RAW[..200]));
+            assert!(html.len() < MERMAID_JS_RAW.len());
+            assert_eq!(
+                inline.len() - html.len(),
+                mermaid_js_source().len() + "<script></script>".len() - tag.len()
+            );
+            // 태그 전체를 대조해 async, defer, type이 없고 초기화가 바로 뒤에 오는지 확인한다.
+            let (before, after) = html.split_once(&tag).unwrap();
+            assert!(after.starts_with("<script>(function(){try{mermaid.initialize("));
+            let bundle = inline
+                .strip_prefix(before)
+                .unwrap()
+                .strip_suffix(after)
+                .unwrap();
+            assert!(bundle == format!("<script>{}</script>", mermaid_js_source()));
+        }
+    }
+
+    #[test]
+    fn resolves_mermaid_once_per_document_including_placeholder_states() {
+        let theme = Theme::with_colors_and_zoom(tasty_themes::mocha_fallback_colors(), false, 1.0);
+        let tr = Translator::default();
+        let input = |source| local_input(&theme, &tr, source);
+        let mut error = input(DIAGRAM);
+        error.load_error = Some("language-mermaid");
+        let mut loading = input(DIAGRAM);
+        loading.remote = Some(RemoteView {
+            loading: true,
+            ..Default::default()
+        });
+        let mut calls = Vec::new();
+        for doc in [
+            input(DIAGRAM),
+            input("```rust\n// language-mermaid\n```"),
+            input(""),
+            error,
+            loading,
+        ] {
+            render_with_mermaid(doc, &[], |needed| {
+                calls.push(needed);
+                None
+            });
+        }
+        assert_eq!(calls, [true, false, false, false, false]);
+    }
+
+    #[test]
+    fn mermaid_detection_matches_only_the_code_class() {
+        assert!(needs_mermaid(
+            r#"<code id="a" class="other language-mermaid">graph</code>"#
+        ));
+        assert!(!needs_mermaid(
+            r#"<div class="language-mermaid"><code class="language-mermaid2">x</code></div>"#
+        ));
+    }
+
+    #[test]
+    fn only_the_plugin_can_add_the_script_reference_and_highlighting_stays_inline() {
+        let theme = Theme::with_colors_and_zoom(tasty_themes::mocha_fallback_colors(), false, 1.0);
+        let tr = Translator::default();
+        let source = format!(
+            "<script src=\"{SCRIPT_URL}\"></script>\n\n{DIAGRAM}\n```rust\nfn f() {{}}\n```"
+        );
+        let html = render_with_mermaid(local_input(&theme, &tr, &source), &[], |_| {
+            Some(SCRIPT_URL.to_owned())
+        });
+        assert!(!md_body(&html).contains(SCRIPT_URL));
+        assert_eq!(html.matches("<script src=").count(), 1);
+        assert!(html.find(highlight_js_source()).unwrap() < html.find(SCRIPT_URL).unwrap());
+        assert!(!html.contains(&MERMAID_JS_RAW[..200]));
+    }
+
     #[test]
     fn mermaid_script_picks_theme_from_is_light() {
-        assert!(mermaid_script(true).contains("theme:'default'"));
-        assert!(mermaid_script(false).contains("theme:'dark'"));
+        assert!(mermaid_script(true, None).contains("theme:'default'"));
+        assert!(mermaid_script(false, None).contains("theme:'dark'"));
     }
 
     #[test]
@@ -3898,7 +4027,7 @@ mod tests {
 
     #[test]
     fn mermaid_script_wraps_run_in_try_catch_with_console_error_fallback() {
-        let script = mermaid_script(false);
+        let script = mermaid_script(false, None);
         assert!(script.contains("try{"));
         assert!(script.contains("catch(e){console.error"));
         assert!(script.contains(".catch(function(e){console.error"));

@@ -168,7 +168,7 @@ at once, fail the egui pin test, and require a bump of every plugin.
 | `tasty-plugin-git-viewer` | binary |
 | `tasty-plugin-html` | binary |
 | `tasty-plugin-image` | binary |
-| `tasty-plugin-markdown` | binary |
+| [`tasty-plugin-markdown`](docs/plugins/markdown/index.md) | binary |
 | [`tasty-plugin-omp`](docs/plugins/omp/index.md) | binary |
 | [`tasty-plugin-opencode`](docs/plugins/opencode/index.md) | binary |
 | `tasty-plugin-pi` | binary |

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 //! Markdown 파일을 HTML로 렌더해 호스트 WebView에 표시한다.
+//! 로컬 문서의 Mermaid 번들은 호스트가 지원하면 화면별로 등록해 재사용한다.
 //! 파일 감시는 SDK의 file_watch를 사용하고, 링크 열기는 호스트에 요청한다.
 //! 대용량 파일 확인과 파일 열기 팝업은 egui-mesh로 그린다.
 //! 상세: docs/surfaces/markdown/index.md#내부-동작.
@@ -10,6 +11,7 @@
 
 mod addr_nav;
 mod browse;
+mod mermaid_reg;
 mod mirror_events;
 mod new_window;
 mod popup;
@@ -533,6 +535,7 @@ impl MdDoc {
 struct MarkdownPlugin {
     /// surface_id → markdown document state.
     docs: HashMap<u32, MdDoc>,
+    mermaid_scripts: std::cell::RefCell<mermaid_reg::MermaidScripts>,
     // Older hosts do not advertise surface.shown and still need eager refresh.
     receives_shown: std::cell::Cell<bool>,
     pending_style: std::cell::RefCell<std::collections::HashSet<u32>>,
@@ -568,6 +571,7 @@ impl MarkdownPlugin {
     fn new(tr: Translator) -> Self {
         Self {
             docs: HashMap::new(),
+            mermaid_scripts: Default::default(),
             receives_shown: Default::default(),
             pending_style: Default::default(),
             host: None,
@@ -702,6 +706,7 @@ impl Plugin for MarkdownPlugin {
 
     fn destroy_surface(&mut self, surface_id: u32) {
         self.pending_style.get_mut().remove(&surface_id);
+        self.mermaid_scripts.get_mut().forget(surface_id);
         self.docs.remove(&surface_id);
         self.pending_file_picker
             .retain(|_, owner| *owner != PickerOwner::Surface(surface_id));
@@ -1054,12 +1059,23 @@ impl MarkdownPlugin {
         self.reload_webview(surface_id, origin.into());
     }
 
+    /// 같은 화면에 새 문서를 열 때 이전 문서의 등록 주소를 넘기지 않는다.
+    fn insert_doc(&mut self, surface_id: u32, doc: MdDoc) {
+        let scripts = self.mermaid_scripts.get_mut();
+        if let Some(host) = &self.host {
+            scripts.reset(host, surface_id);
+        } else {
+            scripts.forget(surface_id);
+        }
+        self.docs.insert(surface_id, doc);
+    }
+
     /// 로컬 파일을 열고 경로를 snapshot에 저장한다. 생성과 복원에서 함께 사용한다.
     /// 크기가 기준을 초과하면 읽기를 보류하고 그 surface에 확인 팝업을 연다.
     /// host handle이 없으면 확인 없이 읽는다. 파일 경로가 없으면 snapshot도 반환하지 않는다.
     fn open_file_surface(&mut self, surface_id: u32, file: Option<String>) -> SurfaceResult {
         let doc = self.make_doc(file.clone(), surface_id);
-        self.docs.insert(surface_id, doc);
+        self.insert_doc(surface_id, doc);
         // 같은 surface의 경로가 바뀌면 감시 등록도 갱신한다.
         self.watch_register(surface_id, file.clone());
         // 문서를 HTML 로 렌더해 host WebView 에 싣는다 — 이 kind 는 mesh 를 그리지 않는다.
@@ -1073,7 +1089,7 @@ impl MarkdownPlugin {
     /// attach mirror 문서를 연다. 파일 감시도 snapshot 도 없다 — 원문의 주인은 원격이고,
     /// mirror 워크스페이스는 저장되지 않는다. 원문 요청을 먼저 걸고 로딩 상태를 그린다.
     fn open_remote_surface(&mut self, surface_id: u32, file: String) -> SurfaceResult {
-        self.docs.insert(surface_id, MdDoc::new_remote(file));
+        self.insert_doc(surface_id, MdDoc::new_remote(file));
         self.request_remote_content(surface_id, RemoteRequester::Plugin, SetUrlKind::Plain);
         SurfaceResult {
             display_name: None,
@@ -1251,8 +1267,24 @@ impl MarkdownPlugin {
         }
     }
 
+    fn resolve_mermaid(
+        &self,
+        host: &impl zoom::HostCall,
+        surface_id: u32,
+        doc: &MdDoc,
+        needed: bool,
+    ) -> Option<String> {
+        self.mermaid_scripts.borrow_mut().resolve(
+            host,
+            surface_id,
+            doc.remote.is_none(),
+            needed,
+            render::MERMAID_JS_RAW,
+        )
+    }
+
     /// 문서를 (재)렌더해 host WebView 에 싣는다: 현재 Theme + recent 목록을 조회하고
-    /// [`render::render_document`] 로 sanitize 된 HTML 문서를 만들어 `webview.set_url` 로
+    /// [`render::render_with_mermaid`] 로 sanitize 된 HTML 문서를 만들어 `webview.set_url` 로
     /// 전달한다. host 의 `sync_webviews` 가 scheme 없는 문자열을 raw HTML 로 인식해
     /// `PlatformWebView::load_html` 을 호출한다(`src/app/webview_sync.rs`).
     /// `kind` 가 [`SetUrlKind::ExplicitReload`] 면 명시적 새로고침 표지를 함께 보낸다.
@@ -1280,7 +1312,7 @@ impl MarkdownPlugin {
         let find_bindings = fetch_bindings(host, FIND_ACTION, &["ctrl+f", "alt+f"]);
         let address_bindings = fetch_bindings(host, ADDRESS_ACTION, &["alt+l"]);
         let file_path = doc.file_path.as_deref().unwrap_or_default();
-        let html = render::render_with_files(
+        let html = render::render_with_mermaid(
             render::DocumentInput {
                 find_bindings: &find_bindings,
                 address_bindings: &address_bindings,
@@ -1295,6 +1327,7 @@ impl MarkdownPlugin {
                 large_deferred: doc.shows_large_deferred(),
             },
             &doc.files,
+            |needed| self.resolve_mermaid(host, surface_id, doc, needed),
         );
         if push_html(host, surface_id, file_path, html, kind) {
             self.receives_shown.set(true);
