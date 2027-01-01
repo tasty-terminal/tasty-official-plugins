@@ -573,7 +573,7 @@ $1	$2"
 # The tasty crates come from git, so their content does not show up as a path in this
 # repository. When Cargo.lock moves a git package to another commit, the two commits are
 # compared crate by crate, and a plugin whose dependency closure holds a changed crate must
-# go up. See docs/branching.md.
+# go up. Git packages are paired by name and repository URL. See docs/branching.md.
 
 LIB_DIR="$(cd "$(dirname "$0")" && pwd)/lib"
 EXTRA_INPUTS="$LIB_DIR/tasty-extra-inputs.txt"
@@ -620,6 +620,44 @@ plugins_linking() {
     for p in $(plugin_dirs); do
         closure_of "$(basename "$p")"
         if grep -qxF "$1" "$CLOSURE_FILE"; then LINKED="$LINKED $p"; fi
+    done
+}
+
+# As plugins_linking, restricted to a git repository. Cargo prints the source
+# after any (proc-macro) marker and before the optional (*) for a repeated edge.
+# A git URL missing from the lock could hide a link to the package being judged.
+plugins_linking_source() {  # <name> <url>
+    local p result rc
+    LINKED=""
+    for p in $(plugin_dirs); do
+        closure_of "$(basename "$p")"
+        rc=0
+        result=$(N="$1" URL="$2" awk '
+            function reject(msg) { failed = 1; print msg; exit 2 }
+            FILENAME == ARGV[1] {
+                if ($1 == ENVIRON["N"] && $3 ~ /^git\+/) {
+                    url = $3; sub(/^git\+/, "", url); sub(/[?#].*$/, "", url)
+                    locked[url] = 1
+                }
+                next
+            }
+            $1 == ENVIRON["N"] && /:\/\// {
+                sub(/ \(\*\)$/, "")
+                src = $0
+                if (!sub(/^.* \(/, "", src) || !sub(/\)$/, "", src))
+                    reject("cannot read the source in " $0)
+                if (src ~ /^registry `.*`$/ || src ~ /^\//) next
+                if (src !~ /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^[:space:]]+$/)
+                    reject("cannot read the source in " $0)
+                sub(/[?#].*$/, "", src)
+                if (!(src in locked))
+                    reject("Cargo.lock (after) has no git source " src " for " $1)
+                if (src == ENVIRON["URL"]) linked = 1
+            }
+            END { if (!failed && linked) print "linked" }
+        ' "$WORK/lock.after" "$CLOSURE_FILE.raw") || rc=$?
+        [ "$rc" -eq 0 ] || die "cannot determine the source of $1 for $p: $result"
+        if [ "$result" = linked ]; then LINKED="$LINKED $p"; fi
     done
 }
 
@@ -2685,7 +2723,7 @@ pin_inherits() {  # <src> <commit> <dir>
 PIN_SUMMARY=""
 
 judge_pin_moves() {
-    local before_lock="$BEFORE_REV:Cargo.lock" after_lock key url old new names name
+    local before_lock="$BEFORE_REV:Cargo.lock" after_lock key url old new name side versions
     local dirs_old dirs_new d_old d_new rc reason vb va label plugins p e_new
     exists_at "$before_lock" || die "cannot read Cargo.lock at $BEFORE_REV."
     exists_at "$(after_ref Cargo.lock)" \
@@ -2693,115 +2731,115 @@ judge_pin_moves() {
     after_lock=$(after_ref Cargo.lock)
     lock_rows "$before_lock" > "$WORK/lock.before" || die "cannot read Cargo.lock at $BEFORE_REV."
     lock_rows "$after_lock" > "$WORK/lock.after" || die "cannot read Cargo.lock at ${AFTER_PREFIX:-the index}."
-    # url, old sha ("-" when new), new sha, name: git packages whose commit changed or appeared.
-    # A name with one git source on each side that moved to another repository at another
-    # commit is new: no git directory holds both histories. The same commit at another url is
-    # no move, and a name with several git sources on a side pairs by name as before.
-    cp "$WORK/lock.after" "$WORK/lock.after.count" || die "cannot write the work directory."
-    awk -F '\t' '
-        function split_src(s,   u, h) {
-            sub(/^git\+/, "", s); h = s; sub(/^.*#/, "", h); u = s; sub(/[?#].*$/, "", u)
-            URL = u; SHA = h
-        }
-        FILENAME == ARGV[1] {
-            if ($3 ~ /^git\+/) {
-                if (!(($1, $3) in sb)) { sb[$1, $3] = 1; nb[$1]++ }
-                split_src($3); old[$1] = SHA; ourl[$1] = URL
-            }
-            next
-        }
-        FILENAME == ARGV[2] {
-            if ($3 ~ /^git\+/ && !(($1, $3) in sa)) { sa[$1, $3] = 1; na[$1]++ }
-            next
-        }
+    # Pair by name and URL, ignoring the reference query and commit fragment. A new
+    # URL at a previously locked commit of the same name is no move. Otherwise the
+    # package is new at that URL, so there is no old commit to read there.
+    # Each move carries the URL, old and new commits, name and both lock versions.
+    : > "$WORK/pin.dups" || die "cannot write the work directory."
+    DUPS="$WORK/pin.dups" awk -F '\t' '
+        BEGIN { OFS = "\t" }
         $3 ~ /^git\+/ {
-            split_src($3)
-            o = ($1 in old) ? old[$1] : "-"
-            if (o != "-" && o != SHA && nb[$1] == 1 && na[$1] == 1 && ourl[$1] != URL) o = "-"
-            if (o != SHA) print URL "\t" o "\t" SHA "\t" $1 "\t" $2
-        }' "$WORK/lock.before" "$WORK/lock.after.count" "$WORK/lock.after" | sort > "$WORK/pin.moves"
-    [ -s "$WORK/pin.moves" ] || return 0
+            url = $3; sub(/^git\+/, "", url); sub(/[?#].*$/, "", url)
+            sha = $3; sub(/^.*#/, "", sha)
+            side = FILENAME == ARGV[1] ? "before" : "after"
+            row = side OFS $1 OFS url
+            if (++count[row] == 2) duplicate[++n] = row
+            versions[row] = versions[row] (count[row] == 1 ? "" : ", ") $2
 
-    while IFS= read -r key; do
-        [ -n "$key" ] || continue
-        url=$(printf '%s' "$key" | cut -f1); old=$(printf '%s' "$key" | cut -f2)
-        new=$(printf '%s' "$key" | cut -f3)
-        label="$(basename "$url" .git) ${old:0:8} → ${new:0:8}"
-        [ "$old" = "-" ] && label="$(basename "$url" .git) (new) → ${new:0:8}"
-        # Only packages that some plugin links matter.
-        names=""
-        while IFS="$(printf '\t')" read -r _ _ _ name _; do
-            plugins_linking "$name"
-            [ -n "$LINKED" ] && names="$names $name"
-        done <<EOF2
-$(K="$key" awk -F '\t' '($1 "\t" $2 "\t" $3) == ENVIRON["K"]' "$WORK/pin.moves")
-EOF2
-        [ -n "$names" ] || continue
-        if [ "$old" = "-" ]; then
-            pin_source "$url" "$new" || die "cannot read $url at ${new:0:8}: $(cat "$WORK/fetch.err" 2>/dev/null)"
-        else
-            pin_source "$url" "$old" "$new" \
-                || die "cannot read $url at ${old:0:8} and ${new:0:8}: $(cat "$WORK/fetch.err" 2>/dev/null)"
-        fi
-        dirs_new="$WORK/dirs.${new}"
-        [ -f "$dirs_new" ] || package_dirs_at "$PIN_SRC" "$new" "$dirs_new"
-        if [ "$old" != "-" ]; then
-            dirs_old="$WORK/dirs.${old}"
-            [ -f "$dirs_old" ] || package_dirs_at "$PIN_SRC" "$old" "$dirs_old"
-        fi
-        for name in $names; do
-            rc=0; package_dir_in "$dirs_new" "$name" || rc=$?
-            [ "$rc" -ne 3 ] || die "cannot read the package name of $(repo_path "$PKG_DIR" Cargo.toml) in $url at ${new:0:8}, which may be $name; judge the plugin versions by hand."
-            [ "$rc" -eq 0 ] || die "cannot find the directory of $name in $url at ${new:0:8}$([ "$rc" -eq 2 ] && printf ' (several manifests: %s)' "$(printf '%s' "$PKG_DIR" | tr '\n' ' ')")"
-            d_new="$PKG_DIR"
-            [ "$d_new" != "<quoted>" ] || die "cannot read the directory of $name in $url at ${new:0:8}: $QUOTED_NOTE."
-            pin_edition "$PIN_SRC" "$new" "$d_new" "$name"
-            pin_check_build_script "$PIN_SRC" "$new" "$d_new" "$name"
-            pin_check_included_build_scripts "$PIN_SRC" "$new" "$d_new" "$name"
-            pin_check_outside_inputs "$PIN_SRC" "$new" "$d_new" "$name"
-            reason=""
+            key = $1 SUBSEP url
+            if (side == "before") {
+                old[key] = sha
+                version[key] = $2
+                same[$1, sha] = 1
+            } else if (key in old) {
+                if (old[key] != sha) print url, old[key], sha, $1, version[key], $2
+            } else if (!(($1, sha) in same)) {
+                print url, "-", sha, $1, "<none>", $2
+            }
+        }
+        END {
+            for (i = 1; i <= n; i++)
+                print duplicate[i], versions[duplicate[i]] > ENVIRON["DUPS"]
+        }' "$WORK/lock.before" "$WORK/lock.after" | sort > "$WORK/pin.moves" \
+        || die "cannot compare the git sources in Cargo.lock."
+
+    # With several references at one URL, even the pairing is ambiguous. Check
+    # the name alone for scope, including when neither commit appears to move.
+    while IFS=$'\t' read -r side name url versions; do
+        plugins_linking "$name"
+        [ -z "$LINKED" ] || die "Cargo.lock ($side) locks $name from $url more than once (versions: $versions); judge the plugin versions by hand."
+    done < "$WORK/pin.dups"
+
+    # Moves are sorted by repository and commit pair. Open each pair once,
+    # on the first package linked from that repository by a plugin.
+    local previous=""
+    while IFS=$'\t' read -r url old new name vb va; do
+        plugins_linking_source "$name" "$url"
+        [ -n "$LINKED" ] || continue
+        key="$url $old $new"
+        if [ "$key" != "$previous" ]; then
+            previous="$key"
             if [ "$old" = "-" ]; then
-                reason="new in Cargo.lock"
+                label="$(basename "$url" .git) (new) → ${new:0:8}"
+                pin_source "$url" "$new" || die "cannot read $url at ${new:0:8}: $(cat "$WORK/fetch.err" 2>/dev/null)"
             else
-                # The comparison below reads the crate directory and the root Cargo.toml only.
-                [ -z "$PIN_EDITION_ROOT" ] || [ "$PIN_EDITION_ROOT" = Cargo.toml ] \
-                    || die "the edition of $name is inherited from $PIN_EDITION_ROOT in $url at ${new:0:8}, which this check does not compare; judge the plugin versions by hand."
-                rc=0; package_dir_in "$dirs_old" "$name" || rc=$?
-                [ "$rc" -ne 3 ] || die "cannot read the package name of $(repo_path "$PKG_DIR" Cargo.toml) in $url at ${old:0:8}, which may be $name; judge the plugin versions by hand."
-                d_old="$PKG_DIR"
-                [ "$d_old" != "<quoted>" ] || die "cannot read the directory of $name in $url at ${old:0:8}: $QUOTED_NOTE."
-                if [ "$rc" -eq 0 ] && [ "$d_old" = "$d_new" ] && [ -n "$PIN_EDITION_ROOT" ]; then
-                    # The root Cargo.toml is compared only when both commits take the edition
-                    # from it: one taken from another workspace root would not be compared.
-                    e_new=$PIN_EDITION
-                    pin_edition "$PIN_SRC" "$old" "$d_old" "$name"
-                    [ "$PIN_EDITION_ROOT" = Cargo.toml ] \
-                        || die "the edition of $name is inherited from Cargo.toml in $url at ${new:0:8} but from ${PIN_EDITION_ROOT:-its own manifest} at ${old:0:8}, which this check does not compare; judge the plugin versions by hand."
-                    PIN_EDITION=$e_new
-                fi
-                if [ "$rc" -ne 0 ] || [ "$d_old" != "$d_new" ]; then
-                    reason="moved to $d_new"
-                elif pin_package_changed "$PIN_SRC" "$old" "$new" "$d_new" "$name" "$PIN_EDITION"; then
-                    reason="changed:$PIN_FILES"
-                elif pin_inherits "$PIN_SRC" "$new" "$d_new" \
-                    && pin_root_inherited_changed "$PIN_SRC" "$old" "$new"; then
-                    reason="the inherited [workspace.dependencies] or [workspace.package] changed"
-                fi
+                label="$(basename "$url" .git) ${old:0:8} → ${new:0:8}"
+                pin_source "$url" "$old" "$new" \
+                    || die "cannot read $url at ${old:0:8} and ${new:0:8}: $(cat "$WORK/fetch.err" 2>/dev/null)"
             fi
-            [ -n "$reason" ] || continue
-            vb=$(N="$name" awk -F '\t' '$1 == ENVIRON["N"] { print $2; exit }' "$WORK/lock.before")
-            va=$(N="$name" awk -F '\t' '$1 == ENVIRON["N"] { print $2; exit }' "$WORK/lock.after")
-            plugins_linking "$name"
-            plugins="${LINKED# }"
-            PIN_SUMMARY="$PIN_SUMMARY
+            dirs_new="$WORK/dirs.${new}"
+            [ -f "$dirs_new" ] || package_dirs_at "$PIN_SRC" "$new" "$dirs_new"
+            if [ "$old" != "-" ]; then
+                dirs_old="$WORK/dirs.${old}"
+                [ -f "$dirs_old" ] || package_dirs_at "$PIN_SRC" "$old" "$dirs_old"
+            fi
+        fi
+        rc=0; package_dir_in "$dirs_new" "$name" || rc=$?
+        [ "$rc" -ne 3 ] || die "cannot read the package name of $(repo_path "$PKG_DIR" Cargo.toml) in $url at ${new:0:8}, which may be $name; judge the plugin versions by hand."
+        [ "$rc" -eq 0 ] || die "cannot find the directory of $name in $url at ${new:0:8}$([ "$rc" -eq 2 ] && printf ' (several manifests: %s)' "$(printf '%s' "$PKG_DIR" | tr '\n' ' ')")"
+        d_new="$PKG_DIR"
+        [ "$d_new" != "<quoted>" ] || die "cannot read the directory of $name in $url at ${new:0:8}: $QUOTED_NOTE."
+        pin_edition "$PIN_SRC" "$new" "$d_new" "$name"
+        pin_check_build_script "$PIN_SRC" "$new" "$d_new" "$name"
+        pin_check_included_build_scripts "$PIN_SRC" "$new" "$d_new" "$name"
+        pin_check_outside_inputs "$PIN_SRC" "$new" "$d_new" "$name"
+        reason=""
+        if [ "$old" = "-" ]; then
+            reason="new in Cargo.lock"
+        else
+            # The comparison below reads the crate directory and the root Cargo.toml only.
+            [ -z "$PIN_EDITION_ROOT" ] || [ "$PIN_EDITION_ROOT" = Cargo.toml ] \
+                || die "the edition of $name is inherited from $PIN_EDITION_ROOT in $url at ${new:0:8}, which this check does not compare; judge the plugin versions by hand."
+            rc=0; package_dir_in "$dirs_old" "$name" || rc=$?
+            [ "$rc" -ne 3 ] || die "cannot read the package name of $(repo_path "$PKG_DIR" Cargo.toml) in $url at ${old:0:8}, which may be $name; judge the plugin versions by hand."
+            d_old="$PKG_DIR"
+            [ "$d_old" != "<quoted>" ] || die "cannot read the directory of $name in $url at ${old:0:8}: $QUOTED_NOTE."
+            if [ "$rc" -eq 0 ] && [ "$d_old" = "$d_new" ] && [ -n "$PIN_EDITION_ROOT" ]; then
+                # The root Cargo.toml is compared only when both commits take the edition
+                # from it: one taken from another workspace root would not be compared.
+                e_new=$PIN_EDITION
+                pin_edition "$PIN_SRC" "$old" "$d_old" "$name"
+                [ "$PIN_EDITION_ROOT" = Cargo.toml ] \
+                    || die "the edition of $name is inherited from Cargo.toml in $url at ${new:0:8} but from ${PIN_EDITION_ROOT:-its own manifest} at ${old:0:8}, which this check does not compare; judge the plugin versions by hand."
+                PIN_EDITION=$e_new
+            fi
+            if [ "$rc" -ne 0 ] || [ "$d_old" != "$d_new" ]; then
+                reason="moved to $d_new"
+            elif pin_package_changed "$PIN_SRC" "$old" "$new" "$d_new" "$name" "$PIN_EDITION"; then
+                reason="changed:$PIN_FILES"
+            elif pin_inherits "$PIN_SRC" "$new" "$d_new" \
+                && pin_root_inherited_changed "$PIN_SRC" "$old" "$new"; then
+                reason="the inherited [workspace.dependencies] or [workspace.package] changed"
+            fi
+        fi
+        [ -n "$reason" ] || continue
+        plugins="${LINKED# }"
+        PIN_SUMMARY="$PIN_SUMMARY
     $name ${vb:-<none>} → ${va:-<none>} ($label; ${reason}); plugins: $plugins"
-            for p in $LINKED; do
-                add_dirty "$p" "$name ${vb:-<none>} → ${va:-<none>} ($label; $reason)"
-            done
+        for p in $LINKED; do
+            add_dirty "$p" "$name ${vb:-<none>} → ${va:-<none>} ($label; $reason)"
         done
-    done <<EOF2
-$(cut -f1-3 "$WORK/pin.moves" | sort -u)
-EOF2
+    done < "$WORK/pin.moves"
 }
 
 # ── Root build inputs ────────────────────────────────────────────────────────
@@ -3673,8 +3711,8 @@ $(grep -h '^<unparsed>' "$WORK/patch.before" "$WORK/patch.after" | cut -f3- | so
             die "[patch] $src.$name changed in the root Cargo.toml, but the package of the entry cannot be read (a field that is not read, or a package that is not a plain string); judge the plugin versions by hand."
         fi
         for pkg in $(printf '%s\n' "$pkgs" | sed -n '/./p' | sort -u); do
-            # The pin rule pairs git packages by name only, so two git sources of one name
-            # would be compared with each other.
+            # A changed patch still requires an unambiguous git source for the
+            # name, even though the pin rule can pair distinct repositories.
             for side in before after; do
                 # Counted by awk, not wc -l: BSD wc (macOS) pads the number with blanks.
                 n=$(P="$pkg" awk -F '\t' '$1 == ENVIRON["P"] && $3 ~ /^git\+/ { print $3 }' "$WORK/lock.$side" | sort -u | awk 'END { print NR }')
@@ -4839,7 +4877,7 @@ EOF2
 }
 
 reject_path_patches
-# The root manifest first: its [patch] check stops on a lock that the pin rule would misread.
+# Check the stricter single-source rule for changed patches before pairing pins.
 if outside_has Cargo.toml; then
     judge_root_manifest
 fi

@@ -1687,6 +1687,393 @@ impl PinFixture {
 
 const HEAD_RANGE: [&str; 3] = ["--range", "HEAD^", "HEAD"];
 
+// Git packages that share a name across repositories or references.
+mod pin_sources {
+    use super::*;
+
+    const A_LIB: &str = "crates/tasty-a/src/lib.rs";
+    const BETA: &str = "crates/tasty-plugin-beta/Cargo.toml";
+
+    impl PinFixture {
+        fn link_from_beta(&self, alias: &str, url: &str, rev: &str) {
+            self.add_entry(&format!(
+                "{alias} = {{ package = \"tasty-a\", git = \"{url}\", rev = \"{rev}\" }}"
+            ));
+            self.edit_file(
+                BETA,
+                "tasty-b.workspace = true",
+                &format!("tasty-b.workspace = true\n{alias}.workspace = true"),
+            );
+            self.cargo(&["metadata", "--format-version", "1"]);
+            self.commit("link another tasty-a from beta");
+        }
+
+        fn with_second_source(
+            &self,
+            version: &str,
+            fork: bool,
+            proc_macro: bool,
+        ) -> (std::path::PathBuf, String) {
+            let other = self._tmp.path().join("tasty-other");
+            if fork {
+                run_git(self._tmp.path(), &["clone", "-q", "tasty", "tasty-other"]);
+            } else {
+                fs::create_dir(&other).expect("second source");
+            }
+            init_repo(&other);
+            let lib = if proc_macro {
+                "\n[lib]\nproc-macro = true\n"
+            } else {
+                ""
+            };
+            write(
+                &other,
+                "crates/tasty-a/Cargo.toml",
+                &format!(
+                    "[package]\nname = \"tasty-a\"\nversion = \"{version}\"\nedition = \"2021\"\n{lib}"
+                ),
+            );
+            write(&other, A_LIB, "fn a() -> u32 { 1 }\n");
+            commit_all(&other, "another tasty-a");
+            let url = format!("file://{}", other.display());
+            self.link_from_beta(
+                "tasty-a-other",
+                &url,
+                &git_out(&other, &["rev-parse", "HEAD"]),
+            );
+            (other, url)
+        }
+
+        fn move_pin_of(&self, url: &str, rev: &str) {
+            let toml = fs::read_to_string(self.repo.join("Cargo.toml")).expect("read");
+            let prefix = format!("git = \"{url}\", rev = \"");
+            let old = toml
+                .split_once(&prefix)
+                .expect("source")
+                .1
+                .split_once('"')
+                .expect("rev")
+                .0;
+            self.write(
+                "Cargo.toml",
+                &toml.replace(&format!("{prefix}{old}\""), &format!("{prefix}{rev}\"")),
+            );
+            self.cargo(&["metadata", "--format-version", "1"]);
+        }
+
+        fn move_second_source(&self, version: &str, fork: bool, proc_macro: bool) {
+            let (other, url) = self.with_second_source(version, fork, proc_macro);
+            write(&other, A_LIB, "fn a() -> u32 { 2 }\n");
+            commit_all(&other, "change only the second copy");
+            self.move_pin_of(&url, &git_out(&other, &["rev-parse", "HEAD"]));
+        }
+
+        fn add_second_reference(&self) {
+            self.tasty_write(
+                "crates/tasty-a/Cargo.toml",
+                "[package]\nname = \"tasty-a\"\nversion = \"0.2.0\"\nedition = \"2021\"\n",
+            );
+            let rev = self.tasty_commit("tasty-a 0.2.0");
+            self.link_from_beta("tasty-a-next", &self.tasty_url(), &rev);
+        }
+
+        fn assert_duplicate(&self, side: &str) {
+            let out = self.check(&HEAD_RANGE);
+            assert_undecidable_with(
+                &out,
+                &format!(
+                    "Cargo.lock ({side}) locks tasty-a from {} more than once",
+                    self.tasty_url()
+                ),
+            );
+            assert!(out.1.contains("0.1.0, 0.2.0"), "{}", out.1);
+        }
+    }
+
+    fn assert_only_pin((code, text): (i32, String), plugin: &str, reason: &str) {
+        assert_eq!(code, 1, "{text}");
+        assert!(text.contains("1 violations"), "{text}");
+        assert!(
+            text.contains(&format!(
+                "crates/tasty-plugin-{plugin}: shipped content changed"
+            )),
+            "{text}"
+        );
+        let reasons = reasons_of(&text, plugin);
+        assert_eq!(reasons.len(), 1, "{text}");
+        assert!(reasons[0].starts_with(reason), "{text}");
+    }
+
+    fn check_second_source(version: &str, fork: bool, proc_macro: bool) {
+        let f = PinFixture::new();
+        f.move_second_source(version, fork, proc_macro);
+        f.commit("move the second source");
+        assert_only_pin(
+            f.check(&HEAD_RANGE),
+            "beta",
+            &format!("tasty-a {version} → {version} (tasty-other "),
+        );
+    }
+
+    #[test]
+    fn a_pin_move_of_one_of_two_git_sources_flags_only_its_plugins() {
+        check_second_source("0.2.0", false, false);
+    }
+
+    #[test]
+    fn two_git_sources_with_the_same_name_and_version() {
+        check_second_source("0.1.0", false, false);
+    }
+
+    #[test]
+    fn a_pin_move_of_the_other_source_with_the_same_name() {
+        let f = PinFixture::new();
+        f.with_second_source("0.2.0", false, false);
+        f.tasty_write(A_LIB, "pub fn a() -> u32 { 3 }\n");
+        let rev = f.tasty_commit("change the original tasty-a");
+        f.move_pin_of(&f.tasty_url(), &rev);
+        f.commit("move only the original source");
+        assert_only_pin(
+            f.check(&HEAD_RANGE),
+            "alpha",
+            "tasty-a 0.1.0 → 0.1.0 (tasty ",
+        );
+    }
+
+    #[test]
+    fn a_lock_change_beside_two_git_sources_moves_no_pin() {
+        let f = PinFixture::new();
+        f.with_second_source("0.2.0", false, false);
+        f.bump("alpha", "0.1.1");
+        f.commit("bump alpha");
+        assert!(!git_out(&f.repo, &["diff", "HEAD^", "HEAD", "--", "Cargo.lock"]).is_empty());
+        let (code, text) = f.check(&HEAD_RANGE);
+        assert_eq!(code, 0, "{text}");
+    }
+
+    #[test]
+    fn one_repository_locking_a_name_twice_is_undecidable() {
+        let f = PinFixture::new();
+        f.add_second_reference();
+        f.bump("alpha", "0.1.1");
+        f.commit("bump alpha");
+        f.assert_duplicate("before");
+    }
+
+    #[test]
+    fn one_repository_locking_a_name_twice_on_the_after_side() {
+        let f = PinFixture::new();
+        f.add_second_reference();
+        f.assert_duplicate("after");
+    }
+
+    #[test]
+    fn one_repository_locking_a_name_twice_on_the_before_side() {
+        let f = PinFixture::new();
+        f.add_second_reference();
+        f.git(&[
+            "restore",
+            "--source=HEAD^",
+            "--",
+            "Cargo.toml",
+            "Cargo.lock",
+            BETA,
+        ]);
+        f.commit("drop the second reference");
+        f.assert_duplicate("before");
+    }
+
+    #[test]
+    fn a_duplicate_no_plugin_links_is_skipped() {
+        let f = PinFixture::new();
+        let mut deps = String::new();
+        for i in [1, 2] {
+            f.tasty_write(
+                "crates/tasty-c/Cargo.toml",
+                &format!(
+                    "[package]\nname = \"tasty-c\"\nversion = \"0.{i}.0\"\nedition = \"2021\"\n"
+                ),
+            );
+            f.tasty_write("crates/tasty-c/src/lib.rs", "pub fn c() {}\n");
+            let rev = f.tasty_commit("another version of tasty-c");
+            deps.push_str(&format!(
+                "c{i} = {{ package = \"tasty-c\", git = \"{}\", rev = \"{rev}\" }}\n",
+                f.tasty_url()
+            ));
+        }
+        f.write(
+            "crates/helper/Cargo.toml",
+            &format!("[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\n{deps}"),
+        );
+        f.write("crates/helper/src/lib.rs", "pub fn helper() {}\n");
+        f.cargo(&["metadata", "--format-version", "1"]);
+        f.commit("only a non-plugin uses both copies");
+        let lock = fs::read_to_string(f.repo.join("Cargo.lock")).expect("lock");
+        assert_eq!(lock.matches("name = \"tasty-c\"").count(), 2, "{lock}");
+        f.bump("alpha", "0.1.1");
+        f.commit("bump alpha");
+        let (code, text) = f.check(&HEAD_RANGE);
+        assert_eq!(code, 0, "{text}");
+    }
+
+    #[test]
+    fn a_git_proc_macro_is_linked_by_its_source() {
+        check_second_source("0.2.0", false, true);
+    }
+
+    #[test]
+    fn a_name_locked_from_the_registry_and_git_is_linked_by_source() {
+        let f = ExtFixture::new();
+        let old = f.side_commit(
+            "ext-two",
+            &[
+                (
+                    "Cargo.toml",
+                    "[package]\nname = \"ext\"\nversion = \"2.0.0\"\nedition = \"2021\"\n",
+                ),
+                ("src/lib.rs", "pub fn two() {}\n"),
+            ],
+        );
+        let url = f.side_url("ext-two");
+        let root = fs::read_to_string(f.repo.join("Cargo.toml")).expect("read");
+        let root =
+            format!("{root}extb = {{ package = \"ext\", git = \"{url}\", rev = \"{old}\" }}\n");
+        write(&f.repo, "Cargo.toml", &root);
+        let beta = fs::read_to_string(f.repo.join(BETA)).expect("read");
+        write(
+            &f.repo,
+            BETA,
+            &beta.replace("ext.workspace", "extb.workspace"),
+        );
+        f.cargo(&["metadata", "--format-version", "1"]);
+        f.commit("only beta uses git ext");
+        let new = f.side_commit("ext-two", &[("src/lib.rs", "pub fn three() {}\n")]);
+        write(&f.repo, "Cargo.toml", &root.replace(&old, &new));
+        f.cargo(&["metadata", "--format-version", "1"]);
+        f.commit("move git ext");
+        assert_only_pin(f.check(&HEAD_RANGE), "beta", "ext 2.0.0 → 2.0.0 (ext-two ");
+    }
+
+    #[test]
+    fn a_fork_as_the_second_source_is_compared_within_itself() {
+        check_second_source("0.2.0", true, false);
+    }
+
+    #[test]
+    fn staged_mode_judges_two_git_sources_too() {
+        let f = PinFixture::new();
+        f.move_second_source("0.2.0", false, false);
+        f.git(&["add", "-A"]);
+        assert_only_pin(
+            f.check(&["--staged"]),
+            "beta",
+            "tasty-a 0.2.0 → 0.2.0 (tasty-other ",
+        );
+    }
+
+    #[test]
+    fn a_second_source_that_moves_to_another_repository_at_another_commit_is_new() {
+        let f = PinFixture::new();
+        let (_, url) = f.with_second_source("0.2.0", false, false);
+        let third = f._tmp.path().join("tasty-third");
+        fs::create_dir(&third).expect("third source");
+        init_repo(&third);
+        write(
+            &third,
+            "Cargo.toml",
+            "[package]\nname = \"tasty-a\"\nversion = \"0.3.0\"\nedition = \"2021\"\n",
+        );
+        write(&third, "src/lib.rs", "pub fn third() {}\n");
+        commit_all(&third, "third copy");
+        let new_url = format!("file://{}", third.display());
+        f.edit_root(&url, &new_url);
+        f.move_pin_of(&new_url, &git_out(&third, &["rev-parse", "HEAD"]));
+        f.commit("switch the second source");
+        let (code, text) = f.check(&HEAD_RANGE);
+        assert_eq!(code, 1, "{text}");
+        assert!(!text.contains("cannot read"), "{text}");
+        assert!(
+            reasons_of(&text, "beta").iter().any(|r| r
+                .starts_with("tasty-a <none> → 0.3.0 (tasty-third (new)")
+                && r.contains("new in Cargo.lock")),
+            "{text}"
+        );
+        assert!(
+            !reasons_of(&text, "alpha")
+                .iter()
+                .any(|r| r.contains("new in Cargo.lock")),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_second_source_at_the_same_commit_of_another_url_moves_no_pin() {
+        let f = PinFixture::new();
+        let (_, url) = f.with_second_source("0.2.0", false, false);
+        run_git(
+            f._tmp.path(),
+            &["clone", "-q", "tasty-other", "tasty-clone"],
+        );
+        let clone = format!("file://{}", f._tmp.path().join("tasty-clone").display());
+        f.edit_root(&url, &clone);
+        f.cargo(&["metadata", "--format-version", "1"]);
+        f.commit("get the second copy at the same commit from a clone");
+        let lock = fs::read_to_string(f.repo.join("Cargo.lock")).expect("lock");
+        assert!(lock.contains(&clone), "{lock}");
+        let (code, text) = f.check(&HEAD_RANGE);
+        assert_eq!(code, 1, "{text}");
+        assert!(
+            !text.contains("cannot read") && !text.contains("new in Cargo.lock"),
+            "{text}"
+        );
+        for p in ["alpha", "beta"] {
+            assert!(has_entry_reason(&text, p, "tasty-a-other"), "{text}");
+            assert_eq!(reasons_of(&text, p).len(), 1, "{text}");
+        }
+    }
+
+    fn check_edited_tree(edit: &str) -> (i32, String) {
+        let f = PinFixture::new();
+        f.move_second_source("0.2.0", false, false);
+        f.commit("move the second source");
+        let bin = f._tmp.path().join("bin");
+        support::write_executable(
+            &bin.join("cargo"),
+            "#!/bin/bash\nset -o pipefail\nif [ \"$1\" = tree ]; then\n\
+             \"$REAL_CARGO\" \"$@\" | sed \"$TREE_EDIT\"\n\
+             else exec \"$REAL_CARGO\" \"$@\"; fi\n",
+        )
+        .expect("write cargo");
+        let mut cmd = f.command(false);
+        cmd.env("PATH", path_with(&bin))
+            .env("TREE_EDIT", edit)
+            .env("REAL_CARGO", real_tool("cargo"));
+        run(cmd, &HEAD_RANGE)
+    }
+
+    #[test]
+    fn a_dependency_list_source_that_the_lock_does_not_have_is_undecidable() {
+        let out = check_edited_tree("s|/tasty-other?|/unknown-source?|g");
+        assert_undecidable_with(&out, "Cargo.lock (after) has no git source");
+        assert!(out.1.contains("unknown-source"), "{}", out.1);
+    }
+
+    #[test]
+    fn an_unreadable_git_source_in_the_dependency_list_is_undecidable() {
+        let out = check_edited_tree("s|/tasty-other?|/tasty other?|g");
+        assert_undecidable_with(&out, "cannot read the source in tasty-a");
+    }
+
+    #[test]
+    fn a_repeated_dependency_marker_leaves_the_git_source_visible() {
+        assert_only_pin(
+            check_edited_tree("/^tasty-a .*tasty-other/s/$/ (*)/"),
+            "beta",
+            "tasty-a 0.2.0 → 0.2.0 (tasty-other ",
+        );
+    }
+}
+
 /// Case 1: A pin move that changes only a crate in alpha's closure.
 #[test]
 fn a_pin_move_flags_only_the_plugins_whose_closure_changed() {
@@ -9235,8 +9622,8 @@ fn a_patch_branch_string_mentioning_package_is_not_a_package_name() {
     assert!(text.contains("Cargo.lock locks ext the same"), "{text}");
 }
 
-/// [patch] case 51: the pin rule pairs git packages by name, so two git sources of ext would
-/// be compared with each other.
+/// [patch] case 51: a changed patch still fails closed on two git sources of ext,
+/// even when the pin rule can distinguish their repositories.
 #[test]
 fn two_git_sources_for_one_patched_name_are_undecidable() {
     let (f, _) = git_patched();
@@ -9641,10 +10028,9 @@ fn the_same_commit_at_another_url_is_no_move() {
     }
 }
 
-/// [patch] case 56: before, ext has two git sources; after, one of them stays. The new rule
-/// needs one source on each side, so the kept source is judged as before.
+/// [patch] case 56: dropping one git source of ext leaves the other pin unchanged.
 #[test]
-fn a_kept_source_of_a_name_that_had_two_git_sources_is_judged_as_before() {
+fn a_kept_source_of_a_name_that_had_two_git_sources_does_not_move() {
     let (f, _) = git_patched();
     let other = f.side_dir("ext-two");
     fs::create_dir_all(&other).expect("second source");
@@ -9686,15 +10072,23 @@ fn a_kept_source_of_a_name_that_had_two_git_sources_is_judged_as_before() {
     write(&f.repo, "crates/tasty-plugin-beta/Cargo.toml", &beta);
     f.cargo(&["metadata", "--format-version", "1"]);
     f.commit("drop the second source");
-    // The last of the two sources before is taken as the old commit of the kept source, as
-    // before this rule: no git directory holds both commits, so the check stops.
-    let (url, rev) = f.patch_source();
-    let out = f.check(&HEAD_RANGE);
-    assert!(!out.1.contains("(new)"), "{}", out.1);
-    assert_undecidable_with(
-        &out,
-        &format!("cannot read {url} at {} and {}", &rev_b[..8], &rev[..8]),
+    // Removing extb changes the workspace entry for both plugins. Beta also
+    // loses a dependency in its own manifest and in the release build.
+    let (code, text) = f.check(&HEAD_RANGE);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        !text.contains("cannot read") && !text.contains("(new)"),
+        "{text}"
     );
+    for p in ["alpha", "beta"] {
+        assert!(has_entry_reason(&text, p, "extb"), "{text}");
+        assert!(
+            !reasons_of(&text, p)
+                .iter()
+                .any(|r| r.starts_with("ext ") && r.contains(" → ")),
+            "{text}"
+        );
+    }
 }
 
 /// [patch] case 57: a copy that inherits its edition from a workspace root without one

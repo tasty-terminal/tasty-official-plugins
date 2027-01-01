@@ -599,7 +599,12 @@ script on each commit and push.
   plugin manifest is not read.
 - Besides the plugin directories and their path dependencies, the check judges the root
   build inputs. A tasty pin move or a changed `[workspace.dependencies]` entry needs a
-  bump of each plugin whose dependency closure holds a changed crate. A crate at the root
+  bump of each plugin whose dependency closure holds a changed crate. For pin moves, the
+  check matches git packages across the two lock files by name and repository URL,
+  ignoring the query and commit fragment. When several repositories supply the same
+  name, only plugins that link the changed copy need a bump. If either lock file lists
+  the same name twice for one repository URL, the check is undecidable when any plugin
+  links that name. A crate at the root
   of its git repository is compared as the whole repository (`judge_pin_moves`). A pin
   move whose changed paths git cannot list is undecidable, and a changed submodule or
   link without its target counts as changed (`pin_package_changed`). Its tests, benches,
@@ -755,9 +760,9 @@ script on each commit and push.
 - A `[patch]` entry of the root `Cargo.toml` is judged by the change it makes in
   `Cargo.lock`: a new or moved git source needs a bump of each plugin that links the
   crate on every commit, and a move to crates.io once per release, as above. When the
-  lock rows of the patched package stay the same, no bump is needed. A package whose
-  single git source moves to another repository at another commit is judged as new in
-  `Cargo.lock`; the same commit at another url is no move. An edition inherited from the
+  lock rows of the patched package stay the same, no bump is needed. A git package that
+  moves to another repository at another commit counts as new in `Cargo.lock`. The same
+  commit at another URL is no move. An edition inherited from the
   workspace is read from the nearest manifest above the crate that has a `[workspace]`
   table; at a move of the same url, an edition that the new commit inherits from another
   manifest stops the check unless both commits take it from the root manifest of the
